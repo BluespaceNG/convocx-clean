@@ -1,0 +1,50 @@
+services:
+  uptime-kuma:
+    image: louislam/uptime-kuma:1
+    container_name: monitoring-uptime-kuma
+    volumes:
+      - uptime-kuma-data:/app/data
+    ports:
+      - "3001:3001"
+    networks:
+      - wordpress-net
+    restart: unless-stopped
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.uptime-kuma.rule=Host(`${MONITORING_DOMAIN}`)"
+      - "traefik.http.routers.uptime-kuma.entrypoints=websecure"
+      - "traefik.http.routers.uptime-kuma.tls.certresolver=letsencrypt"
+      - "traefik.http.services.uptime-kuma.loadbalancer.server.port=3001"
+
+  # Log aggregation (lightweight)
+  loki:
+    image: grafana/loki:2.9.0
+    container_name: monitoring-loki
+    command: -config.file=/etc/loki/local-config.yaml
+    volumes:
+      - loki-data:/loki
+    networks:
+      - wordpress-net
+    restart: unless-stopped
+    ports:
+      - "3100:3100"
+    profiles:
+      - monitoring
+
+  promtail:
+    image: grafana/promtail:2.9.0
+    container_name: monitoring-promtail
+    volumes:
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./monitoring/promtail-config.yaml:/etc/promtail/config.yaml:ro
+    command: -config.file=/etc/promtail/config.yaml
+    networks:
+      - wordpress-net
+    restart: unless-stopped
+    profiles:
+      - monitoring
+
+volumes:
+  uptime-kuma-data:
+  loki-data:

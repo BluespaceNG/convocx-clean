@@ -1,0 +1,35 @@
+# ConvoCX - Staging Stack (identical to prod but different domain/tags)
+# Usage: docker compose -f docker-compose.yml -f docker-compose.staging.yml up -d
+services:
+  traefik:
+    command:
+      - "--providers.docker=true"
+      - "--providers.docker.exposedbydefault=false"
+      - "--entrypoints.web.address=:80"
+      - "--entrypoints.websecure.address=:443"
+      - "--certificatesresolvers.letsencrypt.acme.tlschallenge=true"
+      - "--certificatesresolvers.letsencrypt.acme.email=${ACME_EMAIL}"
+      - "--certificatesresolvers.letsencrypt.acme.storage=/letsencrypt/acme.json"
+      - "--certificatesresolvers.letsencrypt.acme.caserver=https://acme-staging-v02.api.letsencrypt.org/directory"
+      - "--api.dashboard=true"
+      - "--metrics.prometheus=true"
+
+  backend:
+    environment:
+      NODE_ENV: staging
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY}
+      FRONTEND_URL: https://app.${STAGING_DOMAIN}
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.convocx-api.rule=Host(`app.${STAGING_DOMAIN}`) && PathPrefix(`/api`)"
+      - "traefik.http.routers.convocx-api.entrypoints=websecure"
+      - "traefik.http.routers.convocx-api.tls.certresolver=letsencrypt"
+      - "traefik.http.services.convocx-api.loadbalancer.server.port=3001"
+
+  frontend:
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.convocx-web.rule=Host(`app.${STAGING_DOMAIN}`)"
+      - "traefik.http.routers.convocx-web.entrypoints=websecure"
+      - "traefik.http.routers.convocx-web.tls.certresolver=letsencrypt"
+      - "traefik.http.services.convocx-web.loadbalancer.server.port=80"

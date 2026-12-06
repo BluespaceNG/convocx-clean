@@ -1,0 +1,18 @@
+# Mautic Cron Jobs — Systemd Timer Alternative
+#
+# Use this when running Mautic on bare metal or VM (not Docker).
+# Install these files and enable the timer.
+
+[Unit]
+Description=Mautic Segment Update
+After=network.target mysql.service
+
+[Service]
+Type=oneshot
+User=www-data
+ExecStart=/var/www/html/bin/console mautic:segments:update --batch-limit=900
+StandardOutput=append:/var/log/mautic/segments.log
+StandardError=append:/var/log/mautic/segments.log
+
+[Install]
+WantedBy=multi-user.target

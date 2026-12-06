@@ -1,0 +1,45 @@
+# ConvoCX — Deploy Webhook service
+# Merged with docker-compose.prod.yml via -f flag
+# Uses the existing convox-prod network as external
+services:
+  deploy-webhook:
+    image: node:20-alpine
+    container_name: convox-deploy-webhook
+    command: ["node", "/app/deploy-webhook.js"]
+    environment:
+      DEPLOY_WEBHOOK_SECRET: ${DEPLOY_WEBHOOK_SECRET}
+      GHCR_PAT: ${GHCR_PAT:-}
+      GHCR_USER: ${GHCR_USER:-convox-deploy}
+      DEPLOY_WEBHOOK_PORT: "3999"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /opt/convox:/opt/convox
+      - /opt/convox/scripts/deploy-webhook.js:/app/deploy-webhook.js:ro
+    networks:
+      - convox-prod
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.convocx-deploy.rule=Host(`${APP_DOMAIN}`) && Path(`/api/deploy`)"
+      - "traefik.http.routers.convocx-deploy.entrypoints=web"
+      - "traefik.http.routers.convocx-deploy.service=convocx-deploy"
+      - "traefik.http.services.convocx-deploy.loadbalancer.server.port=3999"
+    restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "5m"
+        max-file: "3"
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          # 512M: deploy-time `apk add` of docker-cli/compose peaks well above
+          # 128M and was OOM-killed in production (CON-494).
+          memory: 512M
+    security_opt:
+      - "apparmor:unconfined"
+
+networks:
+  convox-prod:
+    external: true
+    name: docker_convox-prod

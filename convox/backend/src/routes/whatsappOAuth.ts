@@ -1,0 +1,186 @@
+import { Router, Response } from 'express';
+import type { Pool } from 'pg';
+import { authMiddleware } from '../middleware/auth';
+import { AuthenticatedRequest } from '../middleware/types';
+import { logger } from '../config/logger';
+import type { Db } from '../services/conversations';
+import {
+  getWhatsAppEmbeddedConfig,
+  validateWhatsAppWaba,
+  validateWhatsAppPhoneNumber,
+  listWhatsAppPhoneNumbers,
+  listWhatsAppTemplates,
+  isWhatsAppConfigured,
+} from '../services/whatsapp';
+import { encryptCredentials, decryptCredentials } from '../utils/crypto';
+// LEGAL: native channels only - external inbox provider removed.
+
+// WhatsApp Meta Cloud API connect (PRD v6.1 FR-3.2.3, D4). ConvoCX owns the
+// Meta app; customers connect a WhatsApp Business Account through Meta's
+// Embedded Signup SDK, which runs client-side and hands back a system-user
+// access token + WABA id. The frontend posts that result here and we validate
+// against the Graph API, resolve the phone number, and store the channel
+// natively (no external inbox).
+
+export const whatsappOAuthRouter: Router = Router();
+
+// GET /whatsapp/embedded/config — returns the SDK config the frontend needs to
+// render Meta's Embedded Signup widget (app id + version). Mirrors
+// gmailOAuth / metaOAuth status endpoints.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+whatsappOAuthRouter.get('/whatsapp/embedded/config', authMiddleware(true), (_req: AuthenticatedRequest, res: Response) => {
+  const cfg = getWhatsAppEmbeddedConfig();
+  res.json({ platform: 'whatsapp', ...cfg });
+});
+
+// POST /whatsapp/embedded/connect — accepts the Embedded Signup result and
+// provisions the WhatsApp channel. The SDK returns wabaId + systemUserAccessToken
+// (and optionally phoneNumberId/phoneNumber already resolved client-side). If the
+// phone number isn't provided, we resolve it from the WABA's phone_numbers edge.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+whatsappOAuthRouter.post('/whatsapp/embedded/connect', authMiddleware(true), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    if (!isWhatsAppConfigured()) {
+      res.status(503).json({
+        error: 'WhatsApp Embedded Signup is not configured. FACEBOOK_APP_ID / FACEBOOK_APP_SECRET must be set.',
+        code: 'WHATSAPP_NOT_CONFIGURED',
+      });
+      return;
+    }
+
+    const auth = req.auth!;
+    const {
+      wabaId,
+      systemUserAccessToken,
+      phoneNumberId,
+      phoneNumber,
+      businessName,
+      channelName,
+    } = req.body as {
+      wabaId?: string;
+      systemUserAccessToken?: string;
+      phoneNumberId?: string;
+      phoneNumber?: string;
+      businessName?: string;
+      channelName?: string;
+    };
+
+    if (!wabaId || !systemUserAccessToken) {
+      res.status(422).json({ error: 'wabaId and systemUserAccessToken are required' });
+      return;
+    }
+
+    // Validate the WABA token against the Graph API (hard-fail on definitive
+    // rejection; proceed on network failure and store the channel as
+    // unverified for the user to retry via reconnect).
+    const waba = await validateWhatsAppWaba(wabaId, systemUserAccessToken);
+    if (!waba.valid && waba.reachable) {
+      res.status(422).json({ error: waba.error || 'WABA token is invalid', code: 'WHATSAPP_WABA_INVALID' });
+      return;
+    }
+
+    // Resolve the phone number (id) from the WABA when not provided.
+    let resolvedPhoneNumberId = phoneNumberId;
+    let resolvedPhoneNumber = phoneNumber;
+    if (!resolvedPhoneNumberId) {
+      const numbers = await listWhatsAppPhoneNumbers(wabaId, systemUserAccessToken);
+      if (numbers.length === 0) {
+        res.status(422).json({ error: 'No WhatsApp phone number is attached to this WABA. Add one in Meta Business Manager first.' });
+        return;
+      }
+      resolvedPhoneNumberId = numbers[0].id;
+      resolvedPhoneNumber = resolvedPhoneNumber || numbers[0].displayPhoneNumber;
+    }
+
+    // Validate the phone number id pair when provided explicitly.
+    if (phoneNumberId && phoneNumberId === resolvedPhoneNumberId) {
+      const validation = await validateWhatsAppPhoneNumber(resolvedPhoneNumberId, systemUserAccessToken);
+      if (!validation.valid && validation.reachable) {
+        res.status(422).json({ error: validation.error || 'Phone number is invalid', code: 'WHATSAPP_PHONE_INVALID' });
+        return;
+      }
+      resolvedPhoneNumber = resolvedPhoneNumber || validation.phoneNumber;
+    }
+
+    const credentials: Record<string, string> = {
+      accessToken: systemUserAccessToken,
+      phoneNumberId: resolvedPhoneNumberId,
+      phoneNumber: resolvedPhoneNumber || '',
+      businessAccountId: wabaId,
+      displayPhoneNumber: resolvedPhoneNumber || '',
+      wabaId,
+      businessName: businessName || waba.name || '',
+    };
+
+    const name = channelName || `WhatsApp — ${businessName || waba.name || resolvedPhoneNumber || wabaId}`;
+
+    const encryptedCredentials = encryptCredentials(credentials);
+
+    // authMiddleware has already attached a dedicated RLS-scoped client (req.db)
+    // with app.workspace_id / app.user_id GUCs set for this request; reuse it
+    // directly so channel writes are visible to the tenant and never leak.
+    const client = req.db ?? (req.app.locals.pg as Pool);
+    await client.query(
+      `INSERT INTO channels (name, platform, platform_metadata, credentials, is_active, connection_status, account_id, workspace_id)
+       VALUES ($1, $2, $3, $4, true, $5, $6, $7)
+       RETURNING id`,
+      [
+        name,
+        'whatsapp',
+        JSON.stringify({
+          oauth: true,
+          embedded: true,
+          platform: 'whatsapp',
+          wabaId,
+          businessName: businessName || waba.name,
+          phoneNumber: resolvedPhoneNumber,
+          phoneNumberId: resolvedPhoneNumberId,
+        }),
+        JSON.stringify(encryptedCredentials),
+        'connected',
+        auth.accountId,
+        auth.workspaceId,
+      ],
+    );
+
+    // LEGAL: native-only channels. No external inbox provisioning.
+
+    logger.info({ accountId: auth.accountId, platform: 'whatsapp' }, 'WhatsApp Embedded Signup connect completed');
+    res.status(201).json({ connected: true, platform: 'whatsapp', name });
+  } catch (err: any) {
+    logger.error({ err }, 'WhatsApp Embedded Signup connect failed');
+    res.status(500).json({ error: err.message || 'Failed to connect WhatsApp channel' });
+  }
+});
+
+// GET /whatsapp/:channelId/templates — list message templates for a connected
+// WhatsApp channel (FR-3.2.3 templates). Templates are the only message type
+// permitted outside the 24h window.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+whatsappOAuthRouter.get('/whatsapp/:channelId/templates', authMiddleware(true), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const auth = req.auth!;
+    const pg: Db = req.db ?? (req.app.locals.pg as Pool);
+    const channelResult = await pg.query<{ credentials: Record<string, unknown>; platform_metadata: Record<string, unknown> }>(
+      'SELECT credentials, platform_metadata FROM channels WHERE id = $1 AND account_id = $2 AND workspace_id = $3',
+      [req.params.channelId, auth.accountId, auth.workspaceId ?? null],
+    );
+    if (channelResult.rows.length === 0) {
+      res.status(404).json({ error: 'Channel not found' });
+      return;
+    }
+
+    const creds = decryptCredentials(channelResult.rows[0].credentials) as Record<string, string>;
+    const wabaId = creds.wabaId || creds.businessAccountId || (channelResult.rows[0].platform_metadata?.wabaId as string | undefined);
+    if (!wabaId || !creds.accessToken) {
+      res.status(400).json({ error: 'Channel is missing WABA credentials' });
+      return;
+    }
+
+    const templates = await listWhatsAppTemplates(wabaId, creds.accessToken, { status: req.query.status as string | undefined });
+    res.json({ templates });
+  } catch (err: any) {
+    logger.error({ err }, 'Failed to list WhatsApp templates');
+    res.status(502).json({ error: err.message || 'Failed to list WhatsApp templates' });
+  }
+});

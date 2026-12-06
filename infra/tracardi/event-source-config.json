@@ -1,0 +1,185 @@
+{
+  "name": "Website Lead Sources",
+  "description": "Tracardi event sources for the Bluespace agency website",
+  "sources": [
+    {
+      "id": "website",
+      "name": "Agency Website",
+      "type": "web",
+      "description": "Client-side tracking from website pages (page views, content engagement)",
+      "config": {
+        "allowed_domains": ["bluespace.ng", "www.bluespace.ng"],
+        "cors_origins": ["https://bluespace.ng", "https://www.bluespace.ng"],
+        "session_ttl_seconds": 1800,
+        "profile_merge_strategy": "email"
+      },
+      "events": ["page_view", "content_engagement", "lead_magnet_interaction"],
+      "active": true
+    },
+    {
+      "id": "website-forms",
+      "name": "Website Lead Forms",
+      "type": "webhook",
+      "description": "Server-side event ingestion from n8n workflow (form submissions, lead scoring)",
+      "config": {
+        "auth_token": "${TRACARDI_FORM_TOKEN}",
+        "rate_limit_per_minute": 60,
+        "profile_merge_strategy": "email"
+      },
+      "events": ["lead_submitted", "lead_captured", "form_interaction"],
+      "active": true
+    },
+    {
+      "id": "n8n",
+      "name": "n8n Scoring Engine",
+      "type": "webhook",
+      "description": "Server-side events from n8n lead scoring and routing",
+      "config": {
+        "auth_token": "${TRACARDI_N8N_TOKEN}",
+        "rate_limit_per_minute": 120
+      },
+      "events": ["lead_scored"],
+      "active": true
+    }
+  ],
+  "eventTypes": [
+    {
+      "type": "page_view",
+      "name": "Page View",
+      "description": "Fired when a visitor loads a page",
+      "properties": {
+        "page_url": { "type": "string", "required": true },
+        "page_title": { "type": "string", "required": true },
+        "page_path": { "type": "string", "required": true },
+        "referrer": { "type": "string" },
+        "screen_width": { "type": "integer" },
+        "device_type": { "type": "string", "enum": ["mobile", "tablet", "desktop"] }
+      }
+    },
+    {
+      "type": "form_interaction",
+      "name": "Form Interaction",
+      "properties": {
+        "form_id": { "type": "string", "required": true },
+        "form_type": { "type": "string", "enum": ["contact", "calculator", "comparison_download"] },
+        "action": { "type": "string", "enum": ["started", "field_focus", "field_blur", "abandoned", "submitted"] },
+        "fields_completed": { "type": "integer" },
+        "fields_total": { "type": "integer" },
+        "time_on_form_seconds": { "type": "integer" }
+      }
+    },
+    {
+      "type": "lead_captured",
+      "name": "Lead Captured",
+      "description": "A new lead was captured from a lead magnet form",
+      "properties": {
+        "form_type": { "type": "string", "enum": ["contact", "cost_calculator", "comparison_pdf"] },
+        "lead_source": { "type": "string" },
+        "lead_score": { "type": "integer" },
+        "lead_tier": { "type": "string", "enum": ["cold", "lukewarm", "warm", "hot"] }
+      }
+    },
+    {
+      "type": "lead_scored",
+      "name": "Lead Scored",
+      "description": "n8n computed or updated a lead score",
+      "properties": {
+        "email": { "type": "string", "format": "email", "required": true },
+        "score": { "type": "integer", "required": true },
+        "tier": { "type": "string", "enum": ["cold", "lukewarm", "warm", "hot"] },
+        "source": { "type": "string" },
+        "previous_score": { "type": "integer" },
+        "previous_tier": { "type": "string" }
+      }
+    },
+    {
+      "type": "lead_magnet_interaction",
+      "name": "Lead Magnet Interaction",
+      "properties": {
+        "magnet_type": { "type": "string", "enum": ["cost_calculator", "comparison_guide"] },
+        "action": { "type": "string", "enum": ["viewed", "interacted", "calculated", "downloaded", "shared"] },
+        "calculator_inputs": { "type": "object" },
+        "calculator_results": { "type": "object" }
+      }
+    },
+    {
+      "type": "content_engagement",
+      "name": "Content Engagement",
+      "properties": {
+        "content_type": { "type": "string", "enum": ["blog", "case_study", "pricing", "service_page"] },
+        "content_id": { "type": "string" },
+        "action": { "type": "string", "enum": ["scroll_25", "scroll_50", "scroll_75", "scroll_100", "cta_click", "time_30s", "time_60s"] },
+        "time_on_page_seconds": { "type": "integer" }
+      }
+    },
+    {
+      "type": "lead_submitted",
+      "name": "Lead Submitted",
+      "description": "Full lead submission with all details",
+      "properties": {
+        "form_type": { "type": "string" },
+        "lead_source": { "type": "string" },
+        "lead_score": { "type": "integer" },
+        "lead_tier": { "type": "string" },
+        "budget_range": { "type": "string" },
+        "timeline": { "type": "string" },
+        "mautic_contact_id": { "type": "string" },
+        "frappe_lead_id": { "type": "string" }
+      }
+    }
+  ],
+  "profileTypes": [
+    {
+      "name": "website_visitor",
+      "description": "Default profile for anonymous website visitors",
+      "mergeStrategy": "email",
+      "traits": {
+        "email": { "type": "string", "format": "email" },
+        "name": { "type": "string" },
+        "company": { "type": "string" },
+        "phone": { "type": "string" },
+        "lead_score": { "type": "integer", "default": 0 },
+        "lead_tier": { "type": "string", "enum": ["cold", "lukewarm", "warm", "hot"], "default": "cold" },
+        "lead_source": { "type": "string" },
+        "pages_visited": { "type": "array" },
+        "forms_submitted": { "type": "array" },
+        "total_visits": { "type": "integer", "default": 0 },
+        "first_seen": { "type": "string", "format": "date-time" },
+        "last_seen": { "type": "string", "format": "date-time" }
+      },
+      "ttl_days": 365
+    }
+  ],
+  "segments": [
+    {
+      "name": "Calculator Users",
+      "description": "Visitors who used the cost calculator",
+      "rule": "lead_source == 'cost_calculator'",
+      "use_cases": ["Targeted follow-up", "Calculator-specific nurture"]
+    },
+    {
+      "name": "Comparison Researchers",
+      "description": "Visitors who downloaded the comparison guide",
+      "rule": "lead_source == 'comparison_guide'",
+      "use_cases": ["Nurture sequence", "Educational content drip"]
+    },
+    {
+      "name": "Hot Leads",
+      "description": "High-scoring leads ready for sales outreach",
+      "rule": "lead_tier == 'hot'",
+      "use_cases": ["Priority sales outreach", "Immediate contact"]
+    },
+    {
+      "name": "Abandoned Forms",
+      "description": "Users who started but did not complete a form",
+      "rule": "form_interaction.action == 'abandoned'",
+      "use_cases": ["Retargeting", "Abandoned form recovery"]
+    },
+    {
+      "name": "Repeat Visitors",
+      "description": "Visitors with 3+ sessions",
+      "rule": "total_visits >= 3",
+      "use_cases": ["Loyalty messaging", "Re-engagement campaigns"]
+    }
+  ]
+}

@@ -1,0 +1,159 @@
+import http from 'http';
+import express from 'express';
+import type { RequestHandler } from 'express';
+import cors from 'cors';
+import helmet from 'helmet';
+import { config, validateConfig } from './config';
+import { logger } from './config/logger';
+import { healthRouter } from './routes/health';
+import { authRouter } from './routes/auth';
+import { billingRouter } from './routes/billing';
+import { accountRouter } from './routes/account';
+import { plansRouter } from './routes/plans';
+import { teamRouter } from './routes/team';
+import { conversationsRouter } from './routes/conversations';
+import { channelsRouter } from './routes/channels';
+import { metaOAuthRouter } from './routes/metaOAuth';
+import { gmailOAuthRouter } from './routes/gmailOAuth';
+import { whatsappOAuthRouter } from './routes/whatsappOAuth';
+import { labelsRouter } from './routes/labels';
+import { webhooksRouter } from './routes/webhooks';
+import { widgetRouter } from './routes/widget';
+import { errorsRouter } from './routes/errors';
+import { adminRouter } from './routes/admin';
+import { deployRouter } from './routes/deploy';
+import { internalRouter } from './routes/internal';
+import { rbacRouter } from './routes/rbac';
+import { createPostgresPool } from './db/postgres';
+import { createRedisClient } from './db/redis';
+import { createWebSocketServer } from './ws/server';
+import { requestIdMiddleware } from './middleware/requestId';
+import { metricsMiddleware } from './middleware/metrics';
+import { generalLimiter } from './middleware/rateLimit';
+import { metricsRouter } from './routes/metrics';
+import { categorizeError, type ErrorResponse } from './utils/errors';
+
+const app = express();
+
+app.use(helmet());
+app.use(cors({ origin: config.frontendUrl }));
+// The embeddable web chat widget (FR-3.2.1) is loaded cross-origin from any
+// page that embeds it; the site key is its authz, so the widget surface must
+// allow arbitrary origins while everything else stays pinned to the frontend.
+app.use('/api/widget', cors({ origin: true }));
+app.use(requestIdMiddleware as unknown as RequestHandler);
+app.use(metricsMiddleware as unknown as RequestHandler);
+app.use(
+  '/api/webhooks',
+  express.json({
+    limit: '5mb',
+    verify: (req: express.Request, _res: express.Response, buf: Buffer) => {
+      (req as unknown as Record<string, unknown>).rawBody = buf;
+    },
+  }),
+);
+// Conversation sends may carry base64 media attachments (images, voice notes)
+app.use(
+  '/api/conversations',
+  express.json({
+    limit: '20mb',
+    verify: (req: express.Request, _res: express.Response, buf: Buffer) => {
+      (req as unknown as Record<string, unknown>).rawBody = buf;
+    },
+  }),
+);
+app.use(
+  express.json({
+    limit: config.maxBodySize,
+    verify: (req: express.Request, _res: express.Response, buf: Buffer) => {
+      (req as unknown as Record<string, unknown>).rawBody = buf;
+    },
+  }),
+);
+app.use(express.urlencoded({ limit: config.maxBodySize, extended: true }));
+
+app.use(generalLimiter);
+
+app.use('/api/metrics', metricsRouter);
+app.use('/api/health', healthRouter);
+app.use('/api/auth', authRouter);
+app.use('/api/plans', plansRouter);
+app.use('/api/billing', billingRouter);
+app.use('/api/account', accountRouter);
+app.use('/api/teams', teamRouter);
+app.use('/api/conversations', conversationsRouter);
+app.use('/api/channels', channelsRouter);
+app.use('/api/channels/oauth', metaOAuthRouter);
+app.use('/api/channels/oauth', gmailOAuthRouter);
+app.use('/api/channels/oauth', whatsappOAuthRouter);
+app.use('/api/labels', labelsRouter);
+app.use('/api/webhooks', webhooksRouter);
+app.use('/api/widget', widgetRouter);
+app.use('/api/errors', errorsRouter);
+app.use('/api/internal', internalRouter);
+app.use('/api/admin', adminRouter);
+app.use('/api/deploy', deployRouter);
+app.use('/api/rbac', rbacRouter);
+
+app.use(
+  ((err: unknown, req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    const categorized = categorizeError(err);
+    req.log?.error({ err }, categorized.error);
+
+    const body: ErrorResponse = config.isProduction
+      ? categorized
+      : { code: categorized.code, error: err instanceof Error ? err.message : String(err) };
+
+    res.status(500).json(body);
+  }) as unknown as RequestHandler,
+);
+
+async function start(): Promise<void> {
+  try {
+    validateConfig();
+
+    const pgPool = createPostgresPool();
+    await pgPool.query('SELECT 1');
+    logger.info('PostgreSQL connected');
+
+    const redis = createRedisClient();
+    await redis.connect();
+    await redis.ping();
+    logger.info('Redis connected');
+
+    app.locals.pg = pgPool;
+    app.locals.redis = redis;
+
+    const httpServer = http.createServer(app);
+    createWebSocketServer(httpServer, redis);
+
+    const server = httpServer.listen(config.port, config.host, () => {
+      logger.info({ port: config.port }, `ConvoCX API server running`);
+    });
+
+    const shutdown = async () => {
+      logger.info('Shutting down...');
+      server.close();
+      await redis.quit();
+      await pgPool.end();
+      process.exit(0);
+    };
+
+    process.on('SIGTERM', shutdown);
+    process.on('SIGINT', shutdown);
+
+    process.on('unhandledRejection', (reason: unknown) => {
+      logger.error({ err: reason }, `Unhandled Rejection: ${(reason as Error)?.message || reason}`);
+    });
+
+    process.on('uncaughtException', (err: Error) => {
+      logger.error({ err }, `Uncaught Exception: ${err.message}`);
+      process.exit(1);
+    });
+  } catch (err) {
+    logger.error({ err }, 'Failed to start server');
+    process.exit(1);
+  }
+}
+
+start();

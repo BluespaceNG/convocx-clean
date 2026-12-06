@@ -1,0 +1,39 @@
+{
+  "name": "Lead Profile Schema",
+  "description": "Customer profile schema for marketing leads",
+  "properties": {
+    "metadata": {
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "format": "email" },
+        "type": { "type": "string", "enum": ["lead", "customer", "prospect"] },
+        "source": { "type": "string" },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "type"]
+    },
+    "properties": {
+      "type": "object",
+      "properties": {
+        "firstName": { "type": "string" },
+        "lastName": { "type": "string" },
+        "company": { "type": "string" },
+        "phone": { "type": "string" },
+        "website": { "type": "string" },
+        "jobTitle": { "type": "string" },
+        "industry": { "type": "string" },
+        "companySize": { "type": "string" },
+        "lead_score": { "type": "integer", "default": 0 },
+        "lead_tier": { "type": "string", "enum": ["cold", "lukewarm", "warm", "hot"], "default": "cold" },
+        "nurture_status": { "type": "string", "enum": ["not_enrolled", "enrolled", "completed", "unsubscribed"], "default": "not_enrolled" },
+        "source": { "type": "string" },
+        "utm_campaign": { "type": "string" },
+        "utm_source": { "type": "string" },
+        "utm_medium": { "type": "string" },
+        "last_engagement": { "type": "string", "format": "date-time" },
+        "score_updated_at": { "type": "string", "format": "date-time" },
+        "nurture_enrolled_at": { "type": "string", "format": "date-time" }
+      }
+    }
+  }
+}

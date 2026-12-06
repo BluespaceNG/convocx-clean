@@ -1,0 +1,336 @@
+{
+  "name": "Lead Routing - Form Submission to CRM",
+  "nodes": [
+    {
+      "parameters": {
+        "path": "mautic-form-submission",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-trigger",
+      "name": "Mautic Form Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [250, 300],
+      "webhookId": "mautic-form-submission"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-1",
+              "leftValue": "={{ $json.body.contact.fields.all.company }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "lead-scoring-b2b",
+      "name": "Score: B2B Lead",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [470, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-2",
+              "leftValue": "={{ $json.body.contact.fields.all.lead_source }}",
+              "rightValue": "cost_calculator",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "lead-scoring-calculator",
+      "name": "Score: Calculator User",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [690, 200]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Lead scoring logic\nconst contact = $input.first().json.body.contact;\nconst fields = contact.fields.all;\n\nlet score = 0;\nlet tier = 'cold';\n\n// Company name provided (B2B signal)\nif (fields.company && fields.company.trim() !== '') {\n  score += 20;\n}\n\n// Came from cost calculator (high intent)\nif (fields.lead_source === 'cost_calculator') {\n  score += 30;\n}\n\n// Came from comparison guide (research phase)\nif (fields.lead_source === 'comparison_guide') {\n  score += 15;\n}\n\n// Budget range provided\nif (fields.budget_range) {\n  score += 10;\n  if (['₦100,000-₦250,000', '₦250,000+'].includes(fields.budget_range)) {\n    score += 15;\n  }\n}\n\n// Timeline urgency\nif (fields.timeline === 'within_30_days') {\n  score += 25;\n} else if (fields.timeline === 'within_90_days') {\n  score += 10;\n}\n\n// Determine tier\nif (score >= 60) {\n  tier = 'hot';\n} else if (score >= 35) {\n  tier = 'warm';\n} else {\n  tier = 'cold';\n}\n\nreturn [{\n  json: {\n    ...$input.first().json,\n    leadScore: score,\n    leadTier: tier,\n    contactEmail: fields.email,\n    contactName: fields.firstname + ' ' + (fields.lastname || ''),\n    companyName: fields.company || '',\n    leadSource: fields.lead_source || 'unknown',\n    budgetRange: fields.budget_range || 'not_specified',\n    timeline: fields.timeline || 'not_specified'\n  }\n}];"
+      },
+      "id": "calculate-lead-score",
+      "name": "Calculate Lead Score",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [910, 200]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.FRAPPE_URL }}/api/resource/Lead",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "data",
+              "value": "={{ JSON.stringify({\n  lead_name: $json.contactName,\n  email_id: $json.contactEmail,\n  company_name: $json.companyName,\n  lead_owner: $json.leadTier === 'hot' ? 'sales@agency.com' : 'marketing@agency.com',\n  status: $json.leadTier === 'hot' ? 'Lead' : 'Open',\n  source: 'Website - ' + $json.leadSource,\n  custom_lead_score: $json.leadScore,\n  custom_lead_tier: $json.leadTier,\n  custom_budget_range: $json.budgetRange,\n  custom_timeline: $json.timeline\n}) }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "create-frappe-lead",
+      "name": "Create Frappe CRM Lead",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1130, 200],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "frappe-api-auth",
+          "name": "Frappe ERP API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.MAUTIC_URL }}/api/contacts/{{ $json.body.contact.id }}/dpoints",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  points: $json.leadScore\n}) }}",
+        "options": {}
+      },
+      "id": "update-mautic-score",
+      "name": "Update Mautic Contact Score",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1130, 400],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "mautic-api-auth",
+          "name": "Mautic API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{ $env.NOTIFICATION_FROM_EMAIL }}",
+        "toEmail": "={{ $json.leadTier === 'hot' ? 'sales@agency.com' : 'marketing@agency.com' }}",
+        "subject": "={{ 'New ' + $json.leadTier.toUpperCase() + ' Lead: ' + $json.contactName + ' (' + $json.leadSource + ')' }}",
+        "html": "={{ `<h2>New Lead Alert</h2>\n<table>\n<tr><td><strong>Name:</strong></td><td>${$json.contactName}</td></tr>\n<tr><td><strong>Email:</strong></td><td>${$json.contactEmail}</td></tr>\n<tr><td><strong>Company:</strong></td><td>${$json.companyName || 'N/A'}</td></tr>\n<tr><td><strong>Source:</strong></td><td>${$json.leadSource}</td></tr>\n<tr><td><strong>Score:</strong></td><td>${$json.leadScore} (${$json.leadTier})</td></tr>\n<tr><td><strong>Budget:</strong></td><td>${$json.budgetRange}</td></tr>\n<tr><td><strong>Timeline:</strong></td><td>${$json.timeline}</td></tr>\n</table>\n<p><a href='${$env.FRAPPE_URL}/app/lead'>View in CRM</a></p>` }}",
+        "options": {}
+      },
+      "id": "send-notification",
+      "name": "Send Team Notification",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2,
+      "position": [1350, 200]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.TRACARDI_API_URL }}/event",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "X-Tracardi-Token",
+              "value": "={{ $env.TRACARDI_API_TOKEN }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  type: \"lead_submitted\",\n  source: {\n    id: \"website-forms\",\n    name: \"Website Lead Forms\"\n  },\n  profile: {\n    id: $json.body.contact.id,\n    traits: {\n      email: $json.contactEmail,\n      name: $json.contactName,\n      company: $json.companyName\n    }\n  },\n  properties: {\n    lead_score: $json.leadScore,\n    lead_tier: $json.leadTier,\n    source: $json.leadSource,\n    budget_range: $json.budgetRange,\n    timeline: $json.timeline\n  }\n}) }}",
+        "options": {}
+      },
+      "id": "track-tracardi-event",
+      "name": "Track in Tracardi CDP",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1350, 400]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{ \"status\": \"processed\", \"leadScore\": {{ $json.leadScore }}, \"leadTier\": \"{{ $json.leadTier }}\" }",
+        "options": {}
+      },
+      "id": "respond-webhook",
+      "name": "Respond to Mautic",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [1570, 300]
+    }
+  ],
+  "connections": {
+    "Mautic Form Webhook": {
+      "main": [
+        [
+          {
+            "node": "Score: B2B Lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Score: B2B Lead": {
+      "main": [
+        [
+          {
+            "node": "Score: Calculator User",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Score: Calculator User",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Score: Calculator User": {
+      "main": [
+        [
+          {
+            "node": "Calculate Lead Score",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Calculate Lead Score",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Calculate Lead Score": {
+      "main": [
+        [
+          {
+            "node": "Create Frappe CRM Lead",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Update Mautic Contact Score",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Frappe CRM Lead": {
+      "main": [
+        [
+          {
+            "node": "Send Team Notification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Mautic Contact Score": {
+      "main": [
+        [
+          {
+            "node": "Track in Tracardi CDP",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Team Notification": {
+      "main": [
+        [
+          {
+            "node": "Respond to Mautic",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Track in Tracardi CDP": {
+      "main": [
+        [
+          {
+            "node": "Respond to Mautic",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "timezone": "${TIMEZONE:-Africa/Lagos}"
+  },
+  "meta": {
+    "currency": "NGN"
+  },
+  "staticData": null,
+  "tags": [
+    {
+      "createdAt": "2026-05-18T00:00:00.000Z",
+      "updatedAt": "2026-05-18T00:00:00.000Z",
+      "id": "1",
+      "name": "lead-routing"
+    }
+  ],
+  "triggerCount": 1,
+  "updatedAt": "2026-05-18T00:00:00.000Z",
+  "versionId": "1.0"
+}

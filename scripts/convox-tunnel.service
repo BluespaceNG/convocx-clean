@@ -1,0 +1,28 @@
+[Unit]
+Description=ConvoCX Reverse SSH Tunnel to PVE Host
+After=network-online.target sshd.service
+Wants=network-online.target
+Documentation=https://github.com/BluespaceNG/ConvoCX
+
+[Service]
+Type=simple
+User=root
+ExecStart=/usr/bin/ssh \
+  -o StrictHostKeyChecking=accept-new \
+  -o ServerAliveInterval=30 \
+  -o ServerAliveCountMax=3 \
+  -o ExitOnForwardFailure=yes \
+  -o TCPKeepAlive=yes \
+  -N -R 0.0.0.0:2201:localhost:22 \
+  -i /root/.ssh/id_ed25519 \
+  root@65.109.86.228
+
+Restart=always
+RestartSec=10
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=convox-tunnel
+
+[Install]
+WantedBy=multi-user.target

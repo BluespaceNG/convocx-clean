@@ -1,0 +1,186 @@
+{
+  "name": "Lead Capture Pipeline",
+  "nodes": [
+    {
+      "parameters": {
+        "path": "lead-capture",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [250, 300],
+      "id": "lead-capture-webhook",
+      "webhookId": "lead-capture-pipeline"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Normalize and validate incoming lead data\nconst body = $input.item.json.body || $input.item.json;\n\nreturn [{\n  json: {\n    email: body.email || body.Email || body.email_address,\n    firstName: body.first_name || body.firstName || body.firstname || '',\n    lastName: body.last_name || body.lastName || body.lastname || '',\n    company: body.company || body.Company || '',\n    phone: body.phone || body.Phone || '',\n    source: body.source || 'website_form',\n    utm_campaign: body.utm_campaign || '',\n    utm_source: body.utm_source || '',\n    timestamp: new Date().toISOString()\n  }\n}];"
+      },
+      "name": "Normalize Lead Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [450, 300],
+      "id": "normalize-lead"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.email }}",
+              "operation": "isNotEmpty"
+            }
+          ]
+        }
+      },
+      "name": "Validate Email",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [650, 300],
+      "id": "validate-email"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.TRACARDI_API_URL || 'http://marketing-tracardi:8181' }}/profile",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "data",
+              "value": "={{ JSON.stringify({ metadata: { email: $json.email, type: 'lead' }, properties: { firstName: $json.firstName, lastName: $json.lastName, company: $json.company, phone: $json.phone, source: $json.source, utm_campaign: $json.utm_campaign, utm_source: $json.utm_source } }) }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "Create Tracardi Profile",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [850, 200],
+      "id": "create-tracardi-profile"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.MAUTIC_API_URL || 'http://marketing-mautic:80' }}/api/contacts/new",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            { "name": "email", "value": "={{ $json.email }}" },
+            { "name": "firstname", "value": "={{ $json.firstName }}" },
+            { "name": "lastname", "value": "={{ $json.lastName }}" },
+            { "name": "company", "value": "={{ $json.company }}" },
+            { "name": "phone", "value": "={{ $json.phone }}" },
+            { "name": "owner", "value": "1" }
+          ]
+        },
+        "options": {}
+      },
+      "name": "Create Mautic Contact",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1050, 200],
+      "id": "create-mautic-contact"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.TRACARDI_API_URL || 'http://marketing-tracardi:8181' }}/event",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "data",
+              "value": "={{ JSON.stringify({ type: 'lead_captured', source: $json.source, properties: { email: $json.email, company: $json.company, utm_campaign: $json.utm_campaign } }) }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "Track Lead Event",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1050, 400],
+      "id": "track-lead-event"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{ \"status\": \"success\", \"message\": \"Lead captured and synced to Mautic + Tracardi\" }",
+        "options": { "responseCode": 200 }
+      },
+      "name": "Success Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1250, 200],
+      "id": "success-response"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{ \"status\": \"error\", \"message\": \"Email is required\" }",
+        "options": { "responseCode": 400 }
+      },
+      "name": "Error Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [850, 400],
+      "id": "error-response"
+    }
+  ],
+  "connections": {
+    "Webhook": { "main": [[{ "node": "Normalize Lead Data", "type": "main", "index": 0 }]] },
+    "Normalize Lead Data": { "main": [[{ "node": "Validate Email", "type": "main", "index": 0 }]] },
+    "Validate Email": {
+      "main": [
+        [{ "node": "Create Tracardi Profile", "type": "main", "index": 0 }],
+        [{ "node": "Error Response", "type": "main", "index": 0 }]
+      ]
+    },
+    "Create Tracardi Profile": { "main": [[{ "node": "Create Mautic Contact", "type": "main", "index": 0 }]] },
+    "Create Mautic Contact": { "main": [[{ "node": "Track Lead Event", "type": "main", "index": 0 }]] },
+    "Track Lead Event": { "main": [[{ "node": "Success Response", "type": "main", "index": 0 }]] }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "staticData": {
+      "currency": "NGN"
+    }
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "currency": "NGN"
+  },
+  "versionId": "1",
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": [
+    { "name": "lead-capture" },
+    { "name": "core-workflow" }
+  ]
+}

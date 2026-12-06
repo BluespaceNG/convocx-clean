@@ -1,0 +1,446 @@
+name: Build & Deploy
+
+# Branching model (CON-494):
+#   develop → auto-deploys to staging    (all feature work lands here via PR)
+#   main    → auto-deploys to production (only updated when the Product Lead asks)
+# Images are tagged per branch: develop-backend/-frontend, main-backend/-frontend,
+# plus immutable sha-<short>-* tags for rollback.
+on:
+  push:
+    branches: [develop, main]
+    paths-ignore:
+      - "**.md"
+      - "infra/**"
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Target environment"
+        required: true
+        type: choice
+        options:
+          - staging
+          - production
+          - both
+      action:
+        description: "Action"
+        required: true
+        type: choice
+        default: "deploy"
+        options:
+          - deploy
+          - rollback
+      rollback-sha:
+        description: "SHA to rollback to (omit to use previous deployment)"
+        required: false
+        type: string
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_BASE: ghcr.io/bluespaceng/convocx/convox
+
+jobs:
+  # ── Compute short SHA (used by build, deploy, and rollback) ──
+  sha:
+    name: Compute SHA
+    runs-on: ubuntu-latest
+    outputs:
+      short: ${{ steps.sha.outputs.short }}
+    steps:
+      - name: Compute short SHA
+        id: sha
+        run: echo "short=$(echo ${{ github.sha }} | cut -c1-7)" >> $GITHUB_OUTPUT
+
+  # ── Build & Push Docker images to GHCR ──
+  build:
+    name: Build & Push
+    needs: sha
+    if: |
+      github.event_name == 'push' ||
+      (github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'deploy')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Docker metadata (backend)
+        id: meta-backend
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE_BASE }}
+          tags: |
+            type=raw,value=${{ github.ref_name }}-backend
+            type=raw,value=sha-${{ needs.sha.outputs.short }}-backend
+
+      - name: Build & Push Backend
+        uses: docker/build-push-action@v6
+        with:
+          context: ./convox/backend
+          push: true
+          tags: ${{ steps.meta-backend.outputs.tags }}
+          labels: ${{ steps.meta-backend.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Docker metadata (frontend)
+        id: meta-frontend
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE_BASE }}
+          tags: |
+            type=raw,value=${{ github.ref_name }}-frontend
+            type=raw,value=sha-${{ needs.sha.outputs.short }}-frontend
+
+      - name: Build & Push Frontend
+        uses: docker/build-push-action@v6
+        with:
+          context: ./convox/frontend-astryx
+          push: true
+          tags: ${{ steps.meta-frontend.outputs.tags }}
+          labels: ${{ steps.meta-frontend.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  # ── Deploy to Staging ──
+  deploy-staging:
+    name: Deploy Staging
+    needs: [sha, build]
+    if: |
+      (github.event_name == 'push' && github.ref == 'refs/heads/develop') ||
+      (github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'deploy' && (github.event.inputs.target == 'staging' || github.event.inputs.target == 'both'))
+    runs-on: ubuntu-latest
+    environment:
+      name: staging
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Sync landing files to staging
+        if: false  # disabled: SCP requires SSH which is currently broken
+        continue-on-error: true
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.STAGING_HOST }}
+          username: ${{ secrets.STAGING_SSH_USER || 'convox' }}
+          key: ${{ secrets.STAGING_SSH_KEY }}
+          port: ${{ secrets.STAGING_SSH_PORT || '22' }}
+          source: "docker/landing/**"
+          target: "/opt/convox/docker/landing"
+          strip_components: 2
+          overwrite: true
+
+      - name: Deploy to staging (webhook)
+        env:
+          DEPLOY_WEBHOOK_URL: https://staging.convocx.com/api/deploy
+          WEBHOOK_SECRET: ${{ secrets.DEPLOY_WEBHOOK_SECRET }}
+        run: |
+          set -euo pipefail
+          echo "Triggering deploy via async webhook (retry up to 5x on 5xx/network errors)..."
+          PAYLOAD=$(jq -n --arg env staging '{env: $env}')
+          for RETRY in $(seq 1 5); do
+            echo "[Attempt $RETRY/5] POST deploy webhook..."
+            HTTP_CODE=$(curl -sS -o response.json -w "%{http_code}" -X POST "$DEPLOY_WEBHOOK_URL" \
+              -H "Authorization: Bearer $WEBHOOK_SECRET" \
+              -H "Content-Type: application/json" \
+              -d "$PAYLOAD" \
+              --max-time 30) || HTTP_CODE="000"
+            echo "Webhook HTTP status: $HTTP_CODE"
+            cat response.json || true
+            echo
+            if [ "$HTTP_CODE" = "200" ] || [ "$HTTP_CODE" = "202" ]; then
+              break
+            fi
+            if [ "$HTTP_CODE" -ge 400 ] 2>/dev/null && [ "$HTTP_CODE" -lt 500 ] 2>/dev/null; then
+              echo "::error::Deploy webhook returned HTTP $HTTP_CODE (client error — not retrying)"
+              exit 1
+            fi
+            if [ "$RETRY" -lt 5 ]; then
+              echo "Webhook returned HTTP $HTTP_CODE (server/network error) — retrying in 15s..."
+              sleep 15
+            else
+              echo "::error::Deploy webhook failed after 5 attempts (last HTTP $HTTP_CODE)"
+              exit 1
+            fi
+          done
+          echo "Deploy started — polling for completion..."
+          for i in $(seq 1 60); do
+            sleep 10
+            # Tolerate transient errors while Traefik/containers restart:
+            # connection failures, non-200s, and non-JSON bodies all mean retry.
+            if ! curl -sS -o poll.json -w "%{http_code}" "$DEPLOY_WEBHOOK_URL" \
+              -H "Authorization: Bearer $WEBHOOK_SECRET" \
+              --max-time 20 > poll.code 2>/dev/null; then
+              echo "[$i] poll request failed — retrying"
+              continue
+            fi
+            POLL_CODE=$(cat poll.code)
+            if [ "$POLL_CODE" != "200" ]; then
+              echo "[$i] poll HTTP $POLL_CODE — retrying"
+              continue
+            fi
+            if ! STATE=$(jq -r '.state // "unknown"' poll.json 2>/dev/null); then
+              echo "[$i] non-JSON poll response — retrying"
+              continue
+            fi
+            echo "[$i] state=$STATE"
+            if [ "$STATE" = "success" ]; then
+              jq -r '(.logTail // [])[-20:][]' poll.json || true
+              echo "Deploy succeeded."
+              exit 0
+            fi
+            if [ "$STATE" = "failed" ]; then
+              echo "::error::Deploy failed on server"
+              jq -r '.error // empty, (.logTail // [])[-40:][]' poll.json || true
+              exit 1
+            fi
+          done
+          echo "::error::Timed out waiting for deploy (600s)"
+          exit 1
+
+  # ── Deploy to Production ──
+  deploy-production:
+    name: Deploy Production
+    needs: [sha, build]
+    if: |
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'deploy' && (github.event.inputs.target == 'production' || github.event.inputs.target == 'both'))
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Sync landing files to production
+        if: false  # disabled: SCP requires SSH which is currently broken
+        continue-on-error: true
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.PRODUCTION_HOST }}
+          username: ${{ secrets.PRODUCTION_SSH_USER || 'convox' }}
+          key: ${{ secrets.PRODUCTION_SSH_KEY }}
+          port: ${{ secrets.PRODUCTION_SSH_PORT || '22' }}
+          source: "docker/landing/**"
+          target: "/opt/convox/docker/landing"
+          strip_components: 2
+          overwrite: true
+
+      - name: Deploy to production (webhook)
+        env:
+          DEPLOY_WEBHOOK_URL: https://app.convocx.com/api/deploy
+          WEBHOOK_SECRET: ${{ secrets.DEPLOY_WEBHOOK_SECRET }}
+        run: |
+          set -euo pipefail
+          echo "Triggering deploy via async webhook (retry up to 5x on 5xx/network errors)..."
+          PAYLOAD=$(jq -n --arg env production '{env: $env}')
+          for RETRY in $(seq 1 5); do
+            echo "[Attempt $RETRY/5] POST deploy webhook..."
+            HTTP_CODE=$(curl -sS -o response.json -w "%{http_code}" -X POST "$DEPLOY_WEBHOOK_URL" \
+              -H "Authorization: Bearer $WEBHOOK_SECRET" \
+              -H "Content-Type: application/json" \
+              -d "$PAYLOAD" \
+              --max-time 30) || HTTP_CODE="000"
+            echo "Webhook HTTP status: $HTTP_CODE"
+            cat response.json || true
+            echo
+            if [ "$HTTP_CODE" = "200" ] || [ "$HTTP_CODE" = "202" ]; then
+              break
+            fi
+            if [ "$HTTP_CODE" -ge 400 ] 2>/dev/null && [ "$HTTP_CODE" -lt 500 ] 2>/dev/null; then
+              echo "::error::Deploy webhook returned HTTP $HTTP_CODE (client error — not retrying)"
+              exit 1
+            fi
+            if [ "$RETRY" -lt 5 ]; then
+              echo "Webhook returned HTTP $HTTP_CODE (server/network error) — retrying in 15s..."
+              sleep 15
+            else
+              echo "::error::Deploy webhook failed after 5 attempts (last HTTP $HTTP_CODE)"
+              exit 1
+            fi
+          done
+          echo "Deploy started — polling for completion..."
+          for i in $(seq 1 60); do
+            sleep 10
+            # Tolerate transient errors while Traefik/containers restart:
+            # connection failures, non-200s, and non-JSON bodies all mean retry.
+            if ! curl -sS -o poll.json -w "%{http_code}" "$DEPLOY_WEBHOOK_URL" \
+              -H "Authorization: Bearer $WEBHOOK_SECRET" \
+              --max-time 20 > poll.code 2>/dev/null; then
+              echo "[$i] poll request failed — retrying"
+              continue
+            fi
+            POLL_CODE=$(cat poll.code)
+            if [ "$POLL_CODE" != "200" ]; then
+              echo "[$i] poll HTTP $POLL_CODE — retrying"
+              continue
+            fi
+            if ! STATE=$(jq -r '.state // "unknown"' poll.json 2>/dev/null); then
+              echo "[$i] non-JSON poll response — retrying"
+              continue
+            fi
+            echo "[$i] state=$STATE"
+            if [ "$STATE" = "success" ]; then
+              jq -r '(.logTail // [])[-20:][]' poll.json || true
+              echo "Deploy succeeded."
+              exit 0
+            fi
+            if [ "$STATE" = "failed" ]; then
+              echo "::error::Deploy failed on server"
+              jq -r '.error // empty, (.logTail // [])[-40:][]' poll.json || true
+              exit 1
+            fi
+          done
+          echo "::error::Timed out waiting for deploy (600s)"
+          exit 1
+
+  # ── Rollback Staging ──
+  rollback-staging:
+    name: Rollback Staging
+    if: |
+      github.event_name == 'workflow_dispatch' &&
+      github.event.inputs.action == 'rollback' &&
+      (github.event.inputs.target == 'staging' || github.event.inputs.target == 'both')
+    runs-on: ubuntu-latest
+    environment:
+      name: staging
+    steps:
+      - name: Rollback staging (webhook)
+        env:
+          DEPLOY_WEBHOOK_URL: https://staging.convocx.com/api/deploy
+          WEBHOOK_SECRET: ${{ secrets.DEPLOY_WEBHOOK_SECRET }}
+        run: |
+          set -euo pipefail
+          echo "Triggering rollback via async webhook..."
+          ROLLBACK_SHA="${{ github.event.inputs.rollback-sha || '' }}"
+          PAYLOAD=$(jq -n \
+            --arg env "staging" \
+            --arg sha "$ROLLBACK_SHA" \
+            '{env: $env, action: "rollback", sha: $sha}')
+          HTTP_CODE=$(curl -sS -o response.json -w "%{http_code}" -X POST "$DEPLOY_WEBHOOK_URL" \
+            -H "Authorization: Bearer $WEBHOOK_SECRET" \
+            -H "Content-Type: application/json" \
+            -d "$PAYLOAD" \
+            --max-time 30)
+          echo "Webhook HTTP status: $HTTP_CODE"
+          cat response.json || true
+          echo
+          if [ "$HTTP_CODE" != "200" ] && [ "$HTTP_CODE" != "202" ]; then
+            echo "::error::Rollback webhook returned HTTP $HTTP_CODE"
+            exit 1
+          fi
+          echo "Rollback started — polling for completion..."
+          for i in $(seq 1 60); do
+            sleep 10
+            # Tolerate transient errors while Traefik/containers restart:
+            # connection failures, non-200s, and non-JSON bodies all mean retry.
+            if ! curl -sS -o poll.json -w "%{http_code}" "$DEPLOY_WEBHOOK_URL" \
+              -H "Authorization: Bearer $WEBHOOK_SECRET" \
+              --max-time 20 > poll.code 2>/dev/null; then
+              echo "[$i] poll request failed — retrying"
+              continue
+            fi
+            POLL_CODE=$(cat poll.code)
+            if [ "$POLL_CODE" != "200" ]; then
+              echo "[$i] poll HTTP $POLL_CODE — retrying"
+              continue
+            fi
+            if ! STATE=$(jq -r '.state // "unknown"' poll.json 2>/dev/null); then
+              echo "[$i] non-JSON poll response — retrying"
+              continue
+            fi
+            echo "[$i] state=$STATE"
+            if [ "$STATE" = "success" ]; then
+              jq -r '(.logTail // [])[-20:][]' poll.json || true
+              echo "Rollback succeeded."
+              exit 0
+            fi
+            if [ "$STATE" = "failed" ]; then
+              echo "::error::Rollback failed on server"
+              jq -r '.error // empty, (.logTail // [])[-40:][]' poll.json || true
+              exit 1
+            fi
+          done
+          echo "::error::Timed out waiting for rollback (600s)"
+          exit 1
+
+  # ── Rollback Production ──
+  rollback-production:
+    name: Rollback Production
+    if: |
+      github.event_name == 'workflow_dispatch' &&
+      github.event.inputs.action == 'rollback' &&
+      (github.event.inputs.target == 'production' || github.event.inputs.target == 'both')
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+    steps:
+      - name: Rollback production (webhook)
+        env:
+          DEPLOY_WEBHOOK_URL: https://app.convocx.com/api/deploy
+          WEBHOOK_SECRET: ${{ secrets.DEPLOY_WEBHOOK_SECRET }}
+        run: |
+          set -euo pipefail
+          echo "Triggering rollback via async webhook..."
+          ROLLBACK_SHA="${{ github.event.inputs.rollback-sha || '' }}"
+          PAYLOAD=$(jq -n \
+            --arg env "production" \
+            --arg sha "$ROLLBACK_SHA" \
+            '{env: $env, action: "rollback", sha: $sha}')
+          HTTP_CODE=$(curl -sS -o response.json -w "%{http_code}" -X POST "$DEPLOY_WEBHOOK_URL" \
+            -H "Authorization: Bearer $WEBHOOK_SECRET" \
+            -H "Content-Type: application/json" \
+            -d "$PAYLOAD" \
+            --max-time 30)
+          echo "Webhook HTTP status: $HTTP_CODE"
+          cat response.json || true
+          echo
+          if [ "$HTTP_CODE" != "200" ] && [ "$HTTP_CODE" != "202" ]; then
+            echo "::error::Rollback webhook returned HTTP $HTTP_CODE"
+            exit 1
+          fi
+          echo "Rollback started — polling for completion..."
+          for i in $(seq 1 60); do
+            sleep 10
+            # Tolerate transient errors while Traefik/containers restart:
+            # connection failures, non-200s, and non-JSON bodies all mean retry.
+            if ! curl -sS -o poll.json -w "%{http_code}" "$DEPLOY_WEBHOOK_URL" \
+              -H "Authorization: Bearer $WEBHOOK_SECRET" \
+              --max-time 20 > poll.code 2>/dev/null; then
+              echo "[$i] poll request failed — retrying"
+              continue
+            fi
+            POLL_CODE=$(cat poll.code)
+            if [ "$POLL_CODE" != "200" ]; then
+              echo "[$i] poll HTTP $POLL_CODE — retrying"
+              continue
+            fi
+            if ! STATE=$(jq -r '.state // "unknown"' poll.json 2>/dev/null); then
+              echo "[$i] non-JSON poll response — retrying"
+              continue
+            fi
+            echo "[$i] state=$STATE"
+            if [ "$STATE" = "success" ]; then
+              jq -r '(.logTail // [])[-20:][]' poll.json || true
+              echo "Rollback succeeded."
+              exit 0
+            fi
+            if [ "$STATE" = "failed" ]; then
+              echo "::error::Rollback failed on server"
+              jq -r '.error // empty, (.logTail // [])[-40:][]' poll.json || true
+              exit 1
+            fi
+          done
+          echo "::error::Timed out waiting for rollback (600s)"
+          exit 1

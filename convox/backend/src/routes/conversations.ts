@@ -1,0 +1,443 @@
+import { Router, Response } from 'express';
+import type { Pool } from 'pg';
+import type { RedisClientType } from 'redis';
+import { authMiddleware } from '../middleware/auth';
+import { AuthenticatedRequest } from '../middleware/types';
+import { logger } from '../config/logger';
+// LEGAL: native inbox only - external provider removed.
+import { listConversations as localListConversations, getConversation as localGetConversation, updateConversation as localUpdateConversation, markConversationRead as localMarkConversationRead, sendMessage as localSendMessage, getMessages as localGetMessages } from '../services/conversations';
+import { sendEmailReply } from '../services/emailIngest';
+import { sendWhatsAppReply } from '../services/whatsappIngest';
+import type { Conversation } from '../models/conversations';
+import { validate } from '../validation';
+import { sendMessageSchema, updateConversationSchema } from '../validation/conversations';
+
+export const conversationsRouter: Router = Router();
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+conversationsRouter.use(authMiddleware(true));
+
+// LEGAL: native conversation mappers removed with external provider. Local rows are mapped in services/conversations.
+
+function splitCsv(value: unknown): string[] | undefined {
+  if (value == null) return undefined;
+  const raw = Array.isArray(value) ? (value as string[]).join(',') : String(value);
+  const parts = raw.split(',').map((s) => s.trim()).filter(Boolean);
+  return parts.length ? parts : undefined;
+}
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+conversationsRouter.get('/', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const search = req.query.search as string | undefined;
+    // channel_id / status accept comma-separated multi-select values (e.g.
+    // channel_id=whatsapp,email, status=open,pending) → OR'd by the service.
+    const channelId = splitCsv(req.query.channel_id);
+    const assignedTo = req.query.assigned_to as string | undefined;
+    const dateFrom = req.query.date_from as string | undefined;
+    const dateTo = req.query.date_to as string | undefined;
+    const status = splitCsv(req.query.status) as Conversation['status'][] | undefined;
+    const starred = req.query.starred === 'true' ? true : req.query.starred === 'false' ? false : undefined;
+    const archived = req.query.archived === 'true' ? true : req.query.archived === 'false' ? false : undefined;
+
+    if (search || channelId || assignedTo || dateFrom || dateTo || status || starred !== undefined || archived !== undefined) {
+      const pg = req.db ?? (req.app.locals.pg as Pool);
+      const accountId = req.auth!.accountId;
+      const workspaceId = req.auth!.workspaceId ?? null;
+      const result = await localListConversations(pg, accountId, workspaceId, {
+        search,
+        channel_id: channelId,
+        assigned_to: assignedTo,
+        status,
+        starred,
+        archived,
+        date_from: dateFrom,
+        date_to: dateTo,
+        limit: 50,
+        offset: 0,
+      });
+      res.json(result);
+      return;
+    }
+
+    // LEGAL: native-only listing (external provider removed).
+    {
+      const pg = req.db ?? (req.app.locals.pg as Pool);
+      const accountId = req.auth!.accountId;
+      const workspaceId = req.auth!.workspaceId ?? null;
+      const result = await localListConversations(pg, accountId, workspaceId, {
+        search,
+        channel_id: channelId,
+        assigned_to: assignedTo,
+        status,
+        starred,
+        archived,
+        date_from: dateFrom,
+        date_to: dateTo,
+        limit: req.query.limit ? parseInt(req.query.limit as string, 10) : 50,
+        offset: req.query.offset ? parseInt(req.query.offset as string, 10) : 0,
+      });
+      res.json(result);
+      return;
+    }
+  } catch (err: any) {
+    logger.error({ err }, 'Failed to list conversations');
+    res.status(500).json({ error: err.message || 'Failed to fetch conversations' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+conversationsRouter.get('/inboxes', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    // LEGAL: inboxes are native channels. Kept for API compat.
+    const pg = req.db ?? (req.app.locals.pg as Pool);
+    const result = await pg.query(
+      'SELECT id, name, platform FROM channels WHERE account_id = $1 AND workspace_id = $2 AND is_active = true ORDER BY created_at DESC',
+      [req.auth!.accountId, req.auth!.workspaceId ?? null],
+    );
+    res.json({ inboxes: result.rows.map((r: { id: string; name: string; platform: string }) => ({ id: r.id, name: r.name, channel_type: r.platform })) });
+  } catch (err: any) {
+    logger.error({ err }, 'Failed to list inboxes');
+    res.status(500).json({ error: err.message || 'Failed to fetch inboxes' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+conversationsRouter.get('/:id', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const rawId = req.params.id;
+    // LEGAL: native inbox only. UUIDs are looked up locally; legacy numeric
+    // provider ids no longer resolve (410-era provider removed) -> 404.
+    // Anything else is a malformed id -> 400.
+    const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+    if (!uuidRe.test(rawId) && !/^\d+$/.test(rawId)) {
+      res.status(400).json({ error: 'Invalid conversation ID' });
+      return;
+    }
+    const pg = req.db ?? (req.app.locals.pg as Pool);
+    const convo = await localGetConversation(pg, rawId, req.auth!.accountId, req.auth!.workspaceId ?? null);
+    if (!convo) {
+      res.status(404).json({ error: 'Conversation not found' });
+      return;
+    }
+    res.json({ conversation: convo });
+  } catch (err: any) {
+    logger.error({ err }, 'Failed to get conversation');
+    res.status(500).json({ error: err.message || 'Failed to fetch conversation' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+conversationsRouter.get('/:id/messages', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const rawId = req.params.id;
+    // Local conversations use UUID ids.
+    // Reject anything else before touching the DB so invalid input returns 400, not 502.
+    const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+    if (!uuidRe.test(rawId) && !/^\d+$/.test(rawId)) {
+      res.status(400).json({ error: 'Invalid conversation ID' });
+      return;
+    }
+
+    const pg = req.db ?? (req.app.locals.pg as Pool);
+    const accountId = req.auth!.accountId;
+    const workspaceId = req.auth!.workspaceId ?? null;
+
+    // Local conversation (UUID) — serve local messages (email/owned channels).
+    const localConvo = await localGetConversation(pg, rawId, accountId, workspaceId);
+    if (!localConvo) {
+      res.status(404).json({ error: 'Conversation not found' });
+      return;
+    }
+    const before = req.query.before ? (req.query.before as string) : undefined;
+    const result = await localGetMessages(pg, rawId, accountId, workspaceId, { before });
+    res.json(result);
+    return;
+  } catch (err: any) {
+    logger.error({ err }, 'Failed to get messages');
+    res.status(500).json({ error: err.message || 'Failed to fetch messages' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const { body, content } = req.body;
+    const messageBody = (body || content || '').trim();
+
+    const pg = req.db ?? (req.app.locals.pg as Pool);
+    const accountId = req.auth!.accountId;
+    const workspaceId = req.auth!.workspaceId ?? null;
+
+    // Local (owned-channel) conversations use UUID ids and stream/send through
+    // the channel adapter — email replies go back out through Gmail (FR-2.4).
+    const localConvo = await localGetConversation(pg, req.params.id, accountId, workspaceId);
+    if (localConvo) {
+      if (!localConvo.channel_id) {
+        res.status(400).json({ error: 'Conversation has no channel to reply through' });
+        return;
+      }
+      const channel = await pg.query<{ id: string; platform: string; credentials: Record<string, unknown> }>(
+        'SELECT id, platform, credentials FROM channels WHERE id = $1',
+        [localConvo.channel_id],
+      );
+      if (channel.rows.length === 0) {
+        res.status(404).json({ error: 'Channel not found' });
+        return;
+      }
+
+      if (channel.rows[0].platform === 'email') {
+        const participant = (localConvo.participant_data ?? {}) as Record<string, unknown>;
+        const to = (participant.email as string) || (participant.name as string);
+        if (!to) {
+          res.status(400).json({ error: 'No recipient address on this conversation' });
+          return;
+        }
+        const reply = await sendEmailReply(
+          pg,
+          {
+            id: channel.rows[0].id,
+            name: localConvo.channel_name ?? 'Email',
+            credentials: channel.rows[0].credentials,
+            account_id: accountId,
+            workspace_id: workspaceId,
+            created_by: null,
+          },
+          { id: localConvo.id, external_id: localConvo.external_id, subject: localConvo.subject },
+          { to, body: messageBody },
+        );
+
+        const message = await localSendMessage(pg, localConvo.id, accountId, workspaceId, { body: messageBody }, req.auth!.userId);
+        if (reply.gmailMessageId) {
+          await pg.query('UPDATE messages SET external_id = $1, metadata = metadata || $2 WHERE id = $3', [
+            reply.gmailMessageId,
+            JSON.stringify({ gmailThreadId: reply.gmailThreadId }),
+            message.id,
+          ]);
+        }
+
+        const redis: RedisClientType = req.app.locals.redis;
+        const event = JSON.stringify({ type: 'new_message', message });
+        const convoUpdate = JSON.stringify({
+          type: 'conversation_updated',
+          conversation: { id: localConvo.id, last_message_preview: message.body?.slice(0, 120), last_message_at: message.created_at },
+        });
+        redis.publish(`conversation:${localConvo.id}:messages`, event).catch((e) => logger.error({ err: e }, 'Redis publish failed'));
+        redis.publish(`account:${accountId}:updates`, event).catch((e) => logger.error({ err: e }, 'Redis account publish failed'));
+        redis.publish(`conversation:${localConvo.id}:updates`, convoUpdate).catch((e) => logger.error({ err: e }, 'Redis convo update publish failed'));
+
+        res.status(201).json(message);
+        return;
+      }
+
+      if (channel.rows[0].platform === 'whatsapp') {
+        const participant = (localConvo.participant_data ?? {}) as Record<string, unknown>;
+        const to = (participant.phone as string) || (participant.external_id as string) || (participant.name as string);
+        if (!to) {
+          res.status(400).json({ error: 'No recipient phone number on this conversation' });
+          return;
+        }
+        const template = (req.body as { template?: { name?: string; language?: string; components?: Array<Record<string, unknown>> } }).template;
+
+        const reply = await sendWhatsAppReply(
+          pg,
+          {
+            id: channel.rows[0].id,
+            name: localConvo.channel_name ?? 'WhatsApp',
+            credentials: channel.rows[0].credentials,
+            account_id: accountId,
+            workspace_id: workspaceId,
+            created_by: null,
+          },
+          { id: localConvo.id },
+          {
+            to,
+            body: messageBody,
+            template: template?.name
+              ? { name: template.name, language: template.language || 'en_US', components: template.components }
+              : undefined,
+          },
+        );
+
+        if (reply.error) {
+          if (reply.code === 131047) {
+            res.status(409).json({
+              error: reply.error,
+              code: 'WHATSAPP_WINDOW_EXPIRED',
+              within24h: false,
+            });
+          } else {
+            res.status(502).json({ error: reply.error, code: 'WHATSAPP_SEND_FAILED' });
+          }
+          return;
+        }
+
+        const message = await localSendMessage(pg, localConvo.id, accountId, workspaceId, { body: messageBody }, req.auth!.userId);
+        if (reply.messageId) {
+          await pg.query('UPDATE messages SET external_id = $1, metadata = metadata || $2 WHERE id = $3', [
+            reply.messageId,
+            JSON.stringify({ whatsapp: { messageId: reply.messageId, within24h: reply.within24h } }),
+            message.id,
+          ]);
+        }
+
+        const redis: RedisClientType = req.app.locals.redis;
+        const event = JSON.stringify({ type: 'new_message', message });
+        const convoUpdate = JSON.stringify({
+          type: 'conversation_updated',
+          conversation: { id: localConvo.id, last_message_preview: message.body?.slice(0, 120), last_message_at: message.created_at },
+        });
+        redis.publish(`conversation:${localConvo.id}:messages`, event).catch((e) => logger.error({ err: e }, 'Redis publish failed'));
+        redis.publish(`account:${accountId}:updates`, event).catch((e) => logger.error({ err: e }, 'Redis account publish failed'));
+        redis.publish(`conversation:${localConvo.id}:updates`, convoUpdate).catch((e) => logger.error({ err: e }, 'Redis convo update publish failed'));
+
+        res.status(201).json(message);
+        return;
+      }
+
+      // Non-email local channel: persist the outbound message locally.
+      const message = await localSendMessage(pg, localConvo.id, accountId, workspaceId, { body: messageBody }, req.auth!.userId);
+      const redis: RedisClientType = req.app.locals.redis;
+      const event = JSON.stringify({ type: 'new_message', message });
+      redis.publish(`conversation:${localConvo.id}:messages`, event).catch((e) => logger.error({ err: e }, 'Redis publish failed'));
+      redis.publish(`account:${accountId}:updates`, event).catch((e) => logger.error({ err: e }, 'Redis account publish failed'));
+      res.status(201).json(message);
+      return;
+    }
+
+    // LEGAL: external provider removed. Only native (UUID) conversations are served.
+    res.status(404).json({ error: 'Conversation not found' });
+    return;
+  } catch (err: any) {
+    logger.error({ err }, 'Failed to send message');
+    res.status(500).json({ error: err.message || 'Failed to send message' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+conversationsRouter.post('/:id/toggle-status', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const pg = req.db ?? (req.app.locals.pg as Pool);
+    const accountId = req.auth!.accountId;
+    const workspaceId = req.auth!.workspaceId ?? null;
+    const current = await localGetConversation(pg, req.params.id, accountId, workspaceId);
+    if (!current) {
+      res.status(404).json({ error: 'Conversation not found' });
+      return;
+    }
+    const nextStatus = current.status === 'resolved' ? 'open' : 'resolved';
+    await localUpdateConversation(pg, req.params.id, accountId, workspaceId, { status: nextStatus });
+
+    const redis: RedisClientType = req.app.locals.redis;
+    const event = JSON.stringify({ type: 'conversation_updated', conversation: { id: String(req.params.id), status: nextStatus } });
+    redis.publish(`conversation:${req.params.id}:updates`, event).catch((e) => logger.error({ err: e }, 'Redis publish failed'));
+    redis.publish(`account:${req.auth!.accountId}:updates`, event).catch((e) => logger.error({ err: e }, 'Redis account publish failed'));
+
+    res.json({ success: true, status: nextStatus });
+  } catch (err: any) {
+    logger.error({ err }, 'Failed to toggle conversation status');
+    res.status(500).json({ error: err.message || 'Failed to toggle conversation status' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+conversationsRouter.patch('/:id', validate(updateConversationSchema), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const pg = req.db ?? (req.app.locals.pg as Pool);
+    const accountId = req.auth!.accountId;
+    const workspaceId = req.auth!.workspaceId ?? null;
+    const { status, priority, assigned_to, is_archived, is_starred } = req.body;
+
+    const updated = await localUpdateConversation(pg, req.params.id, accountId, workspaceId, {
+      status,
+      priority,
+      assigned_to,
+      is_archived,
+      is_starred,
+    });
+
+    if (!updated) {
+      res.status(404).json({ error: 'Conversation not found' });
+      return;
+    }
+
+    res.json(updated);
+  } catch (err: any) {
+    logger.error({ err }, 'Failed to update conversation');
+    res.status(500).json({ error: err.message || 'Failed to update conversation' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+conversationsRouter.post('/:id/archive', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const pg = req.db ?? (req.app.locals.pg as Pool);
+    const accountId = req.auth!.accountId;
+    const workspaceId = req.auth!.workspaceId ?? null;
+
+    const convo = await localGetConversation(pg, req.params.id, accountId, workspaceId);
+    if (!convo) {
+      res.status(404).json({ error: 'Conversation not found' });
+      return;
+    }
+
+    const updated = await localUpdateConversation(pg, req.params.id, accountId, workspaceId, {
+      is_archived: !convo.is_archived,
+    });
+
+    res.json(updated);
+  } catch (err: any) {
+    logger.error({ err }, 'Failed to toggle archive');
+    res.status(500).json({ error: err.message || 'Failed to toggle archive' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+conversationsRouter.post('/:id/star', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const pg = req.db ?? (req.app.locals.pg as Pool);
+    const accountId = req.auth!.accountId;
+    const workspaceId = req.auth!.workspaceId ?? null;
+
+    const convo = await localGetConversation(pg, req.params.id, accountId, workspaceId);
+    if (!convo) {
+      res.status(404).json({ error: 'Conversation not found' });
+      return;
+    }
+
+    const updated = await localUpdateConversation(pg, req.params.id, accountId, workspaceId, {
+      is_starred: !convo.is_starred,
+    });
+
+    res.json(updated);
+  } catch (err: any) {
+    logger.error({ err }, 'Failed to toggle star');
+    res.status(500).json({ error: err.message || 'Failed to toggle star' });
+  }
+});
+
+// POST /:id/read — mark a conversation + its inbound messages as read (FR-2.3)
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+conversationsRouter.post('/:id/read', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const pg = req.db ?? (req.app.locals.pg as Pool);
+    const accountId = req.auth!.accountId;
+    const workspaceId = req.auth!.workspaceId ?? null;
+
+    const updated = await localMarkConversationRead(pg, req.params.id, accountId, workspaceId);
+    if (!updated) {
+      res.status(404).json({ error: 'Conversation not found' });
+      return;
+    }
+
+    const redis: RedisClientType = req.app.locals.redis;
+    const event = JSON.stringify({ type: 'conversation_read', conversation: { id: updated.id, last_read_at: updated.last_read_at, unread_count: 0 } });
+    redis.publish(`conversation:${updated.id}:updates`, event).catch((e) => logger.error({ err: e }, 'Redis publish failed'));
+    redis.publish(`account:${accountId}:updates`, event).catch((e) => logger.error({ err: e }, 'Redis account publish failed'));
+
+    res.json(updated);
+  } catch (err: any) {
+    logger.error({ err }, 'Failed to mark conversation read');
+    res.status(500).json({ error: err.message || 'Failed to mark conversation read' });
+  }
+});

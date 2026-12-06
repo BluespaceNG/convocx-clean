@@ -1,0 +1,447 @@
+# ConvoCX - Production Stack (PVE + Cloudflare Tunnel)
+# TLS handled by Cloudflare. Traefik routes internally on HTTP only.
+services:
+  # Cloudflare Tunnel — public ingress, zero open ports
+  cloudflared:
+    image: cloudflare/cloudflared:2026.7.1
+    container_name: convox-cloudflared
+    command: tunnel --protocol http2 run
+    environment:
+      TUNNEL_TOKEN: ${CF_TUNNEL_TOKEN}
+    networks:
+      - convox-prod
+    restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    security_opt:
+      - "apparmor:unconfined"
+
+
+
+  traefik:
+    image: traefik:v3.7.7
+    container_name: convox-traefik
+    command:
+      - "--providers.docker=true"
+      - "--providers.docker.exposedbydefault=false"
+      - "--entrypoints.web.address=:80"
+      - "--api.dashboard=true"
+      - "--ping=true"
+      - "--metrics.prometheus=true"
+      - "--metrics.prometheus.addEntryPointsLabels=true"
+      - "--metrics.prometheus.addServicesLabels=true"
+    ports:
+      - "80:80"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - convox-prod
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck", "--ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    security_opt:
+      - "apparmor:unconfined"
+
+  # PostgreSQL database
+  postgres:
+    image: postgres:16-alpine
+    container_name: convox-postgres
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - postgres-prod:/var/lib/postgresql/data
+      - ../backend/src/db/migrations:/docker-entrypoint-initdb.d
+    networks:
+      - convox-prod
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "5"
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: 2G
+        reservations:
+          cpus: "1"
+          memory: 512M
+    security_opt:
+      - "apparmor:unconfined"
+
+  # Redis cache / pub-sub
+  redis:
+    image: redis:7-alpine
+    container_name: convox-redis
+    command: redis-server --requirepass ${REDIS_PASSWORD} --appendonly yes --maxmemory 512mb --maxmemory-policy allkeys-lru
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD}
+    volumes:
+      - redis-prod:/data
+    networks:
+      - convox-prod
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "--raw", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "5"
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 1G
+        reservations:
+          cpus: "0.5"
+          memory: 256M
+    security_opt:
+      - "apparmor:unconfined"
+
+  # Backend API server
+  backend:
+    build:
+      context: ../convox/backend
+      dockerfile: Dockerfile
+    image: ghcr.io/bluespaceng/convocx/convox:main-backend
+    container_name: convox-backend
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /opt/convox:/opt/convox:ro
+    environment:
+      NODE_ENV: production
+      APP_PORT: 3001
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      REDIS_URL: ${REDIS_URL}
+      JWT_SECRET: ${JWT_SECRET}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY}
+      FRONTEND_URL: https://${APP_DOMAIN}
+      DEPLOY_WEBHOOK_SECRET: ${DEPLOY_WEBHOOK_SECRET:-}
+      GHCR_PAT: ${GHCR_PAT:-}
+      GHCR_USER: ${GHCR_USER:-convox-deploy}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3001/api/health/live"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.convocx-api.rule=Host(`${APP_DOMAIN}`) && PathPrefix(`/api`)"
+      - "traefik.http.routers.convocx-api.entrypoints=web"
+      - "traefik.http.routers.convocx-api.service=convocx-api"
+      - "traefik.http.services.convocx-api.loadbalancer.server.port=3001"
+      - "traefik.http.routers.convocx-api-root.rule=Host(`${PRODUCTION_DOMAIN}`) && PathPrefix(`/api`)"
+      - "traefik.http.routers.convocx-api-root.entrypoints=web"
+      - "traefik.http.routers.convocx-api-root.service=convocx-api-root"
+      - "traefik.http.services.convocx-api-root.loadbalancer.server.port=3001"
+      - "traefik.http.routers.convocx-api-ext.rule=Host(`${API_DOMAIN}`)"
+      - "traefik.http.routers.convocx-api-ext.entrypoints=web"
+      - "traefik.http.routers.convocx-api-ext.service=convocx-api-ext"
+      - "traefik.http.services.convocx-api-ext.loadbalancer.server.port=3001"
+    networks:
+      - convox-prod
+    restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "5"
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 512M
+        reservations:
+          cpus: "0.5"
+          memory: 256M
+    security_opt:
+      - "apparmor:unconfined"
+
+  # Frontend static server
+  frontend:
+    build:
+      context: ../frontend
+      dockerfile: Dockerfile
+    image: ghcr.io/bluespaceng/convocx/convox:main-frontend
+    container_name: convox-frontend
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.convocx-web.rule=Host(`${APP_DOMAIN}`)"
+      - "traefik.http.routers.convocx-web.entrypoints=web"
+      - "traefik.http.services.convocx-web.loadbalancer.server.port=80"
+    networks:
+      - convox-prod
+    restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+    security_opt:
+      - "apparmor:unconfined"
+
+  # Landing page (convocx.com root)
+  landing:
+    image: nginx:alpine
+    container_name: convox-landing
+    volumes:
+      - ./landing/index.html:/usr/share/nginx/html/index.html:ro
+      - ./landing/pricing.html:/usr/share/nginx/html/pricing.html:ro
+      - ./landing/privacy.html:/usr/share/nginx/html/privacy.html:ro
+      - ./landing/terms.html:/usr/share/nginx/html/terms.html:ro
+      - ./landing/blog:/usr/share/nginx/html/blog:ro
+      - ./landing/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./landing/llms.txt:/usr/share/nginx/html/llms.txt:ro
+      - ./landing/llms-full.txt:/usr/share/nginx/html/llms-full.txt:ro
+      - ./landing/sitemap.xml:/usr/share/nginx/html/sitemap.xml:ro
+      - ./landing/robots.txt:/usr/share/nginx/html/robots.txt:ro
+      # Verification files for search engines (uncomment and add real files when tokens are obtained)
+      # - ./landing/verification/google-site-verification.html:/usr/share/nginx/html/google.html:ro
+      # - ./landing/verification/BingSiteAuth.xml:/usr/share/nginx/html/BingSiteAuth.xml:ro
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.convocx-landing.rule=Host(`${PRODUCTION_DOMAIN}`)"
+      - "traefik.http.routers.convocx-landing.entrypoints=web"
+      - "traefik.http.services.convocx-landing.loadbalancer.server.port=80"
+    networks:
+      - convox-prod
+    restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    security_opt:
+      - "apparmor:unconfined"
+
+  # Prometheus metrics
+  prometheus:
+    image: prom/prometheus:v3.13.0
+    container_name: convox-prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=15d"
+      - "--web.external-url=http://${MONITORING_DOMAIN}/prometheus"
+      - "--web.route-prefix=/prometheus"
+    volumes:
+      - ../monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ../monitoring/prometheus-alerts.yml:/etc/prometheus/prometheus-alerts.yml:ro
+      - prometheus-data:/prometheus
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.convocx-prometheus.rule=Host(`${MONITORING_DOMAIN}`) && PathPrefix(`/prometheus`)"
+      - "traefik.http.routers.convocx-prometheus.entrypoints=web"
+      - "traefik.http.routers.convocx-prometheus.middlewares=convocx-monitoring-strip@docker"
+      - "traefik.http.middlewares.convocx-monitoring-strip.stripprefix.prefixes=/prometheus"
+      - "traefik.http.services.convocx-prometheus.loadbalancer.server.port=9090"
+    networks:
+      - convox-prod
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9090/-/healthy"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    security_opt:
+      - "apparmor:unconfined"
+
+  # Grafana dashboards
+  grafana:
+    image: grafana/grafana:11.6.16
+    container_name: convox-grafana
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
+      GF_INSTALL_PLUGINS: ""
+      GF_SERVER_ROOT_URL: "https://${MONITORING_DOMAIN}/grafana"
+      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
+      ALERT_EMAIL_TO: ${ALERT_EMAIL_TO}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID}
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ../monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.convocx-grafana.rule=Host(`${MONITORING_DOMAIN}`) && PathPrefix(`/grafana`)"
+      - "traefik.http.routers.convocx-grafana.entrypoints=web"
+      - "traefik.http.routers.convocx-grafana.middlewares=convocx-grafana-strip@docker"
+      - "traefik.http.middlewares.convocx-grafana-strip.stripprefix.prefixes=/grafana"
+      - "traefik.http.services.convocx-grafana.loadbalancer.server.port=3000"
+    networks:
+      - convox-prod
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    security_opt:
+      - "apparmor:unconfined"
+
+  # Alertmanager
+  alertmanager:
+    image: prom/alertmanager:v0.28.1
+    container_name: convox-alertmanager
+    entrypoint: ["/bin/sh", "/etc/alertmanager/alertmanager-entrypoint.sh"]
+    volumes:
+      - ../monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - ../monitoring/alertmanager-entrypoint.sh:/etc/alertmanager/alertmanager-entrypoint.sh:ro
+      - alertmanager-data:/alertmanager
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.convocx-alertmanager.rule=Host(`${MONITORING_DOMAIN}`) && PathPrefix(`/alertmanager`)"
+      - "traefik.http.routers.convocx-alertmanager.entrypoints=web"
+      - "traefik.http.routers.convocx-alertmanager.middlewares=convocx-alertmanager-strip@docker"
+      - "traefik.http.middlewares.convocx-alertmanager-strip.stripprefix.prefixes=/alertmanager"
+      - "traefik.http.services.convocx-alertmanager.loadbalancer.server.port=9093"
+    environment:
+      ALERT_EMAIL_TO: ${ALERT_EMAIL_TO}
+      SMTP_HOST: ${SMTP_HOST}
+      SMTP_PORT: ${SMTP_PORT}
+      SMTP_USER: ${SMTP_USER}
+      SMTP_PASSWORD: ${SMTP_PASSWORD}
+      SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL}
+      WEBHOOK_URL: ${WEBHOOK_URL}
+    networks:
+      - convox-prod
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9093/-/healthy"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    security_opt:
+      - "apparmor:unconfined"
+
+  # Postgres Exporter for Prometheus
+  postgres-exporter:
+    image: quay.io/prometheuscommunity/postgres-exporter:v0.20.1
+    container_name: convox-postgres-exporter
+    environment:
+      DATA_SOURCE_NAME: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?sslmode=disable
+    networks:
+      - convox-prod
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9187/metrics"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    security_opt:
+      - "apparmor:unconfined"
+
+  # Redis Exporter for Prometheus
+  redis-exporter:
+    image: oliver006/redis_exporter:v1.86.0
+    container_name: convox-redis-exporter
+    environment:
+      REDIS_ADDR: redis://:${REDIS_PASSWORD}@redis:6379
+    networks:
+      - convox-prod
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9121/metrics"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    security_opt:
+      - "apparmor:unconfined"
+
+  # Backup Exporter for Prometheus
+  backup-exporter:
+    image: node:20-alpine
+    container_name: convox-backup-exporter
+    command: ["node", "/app/scripts/backup-prometheus-exporter.cjs"]
+    environment:
+      CONVOX_BACKUP_DIR: /opt/convox/backups/archives
+    volumes:
+      - ..:/app:ro
+      - /opt/convox/backups:/opt/convox/backups:ro
+    networks:
+      - convox-prod
+    restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "5m"
+        max-file: "3"
+    deploy:
+      resources:
+        limits:
+          cpus: "0.1"
+          memory: 64M
+    security_opt:
+      - "apparmor:unconfined"
+
+  # NOTE: deploy-webhook intentionally lives OUTSIDE this project (see
+  # docker-compose.deploy-webhook.yml, project "convox-deploy"). It must
+  # never be recreated by `up -d --remove-orphans` on this stack: doing so
+  # kills the container mid-deploy and leaves the stack half-provisioned.
+
+volumes:
+  postgres-prod:
+  redis-prod:
+  prometheus-data:
+  grafana-data:
+  alertmanager-data:
+
+networks:
+  convox-prod:
+    driver: bridge

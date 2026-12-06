@@ -1,0 +1,512 @@
+/* ConvoCX unified inbox — three-pane layout (CON-845, deep restyle CON-854).
+   LibreDesk is the structure/density reference; ConvoCX brand tokens (convocx
+   theme, purple primary) stay. Light is the default (PRD D8); dark is the
+   opt-in override via the same tokens. All colors reference token names. */
+
+.ccx-inbox {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  background: var(--color-background-body, #f7f7fb);
+}
+
+.ccx-inbox__queue {
+  width: 340px;
+  flex-shrink: 0;
+  border-right: 1px solid var(--color-border, #e4e4ee);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--color-background-card, #ffffff);
+}
+
+.ccx-inbox__thread {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--color-background-body, #f7f7fb);
+}
+
+.ccx-inbox__details {
+  width: 300px;
+  flex-shrink: 0;
+  border-left: 1px solid var(--color-border, #e4e4ee);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--color-background-card, #ffffff);
+  overflow-y: auto;
+}
+
+/* ── Queue header + filters (LibreDesk density: 36px controls) ────── */
+.ccx-queue__search {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--color-border, #e4e4ee);
+}
+
+.ccx-queue__filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--color-border, #e4e4ee);
+}
+
+.ccx-queue__list-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px 4px;
+}
+
+.ccx-queue__list-title {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  color: var(--color-text-disabled, #a3a3b5);
+}
+
+.ccx-queue__rows {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px 8px 12px;
+}
+
+.ccx-queue__state {
+  padding: 16px;
+  color: var(--color-text-secondary, #3a3a4e);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+/* ── Queue rows (LibreDesk row grammar) ──────────────────────────────
+   avatar | name + relative time | bold subject | muted preview | unread pill */
+.ccx-queue__row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  border: 1px solid transparent;
+  margin-bottom: 1px;
+  position: relative;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.ccx-queue__row:hover {
+  background: var(--color-background-muted, #f1f1f7);
+}
+
+.ccx-queue__row:focus-visible {
+  outline: 2px solid var(--color-accent, #7c5cfc);
+  outline-offset: -2px;
+}
+
+.ccx-queue__row.is-active {
+  background: var(--color-overlay-hover, rgba(124, 92, 252, 0.06));
+  border-color: var(--color-border-emphasized, #cfd0dc);
+}
+
+.ccx-queue__row.is-active::before {
+  content: '';
+  position: absolute;
+  left: -1px;
+  top: 7px;
+  bottom: 7px;
+  width: 3px;
+  border-radius: 999px;
+  background: var(--color-accent, #7c5cfc);
+}
+
+.ccx-queue__row-avatar {
+  flex-shrink: 0;
+}
+
+.ccx-queue__row-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.ccx-queue__row-top {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.ccx-queue__row-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text-primary, #0a0a14);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ccx-queue__row.is-unread .ccx-queue__row-name {
+  font-weight: 700;
+}
+
+.ccx-queue__row-time {
+  font-size: 11px;
+  color: var(--color-text-secondary, #3a3a4e);
+  margin-left: auto;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.ccx-queue__row-subject {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--color-text-primary, #0a0a14);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ccx-queue__row-preview {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--color-text-secondary, #3a3a4e);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.ccx-queue__row-preview-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ccx-queue__row-right {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+}
+
+.ccx-queue__unread {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--color-accent-strong, #6a3fff);
+  color: var(--color-on-accent, #ffffff);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ccx-queue__row-labels {
+  display: flex;
+  gap: 4px;
+  margin-top: 3px;
+  flex-wrap: wrap;
+}
+
+.ccx-queue__label {
+  font-size: 9px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  letter-spacing: 0.3px;
+  text-transform: uppercase;
+  color: #fff;
+}
+
+/* ── Thread ─────────────────────────────────────────────── */
+.ccx-thread__head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--color-border, #e4e4ee);
+  background: var(--color-background-card, #ffffff);
+  flex-shrink: 0;
+}
+
+.ccx-thread__name {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--color-text-primary, #0a0a14);
+}
+
+.ccx-thread__meta {
+  font-size: 11px;
+  color: var(--color-text-secondary, #3a3a4e);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ccx-thread__actions {
+  margin-left: auto;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.ccx-thread__body {
+  flex: 1;
+  overflow-y: auto;
+  min-height: 0;
+  padding: 14px 20px 10px;
+}
+
+.ccx-thread__state {
+  padding: 22px;
+  color: var(--color-text-secondary, #3a3a4e);
+}
+
+.ccx-thread__day {
+  margin: 8px 0 10px;
+}
+
+.ccx-thread__day > span {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  color: var(--color-text-secondary, #3a3a4e);
+}
+
+.ccx-thread__empty {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* ── Composer ───────────────────────────────────────────── */
+.ccx-thread__composer {
+  padding: 8px 16px 12px;
+  border-top: 1px solid var(--color-border, #e4e4ee);
+  background: var(--color-background-card, #ffffff);
+  flex-shrink: 0;
+}
+
+/* ── Details ────────────────────────────────────────────── */
+.ccx-details__section {
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--color-border, #e4e4ee);
+}
+
+.ccx-details__section h4 {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+  color: var(--color-text-disabled, #a3a3b5);
+  margin-bottom: 10px;
+}
+
+.ccx-details__field {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 6px 0;
+  font-size: 12px;
+  gap: 8px;
+}
+
+.ccx-details__field .k {
+  color: var(--color-text-secondary, #3a3a4e);
+}
+
+.ccx-details__field .v {
+  font-weight: 600;
+  color: var(--color-text-primary, #0a0a14);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.ccx-details__tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ccx-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 6px 3px 10px;
+  border-radius: 999px;
+  color: var(--color-text-primary, #0a0a14);
+  background: var(--color-background-muted, #f1f1f7);
+  border: 1px solid var(--color-border, #e4e4ee);
+}
+
+.ccx-tag.is-active {
+  color: var(--color-on-accent, #ffffff);
+  border-color: transparent;
+}
+
+.ccx-tag__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.ccx-tag.is-active .ccx-tag__dot {
+  outline: 1px solid rgba(255, 255, 255, 0.5);
+  outline-offset: 1px;
+}
+
+.ccx-tag .ccx-button {
+  margin-left: 2px;
+}
+
+.ccx-details__empty {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--color-text-disabled, #a3a3b5);
+  background: var(--color-background-muted, #f1f1f7);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+
+/* Status badge palette (semantic, light-first) */
+.ccx-status {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 999px;
+  letter-spacing: 0.3px;
+  text-transform: uppercase;
+}
+
+.ccx-status--open {
+  background: var(--color-warning-muted, rgba(245, 158, 11, 0.16));
+  color: var(--color-warning, #d97706);
+}
+
+.ccx-status--pending {
+  background: var(--color-accent-muted, rgba(124, 92, 252, 0.12));
+  color: var(--color-accent, #7c5cfc);
+}
+
+.ccx-status--resolved {
+  background: var(--color-success-muted, rgba(34, 197, 94, 0.16));
+  color: var(--color-success, #16a34a);
+}
+
+.ccx-status--snoozed {
+  background: var(--color-background-muted, #f1f1f7);
+  color: var(--color-text-secondary, #3a3a4e);
+}
+
+/* Channel dot */
+.ccx-channel-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  display: inline-block;
+  background: var(--color-channel-web, #7c5cfc);
+}
+
+/* Notification toast host */
+.ccx-toasts {
+  position: fixed;
+  bottom: 16px;
+  right: 16px;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 360px;
+}
+
+/* Command bar shortcuts list */
+.ccx-shortcuts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 18px;
+  font-size: 11px;
+  color: var(--color-text-secondary, #3a3a4e);
+}
+
+/* ── Responsive column stacking (CON-853) ─────────────────────────
+   Desktop (> 1024px): full 3-column workspace.
+   Tablet (768–1024px): details column hides; queue + thread remain.
+   Mobile (< 768px): single column — queue OR thread full-width via a
+   drill-in class (see shell.css). Touch targets ≥ 44px. */
+@media (max-width: 1024px) {
+  .ccx-inbox__details {
+    display: none;
+  }
+}
+
+@media (max-width: 768px) {
+  .ccx-inbox {
+    flex-direction: column;
+  }
+  .ccx-inbox__queue {
+    width: 100%;
+    flex: 1 1 100%;
+    border-right: none;
+    border-bottom: 1px solid var(--color-border, #e4e4ee);
+    min-height: 0;
+  }
+  .ccx-inbox__thread {
+    width: 100%;
+    flex: 1 1 100%;
+    min-height: 0;
+  }
+  .ccx-inbox.has-thread .ccx-inbox__queue {
+    display: none;
+  }
+  .ccx-inbox:not(.has-thread) .ccx-inbox__thread {
+    display: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .ccx-queue__row {
+    min-height: 44px;
+  }
+}
+/* ── Login gate (CON-853 v2) ─────────────────────────────────── */
+.ccx-login__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ccx-login__link {
+  appearance: none;
+  background: none;
+  border: none;
+  padding: 4px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-link, #6a3fff);
+  cursor: pointer;
+  min-height: 44px;
+  line-height: 1.2;
+}
+
+.ccx-login__link:hover {
+  color: var(--text-link-hover, #5124d8);
+  text-decoration: underline;
+}

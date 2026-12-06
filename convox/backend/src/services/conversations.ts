@@ -1,0 +1,533 @@
+import { Pool, PoolClient } from 'pg';
+import type {
+  Conversation,
+  Message,
+  PaginatedResponse,
+  ListConversationsParams,
+  ListMessagesParams,
+  SendMessagePayload,
+  UpdateConversationPayload,
+} from '../models/conversations';
+
+// Both the shared pool and a request-scoped client (req.db) expose query();
+// services accept either so they run on the connection that carries the RLS
+// session GUCs (app.workspace_id / app.user_id).
+export type Db = Pool | PoolClient;
+
+interface ConversationRow {
+  id: string;
+  channel_id: string | null;
+  channel_name: string | null;
+  channel_platform: string | null;
+  external_id: string | null;
+  subject: string | null;
+  status: string;
+  priority: string;
+  assigned_to: string | null;
+  assigned_to_name: string | null;
+  participant_data: Record<string, unknown>;
+  last_message_at: string | null;
+  last_message_preview: string | null;
+  last_message_direction: string | null;
+  account_id: string;
+  workspace_id: string | null;
+  is_archived: boolean;
+  is_starred: boolean;
+  last_read_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+interface MessageRow {
+  id: string;
+  conversation_id: string;
+  external_id: string | null;
+  direction: string;
+  body: string | null;
+  html_body: string | null;
+  metadata: Record<string, unknown>;
+  sender_data: Record<string, unknown>;
+  delivered_at: string | null;
+  read_at: string | null;
+  created_at: string;
+}
+
+function mapConversation(row: ConversationRow): Conversation {
+  return {
+    id: row.id,
+    channel_id: row.channel_id,
+    channel_name: row.channel_name ?? undefined,
+    channel_platform: row.channel_platform ?? undefined,
+    external_id: row.external_id,
+    subject: row.subject,
+    status: row.status as Conversation['status'],
+    priority: row.priority as Conversation['priority'],
+    assigned_to: row.assigned_to,
+    assigned_to_name: row.assigned_to_name ?? undefined,
+    participant_data: row.participant_data,
+    last_message_at: row.last_message_at,
+    last_message_preview: row.last_message_preview ?? undefined,
+    last_message_direction: row.last_message_direction as Message['direction'] | undefined,
+    account_id: row.account_id,
+    workspace_id: row.workspace_id,
+    is_archived: row.is_archived,
+    is_starred: row.is_starred,
+    last_read_at: row.last_read_at,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
+}
+
+function mapMessage(row: MessageRow): Message {
+  return {
+    id: row.id,
+    conversation_id: row.conversation_id,
+    external_id: row.external_id,
+    direction: row.direction as Message['direction'],
+    body: row.body,
+    html_body: row.html_body,
+    metadata: row.metadata,
+    sender_data: row.sender_data,
+    delivered_at: row.delivered_at,
+    read_at: row.read_at,
+    created_at: row.created_at,
+  };
+}
+
+async function attachLabels(pg: Db, conversations: Conversation[]): Promise<void> {
+  const ids = conversations.map((c) => c.id);
+  if (ids.length === 0) return;
+  const result = await pg.query<{ conversation_id: string; id: string; name: string; color: string }>(
+    `SELECT cl.conversation_id, l.id, l.name, l.color
+     FROM conversation_labels cl
+     JOIN labels l ON l.id = cl.label_id
+     WHERE cl.conversation_id = ANY($1)
+     ORDER BY l.name ASC`,
+    [ids],
+  );
+  const byConvo = new Map<string, NonNullable<Conversation['labels']>>();
+  for (const row of result.rows) {
+    const list = byConvo.get(row.conversation_id) ?? [];
+    list.push({ id: row.id, name: row.name, color: row.color });
+    byConvo.set(row.conversation_id, list);
+  }
+  for (const c of conversations) {
+    const labels = byConvo.get(c.id);
+    if (labels?.length) c.labels = labels;
+  }
+}
+
+async function attachUnreadCounts(pg: Db, conversations: Conversation[]): Promise<void> {
+  const ids = conversations.map((c) => c.id);
+  if (ids.length === 0) return;
+  const result = await pg.query<{ conversation_id: string; count: string; last_read_at: string | null }>(
+    `SELECT c.id AS conversation_id,
+            COUNT(m.id) FILTER (WHERE m.direction = 'inbound'
+              AND (m.read_at IS NULL OR m.read_at > c.last_read_at))::int AS count,
+            c.last_read_at
+     FROM conversations c
+     LEFT JOIN messages m ON m.conversation_id = c.id
+     WHERE c.id = ANY($1)
+     GROUP BY c.id`,
+    [ids],
+  );
+  const byConvo = new Map(result.rows.map((r) => [r.conversation_id, parseInt(r.count, 10)]));
+  for (const c of conversations) {
+    c.unread_count = byConvo.get(c.id) ?? 0;
+  }
+}
+
+/**
+ * Mark a conversation as read (FR-2.3 read receipts). Sets last_read_at on the
+ * conversation and read_at on inbound messages not yet read, so the unread
+ * badge clears and the read-receipt metadata reflects when the agent read it.
+ */
+export async function markConversationRead(
+  pg: Db,
+  conversationId: string,
+  accountId: string,
+  workspaceId: string | null,
+): Promise<Conversation | null> {
+  const convo = await getConversation(pg, conversationId, accountId, workspaceId);
+  if (!convo) return null;
+
+  await pg.query(
+    `UPDATE messages SET read_at = NOW()
+     WHERE conversation_id::text = $1 AND direction = 'inbound' AND read_at IS NULL`,
+    [conversationId],
+  );
+  await pg.query(
+    `UPDATE conversations SET last_read_at = NOW(), updated_at = NOW() WHERE id::text = $1`,
+    [conversationId],
+  );
+  return getConversation(pg, conversationId, accountId, workspaceId);
+}
+
+export async function listConversations(
+  pg: Db,
+  accountId: string,
+  workspaceId: string | null,
+  params: ListConversationsParams = {},
+): Promise<PaginatedResponse<Conversation>> {
+  const { status, priority, assigned_to, channel_id, search, date_from, date_to, archived, starred, limit = 50, offset = 0 } = params;
+  const conditions: string[] = ['c.account_id = $1', 'c.workspace_id = $2'];
+  const values: unknown[] = [accountId, workspaceId];
+  let paramIndex = 3;
+
+  if (status) {
+    // Widen to string[] so the UI-only sentinels (unassigned/assigned-me) can
+    // be expressed alongside real DB statuses in the same multi-select union.
+    const statuses = (Array.isArray(status) ? status : [status]) as string[];
+    const real = statuses.filter((s) => s !== 'unassigned' && s !== 'assigned-me');
+    const ors: string[] = [];
+    if (real.length) {
+      ors.push(`c.status = ANY($${paramIndex++})`);
+      values.push(real);
+    }
+    if (statuses.includes('unassigned')) {
+      ors.push('c.assigned_to IS NULL');
+    }
+    if (statuses.includes('assigned-me')) {
+      if (assigned_to) {
+        // Compare as text: a malformed id matches nothing instead of 500ing.
+        ors.push(`c.assigned_to::text = $${paramIndex++}`);
+        values.push(assigned_to);
+      } else {
+        ors.push('FALSE');
+      }
+    }
+    if (ors.length) {
+      conditions.push(`(${ors.join(' OR ')})`);
+    }
+  }
+  if (priority) {
+    conditions.push(`c.priority = $${paramIndex++}`);
+    values.push(priority);
+  }
+  if (assigned_to) {
+    // Compare as text so a non-UUID filter value matches nothing (200 + [])
+    // instead of raising a Postgres invalid-uuid error (500).
+    conditions.push(`c.assigned_to::text = $${paramIndex++}`);
+    values.push(assigned_to);
+  }
+  if (channel_id) {
+    const channels = Array.isArray(channel_id) ? channel_id : [channel_id];
+    conditions.push(`c.channel_id::text = ANY($${paramIndex++})`);
+    values.push(channels);
+  }
+  if (search) {
+    conditions.push(`c.search_vector @@ websearch_to_tsquery('english', $${paramIndex})`);
+    values.push(search);
+    paramIndex++;
+  }
+  if (date_from) {
+    conditions.push(`c.last_message_at >= $${paramIndex++}`);
+    values.push(date_from);
+  }
+  if (date_to) {
+    conditions.push(`c.last_message_at <= $${paramIndex++}`);
+    values.push(date_to);
+  }
+  if (archived !== undefined) {
+    conditions.push(`c.is_archived = $${paramIndex++}`);
+    values.push(archived);
+  }
+  if (starred !== undefined) {
+    conditions.push(`c.is_starred = $${paramIndex++}`);
+    values.push(starred);
+  }
+
+  const whereClause = conditions.join(' AND ');
+
+  const countResult = await pg.query<{ total: string }>(
+    `SELECT COUNT(*)::int AS total FROM conversations c WHERE ${whereClause}`,
+    values,
+  );
+  const total = parseInt(countResult.rows[0]?.total ?? '0', 10);
+
+  const queryValues = [...values];
+
+  let orderClause = 'c.last_message_at DESC NULLS LAST, c.created_at DESC';
+  if (search) {
+    orderClause = `ts_rank(c.search_vector, websearch_to_tsquery('english', $${queryValues.length + 1})) DESC, ` + orderClause;
+    queryValues.push(search);
+  }
+  queryValues.push(limit, offset);
+
+  const result = await pg.query<ConversationRow>(
+    `SELECT c.*,
+            ch.name AS channel_name, ch.platform AS channel_platform,
+            u.display_name AS assigned_to_name,
+            lm.body AS last_message_preview,
+            lm.direction AS last_message_direction
+     FROM conversations c
+     LEFT JOIN channels ch ON ch.id = c.channel_id
+     LEFT JOIN users u ON u.id = c.assigned_to
+     LEFT JOIN LATERAL (
+       SELECT m.body, m.direction
+       FROM messages m
+       WHERE m.conversation_id = c.id
+       ORDER BY m.created_at DESC
+       LIMIT 1
+     ) lm ON true
+     WHERE ${whereClause}
+     ORDER BY ${orderClause}
+     LIMIT $${queryValues.length - 1} OFFSET $${queryValues.length}`,
+    queryValues,
+  );
+
+  const conversations = result.rows.map(mapConversation);
+  await attachLabels(pg, conversations);
+  await attachUnreadCounts(pg, conversations);
+
+  return {
+    data: conversations,
+    total,
+    limit,
+    offset,
+  };
+}
+
+export async function getConversation(
+  pg: Db,
+  id: string,
+  accountId: string,
+  workspaceId: string | null,
+): Promise<Conversation | null> {
+  const result = await pg.query<ConversationRow>(
+    `SELECT c.*,
+            ch.name AS channel_name, ch.platform AS channel_platform,
+            u.display_name AS assigned_to_name,
+            lm.body AS last_message_preview,
+            lm.direction AS last_message_direction
+     FROM conversations c
+     LEFT JOIN channels ch ON ch.id = c.channel_id
+     LEFT JOIN users u ON u.id = c.assigned_to
+     LEFT JOIN LATERAL (
+       SELECT m.body, m.direction
+       FROM messages m
+       WHERE m.conversation_id = c.id
+       ORDER BY m.created_at DESC
+       LIMIT 1
+     ) lm ON true
+     WHERE c.id::text = $1 AND c.account_id = $2 AND c.workspace_id = $3`,
+    [id, accountId, workspaceId],
+  );
+
+  if (result.rows.length === 0) return null;
+  const conversation = mapConversation(result.rows[0]);
+  await attachLabels(pg, [conversation]);
+  await attachUnreadCounts(pg, [conversation]);
+  return conversation;
+}
+
+export async function getMessages(
+  pg: Db,
+  conversationId: string,
+  accountId: string,
+  workspaceId: string | null,
+  params: ListMessagesParams = {},
+): Promise<PaginatedResponse<Message>> {
+  const { before, limit = 50 } = params;
+  const conditions: string[] = [
+    'm.conversation_id::text = $1',
+    'c.account_id = $2',
+    'c.workspace_id = $3',
+  ];
+  const values: unknown[] = [conversationId, accountId, workspaceId];
+  let paramIndex = 4;
+
+  if (before) {
+    conditions.push(`m.created_at < $${paramIndex++}`);
+    values.push(before);
+  }
+
+  const whereClause = conditions.join(' AND ');
+
+  const countResult = await pg.query<{ total: string }>(
+    `SELECT COUNT(*)::int AS total
+     FROM messages m
+     JOIN conversations c ON c.id = m.conversation_id
+     WHERE ${whereClause}`,
+    values,
+  );
+  const total = parseInt(countResult.rows[0]?.total ?? '0', 10);
+
+  values.push(limit);
+  const result = await pg.query<MessageRow>(
+    `SELECT m.*
+     FROM messages m
+     JOIN conversations c ON c.id = m.conversation_id
+     WHERE ${whereClause}
+     ORDER BY m.created_at DESC
+     LIMIT $${paramIndex++}`,
+    values,
+  );
+
+  return {
+    data: result.rows.reverse().map(mapMessage),
+    total,
+    limit,
+    offset: 0,
+  };
+}
+
+export async function sendMessage(
+  pg: Db,
+  conversationId: string,
+  accountId: string,
+  workspaceId: string | null,
+  payload: SendMessagePayload,
+  userId: string,
+): Promise<Message> {
+  const convoCheck = await pg.query<{ id: string }>(
+    'SELECT id FROM conversations WHERE id::text = $1 AND account_id = $2 AND workspace_id = $3',
+    [conversationId, accountId, workspaceId],
+  );
+  if (convoCheck.rows.length === 0) {
+    throw new Error('Conversation not found');
+  }
+
+  const senderData = await pg.query<{ display_name: string; email: string }>(
+    'SELECT display_name, email FROM users WHERE id = $1',
+    [userId],
+  );
+  const sender = senderData.rows[0] ?? { display_name: 'Agent', email: '' };
+
+  const result = await pg.query<MessageRow>(
+    `INSERT INTO messages (conversation_id, direction, body, html_body, sender_data, workspace_id)
+     VALUES ($1, $2, $3, $4, $5, $6)
+     RETURNING *`,
+    [
+      conversationId,
+      payload.direction ?? 'outbound',
+      payload.body,
+      payload.html_body ?? null,
+      JSON.stringify({ name: sender.display_name, email: sender.email }),
+      workspaceId,
+    ],
+  );
+
+  await pg.query(
+    `UPDATE conversations
+     SET last_message_at = NOW(), updated_at = NOW()
+     WHERE id::text = $1`,
+    [conversationId],
+  );
+
+  return mapMessage(result.rows[0]);
+}
+
+export async function updateConversation(
+  pg: Db,
+  id: string,
+  accountId: string,
+  workspaceId: string | null,
+  payload: UpdateConversationPayload,
+): Promise<Conversation | null> {
+  const sets: string[] = ['updated_at = NOW()'];
+  const values: unknown[] = [id, accountId, workspaceId];
+  let paramIndex = 4;
+
+  if (payload.status !== undefined) {
+    sets.push(`status = $${paramIndex++}`);
+    values.push(payload.status);
+  }
+  if (payload.priority !== undefined) {
+    sets.push(`priority = $${paramIndex++}`);
+    values.push(payload.priority);
+  }
+  if (payload.assigned_to !== undefined) {
+    sets.push(`assigned_to = $${paramIndex++}`);
+    values.push(payload.assigned_to);
+  }
+  if (payload.is_archived !== undefined) {
+    sets.push(`is_archived = $${paramIndex++}`);
+    values.push(payload.is_archived);
+  }
+  if (payload.is_starred !== undefined) {
+    sets.push(`is_starred = $${paramIndex++}`);
+    values.push(payload.is_starred);
+  }
+
+  if (sets.length === 1) {
+    const existing = await getConversation(pg, id, accountId, workspaceId);
+    return existing;
+  }
+
+  const result = await pg.query<ConversationRow>(
+    `UPDATE conversations
+     SET ${sets.join(', ')}
+     WHERE id::text = $1 AND account_id = $2 AND workspace_id = $3
+     RETURNING *`,
+    values,
+  );
+
+  if (result.rows.length === 0) return null;
+
+  const updated = result.rows[0];
+  const enriched = await getConversation(pg, updated.id, accountId, workspaceId);
+  return enriched;
+}
+
+export async function seedConversationIfEmpty(
+  pg: Db,
+  accountId: string,
+  workspaceId: string | null,
+  userId: string,
+): Promise<void> {
+  const existing = await pg.query<{ count: string }>(
+    'SELECT COUNT(*)::int AS count FROM conversations WHERE account_id = $1 AND workspace_id = $2',
+    [accountId, workspaceId],
+  );
+  if (parseInt(existing.rows[0]?.count ?? '0', 10) > 0) return;
+
+  const channelResult = await pg.query<{ id: string }>(
+    `INSERT INTO channels (name, platform, platform_metadata, account_id, workspace_id)
+     VALUES ('Demo WhatsApp', 'whatsapp', '{"phone": "+2348000000000"}'::jsonb, $1, $2)
+     ON CONFLICT DO NOTHING
+     RETURNING id`,
+    [accountId, workspaceId],
+  );
+  let channelId = channelResult.rows[0]?.id;
+  if (!channelId) {
+    const ch = await pg.query<{ id: string }>(
+      "SELECT id FROM channels WHERE name = 'Demo WhatsApp' LIMIT 1",
+    );
+    channelId = ch.rows[0]?.id;
+    if (!channelId) return;
+  }
+
+  const participants = [
+    {
+      id: 'cus_001', name: 'Alice Johnson',
+      lastMessage: 'Hi, I need help with my recent order — the tracking number seems incorrect.',
+      time: '-5m', direction: 'inbound',
+    },
+    {
+      id: 'cus_002', name: 'Bob Williams',
+      lastMessage: 'When will the Business plan invoice be generated this month?',
+      time: '-1h', direction: 'inbound',
+    },
+    {
+      id: 'cus_003', name: 'Carol Mbeki',
+      lastMessage: 'Thanks for the quick response! Everything is working perfectly now.',
+      time: '-3h', direction: 'inbound',
+    },
+  ];
+
+  for (const p of participants) {
+    const convo = await pg.query<{ id: string }>(
+      `INSERT INTO conversations (channel_id, subject, status, priority, assigned_to, participant_data, last_message_at, account_id, workspace_id)
+       VALUES ($1, $2, 'open', 'normal', $3, $4, NOW() - $5::interval, $6, $7)
+       RETURNING id`,
+      [channelId, `Chat with ${p.name}`, userId, JSON.stringify({ name: p.name, external_id: p.id }), p.time, accountId, workspaceId],
+    );
+
+    await pg.query(
+      `INSERT INTO messages (conversation_id, direction, body, sender_data, workspace_id)
+       VALUES ($1, $2, $3, $4, $5)`,
+      [convo.rows[0].id, p.direction, p.lastMessage, JSON.stringify({ name: p.name }), workspaceId],
+    );
+  }
+}

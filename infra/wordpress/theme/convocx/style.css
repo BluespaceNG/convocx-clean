@@ -1,0 +1,24 @@
+/*
+Theme Name: ConvoCX
+Theme URI: https://convocx.com
+Author: ConvoCX Design & Engineering
+Author URI: https://convocx.com
+Description: Brand-compliant WordPress theme for ConvoCX — unified messaging inbox. Homepage mirrors the app.convocx.com experience in light mode. Violet primary (#7c5cfc), Inter typography, Lucide icons.
+Version: 1.4.0
+Requires at least: 6.4
+Tested up to: 6.6
+Requires PHP: 8.1
+License: GPL-2.0-or-later
+License URI: https://www.gnu.org/licenses/gpl-2.0.html
+Text Domain: convocx
+Tags: custom-colors, custom-logo, custom-menu, editor-style, featured-images, full-site-editing, responsive-layout, threaded-comments, translation-ready
+*/
+
+/*
+ * ConvoCX Brand System
+ * Primary: #7c5cfc
+ * Typography: Inter
+ * Surface: #ffffff (light default)
+ * Dark surface: #0a0a14
+ * Icons: Lucide line icons
+ */

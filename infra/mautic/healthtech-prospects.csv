@@ -1,0 +1,16 @@
+email,firstname,lastname,company,industry,city,prospect_tier,email_verified,prospect_website,linkedin_url,campaign_group
+team@heliumhealth.com,Aderinsola,Oludiji,Helium Health,HealthTech,Lagos,A,false,heliumhealth.com,linkedin.com/company/helimum-health,template_a
+hello@mdaas.io,Oluwasogo,Okunlola,MDaaS Global,HealthTech,Ibadan,A,false,mdaas.io,linkedin.com/company/mdaas-global,template_b
+info@synlab.com.ng,,,SYNLAB Nigeria,Diagnostics,Lagos,A,false,synlab.com.ng,,template_a
+info@remedialhealth.com,Samuel,Okonkwo,Remedial Health,HealthTech,Lagos,A,false,remedial.health,linkedin.com/company/remedial-health,template_b
+hi@clafiya.com,Temie,Giwa-Tubosun,Clafiya,HealthTech,Lagos,A,false,clafiya.com,linkedin.com/company/clafiya,template_a
+contact@field.inc,,,Field Intelligence,HealthTech,Abuja,B,false,field.inc,,template_a
+hello@lifebank.ng,,,LifeBank,HealthTech,Lagos,B,false,lifebank.ng,,template_b
+info@wellvis.org,,,Wellvis,HealthTech,Abuja,B,false,wellvis.org,,template_a
+contact@reliancehealthinc.co,,,Reliance Health,HealthTech,Lagos,B,false,reliancehealthinc.co,,template_b
+info@medbury.com.ng,,,Medbury Medical Services,HealthTech,Lagos,B,false,medbury.com.ng,,template_a
+info@evercare.ng,,,Evercare Hospital,HealthTech,Lagos,B,false,evercare.ng,,template_b
+info@54gene.com,,,54gene,HealthTech,Lagos,C,false,54gene.com,,not_targeted
+contact@8medical.com,,,Eight Medical,HealthTech,Lagos,C,false,8medical.com,,not_targeted
+info@novohealthafrica.com,,,Novo Health Africa,HealthTech,Lagos,C,false,novohealthafrica.com,,not_targeted
+hello@noorhealth.com,,,Noor Health,HealthTech,Lagos,C,false,noorhealth.com,,not_targeted

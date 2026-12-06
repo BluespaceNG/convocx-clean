@@ -1,0 +1,69 @@
+# ConvoCX - Staging Stack (overrides prod: uses GHCR images + staging domain)
+# TLS terminated at Cloudflare Tunnel edge. Traefik serves HTTP-only internally.
+# Usage: docker compose -f docker-compose.prod.yml -f docker-compose.staging.yml up -d
+#
+# Staging tracks the develop branch (CON-494): CI tags staging-bound images
+# develop-backend / develop-frontend. Production uses main-backend / main-frontend.
+#
+# LXC note: AppArmor is disabled in prod compose. No need to re-declare here.
+services:
+  backend:
+    image: ghcr.io/bluespaceng/convocx/convox:develop-backend
+    pull_policy: always
+    environment:
+      NODE_ENV: staging
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY}
+      DEPLOY_WEBHOOK_SECRET: ${DEPLOY_WEBHOOK_SECRET:-}
+      FRONTEND_URL: https://${STAGING_DOMAIN}
+      AUTO_MIGRATE: "1"
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.convocx-api-staging.rule=Host(`${STAGING_DOMAIN}`) && PathPrefix(`/api`)"
+      - "traefik.http.routers.convocx-api-staging.entrypoints=web"
+      - "traefik.http.routers.convocx-api-staging.service=convocx-api-staging"
+      - "traefik.http.services.convocx-api-staging.loadbalancer.server.port=3001"
+
+  frontend:
+    image: ghcr.io/bluespaceng/convocx/convox:develop-frontend
+    pull_policy: always
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.convocx-web-staging.rule=Host(`${STAGING_DOMAIN}`)"
+      - "traefik.http.routers.convocx-web-staging.entrypoints=web"
+      - "traefik.http.routers.convocx-web-staging.service=convocx-web-staging"
+      - "traefik.http.services.convocx-web-staging.loadbalancer.server.port=80"
+
+  traefik:
+    image: traefik:latest
+    ports:
+      - "80:80"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost/ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    command:
+      - "--providers.docker=true"
+      - "--providers.docker.exposedbydefault=false"
+      - "--entrypoints.web.address=:80"
+      - "--ping=true"
+      - "--ping.entrypoint=web"
+      - "--api.dashboard=true"
+      - "--metrics.prometheus=true"
+      - "--metrics.prometheus.addEntryPointsLabels=true"
+      - "--metrics.prometheus.addServicesLabels=true"
+
+  # Disable landing page on staging — conflicts with frontend SPA routing
+  # Both register Host(${PRODUCTION_DOMAIN}) which resolves to staging.convocx.com
+  landing:
+    deploy:
+      replicas: 0
+
+  # Deploy webhook no longer lives in this stack — it runs as the standalone
+  # "convox-deploy" compose project (docker-compose.deploy-webhook.yml) so
+  # stack deploys cannot recreate it mid-flight. Its Traefik route uses
+  # Host(${APP_DOMAIN}), which .env.staging sets to staging.convocx.com.
+
+  # LXC security_opt already declared in prod compose — no overrides needed

@@ -1,0 +1,19 @@
+{
+  "_comment": "Maps issue documents to friendly S3 folder paths. Pattern: {issueIdentifier}/{docKey} -> friendly path under documents/",
+  "rootPrefix": "documents/",
+  "mappings": {
+    "BLU-12/plan": "content/brand/docs/brand-guidelines",
+    "BLU-12/brand-guidelines": "content/brand/docs/brand-guidelines",
+    "BLU-12/design-tokens": "content/brand/styles/design-tokens",
+    "BLU-12/logo": "content/brand/logos/logo",
+    "BLU-12/typography": "content/brand/docs/typography",
+    "BLU-12/color-palette": "content/brand/docs/color-palette"
+  },
+  "defaultMappings": {
+    "*/plan": "plans/{issueIdentifier}",
+    "*/brand-*": "content/brand/docs/{docKey}",
+    "*/design-tokens": "content/brand/styles/{docKey}",
+    "*/logo": "content/brand/logos/{docKey}"
+  },
+  "fallbackPattern": "documents/{issueIdentifier}/{docKey}"
+}

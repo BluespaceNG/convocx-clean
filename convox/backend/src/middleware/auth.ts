@@ -1,0 +1,171 @@
+import { Response, NextFunction } from 'express';
+import jwt from 'jsonwebtoken';
+import { Pool, PoolClient } from 'pg';
+import { config } from '../config';
+import { logger } from '../config/logger';
+import { PlanTier, PlanStatus } from '../services/paystack';
+import { getUserRbac, type UserRbac } from '../services/rbac';
+import { AuthenticatedRequest, AuthInfo, PLAN_LEVEL } from './types';
+
+interface JwtPayload {
+  userId: string;
+  email: string;
+  accountId: string;
+  impersonatedBy?: string;
+  impersonatedAt?: string;
+}
+
+/**
+ * Reset the per-session RLS GUCs and return the connection to the pool.
+ * Called exactly once when the response completes (finish or close).
+ */
+async function resetSessionContext(client: PoolClient): Promise<void> {
+  try {
+    await client.query("SELECT set_config('app.workspace_id', NULL, false)");
+    await client.query("SELECT set_config('app.user_id', NULL, false)");
+  } finally {
+    client.release();
+  }
+}
+
+export function authMiddleware(required: boolean = true) {
+  return async (req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void> => {
+    const header = req.headers.authorization;
+    if (!header || !header.startsWith('Bearer ')) {
+      if (required) {
+        res.status(401).json({ error: 'Authentication required' });
+        return;
+      }
+      next();
+      return;
+    }
+
+    const token = header.slice(7);
+    let payload: JwtPayload;
+
+    try {
+      payload = jwt.verify(token, config.jwt.secret) as JwtPayload;
+    } catch (err) {
+      if (required) {
+        res.status(401).json({ error: 'Invalid or expired token' });
+        return;
+      }
+      next();
+      return;
+    }
+
+    const pg: Pool = req.app.locals.pg;
+    let auth: AuthInfo;
+
+    try {
+      const result = await pg.query<{
+        user_id: string;
+        user_email: string;
+        account_id: string;
+        account_name: string;
+        workspace_id: string | null;
+        plan: PlanTier;
+        plan_status: PlanStatus;
+        created_at: string;
+        next_payment_date: string | null;
+        subscription_code: string | null;
+      }>(
+        `SELECT u.id AS user_id, u.email AS user_email,
+                a.id AS account_id, a.name AS account_name,
+                COALESCE(u.workspace_id, a.workspace_id) AS workspace_id,
+                a.plan, a.plan_status, a.created_at,
+                a.next_payment_date, a.subscription_code
+         FROM users u
+         JOIN accounts a ON a.id = u.account_id
+         WHERE u.id = $1 AND a.id = $2`,
+        [payload.userId, payload.accountId],
+      );
+
+      if (result.rows.length === 0) {
+        if (required) {
+          res.status(401).json({ error: 'Account not found' });
+          return;
+        }
+        next();
+        return;
+      }
+
+      const row = result.rows[0];
+
+      let rbac: UserRbac = { role: 'agent', roleLabel: 'Agent', superAdminStage: null, isSuperAdmin: false, canImpersonate: false, permissions: [] };
+      try {
+        rbac = await getUserRbac(pg, row.user_id);
+      } catch (rbacErr) {
+        logger.warn({ err: rbacErr }, 'Failed to load RBAC for user; falling back to agent role');
+      }
+
+      auth = {
+        userId: row.user_id,
+        userEmail: row.user_email,
+        accountId: row.account_id,
+        accountName: row.account_name,
+        workspaceId: row.workspace_id,
+        plan: {
+          tier: row.plan,
+          status: row.plan_status,
+          level: PLAN_LEVEL[row.plan] ?? 0,
+        },
+        createdAt: row.created_at,
+        nextPaymentDate: row.next_payment_date,
+        subscriptionCode: row.subscription_code,
+        role: rbac.role,
+        roleLabel: rbac.roleLabel,
+        permissions: rbac.permissions,
+        superAdminStage: rbac.superAdminStage,
+        isSuperAdmin: rbac.isSuperAdmin,
+        canImpersonate: rbac.canImpersonate,
+        impersonatedBy: payload.impersonatedBy ?? null,
+        impersonatedAt: payload.impersonatedAt ?? null,
+      };
+    } catch (err) {
+      if (required) {
+        logger.error({ err }, 'Auth middleware database error');
+        res.status(500).json({ error: 'Authentication error' });
+        return;
+      }
+      next();
+      return;
+    }
+
+    // Set the per-request RLS session context. The pool is shared, so we grab a
+    // dedicated client for this request: the GUCs apply to that connection only
+    // and are reset (back to NULL) before the client is returned to the pool, so
+    // workspace context never leaks across requests reusing the same connection.
+    let client: PoolClient | null = null;
+    try {
+      client = await pg.connect();
+      await client.query('SELECT set_config($1, $2, false)', ['app.workspace_id', auth.workspaceId]);
+      await client.query('SELECT set_config($1, $2, false)', ['app.user_id', auth.userId]);
+    } catch (err) {
+      if (client) client.release();
+      if (required) {
+        logger.error({ err }, 'Failed to set RLS session context');
+        res.status(500).json({ error: 'Authentication error' });
+        return;
+      }
+      next();
+      return;
+    }
+
+    req.db = client;
+    req.auth = auth;
+
+    let cleanedUp = false;
+    const cleanup = () => {
+      if (cleanedUp || !client) return;
+      cleanedUp = true;
+      resetSessionContext(client).catch((err) => {
+        logger.warn({ err }, 'Failed to reset RLS session context');
+      });
+    };
+    res.on('finish', cleanup);
+    res.on('close', cleanup);
+
+    next();
+  };
+}

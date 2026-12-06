@@ -1,0 +1,358 @@
+import type { Pool, PoolClient } from 'pg';
+import { logger } from '../config/logger';
+import {
+  refreshGmailAccessToken,
+  listGmailMessages,
+  getGmailMessage,
+  parseGmailMessage,
+  sendGmailMessage,
+  type GmailParsedMessage,
+} from './gmail';
+import { decryptCredentials } from '../utils/crypto';
+import type { Db } from './conversations';
+
+// Email channel ingest — streams owned-Gmail-OAuth mail into the unified inbox
+// (PRD FR-3.2.5, FR-2.1). For each connected email channel we:
+//   1. decrypt the stored refresh token,
+//   2. refresh the short-lived access token,
+//   3. list unread/new messages (optionally since a cursor),
+//   4. upsert the conversation (keyed by threadId) + message rows (keyed by
+//      Gmail message id) inside the channel's workspace,
+//   5. reply outbound messages go back out through Gmail (FR-2.4).
+//
+// Upserts are idempotent: the same message/thread can be polled repeatedly
+// without duplicating rows. This poller is the direct channel path for
+// native inbox delivery.
+//
+// RLS note: channels/conversations/messages carry workspace-scoped RLS
+// (CON-834/838). The poller therefore runs each channel's upserts on a
+// dedicated connection with the session GUCs set to the channel's workspace +
+// an active member of that workspace (the channel's creator when available),
+// so the writes are visible to the tenant and never leak across workspaces.
+
+interface EmailChannelRow {
+  id: string;
+  name: string;
+  credentials: Record<string, unknown>;
+  account_id: string;
+  workspace_id: string | null;
+  created_by: string | null;
+}
+
+interface ConversationRow {
+  id: string;
+}
+
+interface MessageRow {
+  id: string;
+}
+
+const MAX_POLL_MESSAGES = 50;
+
+export async function listEmailChannels(pg: Db): Promise<EmailChannelRow[]> {
+  const result = await pg.query<EmailChannelRow>(
+    `SELECT id, name, credentials, account_id, workspace_id, created_by
+     FROM channels
+     WHERE platform = 'email' AND is_active = true
+     ORDER BY created_at ASC`,
+  );
+  return result.rows;
+}
+
+async function resolveSessionUser(pg: Pool | PoolClient, channel: EmailChannelRow): Promise<string | null> {
+  // Prefer the channel creator, else any active member of the workspace.
+  if (channel.workspace_id) {
+    if (channel.created_by) {
+      const member = await pg.query<{ id: string }>(
+        `SELECT wm.user_id AS id FROM workspace_members wm
+         WHERE wm.workspace_id = $1 AND wm.user_id = $2 AND wm.status = 'active'
+         LIMIT 1`,
+        [channel.workspace_id, channel.created_by],
+      );
+      if (member.rows[0]) return member.rows[0].id;
+    }
+    const member = await pg.query<{ id: string }>(
+      `SELECT wm.user_id AS id FROM workspace_members wm
+       WHERE wm.workspace_id = $1 AND wm.status = 'active'
+       ORDER BY wm.joined_at ASC NULLS LAST
+       LIMIT 1`,
+      [channel.workspace_id],
+    );
+    if (member.rows[0]) return member.rows[0].id;
+  }
+  return null;
+}
+
+async function withChannelSession<T>(
+  pool: Pool,
+  channel: EmailChannelRow,
+  fn: (client: PoolClient) => Promise<T>,
+): Promise<T> {
+  const client = await pool.connect();
+  try {
+    await client.query('SELECT set_config($1, $2, false)', ['app.workspace_id', channel.workspace_id]);
+    const userId = await resolveSessionUser(client, channel);
+    await client.query('SELECT set_config($1, $2, false)', ['app.user_id', userId]);
+    return await fn(client);
+  } finally {
+    await client.query("SELECT set_config('app.workspace_id', NULL, false)").catch(() => {});
+    await client.query("SELECT set_config('app.user_id', NULL, false)").catch(() => {});
+    client.release();
+  }
+}
+
+export async function refreshTokenForChannel(channel: EmailChannelRow): Promise<string> {
+  const creds = decryptCredentials(channel.credentials) as Record<string, string>;
+  if (!creds.refreshToken) {
+    throw new Error(`Email channel ${channel.id} has no Gmail refresh token`);
+  }
+  const tokens = await refreshGmailAccessToken(creds.refreshToken);
+  return tokens.access_token;
+}
+
+export async function getGmailCredentials(
+  channel: EmailChannelRow,
+): Promise<{ accessToken: string; email: string }> {
+  const accessToken = await refreshTokenForChannel(channel);
+  const creds = decryptCredentials(channel.credentials) as Record<string, string>;
+  return { accessToken, email: creds.email || '' };
+}
+
+export async function findOrCreateConversationForEmail(
+  pg: Db,
+  channel: EmailChannelRow,
+  parsed: GmailParsedMessage,
+): Promise<ConversationRow> {
+  const existing = await pg.query<ConversationRow>(
+    `SELECT id FROM conversations
+     WHERE channel_id = $1 AND external_id = $2
+     LIMIT 1`,
+    [channel.id, parsed.threadId],
+  );
+  if (existing.rows[0]) return existing.rows[0];
+
+  const subject = parsed.subject || '(no subject)';
+  const participantName = parsed.fromName || parsed.fromEmail || 'Unknown';
+  const result = await pg.query<ConversationRow>(
+    `INSERT INTO conversations (
+       channel_id, external_id, subject, status, priority,
+       participant_data, last_message_at, account_id, workspace_id
+     ) VALUES ($1, $2, $3, 'open', 'normal', $4, NOW(), $5, $6)
+     RETURNING id`,
+    [
+      channel.id,
+      parsed.threadId,
+      subject.slice(0, 500),
+      JSON.stringify({
+        name: participantName,
+        email: parsed.fromEmail,
+        thumbnail: null,
+      }),
+      channel.account_id,
+      channel.workspace_id,
+    ],
+  );
+  return result.rows[0];
+}
+
+export async function upsertEmailMessage(
+  pg: Db,
+  conversationId: string,
+  channel: EmailChannelRow,
+  parsed: GmailParsedMessage,
+): Promise<MessageRow> {
+  const existing = await pg.query<MessageRow>(
+    `SELECT id FROM messages
+     WHERE conversation_id = $1 AND external_id = $2
+     LIMIT 1`,
+    [conversationId, parsed.id],
+  );
+  if (existing.rows[0]) return existing.rows[0];
+
+  const senderData = {
+    name: parsed.fromName || parsed.fromEmail || 'Unknown',
+    email: parsed.fromEmail,
+    type: 'user',
+    thumbnail: null,
+  };
+  const metadata = {
+    messageId: parsed.messageId,
+    inReplyTo: parsed.inReplyTo,
+    references: parsed.references,
+    threadId: parsed.threadId,
+    date: parsed.date,
+    attachments: parsed.attachments,
+  };
+
+  const result = await pg.query<MessageRow>(
+    `INSERT INTO messages (
+       conversation_id, external_id, direction, body, html_body,
+       metadata, sender_data, workspace_id, created_at, delivered_at
+     ) VALUES ($1, $2, 'inbound', $3, $4, $5, $6, $7, NOW(), NOW())
+     RETURNING id`,
+    [
+      conversationId,
+      parsed.id,
+      parsed.textBody,
+      parsed.htmlBody,
+      JSON.stringify(metadata),
+      JSON.stringify(senderData),
+      channel.workspace_id,
+    ],
+  );
+
+  await pg.query(
+    `UPDATE conversations
+     SET last_message_at = NOW(), updated_at = NOW()
+     WHERE id = $1`,
+    [conversationId],
+  );
+
+  return result.rows[0];
+}
+
+export interface EmailPollResult {
+  channelId: string;
+  newConversations: number;
+  newMessages: number;
+  error?: string;
+}
+
+/**
+ * Poll all active email channels for a single workspace/account via a request-
+ * scoped client (the caller has already set the RLS session GUCs). Used by the
+ * per-workspace manual sync endpoint.
+ */
+export async function pollWorkspaceEmailChannels(
+  pg: Db,
+  opts: { since?: string } = {},
+): Promise<EmailPollResult[]> {
+  const channels = await listEmailChannels(pg);
+  const results: EmailPollResult[] = [];
+  for (const channel of channels) {
+    try {
+      results.push(await pollEmailChannel(pg, channel, opts));
+    } catch (err: any) {
+      logger.error({ err, channelId: channel.id }, 'Email channel poll failed');
+      results.push({ channelId: channel.id, newConversations: 0, newMessages: 0, error: err.message });
+    }
+  }
+  return results;
+}
+
+/**
+ * Poll a single email channel for new messages and stream them into the inbox.
+ * `since` (RFC 2822-ish timestamp) narrows the Gmail query to new mail only.
+ */
+export async function pollEmailChannel(
+  pg: Db,
+  channel: EmailChannelRow,
+  opts: { since?: string; maxResults?: number } = {},
+): Promise<EmailPollResult> {
+  const { accessToken } = await getGmailCredentials(channel);
+
+  const queryParts = ['in:inbox'];
+  if (opts.since) queryParts.push(`after:${opts.since}`);
+  const list = await listGmailMessages(accessToken, {
+    query: queryParts.join(' '),
+    maxResults: opts.maxResults ?? MAX_POLL_MESSAGES,
+  });
+
+  const ids = (list.messages ?? []).map((m) => m.id);
+  let newConversations = 0;
+  let newMessages = 0;
+
+  for (const id of ids) {
+    try {
+      const full = await getGmailMessage(accessToken, id, 'full');
+      const parsed = parseGmailMessage(full);
+      const convo = await findOrCreateConversationForEmail(pg, channel, parsed);
+      const existingConvo = await pg.query<{ count: string }>(
+        'SELECT COUNT(*)::int AS count FROM messages WHERE conversation_id = $1',
+        [convo.id],
+      );
+      const priorCount = parseInt(existingConvo.rows[0]?.count ?? '0', 10);
+      await upsertEmailMessage(pg, convo.id, channel, parsed);
+      const newCount = parseInt(
+        (await pg.query<{ count: string }>('SELECT COUNT(*)::int AS count FROM messages WHERE conversation_id = $1', [convo.id])).rows[0]?.count ?? '0',
+        10,
+      );
+      if (newCount > priorCount) {
+        newMessages += newCount - priorCount;
+        if (priorCount === 0) newConversations += 1;
+      }
+    } catch (err: any) {
+      logger.warn({ err, channelId: channel.id, messageId: id }, 'Failed to ingest Gmail message');
+    }
+  }
+
+  return { channelId: channel.id, newConversations, newMessages };
+}
+
+/**
+ * Poll all active email channels across all workspaces. Returns per-channel
+ * results. Used by the periodic poller and the manual sync endpoint. Each
+ * channel's writes run on a dedicated connection with the workspace/member
+ * session GUCs so RLS stays intact for background ingestion.
+ */
+export async function pollAllEmailChannels(
+  pool: Pool,
+  opts: { since?: string } = {},
+): Promise<EmailPollResult[]> {
+  const channels = await listEmailChannels(pool);
+  const results: EmailPollResult[] = [];
+  for (const channel of channels) {
+    try {
+      const result = await withChannelSession(pool, channel, (client) => pollEmailChannel(client, channel, opts));
+      results.push(result);
+    } catch (err: any) {
+      logger.error({ err, channelId: channel.id }, 'Email channel poll failed');
+      results.push({ channelId: channel.id, newConversations: 0, newMessages: 0, error: err.message });
+    }
+  }
+  return results;
+}
+
+export interface EmailReplyResult {
+  gmailMessageId: string;
+  gmailThreadId: string;
+}
+
+/**
+ * Send a reply back through Gmail for an email conversation (FR-2.4). Returns
+ * the Gmail-side message + thread ids so the caller can persist the outbound
+ * message with the correct external_id.
+ */
+export async function sendEmailReply(
+  pg: Db,
+  channel: EmailChannelRow,
+  conversation: { id: string; external_id: string | null; subject: string | null },
+  opts: { to: string; body: string; htmlBody?: string },
+): Promise<EmailReplyResult> {
+  const { accessToken, email } = await getGmailCredentials(channel);
+
+  // Resolve the thread context (Message-ID / References) from the last inbound
+  // message so the reply lands in the same Gmail thread.
+  const lastMsg = await pg.query<{ metadata: Record<string, unknown> }>(
+    `SELECT metadata FROM messages
+     WHERE conversation_id = $1 AND direction = 'inbound'
+     ORDER BY created_at DESC LIMIT 1`,
+    [conversation.id],
+  );
+  const meta = (lastMsg.rows[0]?.metadata ?? {}) as Record<string, unknown>;
+  const messageId = typeof meta.messageId === 'string' ? meta.messageId : undefined;
+  const references = typeof meta.references === 'string' ? meta.references : undefined;
+
+  const result = await sendGmailMessage(accessToken, {
+    to: opts.to,
+    subject: conversation.subject?.replace(/^(Re:\s*)+/i, 'Re: ') || 'Re: (no subject)',
+    textBody: opts.body,
+    htmlBody: opts.htmlBody,
+    threadId: conversation.external_id ?? undefined,
+    inReplyTo: messageId,
+    references,
+    from: email,
+  });
+
+  return { gmailMessageId: result.id, gmailThreadId: result.threadId };
+}

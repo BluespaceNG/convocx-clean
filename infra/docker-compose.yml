@@ -1,0 +1,334 @@
+services:
+  # Reverse Proxy
+  traefik:
+    image: traefik:v3.0
+    container_name: marketing-traefik
+    command:
+      - "--api.dashboard=true"
+      - "--providers.docker=true"
+      - "--providers.docker.exposedbydefault=false"
+      - "--entrypoints.web.address=:80"
+      - "--entrypoints.websecure.address=:443"
+      - "--certificatesresolvers.letsencrypt.acme.httpchallenge=true"
+      - "--certificatesresolvers.letsencrypt.acme.httpchallenge.entrypoint=web"
+      - "--certificatesresolvers.letsencrypt.acme.email=${ACME_EMAIL}"
+      - "--certificatesresolvers.letsencrypt.acme.storage=/letsencrypt/acme.json"
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - traefik-letsencrypt:/letsencrypt
+      - ./traefik/traefik.yml:/etc/traefik/traefik.yml:ro
+    networks:
+      - marketing-stack
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck", "--ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Mautic - Marketing Automation
+  mautic-db:
+    image: mysql:8.0
+    container_name: marketing-mautic-db
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MAUTIC_DB_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${MAUTIC_DB_NAME}
+      MYSQL_USER: ${MAUTIC_DB_USER}
+      MYSQL_PASSWORD: ${MAUTIC_DB_PASSWORD}
+    volumes:
+      - mautic-db-data:/var/lib/mysql
+    networks:
+      - marketing-stack
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${MAUTIC_DB_ROOT_PASSWORD}"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  mautic:
+    image: mautic/mautic:v5
+    container_name: marketing-mautic
+    depends_on:
+      mautic-db:
+        condition: service_healthy
+    environment:
+      MAUTIC_DB_HOST: mautic-db
+      MAUTIC_DB_PORT: 3306
+      MAUTIC_DB_NAME: ${MAUTIC_DB_NAME}
+      MAUTIC_DB_USER: ${MAUTIC_DB_USER}
+      MAUTIC_DB_PASSWORD: ${MAUTIC_DB_PASSWORD}
+      MAUTIC_RUN_CRON_JOBS: "true"
+      MAUTIC_PHP_LIMITS_MEMORY_LIMIT: 512M
+      MAUTIC_PHP_LIMITS_MAX_EXECUTION_TIME: 120
+      PHP_MEMORY_LIMIT: 512M
+      SMTP_HOST: ${SMTP_HOST}
+      SMTP_PORT: ${SMTP_PORT}
+      SMTP_USER: ${SMTP_USER}
+      SMTP_PASSWORD: ${SMTP_PASSWORD}
+      MAILER_FROM: ${MAILER_FROM}
+      MAILER_FROM_NAME: ${MAILER_FROM_NAME}
+      MAUTIC_URL: ${MAUTIC_URL}
+      # S3 Storage for media uploads (via S3 plugin)
+      MAUTIC_S3_ENDPOINT: ${S3_ENDPOINT}
+      MAUTIC_S3_BUCKET: ${S3_MAUTIC_BUCKET}
+      MAUTIC_S3_REGION: ${S3_REGION}
+      MAUTIC_S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      MAUTIC_S3_SECRET_KEY: ${S3_SECRET_KEY}
+      MAUTIC_S3_PREFIX: mautic-uploads
+      # Currency
+      DEFAULT_CURRENCY: ${DEFAULT_CURRENCY:-NGN}
+      # IP Lookup (MaxMind GeoLite2)
+      MAUTIC_IP_LOOKUP_MAXMIND_LICENSE_KEY: ${MAUTIC_IP_LOOKUP_MAXMIND_LICENSE_KEY:-}
+    volumes:
+      - mautic-data:/var/www/html
+      - ./mautic/configure-cron-jobs.sh:/docker-entrypoint-init.d/configure-cron-jobs.sh:ro
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.mautic.rule=Host(`${MAUTIC_DOMAIN}`)"
+      - "traefik.http.routers.mautic.entrypoints=web"
+      - "traefik.http.services.mautic.loadbalancer.server.port=80"
+    networks:
+      - marketing-stack
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:80/"]
+      interval: 60s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+
+  # n8n - Workflow Automation
+  n8n-db:
+    image: postgres:15
+    container_name: marketing-n8n-db
+    environment:
+      POSTGRES_USER: ${N8N_DB_USER}
+      POSTGRES_PASSWORD: ${N8N_DB_PASSWORD}
+      POSTGRES_DB: ${N8N_DB_NAME}
+    volumes:
+      - n8n-db-data:/var/lib/postgresql/data
+    networks:
+      - marketing-stack
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${N8N_DB_USER} -d ${N8N_DB_NAME}"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  n8n:
+    image: n8nio/n8n:latest
+    container_name: marketing-n8n
+    depends_on:
+      n8n-db:
+        condition: service_healthy
+    environment:
+      DB_TYPE: postgresdb
+      DB_POSTGRESDB_HOST: n8n-db
+      DB_POSTGRESDB_PORT: 5432
+      DB_POSTGRESDB_DATABASE: ${N8N_DB_NAME}
+      DB_POSTGRESDB_USER: ${N8N_DB_USER}
+      DB_POSTGRESDB_PASSWORD: ${N8N_DB_PASSWORD}
+      N8N_SECURE_COOKIE: "true"
+      N8N_HOST: ${N8N_DOMAIN}
+      N8N_PORT: 5678
+      N8N_PROTOCOL: https
+      N8N_USER_MANAGEMENT_DISABLED: "false"
+      WEBHOOK_URL: https://${N8N_DOMAIN}/
+      GENERIC_TIMEZONE: ${TIMEZONE}
+      # S3 Storage Configuration for file nodes
+      N8N_DEFAULT_BINARY_DATA_MODE: filesystem
+      S3_ENDPOINT: ${S3_ENDPOINT}
+      S3_REGION: ${S3_REGION}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY}
+      S3_BUCKET: ${S3_BUCKET}
+      S3_BUCKET_URL: ${S3_BUCKET_URL}
+      # Currency Configuration
+      DEFAULT_CURRENCY: ${DEFAULT_CURRENCY:-NGN}
+    volumes:
+      - n8n-data:/home/node/.n8n
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.n8n.rule=Host(`${N8N_DOMAIN}`)"
+      - "traefik.http.routers.n8n.entrypoints=web"
+      - "traefik.http.services.n8n.loadbalancer.server.port=5678"
+    networks:
+      - marketing-stack
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:5678/healthz"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+  # Tracardi - Customer Data Platform
+  tracardi-es:
+    image: elasticsearch:8.11.0
+    container_name: marketing-tracardi-es
+    environment:
+      discovery.type: single-node
+      ES_JAVA_OPTS: "-Xms512m -Xmx512m"
+      xpack.security.enabled: "true"
+      xpack.security.enrollment.enabled: "false"
+      xpack.security.http.ssl.enabled: "false"
+      ELASTIC_PASSWORD: ${ES_PASSWORD}
+    volumes:
+      - tracardi-es-data:/usr/share/elasticsearch/data
+    networks:
+      - marketing-stack
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf -u elastic:${ES_PASSWORD} http://localhost:9200/ || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+      nofile:
+        soft: 65536
+        hard: 65536
+
+  tracardi:
+    image: tracardi/tracardi:latest
+    container_name: marketing-tracardi
+    depends_on:
+      tracardi-es:
+        condition: service_healthy
+    environment:
+      ELASTICSEARCH_HOST: http://elastic:${ES_PASSWORD}@tracardi-es:9200
+      ELASTICSEARCH_PORT: 9200
+      API_URL: https://${TRACARDI_DOMAIN}
+      REDIS_HOST: tracardi-redis
+      REDIS_PORT: 6379
+      TRACARDI_LOG_LEVEL: INFO
+      # S3 Storage for data exports and backups
+      TRACARDI_S3_ENDPOINT: ${S3_ENDPOINT}
+      TRACARDI_S3_BUCKET: ${S3_TRACARDI_BUCKET}
+      TRACARDI_S3_REGION: ${S3_REGION}
+      TRACARDI_S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      TRACARDI_S3_SECRET_KEY: ${S3_SECRET_KEY}
+      TRACARDI_S3_PREFIX: tracardi-data
+      # Currency
+      DEFAULT_CURRENCY: ${DEFAULT_CURRENCY:-NGN}
+    volumes:
+      - tracardi-data:/tracardi/data
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.tracardi.rule=Host(`${TRACARDI_DOMAIN}`)"
+      - "traefik.http.routers.tracardi.entrypoints=web"
+      - "traefik.http.services.tracardi.loadbalancer.server.port=8181"
+    networks:
+      - marketing-stack
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8181/"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+  tracardi-redis:
+    image: redis:7-alpine
+    container_name: marketing-tracardi-redis
+    networks:
+      - marketing-stack
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Paperclip Backup - Unified per-company backup to S3
+  paperclip-backup:
+    image: node:20-alpine
+    container_name: paperclip-backup
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256M
+        reservations:
+          cpus: '0.25'
+          memory: 128M
+    entrypoint: |
+      sh -c '
+        set -e
+        cd /app/infra
+        echo "--- Paperclip backup service started at $$(date -u +%Y-%m-%dT%H:%M:%SZ) ---"
+        echo "Interval: ${BACKUP_INTERVAL_MINUTES:-3} min | Full snapshot: every 60 min"
+        node paperclip-backup.js 2>&1
+      '
+    volumes:
+      - ..:/app:ro
+    env_file:
+      - ../.env
+    environment:
+      - BACKUP_ENABLED=${BACKUP_ENABLED:-true}
+      - BACKUP_INTERVAL_MINUTES=${BACKUP_INTERVAL_MINUTES:-3}
+    restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Content Sync - Syncs content/ to S3 every 3 minutes (legacy, replaced by paperclip-backup)
+  content-sync:
+    image: node:20-alpine
+    container_name: marketing-content-sync
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256M
+        reservations:
+          cpus: '0.25'
+          memory: 128M
+    entrypoint: |
+      sh -c '
+        set -e
+        cd /app/infra
+        while true; do
+          echo "--- Content sync started at $$(date -u +%Y-%m-%dT%H:%M:%SZ) ---"
+          node sync-content-to-s3.js || echo "  ~ Sync exited with $$?, continuing loop"
+          echo "--- Sync finished, sleeping ${CONTENT_SYNC_INTERVAL:-180}s ---"
+          sleep "${CONTENT_SYNC_INTERVAL:-180}"
+        done
+      '
+    volumes:
+      - ..:/app:ro
+    env_file:
+      - ../.env
+    environment:
+      - CONTENT_SYNC_INTERVAL=${CONTENT_SYNC_INTERVAL:-180}
+    profiles:
+      - legacy
+    restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  marketing-stack:
+    driver: bridge
+
+volumes:
+  traefik-letsencrypt:
+  mautic-db-data:
+  mautic-data:
+  n8n-db-data:
+  n8n-data:
+  tracardi-es-data:
+  tracardi-data:

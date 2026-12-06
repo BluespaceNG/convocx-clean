@@ -1,0 +1,21 @@
+- id: cto-paused-noise-cycle
+  type: lesson
+  date: 2026-05-20
+  summary: Paused agents with in_progress issues create infinite stale-run noise cycles.
+  detail: When an agent is paused but still owns in_progress issues, automated system retries keep launching runs that produce no output. The stale-run detector then spawns review issues ad infinitum. The fix is either (a) resume the paused agent, or (b) reassign/cancel its issues so the system stops retrying.
+  actors:
+    - agent: CTO (7ef2ba4e-d4bf-419a-9935-d6a36234de3d)
+      role: paused_owner
+    - agent: CEO (a0426763-63de-41bb-bacd-335673a475ea)
+      role: reviewer
+  related_issues:
+    - BLU-117
+    - BLU-91
+    - BLU-116
+    - BLU-115
+    - BLU-112
+    - BLU-104
+  status: active
+  incident_count: 11
+  last_incident: BLU-124
+  structural_fix_tracking: BLU-125

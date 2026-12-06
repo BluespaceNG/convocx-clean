@@ -1,0 +1,81 @@
+groups:
+  - name: convox-critical
+    rules:
+      - alert: APIHighErrorRate
+        expr: |
+          rate(convox_http_requests_total{status_code=~"5.."}[5m])
+          /
+          rate(convox_http_requests_total[5m]) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "API 5xx error rate > 5%"
+          description: "The 5xx error rate is {{ $value | humanizePercentage }} over the last 5 minutes."
+
+      - alert: APIDown
+        expr: up{job="convox-backend"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Backend API is down"
+          description: "The backend service has been unreachable for more than 1 minute."
+
+  - name: convox-infra
+    rules:
+      - alert: PostgresDown
+        expr: up{job="convox-postgres"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "PostgreSQL is unreachable"
+          description: "The PostgreSQL exporter cannot reach the database."
+
+      - alert: RedisDown
+        expr: up{job="convox-redis"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Redis is unreachable"
+          description: "The Redis exporter cannot reach the cache."
+
+      - alert: HighDatabaseConnections
+        expr: pg_stat_database_numbackends{datname="convox"} > 50
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High PostgreSQL connection count"
+          description: "PostgreSQL has {{ $value }} active connections."
+
+      - alert: HighRedisMemory
+        expr: redis_memory_used_bytes / redis_memory_max_bytes > 0.85
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Redis memory usage > 85%"
+          description: "Redis memory is at {{ $value | humanizePercentage }} of max."
+
+  - name: convox-backup
+    rules:
+      - alert: BackupStale
+        expr: time() - convox_backup_last_success_timestamp_seconds > 93600
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Database backup is stale (>26h)"
+          description: "Last successful backup was {{ $value | humanizeDuration }} ago."
+
+      - alert: BackupMissing
+        expr: convox_backup_last_success_timestamp_seconds == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "No database backup found"
+          description: "No backup status recorded. Check backup cron and script."

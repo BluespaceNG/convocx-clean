@@ -1,0 +1,229 @@
+# n8n Email Verification Workflow
+
+## Overview
+
+This n8n workflow verifies prospect email addresses before importing them into Mautic. It performs multiple validation checks to reduce bounce rates.
+
+## Workflow JSON
+
+Save this as `email-verification-workflow.json` and import into n8n.
+
+```json
+{
+  "name": "Email Verification Pipeline",
+  "nodes": [
+    {
+      "parameters": {},
+      "name": "Start",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Load prospect list from CSV or hardcoded array\n// In production, load from file or API\nconst prospects = [\n  { email: 'john@aceplumbing.com', firstname: 'John', lastname: 'Smith', company: 'Ace Plumbing Co', industry: 'Plumbing', city: 'Austin, TX', tier: 'A', website: 'aceplumbing.com', linkedin: 'linkedin.com/in/johnsmith-ace' },\n  // ... add all 100 prospects\n];\n\nreturn prospects.map(p => ({ json: p }));"
+      },
+      "name": "Load Prospects",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const email = $json.email;\n\n// Check 1: Syntax validation (RFC 5322 simplified)\nconst emailRegex = /^[a-zA-Z0-9.!#$%&'*+\\/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/;\nconst syntaxValid = emailRegex.test(email);\n\n// Check 2: Common disposable email domains\nconst disposableDomains = ['mailinator.com', 'guerrillamail.com', 'tempmail.com', '10minutemail.com', 'throwaway.email'];\nconst domain = email.split('@')[1]?.toLowerCase();\nconst isDisposable = disposableDomains.includes(domain);\n\n// Check 3: Role-based email detection\nconst rolePrefixes = ['admin', 'info', 'support', 'sales', 'contact', 'help', 'noreply', 'no-reply', 'webmaster', 'postmaster'];\nconst prefix = email.split('@')[0]?.toLowerCase();\nconst isRoleBased = rolePrefixes.some(r => prefix === r || prefix.startsWith(r + '.'));\n\nreturn {\n  json: {\n    ...$json,\n    email_syntax_valid: syntaxValid,\n    email_is_disposable: isDisposable,\n    email_is_role_based: isRoleBased,\n    email_domain: domain\n  }\n};"
+      },
+      "name": "Syntax & Domain Check",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "syntax-check",
+              "leftValue": "={{ $json.email_syntax_valid }}",
+              "rightValue": true,
+              "operator": { "type": "boolean", "operation": "true" }
+            },
+            {
+              "id": "disposable-check",
+              "leftValue": "={{ $json.email_is_disposable }}",
+              "rightValue": false,
+              "operator": { "type": "boolean", "operation": "equal" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Filter Valid Emails",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [900, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'https://api.zerobounce.net/v2/validate?api_key=' + $env.ZEROBOUNCE_API_KEY + '&email=' + $json.email }}",
+        "sendHeaders": true,
+        "options": {}
+      },
+      "name": "ZeroBounce API Check",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1120, 200],
+      "notes": "Optional: Use paid service for higher accuracy. Free tier: 100/month."
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'https://dns.google/resolve?name=' + $json.email_domain + '&type=MX' }}",
+        "sendHeaders": true,
+        "options": {}
+      },
+      "name": "DNS MX Record Check",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1120, 400],
+      "notes": "Free alternative to ZeroBounce. Checks if domain accepts email."
+    },
+    {
+      "parameters": {
+        "jsCode": "const zerobounce = $('ZeroBounce API Check').first()?.json;\nconst dnsCheck = $('DNS MX Record Check').first()?.json;\n\nlet dnsValid = false;\nif (dnsCheck?.Answer) {\n  dnsValid = dnsCheck.Answer.some(a => a.type === 15); // MX record type\n}\n\nlet zerobounceStatus = 'unknown';\nlet zerobounceSubStatus = '';\nif (zerobounce) {\n  zerobounceStatus = zerobounce.status || 'unknown';\n  zerobounceSubStatus = zerobounce.sub_status || '';\n}\n\n// Determine overall verification result\nconst verified = (\n  (zerobounceStatus === 'valid') ||\n  (!zerobounce && dnsValid)  // If no ZeroBounce, use DNS check\n);\n\nreturn {\n  json: {\n    ...$json,\n    email_verified: verified,\n    zerobounce_status: zerobounceStatus,\n    zerobounce_sub_status: zerobounceSubStatus,\n    dns_mx_valid: dnsValid,\n    verification_method: zerobounce ? 'zerobounce' : 'dns_mx'\n  }\n};"
+      },
+      "name": "Combine Results",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1340, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const verified = $json.email_verified;\nconst roleBased = $json.email_is_role_based;\n\n// Flag role-based emails but don't reject them\nlet confidence = 'high';\nif (roleBased) confidence = 'medium';\nif (!verified) confidence = 'low';\n\nreturn {\n  json: {\n    ...$json,\n    verification_confidence: confidence,\n    verified_at: new Date().toISOString()\n  }\n};"
+      },
+      "name": "Assign Confidence",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1560, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\n\nconst verified = items.filter(i => i.json.email_verified === true);\nconst rejected = items.filter(i => i.json.email_verified !== true);\n\n// Output verified contacts for Mautic import\nreturn verified;"
+      },
+      "name": "Split Verified",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1780, 300]
+    },
+    {
+      "parameters": {
+        "content": "## Email Verification Summary\n\n- **Total prospects**: {{ $json.total }}\n- **Verified**: {{ $json.verified }}\n- **Rejected**: {{ $json.rejected }}\n- **Verification rate**: {{ $json.rate }}%\n",
+        "mode": "markdown"
+      },
+      "name": "Generate Summary",
+      "type": "n8n-nodes-base.markdown",
+      "typeVersion": 1,
+      "position": [2000, 300]
+    }
+  ],
+  "connections": {
+    "Start": { "main": [[{ "node": "Load Prospects", "type": "main", "index": 0 }]] },
+    "Load Prospects": { "main": [[{ "node": "Syntax & Domain Check", "type": "main", "index": 0 }]] },
+    "Syntax & Domain Check": { "main": [[{ "node": "Filter Valid Emails", "type": "main", "index": 0 }]] },
+    "Filter Valid Emails": {
+      "main": [
+        [{ "node": "DNS MX Record Check", "type": "main", "index": 0 }],
+        [{ "node": "ZeroBounce API Check", "type": "main", "index": 0 }]
+      ]
+    },
+    "ZeroBounce API Check": { "main": [[{ "node": "Combine Results", "type": "main", "index": 0 }]] },
+    "DNS MX Record Check": { "main": [[{ "node": "Combine Results", "type": "main", "index": 0 }]] },
+    "Combine Results": { "main": [[{ "node": "Assign Confidence", "type": "main", "index": 0 }]] },
+    "Assign Confidence": { "main": [[{ "node": "Split Verified", "type": "main", "index": 0 }]] },
+    "Split Verified": { "main": [[{ "node": "Generate Summary", "type": "main", "index": 0 }]] }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [{ "name": "email-verification" }],
+  "triggerCount": 0,
+  "versionId": "1"
+}
+```
+
+## Verification Checks
+
+### 1. Syntax Validation (RFC 5322)
+- Validates email format
+- Catches typos like `user@domain` (missing TLD) or `user@.com`
+
+### 2. Disposable Email Detection
+- Blocks known temporary email services
+- Prevents fake signups
+
+### 3. Role-Based Email Detection
+- Flags emails like `admin@`, `info@`, `support@`
+- These are valid but have lower engagement rates
+- Not rejected, but flagged for lower confidence
+
+### 4. DNS MX Record Check (Free)
+- Queries Google DNS API for MX records
+- Confirms the domain can receive email
+- Free, no API key needed
+
+### 5. ZeroBounce API Check (Optional, Paid)
+- Industry-standard email verification
+- Checks: syntax, domain, mailbox existence, spam traps, toxic domains
+- Accuracy: ~98%
+- Cost: ~$0.008/email (100 emails = $0.80)
+- Free tier: 100 verifications/month
+
+## Usage
+
+1. Import the workflow JSON into n8n
+2. Set environment variable `ZEROBOUNCE_API_KEY` (if using ZeroBounce)
+3. Update the "Load Prospects" node with the actual prospect data
+4. Run the workflow manually
+5. Export verified contacts for Mautic import
+
+## Output Format
+
+Each verified contact includes:
+```json
+{
+  "email": "john@aceplumbing.com",
+  "firstname": "John",
+  "lastname": "Smith",
+  "company": "Ace Plumbing Co",
+  "industry": "Plumbing",
+  "city": "Austin, TX",
+  "tier": "A",
+  "website": "aceplumbing.com",
+  "linkedin": "linkedin.com/in/johnsmith-ace",
+  "email_syntax_valid": true,
+  "email_is_disposable": false,
+  "email_is_role_based": false,
+  "email_domain": "aceplumbing.com",
+  "email_verified": true,
+  "zerobounce_status": "valid",
+  "dns_mx_valid": true,
+  "verification_method": "zerobounce",
+  "verification_confidence": "high",
+  "verified_at": "2026-05-18T22:00:00.000Z"
+}
+```
+
+## Rollback
+
+If verification incorrectly rejects valid emails:
+1. Review rejected contacts manually
+2. Adjust verification rules in the workflow
+3. Re-run for rejected contacts only

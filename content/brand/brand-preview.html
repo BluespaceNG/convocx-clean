@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ConvoCX Brand Preview</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Inter:wght@400;500;600&display=swap');
+
+  *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+  html{font-size:clamp(12px,1.4vw,18px)}
+  body{
+    background:#1E1B4B;
+    color:#EEF2FF;
+    font-family:'Inter',system-ui,sans-serif;
+    min-height:100vh;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    overflow-x:hidden;
+  }
+  .slide{
+    width:100%;
+    max-width:1200px;
+    padding:clamp(24px,5vw,64px);
+    display:flex;
+    flex-direction:column;
+    gap:clamp(20px,4vw,48px);
+  }
+  .hero{
+    display:flex;
+    align-items:center;
+    gap:clamp(16px,3vw,32px);
+  }
+  .logo-area{
+    display:flex;
+    align-items:center;
+    gap:20px;
+  }
+  .wordmark{
+    font-family:'Plus Jakarta Sans',system-ui,sans-serif;
+    font-weight:700;
+    font-size:clamp(28px,3.5vw,52px);
+    letter-spacing:-1.5px;
+    color:#EEF2FF;
+  }
+  .tagline{
+    color:#A5B4FC;
+    font-size:clamp(14px,1.4vw,22px);
+    font-weight:400;
+    margin-top:4px;
+  }
+
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:clamp(16px,3vw,32px)}
+  @media(max-width:720px){.grid{grid-template-columns:1fr}}
+  .card{
+    background:rgba(255,255,255,0.06);
+    border:1px solid rgba(255,255,255,0.1);
+    border-radius:16px;
+    padding:clamp(16px,2.5vw,32px);
+  }
+  .card h3{
+    font-family:'Plus Jakarta Sans',system-ui,sans-serif;
+    font-size:clamp(12px,1vw,14px);
+    font-weight:600;
+    text-transform:uppercase;
+    letter-spacing:1px;
+    color:#818CF8;
+    margin-bottom:16px;
+  }
+
+  .palette{display:flex;gap:8px;flex-wrap:wrap}
+  .swatch{
+    width:clamp(44px,5vw,64px);
+    height:clamp(44px,5vw,64px);
+    border-radius:10px;
+    border:2px solid rgba(255,255,255,0.15);
+    position:relative;
+    transition:transform .15s;
+  }
+  .swatch:hover{transform:scale(1.08);z-index:1}
+  .swatch .hex{
+    position:absolute;
+    bottom:-22px;
+    left:50%;
+    transform:translateX(-50%);
+    font-size:9px;
+    font-family:'JetBrains Mono',monospace;
+    color:#A5B4FC;
+    white-space:nowrap;
+  }
+
+  .type-sample{
+    display:flex;
+    flex-direction:column;
+    gap:16px;
+  }
+  .type-item .sample{
+    font-family:'Plus Jakarta Sans',system-ui,sans-serif;
+    font-weight:700;
+    font-size:clamp(24px,3vw,40px);
+    letter-spacing:-0.5px;
+    line-height:1.1;
+  }
+  .type-item .body-sample{
+    font-family:'Inter',system-ui,sans-serif;
+    font-size:clamp(13px,1.1vw,16px);
+    line-height:1.5;
+    color:#A5B4FC;
+  }
+  .type-item .label{
+    font-size:10px;
+    text-transform:uppercase;
+    letter-spacing:0.5px;
+    color:#6366F1;
+    margin-bottom:4px;
+  }
+
+  .variants{
+    display:flex;
+    gap:clamp(12px,2vw,24px);
+    flex-wrap:wrap;
+  }
+  .variant{
+    border-radius:12px;
+    padding:clamp(16px,2.5vw,32px);
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    min-height:80px;
+    flex:1;
+    min-width:180px;
+  }
+  .variant.light{background:#F8F9FC}
+  .variant.dark{background:#1E1B4B;border:1px solid rgba(255,255,255,0.1)}
+
+  .og-preview{
+    border-radius:10px;
+    overflow:hidden;
+    border:1px solid rgba(255,255,255,0.15);
+  }
+  .og-preview img,.og-preview object{width:100%;display:block;border-radius:10px}
+
+  .footer-note{
+    text-align:center;
+    color:#6366F1;
+    font-size:12px;
+    padding-top:8px;
+    border-top:1px solid rgba(255,255,255,0.08);
+  }
+</style>
+</head>
+<body>
+<div class="slide">
+
+  <div class="hero">
+    <svg width="80" height="80" viewBox="0 0 64 64" fill="none" style="flex-shrink:0">
+      <defs>
+        <linearGradient id="hgrad" x1="12" y1="12" x2="52" y2="52">
+          <stop offset="0%" stop-color="#818CF8"/>
+          <stop offset="100%" stop-color="#C7D2FE"/>
+        </linearGradient>
+      </defs>
+      <path d="M32 8L56 20V44L32 56L8 44V20L32 8Z" stroke="url(#hgrad)" stroke-width="4.5" stroke-linejoin="round"/>
+      <path d="M32 20L44 26V38L32 44L20 38V26L32 20Z" fill="url(#hgrad)" opacity="0.85"/>
+      <circle cx="32" cy="32" r="6" fill="#1E1B4B"/>
+      <circle cx="32" cy="32" r="3" fill="#A5B4FC"/>
+    </svg>
+    <div>
+      <div class="wordmark">ConvoCX</div>
+      <div class="tagline">Unified Messaging Inbox</div>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h3>Color Palette</h3>
+      <div class="palette">
+        <div class="swatch" style="background:#4F46E5"><span class="hex">#4F46E5</span></div>
+        <div class="swatch" style="background:#3730A3"><span class="hex">#3730A3</span></div>
+        <div class="swatch" style="background:#818CF8"><span class="hex">#818CF8</span></div>
+        <div class="swatch" style="background:#EEF2FF"><span class="hex">#EEF2FF</span></div>
+        <div class="swatch" style="background:#1E1B4B"><span class="hex">#1E1B4B</span></div>
+        <div class="swatch" style="background:#6B7280"><span class="hex">#6B7280</span></div>
+        <div class="swatch" style="background:#F8F9FC"><span class="hex">#F8F9FC</span></div>
+        <div class="swatch" style="background:#DC2626"><span class="hex">#DC2626</span></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Typography</h3>
+      <div class="type-sample">
+        <div class="type-item">
+          <div class="label">Display &mdash; Plus Jakarta Sans Bold</div>
+          <div class="sample">Unified conversations</div>
+        </div>
+        <div class="type-item">
+          <div class="label">Body &mdash; Inter Regular</div>
+          <div class="body-sample">ConvoCX consolidates social media, chat, web, and email messages into one unified inbox so your team never misses a conversation.</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card" style="grid-column:1/-1">
+      <h3>Logo Variants</h3>
+      <div class="variants">
+        <div class="variant light">
+          <img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyODAgNjQiIGZpbGw9Im5vbmUiPgogIDxkZWZzPgogICAgPGxpbmVhckdyYWRpZW50IGlkPSJjeC1ncmFkLWxpIiB4MT0iMTIiIHkxPSIxMiIgeDI9IjUyIiB5Mj0iNTIiIGdyYWRpZW50VW5pdHM9InVzZXJTcGFjZU9uVXNlIj4KICAgICAgPHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iIzRGNDZFNSIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjEwMCUiIHN0b3AtY29sb3I9IiM4MThDRjgiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CiAgPC9kZWZzPgogIDxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDQsNCkiPgogICAgPHBhdGggZD0iTTI4IDRMNDggMTRWMzhMMjggNDhMOCAzOFYxNEwyOCA0WiIgc3Ryb2tlPSJ1cmwoI2N4LWdyYWQtbGwpIiBzdHJva2Utd2lkdGg9IjQuNSIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPgogICAgPHBhdGggZD0iTTI4IDE2TDM4IDIyVjM0TDI4IDQwTDE4IDM0VjIyTDI4IDE2WiIgZmlsbD0idXJsKCNjeC1ncmFkLWwpIiBvcGFjaXR5PSIwLjg1Ii8+CiAgICA8Y2lyY2xlIGN4PSIyOCIgY3k9IjI4IiByPSI1IiBmaWxsPSIjRUVGMkZGIi8+CiAgICA8Y2lyY2xlIGN4PSIyOCIgY3k9IjI4IiByPSIyLjUiIGZpbGw9IiM0RjQ2RTUiLz4KICA8L2c+CiAgPGcgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoNzIsMTQpIj4KICAgIDx0ZXh0IHg9IjAiIHk9IjI2IiBmb250LWZhbWlseT0iJ1BsdXMgSmFrYXJ0YSBTYW5zJywgJ0ludGVyJywgc3lzdGVtLXVpLCAtYXBwbGUtc3lzdGVtLCBzYW5zLXNlcmlmIiBmb250LXdlaWdodD0iNzAwIiBmb250LXNpemU9IjI4IiBmaWxsPSIjMUUxQjRCIiBsZXR0ZXItc3BhY2luZz0iLTAuNSI+Q29udm9DWDwvdGV4dD4KICA8L2c+Cjwvc3ZnPg==" alt="ConvoCX logo" style="height:40px">
+        </div>
+        <div class="variant dark">
+          <img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyODAgNjQiIGZpbGw9Im5vbmUiPgogIDxkZWZzPgogICAgPGxpbmVhckdyYWRpZW50IGlkPSJjeC1ncmFkLWQiIHgxPSIxMiIgeTE9IjEyIiB4Mj0iNTIiIHkyPSI1MiIgZ3JhZGllbnRVbml0cz0idXNlclNwYWNlT25Vc2UiPgogICAgICA8c3RvcCBvZmZzZXQ9IjAlIiBzdG9wLWNvbG9yPSIjODE4Q0Y4Ii8+CiAgICAgIDxzdG9wIG9mZnNldD0iMTAwJSIgc3RvcC1jb2xvcj0iI0M3RDJGRSIvPgogICAgPC9saW5lYXJHcmFkaWVudD4KICA8L2RlZnM+CiAgPCEtLSBNYXJrIC0tPgogIDxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDQsNCkiPgogICAgPHBhdGggZD0iTTI4IDRMNDggMTRWMzhMMjggNDhMOCAzOFYxNEwyOCA0WiIgc3Ryb2tlPSJ1cmwoI2N4LWdyYWQtZCkiIHN0cm9rZS13aWR0aD0iNC41IiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+CiAgICA8cGF0aCBkPSJNMjggMTZMMzggMjJWMzRMMjggNDBMMTggMzRWMjJMMjggMTZaIiBmaWxsPSJ1cmwoI2N4LWdyYWQtZCkiIG9wYWNpdHk9IjAuODUiLz4KICAgIDxjaXJjbGUgY3g9IjI4IiBjeT0iMjgiIHI9IjUiIGZpbGw9IiMxRTFCNEIiLz4KICAgIDxjaXJjbGUgY3g9IjI4IiBjeT0iMjgiIHI9IjIuNSIgZmlsbD0iI0E1QjRGQyIvPgogIDwvZz4KICA8IS0tIFdvcmRtYXJrIC0tPgogIDxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDcyLDE0KSI+CiAgICA8dGV4dCB4PSIwIiB5PSIyNiIgZm9udC1mYW1pbHk9IidQbHVzIEpha2FydGEgU2FucycsICdJbnRlcicsIHN5c3RlbS11aSwgLWFwcGxlLXN5c3RlbSwgc2Fucy1zZXJpZiIgZm9udC13ZWlnaHQ9IjcwMCIgZm9udC1zaXplPSIyOCIgZmlsbD0iI0VFRjJGRiIgbGV0dGVyLXNwYWNpbmc9Ii0wLjUiPkNvbnZvQ1g8L3RleHQ+CiAgPC9nPgo8L3N2Zz4K" alt="ConvoCX logo white" style="height:40px">
+        </div>
+      </div>
+    </div>
+
+    <div class="card" style="grid-column:1/-1">
+      <h3>Social Preview (1200×630)</h3>
+      <div class="og-preview">
+        <img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMjAwIDYzMCIgZmlsbD0ibm9uZSI+CiAgPHJlY3Qgd2lkdGg9IjEyMDAiIGhlaWdodD0iNjMwIiBmaWxsPSIjMUUxQjRCIi8+CiAgPHJlY3QgeD0iNjAiIHk9IjYwIiB3aWR0aD0iMTA4MCIgaGVpZ2h0PSI1MTAiIHJ4PSIyNCIgZmlsbD0iIzJEMkE2RSIvPgogIDxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDEwMCwxMDApIj4KICAgIDxwYXRoIGQ9Ik01NiA4TDk2IDI4Vjc2TDU2IDk2TDE2IDc2VjI4TDU2IDhaIiBzdHJva2U9InVybCgjb2ctZ3JhZCkiIHN0cm9rZS13aWR0aD0iOCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPgogICAgPHBhdGggZD0iTTU2IDMyTDc2IDQ0VjY4TDU2IDgwTDM2IDY4VjQ0TDU2IDMyWiIgZmlsbD0idXJsKCNvZy1ncmFkKSIgb3BhY2l0eT0iMC44NSIvPgogICAgPGNpcmNsZSBjeD0iNTYiIGN5PSI1NiIgcj0iMTAiIGZpbGw9IiMxRTFCNEIiLz4KICAgIDxjaXJjbGUgY3g9IjU2IiBjeT0iNTYiIHI9IjUiIGZpbGw9InVybCgjb2ctZ3JhZCkiLz4KICA8L2c+CiAgPGRlZnM+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9Im9nLWdyYWQiIHgxPSIwIiB5MT0iMCIgeDI9IjEiIHkyPSIxIj4KICAgICAgPHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iIzgxOENGOCIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjEwMCUiIHN0b3AtY29sb3I9IiNDN0QyRkUiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CiAgPC9kZWZzPgogIDx0ZXh0IHg9IjIyMCIgeT0iMTc1IiBmb250LWZhbWlseT0iJ1BsdXMgSmFrYXJ0YSBTYW5zJywgJ0ludGVyJywgc3lzdGVtLXVpLCAtYXBwbGUtc3lzdGVtLCBzYW5zLXNlcmlmIiBmb250LXdlaWdodD0iNzAwIiBmb250LXNpemU9IjY0IiBmaWxsPSIjRUVGMkZGIiBsZXR0ZXItc3BhY2luZz0iLTEiPkNvbnZvQ1g8L3RleHQ+CiAgPHRleHQgeD0iMjIwIiB5PSIyMzUiIGZvbnQtZmFtaWx5PSInUGx1cyBKYWthcnRhIFNhbnMnLCAnSW50ZXInLCBzeXN0ZW0tdWksIC1hcHBsZS1zeXN0ZW0sIHNhbnMtc2VyaWYiIGZvbnQtd2VpZ2h0PSI1MDAiIGZvbnQtc2l6ZT0iMjgiIGZpbGw9IiNBNUI0RkMiIGxldHRlci1zcGFjaW5nPSItMC4zIj5VbmlmaWVkIE1lc3NhZ2luZyBJbmJveDwvdGV4dD4KICA8dGV4dCB4PSIxMDAiIHk9IjQ0MCIgZm9udC1mYW1pbHk9IidQbHVzIEpha2FydGEgU2FucycsICdJbnRlcicsIHN5c3RlbS11aSwgLWFwcGxlLXN5c3RlbSwgc2Fucy1zZXJpZiIgZm9udC13ZWlnaHQ9IjQwMCIgZm9udC1zaXplPSIxOCIgZmlsbD0iIzYzNjZGMSIgb3BhY2l0eT0iMC43Ij5Tb2NpYWwgbWVkaWEgJmFtcDtuYnNwOyZhbXA7bWlkZG90OyZhbXA7bmJzcDsgQ2hhdCAmYW1wO25ic3A7JmFtcDttaWRkb3Q7JmFtcDtuYnNwOyBXZWIgJmFtcDtuYnNwOyZhbXA7bWlkZG90OyZhbXA7bmJzcDsgRW1haWwgJmFtcDtuYnNwOyZhbXA7bWRhc2g7JmFtcDtuYnNwOyBPbmUgaW5ib3guPC90ZXh0Pgo8L3N2Zz4K" alt="OG Preview" style="width:100%;border-radius:10px">
+      </div>
+    </div>
+  </div>
+
+  <div class="footer-note">Brand Identity v1.0 &mdash; Review &amp; Approve on CON-11</div>
+
+</div>
+</body>
+</html>

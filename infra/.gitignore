@@ -1,0 +1,18 @@
+# Secrets
+.env
+*.env.local
+
+# Data volumes (if mounted locally)
+data/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+
+# Logs
+*.log
+logs/

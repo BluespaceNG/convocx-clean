@@ -1,0 +1,134 @@
+{
+  "name": "Email Verification Pipeline",
+  "nodes": [
+    {
+      "parameters": {
+        "path": "email-verify",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [250, 300],
+      "id": "email-verify-webhook",
+      "webhookId": "email-verification-pipeline"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse incoming emails (single or batch)\nconst input = $input.all();\nconst emails = [];\n\nfor (const item of input) {\n  const data = item.json.body || item.json;\n  const emailList = data.emails || [data.email];\n  for (const email of emailList) {\n    if (email) emails.push(email.trim().toLowerCase());\n  }\n}\n\nreturn emails.map(email => ({ json: { email } }));"
+      },
+      "name": "Parse Emails",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [450, 300],
+      "id": "parse-emails"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Basic email validation\nconst email = $json.email;\nconst regex = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$/;\nconst isValid = regex.test(email);\n\n// Check for disposable domains\nconst disposableDomains = [\n  'mailinator.com', 'guerrillamail.com', 'tempmail.com',\n  'throwaway.email', 'yopmail.com', 'sharklasers.com'\n];\nconst domain = email.split('@')[1];\nconst isDisposable = disposableDomains.includes(domain);\n\n// Check for common typos\nconst commonDomains = ['gmail.com', 'yahoo.com', 'outlook.com', 'hotmail.com', 'icloud.com', 'protonmail.com'];\nlet suggestedDomain = null;\nif (!commonDomains.includes(domain) && !isDisposable) {\n  for (const valid of commonDomains) {\n    if (domain.length > 3) {\n      const dist = levenshtein(domain, valid);\n      if (dist <= 2) {\n        suggestedDomain = valid;\n        break;\n      }\n    }\n  }\n}\n\nfunction levenshtein(a, b) {\n  const matrix = [];\n  for (let i = 0; i <= b.length; i++) matrix[i] = [i];\n  for (let j = 0; j <= a.length; j++) matrix[0][j] = j;\n  for (let i = 1; i <= b.length; i++) {\n    for (let j = 1; j <= a.length; j++) {\n      if (b.charAt(i-1) === a.charAt(j-1)) {\n        matrix[i][j] = matrix[i-1][j-1];\n      } else {\n        matrix[i][j] = Math.min(matrix[i-1][j-1]+1, matrix[i][j-1]+1, matrix[i-1][j]+1);\n      }\n    }\n  }\n  return matrix[b.length][a.length];\n}\n\nreturn [{\n  json: {\n    email: email,\n    valid_format: isValid,\n    is_disposable: isDisposable,\n    has_typo: suggestedDomain !== null,\n    suggested_email: suggestedDomain ? email.replace(domain, suggestedDomain) : null,\n    domain: domain,\n    verification_status: (!isValid || isDisposable) ? 'invalid' : (suggestedDomain ? 'typo_suspected' : 'valid')\n  }\n}];"
+      },
+      "name": "Validate Format",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [650, 300],
+      "id": "validate-format"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.verification_status }}",
+              "operation": "strictlyEqual",
+              "value2": "valid"
+            }
+          ]
+        }
+      },
+      "name": "Is Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [850, 300],
+      "id": "is-valid"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.MAUTIC_API_URL || 'http://marketing-mautic:80' }}/api/contacts/email/{{ $json.email }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "options": {
+          "allowUnauthorizedCerts": true
+        }
+      },
+      "name": "Check Mautic Exists",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1050, 200],
+      "id": "check-mautic-exists",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Summarize verification results\nconst results = $input.all();\nconst valid = results.filter(r => r.json.verification_status === 'valid').length;\nconst invalid = results.filter(r => r.json.verification_status === 'invalid').length;\nconst typos = results.filter(r => r.json.verification_status === 'typo_suspected').length;\n\nreturn [{\n  json: {\n    total: results.length,\n    valid: valid,\n    invalid: invalid,\n    typo_suspected: typos,\n    valid_rate: Math.round((valid / results.length) * 100) + '%',\n    results: results.map(r => r.json)\n  }\n}];"
+      },
+      "name": "Summarize Results",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1250, 200],
+      "id": "summarize-results"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "name": "Return Results",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1450, 200],
+      "id": "return-results"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{ \"status\": \"filtered\", \"email\": \"={{ $json.email }}\", \"reason\": \"={{ $json.verification_status }}\" }",
+        "options": { "responseCode": 200 }
+      },
+      "name": "Filtered Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1050, 400],
+      "id": "filtered-response"
+    }
+  ],
+  "connections": {
+    "Webhook": { "main": [[{ "node": "Parse Emails", "type": "main", "index": 0 }]] },
+    "Parse Emails": { "main": [[{ "node": "Validate Format", "type": "main", "index": 0 }]] },
+    "Validate Format": { "main": [[{ "node": "Is Valid?", "type": "main", "index": 0 }]] },
+    "Is Valid?": {
+      "main": [
+        [{ "node": "Check Mautic Exists", "type": "main", "index": 0 }],
+        [{ "node": "Filtered Response", "type": "main", "index": 0 }]
+      ]
+    },
+    "Check Mautic Exists": { "main": [[{ "node": "Summarize Results", "type": "main", "index": 0 }]] },
+    "Summarize Results": { "main": [[{ "node": "Return Results", "type": "main", "index": 0 }]] }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true
+  },
+  "versionId": "1",
+  "tags": [
+    { "name": "email-verification" },
+    { "name": "cold-outreach" }
+  ]
+}

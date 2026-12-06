@@ -1,0 +1,8 @@
+{
+  "backend/src/**/*.ts": [
+    "bash -c 'cd backend && node_modules/.bin/eslint --cache --fix'"
+  ],
+  "frontend/src/**/*.{ts,tsx}": [
+    "bash -c 'cd frontend && node_modules/.bin/eslint --cache --fix'"
+  ]
+}

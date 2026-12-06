@@ -1,0 +1,193 @@
+# ConvoCX — Every Conversation, One Inbox
+
+## What Is ConvoCX?
+
+ConvoCX is a unified messaging inbox for teams that talk to customers. It connects WhatsApp, Telegram, email, Facebook, Instagram, and Twitter/X into a single dashboard so teams can see every customer message in one place and reply without switching between apps.
+
+Built by Bluespace Technology, a Nigerian marketing technology agency that builds open-source marketing infrastructure for African businesses and SMBs.
+
+## Why ConvoCX Exists
+
+Teams managing customer conversations across multiple messaging platforms face three problems:
+
+1. **Context switching** — Jumping between WhatsApp, Telegram, email, Instagram, and Twitter to reply to customers is exhausting and error-prone
+2. **Enterprise pricing** — Tools that solve this (Intercom, Zendesk) cost $50-150 per seat per month, pricing out small teams
+3. **Single-channel tools** — Free tools (WhatsApp Business app, Telegram desktop) are fragmented and don't scale
+
+ConvoCX provides the middle ground: multi-channel, affordable, and simple enough that a 5-person team can set it up in minutes without a dev team.
+
+## Architecture
+
+ConvoCX uses Portal (AGPL v3) as a channel microservice behind a REST API boundary. This means:
+
+- Portal runs as a separate Docker service on the internal network
+- ConvoCX's proprietary code never links, imports, or bundles any AGPL code
+- Communication is via standard REST API calls
+- Portal handles all channel connectivity (WhatsApp Business API, Telegram Bot API, Meta Graph API, Twitter API, email IMAP/SMTP)
+- ConvoCX provides the dashboard, billing, onboarding, user management, and API layer
+
+This architecture is legally sound — the same pattern used by commercial companies building on AGPL databases (MongoDB, Redis pre-SSL) and AGPL platforms (GitLab EE).
+
+### What NOT to do with this architecture
+- Do not copy Portal source files into the ConvoCX repo
+- Do not modify Portal's source code (use configuration + API only)
+- Do not bundle Portal into the same Docker image
+- Do not link Portal as a library dependency in package.json
+
+## Features (v0.1.0 — Launch)
+
+### Core
+- **Unified Inbox** — All messages from all connected channels in one chronological feed
+- **Multi-Channel** — WhatsApp, Telegram, Email, Facebook, Instagram, Twitter/X
+- **Real-Time Sync** — Messages appear instantly via Portal webhooks → Redis pub/sub → ConvoCX
+- **Reply Composer** — Reply to any channel from the unified inbox
+- **Team Collaboration** — Assign conversations, leave internal notes, resolve together
+- **Channel Status** — Connected/disconnected/reconnecting indicators per channel
+
+### Account & Billing
+- **Auth** — JWT-based registration/login with session management
+- **Pricing Plans** — Starter (Free), Growth (₦7,900/mo), Business (₦19,500/mo)
+- **Billing** — Paystack integration (charge, subscription management, webhooks)
+- **Plan Limits** — Feature gating by plan tier (channels, users, conversations/day)
+- **Annual Billing** — 17% discount for annual plans
+- **Pro-Rated Upgrades** — Fair pricing when upgrading mid-cycle
+
+### Onboarding
+- **3-Step Wizard** — Sign up → Connect a channel → See inbox
+- **Target Time-to-Value** — Under 2 minutes from signup to first message
+- **Empty States** — Helpful guidance: "No messages yet. Connect a channel to get started."
+
+### Infrastructure
+- **Docker Compose** — Dev, staging, and production configurations
+- **PostgreSQL 16** — Primary database for users, accounts, channels, conversations, messages
+- **Redis 7** — Session store, cache, pub/sub for real-time events
+- **Traefik** — Reverse proxy with automatic Let's Encrypt TLS
+- **Prometheus + Grafana** — Metrics collection and dashboards
+- **GitHub Actions** — CI/CD pipeline (type check, lint, test, build, deploy to GHCR)
+- **S3 Backups** — Database backup support
+
+## Pricing Details
+
+| Tier | Monthly | Annual (per month) | Channels | Conversations/Day | Users | Key Features |
+|------|---------|-------------------|----------|-------------------|-------|--------------|
+| Starter | Free | Free | 1 | 50 | 1 | Unified inbox |
+| Growth | ₦7,900 | ₦6,583 | 5 | 500 | 5 | + Analytics, Canned responses |
+| Business | ₦19,500 | ₦16,250 | Unlimited | Unlimited | Unlimited | + Custom branding, Priority support, API access |
+
+All plans include a 14-day free trial. No credit card required for Starter.
+
+## Target Market
+
+### Primary
+Small African businesses and agencies managing customer conversations across 2-5 messaging channels. Nigeria first (Naira billing via Paystack).
+
+### Secondary
+Global SMBs, e-commerce shops, support teams, and solopreneurs looking for an affordable Intercom/Zendesk alternative.
+
+### Target Personas
+1. **Agency Owner** — Managing client social media and support across WhatsApp, Instagram, and email
+2. **E-commerce Founder** — Fielding customer questions on WhatsApp, Instagram DMs, and email
+3. **Support Team Lead** — Tired of switching between 5 apps to reply to customer inquiries
+4. **Solopreneur** — Running a business solo, replying to customers across 3+ platforms
+
+## Competitive Positioning
+
+| Competitor | Our Edge |
+|------------|----------|
+| Intercom / Zendesk | Fraction of the cost. Self-hosted. No enterprise bloat. |
+| WhatsApp Business (standalone) | Multi-channel from day one. Not just WhatsApp. |
+| Crisp / Trengo | Open-source DNA. You own your data. AGPL-safe architecture. |
+| Switching tabs manually | One inbox. Every reply. No context switching. |
+
+## Brand
+
+### Identity
+- **Name:** ConvoCX
+- **Tagline:** "Every conversation, one inbox."
+- **Voice:** Connected, Efficient, Friendly, Clear, Reliable
+- **Colors:** Primary Violet (#7C3AED), Emerald Accent (#059669), Dark theme default
+- **Font:** Inter (UI/body), JetBrains Mono (code)
+- **Parent:** Bluespace Technology
+
+### Brand Values
+- **Connected** — One inbox, every channel. Nothing falls through the cracks.
+- **Accessible** — Simple enough for any team. No training required.
+- **Reliable** — Messages never lost. Inbox always in sync.
+- **Open** — Built on open standards. Own your data.
+
+### Key Messages
+- "Every conversation, one inbox."
+- "All your messages. One place. Zero friction."
+- "WhatsApp. Telegram. Email. One inbox."
+- "Stop switching tabs. Start having conversations."
+
+## Success Metrics (30-Day Targets)
+
+| Metric | Target |
+|--------|--------|
+| Signups | 100 |
+| Channels connected | 200+ |
+| Messages processed | 5,000+ |
+| Landing page visitors | 2,000+ |
+| Paying customers | 10+ |
+| Uptime | 99.5%+ |
+| Directory backlinks acquired | 30+ |
+
+## Distribution Strategy
+
+### Launch Day
+- Product Hunt launch
+- BetaList submission
+- Hacker News Show HN
+- Social media (Twitter/X thread, LinkedIn post)
+- WhatsApp/Telegram community announcements
+- Blog post: "Introducing ConvoCX"
+
+### Week 1-2
+- 35+ directory submissions (TAAFT, Futurepedia, AlternativeTo, SaaSHub, G2, Capterra, etc.)
+- Reddit (r/SaaS, r/startups, r/smallbusiness)
+- Indie Hackers maker story
+- Reach out to 20 Nigerian tech founders for feedback and referrals
+- Comparison page: "ConvoCX vs. [competitor]"
+- Cold email outreach to agencies managing client social media
+
+### Ongoing
+- Build-in-public content on Twitter/X
+- SEO blog posts targeting "unified inbox", "WhatsApp business inbox", "manage all messages one place"
+- Community engagement (Reddit, Indie Hackers, Discord, WhatsApp groups)
+- Case studies from early users
+- Referral program
+
+## FAQ
+
+**Q: Is there a free plan?**
+Yes. The Starter plan is free forever — 1 channel, 1 user, 50 conversations/day. No credit card required.
+
+**Q: How do I connect my WhatsApp?**
+Connect via WhatsApp Cloud API (official Meta) through Portal. It takes about 30 seconds.
+
+**Q: Do you own my data?**
+No. ConvoCX is self-hosted. Your data lives in your own database. We never see your messages.
+
+**Q: What's the AGPL situation?**
+Portal (AGPL) runs as a separate microservice behind a REST API boundary. ConvoCX's proprietary code never links to AGPL code. This is a legally sound architecture — your proprietary code is safe.
+
+**Q: Can I cancel anytime?**
+Yes. No contracts. No cancellation fees. Cancel from your billing settings.
+
+**Q: What channels are supported at launch?**
+WhatsApp, Telegram, Email, Facebook, Instagram, and Twitter/X. SMS, Line, and Slack are on the roadmap.
+
+**Q: Is there an API?**
+API access is available on the Business plan. We'll be expanding API endpoints in future releases.
+
+**Q: How is this different from other self-hosted inbox tools?**
+ConvoCX is a proprietary dashboard, billing, and onboarding layer built on top of Portal, our open-source channel engine. Think of it as Portal's channel superpowers with a modern UI, simpler setup, and built-in billing — without the AGPL licensing complexity.
+
+## Contact
+- Website: https://convocx.com
+- App: https://app.convocx.com
+- Email: hello@convocx.com
+- Twitter: https://x.com/convocx
+- LinkedIn: https://linkedin.com/company/convocx
+- Bluespace Technology: https://bluespace.ng

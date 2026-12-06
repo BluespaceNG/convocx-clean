@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ConvoCX Brand Book — V1</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
+<style>
+/* ============================================================
+   ConvoCX Brand Book — V1
+   Unified brand design system. Single source of truth.
+   Logo: Chat Bubble (logos/logo-main.svg) — main logo has NO background; colour swaps on primary. Square icon (logo-icon.svg) used sparingly.
+   ============================================================ */
+:root {
+  --c-primary: #7c5cfc;
+  --c-primary-dark: #5a3fd4;
+  --c-primary-light: #a78bfa;
+  --c-primary-pale: #ede9fe;
+  --c-primary-bg: rgba(124, 92, 252, 0.08);
+  --c-emerald: #34d399;
+  --c-emerald-dark: #059669;
+  --c-emerald-bg: rgba(52, 211, 153, 0.10);
+  --c-amber: #fbbf24;
+  --c-red: #f87171;
+  --c-bg-dark: #0a0a14;
+  --c-bg-section: #111122;
+  --c-bg-card: #1a1a2e;
+  --c-bg-card-hover: #222240;
+  --c-text: #f0eef5;
+  --c-text-muted: #9994b8;
+  --c-text-dim: #6b6590;
+  --c-border: #2a2a45;
+  --c-border-light: #35355a;
+  --c-surface: #16162b;
+  --c-white: #ffffff;
+  --font-main: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', monospace;
+}
+*, *::before, *::after { box-sizing: border-box; }
+html, body {
+  margin: 0; padding: 0;
+  background: var(--c-bg-dark); color: var(--c-text);
+  font-family: var(--font-main), sans-serif;
+  -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale;
+}
+img, svg { max-width: 100%; display: block; }
+a { color: var(--c-primary-light); }
+
+/* ===== CHAT BUBBLE LOGO (correct, canonical mark) ===== */
+.cx-logo { width: 72px; height: auto; }
+.cx-logo-sm { width: 44px; height: auto; }
+.cx-logo-xs { width: 28px; height: auto; }
+.logo-wrap { display: inline-flex; align-items: center; gap: 14px; }
+.logo-wordmark { font-size: 28px; font-weight: 800; letter-spacing: -0.8px; line-height: 1; }
+.logo-wordmark .wm-cx { color: var(--c-primary-light); }
+
+/* ===== PAGE SETUP (print A4-ish, 720px) ===== */
+.page { max-width: 720px; margin: 0 auto; padding: 56px 64px 64px; }
+@media (min-width: 768px) { .page { border-left: 1px solid var(--c-border); border-right: 1px solid var(--c-border); } }
+.page-section { margin-bottom: 48px; }
+.section-tag { font-size: 10px; font-weight: 700; letter-spacing: 3px; text-transform: uppercase; color: var(--c-primary-light); margin-bottom: 8px; }
+.section-title { font-size: 32px; font-weight: 800; letter-spacing: -0.8px; line-height: 1.15; color: var(--c-white); margin-bottom: 12px; }
+.section-desc { font-size: 15px; color: var(--c-text-muted); line-height: 1.65; margin-bottom: 24px; max-width: 580px; }
+.divider { width: 48px; height: 3px; background: var(--c-primary); border-radius: 2px; margin-bottom: 28px; }
+.subsection-title { font-size: 18px; font-weight: 700; color: var(--c-white); margin-bottom: 12px; margin-top: 24px; letter-spacing: -0.3px; }
+.subsection-desc { font-size: 13.5px; color: var(--c-text-muted); line-height: 1.65; margin-bottom: 16px; }
+.body-text { font-size: 14.5px; line-height: 1.7; margin-bottom: 16px; color: var(--c-text); }
+.body-text:last-child { margin-bottom: 0; }
+.body-bold { font-weight: 600; color: var(--c-white); }
+.highlight { color: var(--c-primary-light); font-weight: 500; }
+
+/* ===== CARDS & GRIDS ===== */
+.card { margin-bottom: 14px; background: var(--c-bg-card); border: 1px solid var(--c-border); border-radius: 12px; padding: 24px; }
+.card-accent { border-left: 3px solid var(--c-primary); }
+.card-title { font-size: 15px; font-weight: 700; color: var(--c-white); margin-bottom: 8px; }
+.card-text { font-size: 13.5px; color: var(--c-text-muted); line-height: 1.6; }
+.grid-2 { display: flex; flex-wrap: wrap; gap: 14px; margin-bottom: 20px; }
+.grid-2 .card { flex: 1 1 calc(50% - 7px); min-width: 200px; }
+.grid-3 { display: flex; flex-wrap: wrap; gap: 14px; margin-bottom: 20px; }
+.grid-3 .card { flex: 1 1 calc(33.33% - 10px); min-width: 160px; }
+.grid-4 { display: flex; flex-wrap: wrap; gap: 14px; margin-bottom: 20px; }
+.grid-4 .value-card { flex: 1 1 calc(25% - 11px); min-width: 130px; }
+.value-card { background: var(--c-bg-card); border: 1px solid var(--c-border); border-radius: 12px; padding: 20px; text-align: center; }
+.value-icon { font-size: 28px; margin-bottom: 10px; display: block; }
+.value-title { font-size: 13px; font-weight: 700; color: var(--c-white); margin-bottom: 6px; }
+.value-desc { font-size: 11px; color: var(--c-text-muted); line-height: 1.5; }
+
+/* ===== COLOR SWATCHES ===== */
+.swatch-grid { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 20px; }
+.swatch { flex: 1 1 calc(25% - 9px); min-width: 150px; border-radius: 10px; overflow: hidden; border: 1px solid var(--c-border); }
+.swatch-color { height: 80px; width: 100%; }
+.swatch-info { background: var(--c-bg-card); padding: 12px; }
+.swatch-name { font-size: 12px; font-weight: 700; color: var(--c-white); margin-bottom: 4px; }
+.swatch-hex { font-size: 11px; font-weight: 500; color: var(--c-text-muted); font-family: var(--font-mono); letter-spacing: 0.5px; }
+.swatch-role { font-size: 10px; color: var(--c-text-dim); margin-top: 2px; }
+
+/* ===== CHANNEL CHIPS ===== */
+.channel-row { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 20px; }
+.channel-chip { display: flex; align-items: center; gap: 8px; background: var(--c-bg-card); border: 1px solid var(--c-border); border-radius: 8px; padding: 10px 16px; }
+.channel-dot { width: 14px; height: 14px; border-radius: 50%; flex-shrink: 0; }
+.channel-label { font-size: 12px; font-weight: 600; color: var(--c-white); }
+.channel-hex { font-size: 10px; color: var(--c-text-dim); font-family: var(--font-mono); }
+
+/* ===== LOGO SHOWCASE ===== */
+.logo-showcase { display: flex; flex-wrap: wrap; gap: 16px; margin-bottom: 24px; align-items: center; }
+.logo-box { display: flex; align-items: center; justify-content: center; border-radius: 12px; padding: 32px; min-width: 160px; min-height: 140px; flex: 1 1 calc(33.33% - 11px); }
+.logo-box-dark { background: var(--c-bg-dark); border: 1px solid var(--c-border); }
+.logo-box-light { background: var(--c-white); }
+.logo-box-primary { background: var(--c-primary); }
+.logo-var-label { font-size: 10px; font-weight: 600; letter-spacing: 1.5px; text-transform: uppercase; margin-top: 14px; opacity: 0.55; color: var(--c-text); text-align: center; }
+
+/* ===== TABLES ===== */
+.brand-table { width: 100%; border-collapse: collapse; margin-bottom: 20px; font-size: 13px; }
+.brand-table thead th { background: var(--c-bg-card); color: var(--c-primary-light); font-weight: 600; font-size: 11px; letter-spacing: 1px; text-transform: uppercase; text-align: left; padding: 12px 14px; border-bottom: 2px solid var(--c-primary); }
+.brand-table tbody td { padding: 11px 14px; border-bottom: 1px solid var(--c-border); color: var(--c-text); vertical-align: top; line-height: 1.5; }
+.brand-table .dont { color: var(--c-red); text-decoration: line-through; opacity: 0.75; }
+.brand-table .do-green { color: var(--c-emerald); font-weight: 600; }
+.word-table { width: 100%; border-collapse: collapse; margin-bottom: 20px; font-size: 13px; }
+.word-table thead th { background: var(--c-bg-card); color: var(--c-text-dim); font-weight: 600; font-size: 10px; letter-spacing: 1.5px; text-transform: uppercase; text-align: left; padding: 10px 14px; border-bottom: 2px solid var(--c-border); }
+.word-table tbody td { padding: 10px 14px; border-bottom: 1px solid var(--c-border); color: var(--c-text-muted); line-height: 1.5; }
+.word-table .word-use { color: var(--c-emerald); font-weight: 600; }
+.word-table .word-avoid { color: var(--c-red); text-decoration: line-through; opacity: 0.75; }
+.word-table .context-col { font-size: 12px; color: var(--c-text-dim); }
+
+/* ===== TYPOGRAPHY SPECIMEN ===== */
+.type-specimen { margin-bottom: 20px; }
+.type-row { display: flex; align-items: baseline; gap: 20px; padding: 10px 0; border-bottom: 1px solid var(--c-border); }
+.type-row:last-child { border-bottom: none; }
+.type-label { font-size: 10px; font-weight: 600; color: var(--c-text-dim); letter-spacing: 1px; text-transform: uppercase; min-width: 90px; flex-shrink: 0; }
+.type-sample { flex: 1; color: var(--c-white); }
+.type-meta { font-size: 10px; color: var(--c-text-dim); min-width: 80px; text-align: right; flex-shrink: 0; font-family: var(--font-mono); }
+
+/* ===== CODE BLOCK ===== */
+.code-block { background: var(--c-bg-card); border: 1px solid var(--c-border); border-radius: 10px; padding: 20px; margin-bottom: 20px; font-family: var(--font-mono); font-size: 12px; line-height: 1.7; color: var(--c-text-muted); overflow-wrap: break-word; word-break: break-all; }
+.code-block .code-key { color: var(--c-primary-light); }
+.code-block .code-val { color: var(--c-emerald); }
+.code-block .code-comment { color: var(--c-text-dim); font-style: italic; }
+
+/* ===== QUOTE / BADGE / PILL ===== */
+.quote-block { border-left: 3px solid var(--c-primary); padding: 16px 20px; margin-bottom: 20px; background: var(--c-primary-bg); border-radius: 0 10px 10px 0; }
+.quote-text { font-size: 15px; font-weight: 500; color: var(--c-primary-light); line-height: 1.6; font-style: italic; }
+.badge { display: inline-block; font-size: 10px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; padding: 4px 10px; border-radius: 6px; margin-right: 6px; margin-bottom: 4px; }
+.badge-primary { background: var(--c-primary-bg); color: var(--c-primary-light); border: 1px solid rgba(124,92,252,0.25); }
+.pill { display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px; border-radius: 20px; font-size: 12px; font-weight: 600; border: 1px solid var(--c-border); background: var(--c-bg-card); color: var(--c-text-muted); margin: 3px; }
+.pill-dot { width: 6px; height: 6px; border-radius: 50%; }
+
+/* ===== DO/DON'T ===== */
+.do-dont-grid { display: flex; flex-wrap: wrap; gap: 14px; margin-bottom: 20px; }
+.do-dont-card { flex: 1 1 calc(50% - 7px); min-width: 200px; background: var(--c-bg-card); border: 1px solid var(--c-border); border-radius: 12px; padding: 20px; }
+.do-dont-label { font-size: 10px; font-weight: 700; letter-spacing: 2px; text-transform: uppercase; margin-bottom: 8px; }
+.do-dont-label.do { color: var(--c-emerald); }
+.do-dont-label.dont { color: var(--c-red); }
+.do-dont-card .card-text { font-size: 12.5px; line-height: 1.7; }
+
+/* ===== SIZING ===== */
+.sizing-row { display: flex; align-items: flex-end; gap: 24px; margin-bottom: 24px; padding: 20px 0; border-bottom: 1px solid var(--c-border); }
+.sizing-item { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.sizing-label { font-size: 10px; font-weight: 600; color: var(--c-text-dim); text-transform: uppercase; letter-spacing: 1px; }
+.text-small { font-size: 12px; color: var(--c-text-dim); line-height: 1.5; }
+.mb-24 { margin-bottom: 24px; }
+</style>
+</head>
+<body>
+
+<!-- ===== COVER ===== -->
+<div class="page" style="padding-top:120px; padding-bottom:120px; text-align:center;">
+  <div class="section-tag" style="margin-bottom:24px;">Brand Guidelines · V1.0</div>
+  <div style="display:flex; justify-content:center; margin-bottom:32px;">
+    <img class="cx-logo" src="data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMjc0IiBoZWlnaHQ9IjM0MyIgdmlld0JveD0iMCAwIDI3NCAzNDMiIGZpbGw9Im5vbmUiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+CjxwYXRoIGQ9Ik0xNzIuMjQgNTdIODEuNzZDNTguNjk2NiA1NyA0MCA3Ny4wOTM1IDQwIDEwMS44OFYxOTkuMTJDNDAgMjIzLjkwNyA1OC42OTY2IDI0NCA4MS43NiAyNDRIMTcyLjI0QzE5NS4zMDMgMjQ0IDIxNCAyMjMuOTA3IDIxNCAxOTkuMTJWMTAxLjg4QzIxNCA3Ny4wOTM1IDE5NS4zMDMgNTcgMTcyLjI0IDU3WiIgZmlsbD0id2hpdGUiLz4KPHBhdGggZD0iTTY0Ljk5MjMgNzMuNTkyM0M0NS43ODg2IDkyLjc5NiAzNS4wMDAxIDExOC44NDIgMzUuMDAwMSAxNDZDMzIuMzY0OSAxNjYuMjI3IDM1LjgzMDUgMTg2Ljc4IDQ0Ljk1MjYgMjA1LjAyNEM1NC4wNzQ3IDIyMy4yNjggNjguNDM3NiAyMzguMzcyIDg2LjIwMDEgMjQ4LjRWMjk5LjZMMTM3LjQgMjQ4LjRDMTY0LjU1OCAyNDguNCAxOTAuNjA0IDIzNy42MTEgMjA5LjgwOCAyMTguNDA4QzIyOS4wMTIgMTk5LjIwNCAyMzkuOCAxNzMuMTU4IDIzOS44IDE0NkMyMzkuOCAxMTguODQyIDIyOS4wMTIgOTIuNzk2IDIwOS44MDggNzMuNTkyM0MxOTAuNjA0IDU0LjM4ODUgMTY0LjU1OCA0My42IDEzNy40IDQzLjZDMTEwLjI0MiA0My42IDg0LjE5NiA1NC4zODg1IDY0Ljk5MjMgNzMuNTkyM1oiIHN0cm9rZT0iIzdDNUNGQyIgc3Ryb2tlLXdpZHRoPSI0MC45NiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+CjxwYXRoIGQ9Ik0xMzcuNCAxNjYuNDhDMTQ4LjcxMSAxNjYuNDggMTU3Ljg4IDE1Ny4zMTEgMTU3Ljg4IDE0NkMxNTcuODggMTM0LjY4OSAxNDguNzExIDEyNS41MiAxMzcuNCAxMjUuNTJDMTI2LjA4OSAxMjUuNTIgMTE2LjkyIDEzNC42ODkgMTE2LjkyIDE0NkMxMTYuOTIgMTU3LjMxMSAxMjYuMDg5IDE2Ni40OCAxMzcuNCAxNjYuNDhaIiBmaWxsPSJ3aGl0ZSIvPgo8cGF0aCBkPSJNMjE0LjIgMTY2LjQ4QzIyNS41MTEgMTY2LjQ4IDIzNC42OCAxNTcuMzExIDIzNC42OCAxNDZDMjM0LjY4IDEzNC42ODkgMjI1LjUxMSAxMjUuNTIgMjE0LjIgMTI1LjUyQzIwMi44ODkgMTI1LjUyIDE5My43MiAxMzQuNjg5IDE5My43MiAxNDZDMTkzLjcyIDE1Ny4zMTEgMjAyLjg4OSAxNjYuNDggMjE0LjIgMTY2LjQ4WiIgZmlsbD0id2hpdGUiLz4KPHBhdGggZD0iTTYwLjYwMDEgMTY2LjQ4QzcxLjkxMDkgMTY2LjQ4IDgxLjA4MDEgMTU3LjMxMSA4MS4wODAxIDE0NkM4MS4wODAxIDEzNC42ODkgNzEuOTEwOSAxMjUuNTIgNjAuNjAwMSAxMjUuNTJDNDkuMjg5MyAxMjUuNTIgNDAuMTIwMSAxMzQuNjg5IDQwLjEyMDEgMTQ2QzQwLjEyMDEgMTU3LjMxMSA0OS4yODkzIDE2Ni40OCA2MC42MDAxIDE2Ni40OFoiIGZpbGw9IndoaXRlIi8+Cjwvc3ZnPgo=" alt="ConvoCX Chat Bubble logo" width="96">
+  </div>
+  <div style="font-size:56px; font-weight:900; letter-spacing:-1.5px; line-height:1.1; color:var(--c-white); margin-bottom:24px;">Convo<span style="color:var(--c-primary-light);">CX</span></div>
+  <div style="font-size:18px; color:var(--c-text-muted); max-width:440px; margin:0 auto 40px; line-height:1.5;">The unified messaging inbox for social media, chats, email, web, and voice.</div>
+  <div class="code-block" style="text-align:left; max-width:360px; margin:0 auto;">Unified brand · Chat Bubble logo<br>Primary <span class="code-val">#7c5cfc</span> · Inter · WCAG 2.1 AA</div>
+</div>
+
+<div class="page">
+
+  <!-- ===== 1. BRAND STORY & MISSION ===== -->
+  <div class="page-section">
+    <div class="section-tag">Chapter 01</div>
+    <div class="section-title">Brand Story & Mission</div>
+    <div class="divider"></div>
+    <div class="body-text">ConvoCX exists to eliminate the chaos of fragmented customer conversations. Every day, support teams juggle messages across Instagram DMs, WhatsApp chats, email threads, website live chats, and phone calls. Context gets lost. Response times suffer. Customers feel ignored. Our mission is to bring every conversation into a single, intelligent inbox so teams can respond faster, know more, and build stronger relationships with the people who matter most to their business.</div>
+    <div class="body-text">We are building the layer that connects every channel, every customer touchpoint, and every team member into one seamless experience. ConvoCX is not just a tool for reading messages; it is a platform for understanding them. By unifying the conversation lifecycle from first contact to resolution, we help businesses turn disjointed interactions into meaningful, continuous dialogues that drive loyalty and growth.</div>
+    <div class="quote-block"><div class="quote-text">"Bring every conversation into one place, so every customer feels heard."</div></div>
+    <div class="subsection-title">Brand Personality</div>
+    <div class="body-text">ConvoCX is <span class="body-bold">confident but never arrogant</span>, <span class="body-bold">clear and direct</span>, and <span class="body-bold">warm but professional</span>. We balance the technical sophistication of a developer tool with the approachability of a consumer messaging app. Every touchpoint should feel like a trusted colleague: precise, human, and dependable.</div>
+    <div class="subsection-title">Core Values</div>
+    <div class="grid-4">
+      <div class="value-card"><span class="value-icon">&#9672;</span><div class="value-title">Unified</div><div class="value-desc">One inbox, every channel. No silos.</div></div>
+      <div class="value-card"><span class="value-icon">&#9889;</span><div class="value-title">Fast</div><div class="value-desc">Speed matters in conversation.</div></div>
+      <div class="value-card"><span class="value-icon">&#9733;</span><div class="value-title">Reliable</div><div class="value-desc">Zero lost messages, zero excuses.</div></div>
+      <div class="value-card"><span class="value-icon">&#9829;</span><div class="value-title">Human</div><div class="value-desc">Technology serves people.</div></div>
+    </div>
+  </div>
+
+  <!-- ===== 2. LOGO SYSTEM ===== -->
+  <div class="page-section">
+    <div class="section-tag">Chapter 02</div>
+    <div class="section-title">Logo System</div>
+    <div class="divider"></div>
+    <div class="subsection-title">The Chat Bubble Mark</div>
+    <div class="body-text">The ConvoCX logo is the <span class="body-bold">Chat Bubble</span>: a chat bubble outline in the brand primary <span class="highlight">#7c5cfc</span> with a white bubble body and three white conversation dots. The three dots echo the typing indicator and represent the sender, the recipient, and the connection between them. The main logo has <span class="body-bold">no background</span> — it is a transparent mark used directly on surfaces.</div>
+    <div class="body-text">The canonical file is <span class="highlight">logos/logo-main.svg</span>. On the primary colour (<span class="highlight">#7c5cfc</span>), use the <span class="body-bold">rounded-square reference</span>: purple rounded square <span class="highlight">#7c5cfc</span>, white bubble outline, primary dots (see <span class="highlight">logos/logo-on-primary.svg</span>). The rounded-square <span class="highlight">logo-icon.svg</span> is reserved for app icons, favicons, and avatars — use it <span class="body-bold">sparingly</span>. Never substitute another bubble or square mark.</div>
+    <div class="logo-showcase">
+      <div class="logo-box logo-box-dark"><div><img class="cx-logo-sm" src="data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMjc0IiBoZWlnaHQ9IjM0MyIgdmlld0JveD0iMCAwIDI3NCAzNDMiIGZpbGw9Im5vbmUiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+CjxwYXRoIGQ9Ik0xNzIuMjQgNTdIODEuNzZDNTguNjk2NiA1NyA0MCA3Ny4wOTM1IDQwIDEwMS44OFYxOTkuMTJDNDAgMjIzLjkwNyA1OC42OTY2IDI0NCA4MS43NiAyNDRIMTcyLjI0QzE5NS4zMDMgMjQ0IDIxNCAyMjMuOTA3IDIxNCAxOTkuMTJWMTAxLjg4QzIxNCA3Ny4wOTM1IDE5NS4zMDMgNTcgMTcyLjI0IDU3WiIgZmlsbD0id2hpdGUiLz4KPHBhdGggZD0iTTY0Ljk5MjMgNzMuNTkyM0M0NS43ODg2IDkyLjc5NiAzNS4wMDAxIDExOC44NDIgMzUuMDAwMSAxNDZDMzIuMzY0OSAxNjYuMjI3IDM1LjgzMDUgMTg2Ljc4IDQ0Ljk1MjYgMjA1LjAyNEM1NC4wNzQ3IDIyMy4yNjggNjguNDM3NiAyMzguMzcyIDg2LjIwMDEgMjQ4LjRWMjk5LjZMMTM3LjQgMjQ4LjRDMTY0LjU1OCAyNDguNCAxOTAuNjA0IDIzNy42MTEgMjA5LjgwOCAyMTguNDA4QzIyOS4wMTIgMTk5LjIwNCAyMzkuOCAxNzMuMTU4IDIzOS44IDE0NkMyMzkuOCAxMTguODQyIDIyOS4wMTIgOTIuNzk2IDIwOS44MDggNzMuNTkyM0MxOTAuNjA0IDU0LjM4ODUgMTY0LjU1OCA0My42IDEzNy40IDQzLjZDMTEwLjI0MiA0My42IDg0LjE5NiA1NC4zODg1IDY0Ljk5MjMgNzMuNTkyM1oiIHN0cm9rZT0iIzdDNUNGQyIgc3Ryb2tlLXdpZHRoPSI0MC45NiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+CjxwYXRoIGQ9Ik0xMzcuNCAxNjYuNDhDMTQ4LjcxMSAxNjYuNDggMTU3Ljg4IDE1Ny4zMTEgMTU3Ljg4IDE0NkMxNTcuODggMTM0LjY4OSAxNDguNzExIDEyNS41MiAxMzcuNCAxMjUuNTJDMTI2LjA4OSAxMjUuNTIgMTE2LjkyIDEzNC42ODkgMTE2LjkyIDE0NkMxMTYuOTIgMTU3LjMxMSAxMjYuMDg5IDE2Ni40OCAxMzcuNCAxNjYuNDhaIiBmaWxsPSJ3aGl0ZSIvPgo8cGF0aCBkPSJNMjE0LjIgMTY2LjQ4QzIyNS41MTEgMTY2LjQ4IDIzNC42OCAxNTcuMzExIDIzNC42OCAxNDZDMjM0LjY4IDEzNC42ODkgMjI1LjUxMSAxMjUuNTIgMjE0LjIgMTI1LjUyQzIwMi44ODkgMTI1LjUyIDE5My43MiAxMzQuNjg5IDE5My43MiAxNDZDMTkzLjcyIDE1Ny4zMTEgMjAyLjg4OSAxNjYuNDggMjE0LjIgMTY2LjQ4WiIgZmlsbD0id2hpdGUiLz4KPHBhdGggZD0iTTYwLjYwMDEgMTY2LjQ4QzcxLjkxMDkgMTY2LjQ4IDgxLjA4MDEgMTU3LjMxMSA4MS4wODAxIDE0NkM4MS4wODAxIDEzNC42ODkgNzEuOTEwOSAxMjUuNTIgNjAuNjAwMSAxMjUuNTJDNDkuMjg5MyAxMjUuNTIgNDAuMTIwMSAxMzQuNjg5IDQwLjEyMDEgMTQ2QzQwLjEyMDEgMTU3LjMxMSA0OS4yODkzIDE2Ni40OCA2MC42MDAxIDE2Ni40OFoiIGZpbGw9IndoaXRlIi8+Cjwvc3ZnPgo=" alt="Chat Bubble on dark"><div class="logo-var-label">On dark surface</div></div></div>
+      <div class="logo-box logo-box-primary"><div><img class="cx-logo-sm" src="data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iNTEyIiBoZWlnaHQ9IjUxMiIgdmlld0JveD0iMCAwIDUxMiA1MTIiIGZpbGw9Im5vbmUiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+CjxnIGNsaXAtcGF0aD0idXJsKCNjbGlwMF8yXzM3KSI+CjxwYXRoIGQ9Ik0zODkuMTIgMEgxMjIuODhDNTUuMDE1MiAwIDAgNTUuMDE1MiAwIDEyMi44OFYzODkuMTJDMCA0NTYuOTg1IDU1LjAxNTIgNTEyIDEyMi44OCA1MTJIMzg5LjEyQzQ1Ni45ODUgNTEyIDUxMiA0NTYuOTg1IDUxMiAzODkuMTJWMTIyLjg4QzUxMiA1NS4wMTUyIDQ1Ni45ODUgMCAzODkuMTIgMFoiIGZpbGw9IiM3QzVDRkMiLz4KPHBhdGggZD0iTTE1Ny45OTIgMTgzLjU5MkMxMzguNzg5IDIwMi43OTYgMTI4IDIyOC44NDIgMTI4IDI1NkMxMjUuMzY1IDI3Ni4yMjcgMTI4LjgzIDI5Ni43OCAxMzcuOTUzIDMxNS4wMjRDMTQ3LjA3NSAzMzMuMjY4IDE2MS40MzggMzQ4LjM3MiAxNzkuMiAzNTguNFY0MDkuNkwyMzAuNCAzNTguNEMyNTcuNTU4IDM1OC40IDI4My42MDQgMzQ3LjYxMSAzMDIuODA4IDMyOC40MDhDMzIyLjAxMiAzMDkuMjA0IDMzMi44IDI4My4xNTggMzMyLjggMjU2QzMzMi44IDIyOC44NDIgMzIyLjAxMiAyMDIuNzk2IDMwMi44MDggMTgzLjU5MkMyODMuNjA0IDE2NC4zODkgMjU3LjU1OCAxNTMuNiAyMzAuNCAxNTMuNkMyMDMuMjQyIDE1My42IDE3Ny4xOTYgMTY0LjM4OSAxNTcuOTkyIDE4My41OTJaIiBzdHJva2U9IndoaXRlIiBzdHJva2Utd2lkdGg9IjQwLjk2IiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz4KPHBhdGggZD0iTTIzMC40IDI3Ni40OEMyNDEuNzExIDI3Ni40OCAyNTAuODggMjY3LjMxMSAyNTAuODggMjU2QzI1MC44OCAyNDQuNjg5IDI0MS43MTEgMjM1LjUyIDIzMC40IDIzNS41MkMyMTkuMDg5IDIzNS41MiAyMDkuOTIgMjQ0LjY4OSAyMDkuOTIgMjU2QzIwOS45MiAyNjcuMzExIDIxOS4wODkgMjc2LjQ4IDIzMC40IDI3Ni40OFoiIGZpbGw9IiM3QzVDRkMiLz4KPHBhdGggZD0iTTMwNy4yIDI3Ni40OEMzMTguNTExIDI3Ni40OCAzMjcuNjggMjY3LjMxMSAzMjcuNjggMjU2QzMyNy42OCAyNDQuNjg5IDMxOC41MTEgMjM1LjUyIDMwNy4yIDIzNS41MkMyOTUuODg5IDIzNS41MiAyODYuNzIgMjQ0LjY4OSAyODYuNzIgMjU2QzI4Ni43MiAyNjcuMzExIDI5NS44ODkgMjc2LjQ4IDMwNy4yIDI3Ni40OFoiIGZpbGw9IiM3QzVDRkMiLz4KPHBhdGggZD0iTTE1My42IDI3Ni40OEMxNjQuOTExIDI3Ni40OCAxNzQuMDggMjY3LjMxMSAxNzQuMDggMjU2QzE3NC4wOCAyNDQuNjg5IDE2NC45MTEgMjM1LjUyIDE1My42IDIzNS41MkMxNDIuMjg5IDIzNS41MiAxMzMuMTIgMjQ0LjY4OSAxMzMuMTIgMjU2QzEzMy4xMiAyNjcuMzExIDE0Mi4yODkgMjc2LjQ4IDE1My42IDI3Ni40OFoiIGZpbGw9IiM3QzVDRkMiLz4KPC9nPgo8ZGVmcz4KPGNsaXBQYXRoIGlkPSJjbGlwMF8yXzM3Ij4KPHJlY3Qgd2lkdGg9IjUxMiIgaGVpZ2h0PSI1MTIiIGZpbGw9IndoaXRlIi8+CjwvY2xpcFBhdGg+CjwvZGVmcz4KPC9zdmc+Cg==" alt="Chat Bubble on primary"><div class="logo-var-label">On primary</div></div></div>
+      <div class="logo-box logo-box-light"><div><img class="cx-logo-sm" src="data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMjc0IiBoZWlnaHQ9IjM0MyIgdmlld0JveD0iMCAwIDI3NCAzNDMiIGZpbGw9Im5vbmUiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+CjxwYXRoIGQ9Ik0xNzIuMjQgNTdIODEuNzZDNTguNjk2NiA1NyA0MCA3Ny4wOTM1IDQwIDEwMS44OFYxOTkuMTJDNDAgMjIzLjkwNyA1OC42OTY2IDI0NCA4MS43NiAyNDRIMTcyLjI0QzE5NS4zMDMgMjQ0IDIxNCAyMjMuOTA3IDIxNCAxOTkuMTJWMTAxLjg4QzIxNCA3Ny4wOTM1IDE5NS4zMDMgNTcgMTcyLjI0IDU3WiIgZmlsbD0id2hpdGUiLz4KPHBhdGggZD0iTTY0Ljk5MjMgNzMuNTkyM0M0NS43ODg2IDkyLjc5NiAzNS4wMDAxIDExOC44NDIgMzUuMDAwMSAxNDZDMzIuMzY0OSAxNjYuMjI3IDM1LjgzMDUgMTg2Ljc4IDQ0Ljk1MjYgMjA1LjAyNEM1NC4wNzQ3IDIyMy4yNjggNjguNDM3NiAyMzguMzcyIDg2LjIwMDEgMjQ4LjRWMjk5LjZMMTM3LjQgMjQ4LjRDMTY0LjU1OCAyNDguNCAxOTAuNjA0IDIzNy42MTEgMjA5LjgwOCAyMTguNDA4QzIyOS4wMTIgMTk5LjIwNCAyMzkuOCAxNzMuMTU4IDIzOS44IDE0NkMyMzkuOCAxMTguODQyIDIyOS4wMTIgOTIuNzk2IDIwOS44MDggNzMuNTkyM0MxOTAuNjA0IDU0LjM4ODUgMTY0LjU1OCA0My42IDEzNy40IDQzLjZDMTEwLjI0MiA0My42IDg0LjE5NiA1NC4zODg1IDY0Ljk5MjMgNzMuNTkyM1oiIHN0cm9rZT0iIzdDNUNGQyIgc3Ryb2tlLXdpZHRoPSI0MC45NiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+CjxwYXRoIGQ9Ik0xMzcuNCAxNjYuNDhDMTQ4LjcxMSAxNjYuNDggMTU3Ljg4IDE1Ny4zMTEgMTU3Ljg4IDE0NkMxNTcuODggMTM0LjY4OSAxNDguNzExIDEyNS41MiAxMzcuNCAxMjUuNTJDMTI2LjA4OSAxMjUuNTIgMTE2LjkyIDEzNC42ODkgMTE2LjkyIDE0NkMxMTYuOTIgMTU3LjMxMSAxMjYuMDg5IDE2Ni40OCAxMzcuNCAxNjYuNDhaIiBmaWxsPSJ3aGl0ZSIvPgo8cGF0aCBkPSJNMjE0LjIgMTY2LjQ4QzIyNS41MTEgMTY2LjQ4IDIzNC42OCAxNTcuMzExIDIzNC42OCAxNDZDMjM0LjY4IDEzNC42ODkgMjI1LjUxMSAxMjUuNTIgMjE0LjIgMTI1LjUyQzIwMi44ODkgMTI1LjUyIDE5My43MiAxMzQuNjg5IDE5My43MiAxNDZDMTkzLjcyIDE1Ny4zMTEgMjAyLjg4OSAxNjYuNDggMjE0LjIgMTY2LjQ4WiIgZmlsbD0id2hpdGUiLz4KPHBhdGggZD0iTTYwLjYwMDEgMTY2LjQ4QzcxLjkxMDkgMTY2LjQ4IDgxLjA4MDEgMTU3LjMxMSA4MS4wODAxIDE0NkM4MS4wODAxIDEzNC42ODkgNzEuOTEwOSAxMjUuNTIgNjAuNjAwMSAxMjUuNTJDNDkuMjg5MyAxMjUuNTIgNDAuMTIwMSAxMzQuNjg5IDQwLjEyMDEgMTQ2QzQwLjEyMDEgMTU3LjMxMSA0OS4yODkzIDE2Ni40OCA2MC42MDAxIDE2Ni40OFoiIGZpbGw9IndoaXRlIi8+Cjwvc3ZnPgo=" alt="Chat Bubble on white"><div class="logo-var-label">On white</div></div></div>
+    </div>
+    <p class="text-small mb-24">The mark is legible on dark and primary surfaces. On light surfaces it remains approved — the purple outline keeps contrast (3.0:1 minimum for UI).</p>
+    <div class="subsection-title">Wordmark Lockup</div>
+    <div class="body-text">Pair the Chat Bubble mark with the Inter wordmark: <span class="body-bold">"Convo"</span> at weight 600 and <span class="body-bold">"CX"</span> at weight 800. The 600→800 jump is intentional — never unify the weights. The mark sits to the left of the text, vertically centered.</div>
+    <div class="logo-showcase">
+      <div class="logo-box logo-box-dark" style="justify-content:flex-start;">
+        <div class="logo-wrap">
+          <img class="cx-logo-xs" src="data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMjc0IiBoZWlnaHQ9IjM0MyIgdmlld0JveD0iMCAwIDI3NCAzNDMiIGZpbGw9Im5vbmUiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+CjxwYXRoIGQ9Ik0xNzIuMjQgNTdIODEuNzZDNTguNjk2NiA1NyA0MCA3Ny4wOTM1IDQwIDEwMS44OFYxOTkuMTJDNDAgMjIzLjkwNyA1OC42OTY2IDI0NCA4MS43NiAyNDRIMTcyLjI0QzE5NS4zMDMgMjQ0IDIxNCAyMjMuOTA3IDIxNCAxOTkuMTJWMTAxLjg4QzIxNCA3Ny4wOTM1IDE5NS4zMDMgNTcgMTcyLjI0IDU3WiIgZmlsbD0id2hpdGUiLz4KPHBhdGggZD0iTTY0Ljk5MjMgNzMuNTkyM0M0NS43ODg2IDkyLjc5NiAzNS4wMDAxIDExOC44NDIgMzUuMDAwMSAxNDZDMzIuMzY0OSAxNjYuMjI3IDM1LjgzMDUgMTg2Ljc4IDQ0Ljk1MjYgMjA1LjAyNEM1NC4wNzQ3IDIyMy4yNjggNjguNDM3NiAyMzguMzcyIDg2LjIwMDEgMjQ4LjRWMjk5LjZMMTM3LjQgMjQ4LjRDMTY0LjU1OCAyNDguNCAxOTAuNjA0IDIzNy42MTEgMjA5LjgwOCAyMTguNDA4QzIyOS4wMTIgMTk5LjIwNCAyMzkuOCAxNzMuMTU4IDIzOS44IDE0NkMyMzkuOCAxMTguODQyIDIyOS4wMTIgOTIuNzk2IDIwOS44MDggNzMuNTkyM0MxOTAuNjA0IDU0LjM4ODUgMTY0LjU1OCA0My42IDEzNy40IDQzLjZDMTEwLjI0MiA0My42IDg0LjE5NiA1NC4zODg1IDY0Ljk5MjMgNzMuNTkyM1oiIHN0cm9rZT0iIzdDNUNGQyIgc3Ryb2tlLXdpZHRoPSI0MC45NiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+CjxwYXRoIGQ9Ik0xMzcuNCAxNjYuNDhDMTQ4LjcxMSAxNjYuNDggMTU3Ljg4IDE1Ny4zMTEgMTU3Ljg4IDE0NkMxNTcuODggMTM0LjY4OSAxNDguNzExIDEyNS41MiAxMzcuNCAxMjUuNTJDMTI2LjA4OSAxMjUuNTIgMTE2LjkyIDEzNC42ODkgMTE2LjkyIDE0NkMxMTYuOTIgMTU3LjMxMSAxMjYuMDg5IDE2Ni40OCAxMzcuNCAxNjYuNDhaIiBmaWxsPSJ3aGl0ZSIvPgo8cGF0aCBkPSJNMjE0LjIgMTY2LjQ4QzIyNS41MTEgMTY2LjQ4IDIzNC42OCAxNTcuMzExIDIzNC42OCAxNDZDMjM0LjY4IDEzNC42ODkgMjI1LjUxMSAxMjUuNTIgMjE0LjIgMTI1LjUyQzIwMi44ODkgMTI1LjUyIDE5My43MiAxMzQuNjg5IDE5My43MiAxNDZDMTkzLjcyIDE1Ny4zMTEgMjAyLjg4OSAxNjYuNDggMjE0LjIgMTY2LjQ4WiIgZmlsbD0id2hpdGUiLz4KPHBhdGggZD0iTTYwLjYwMDEgMTY2LjQ4QzcxLjkxMDkgMTY2LjQ4IDgxLjA4MDEgMTU3LjMxMSA4MS4wODAxIDE0NkM4MS4wODAxIDEzNC42ODkgNzEuOTEwOSAxMjUuNTIgNjAuNjAwMSAxMjUuNTJDNDkuMjg5MyAxMjUuNTIgNDAuMTIwMSAxMzQuNjg5IDQwLjEyMDEgMTQ2QzQwLjEyMDEgMTU3LjMxMSA0OS4yODkzIDE2Ni40OCA2MC42MDAxIDE2Ni40OFoiIGZpbGw9IndoaXRlIi8+Cjwvc3ZnPgo=" alt="">
+          <span class="logo-wordmark" style="color:#f0eef5;">Convo<span class="wm-cx">CX</span></span>
+        </div>
+      </div>
+      <div class="logo-box logo-box-primary" style="justify-content:flex-start;">
+        <div class="logo-wrap">
+          <img class="cx-logo-xs" src="data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iNTEyIiBoZWlnaHQ9IjUxMiIgdmlld0JveD0iMCAwIDUxMiA1MTIiIGZpbGw9Im5vbmUiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+CjxnIGNsaXAtcGF0aD0idXJsKCNjbGlwMF8yXzM3KSI+CjxwYXRoIGQ9Ik0zODkuMTIgMEgxMjIuODhDNTUuMDE1MiAwIDAgNTUuMDE1MiAwIDEyMi44OFYzODkuMTJDMCA0NTYuOTg1IDU1LjAxNTIgNTEyIDEyMi44OCA1MTJIMzg5LjEyQzQ1Ni45ODUgNTEyIDUxMiA0NTYuOTg1IDUxMiAzODkuMTJWMTIyLjg4QzUxMiA1NS4wMTUyIDQ1Ni45ODUgMCAzODkuMTIgMFoiIGZpbGw9IiM3QzVDRkMiLz4KPHBhdGggZD0iTTE1Ny45OTIgMTgzLjU5MkMxMzguNzg5IDIwMi43OTYgMTI4IDIyOC44NDIgMTI4IDI1NkMxMjUuMzY1IDI3Ni4yMjcgMTI4LjgzIDI5Ni43OCAxMzcuOTUzIDMxNS4wMjRDMTQ3LjA3NSAzMzMuMjY4IDE2MS40MzggMzQ4LjM3MiAxNzkuMiAzNTguNFY0MDkuNkwyMzAuNCAzNTguNEMyNTcuNTU4IDM1OC40IDI4My42MDQgMzQ3LjYxMSAzMDIuODA4IDMyOC40MDhDMzIyLjAxMiAzMDkuMjA0IDMzMi44IDI4My4xNTggMzMyLjggMjU2QzMzMi44IDIyOC44NDIgMzIyLjAxMiAyMDIuNzk2IDMwMi44MDggMTgzLjU5MkMyODMuNjA0IDE2NC4zODkgMjU3LjU1OCAxNTMuNiAyMzAuNCAxNTMuNkMyMDMuMjQyIDE1My42IDE3Ny4xOTYgMTY0LjM4OSAxNTcuOTkyIDE4My41OTJaIiBzdHJva2U9IndoaXRlIiBzdHJva2Utd2lkdGg9IjQwLjk2IiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz4KPHBhdGggZD0iTTIzMC40IDI3Ni40OEMyNDEuNzExIDI3Ni40OCAyNTAuODggMjY3LjMxMSAyNTAuODggMjU2QzI1MC44OCAyNDQuNjg5IDI0MS43MTEgMjM1LjUyIDIzMC40IDIzNS41MkMyMTkuMDg5IDIzNS41MiAyMDkuOTIgMjQ0LjY4OSAyMDkuOTIgMjU2QzIwOS45MiAyNjcuMzExIDIxOS4wODkgMjc2LjQ4IDIzMC40IDI3Ni40OFoiIGZpbGw9IiM3QzVDRkMiLz4KPHBhdGggZD0iTTMwNy4yIDI3Ni40OEMzMTguNTExIDI3Ni40OCAzMjcuNjggMjY3LjMxMSAzMjcuNjggMjU2QzMyNy42OCAyNDQuNjg5IDMxOC41MTEgMjM1LjUyIDMwNy4yIDIzNS41MkMyOTUuODg5IDIzNS41MiAyODYuNzIgMjQ0LjY4OSAyODYuNzIgMjU2QzI4Ni43MiAyNjcuMzExIDI5NS44ODkgMjc2LjQ4IDMwNy4yIDI3Ni40OFoiIGZpbGw9IiM3QzVDRkMiLz4KPHBhdGggZD0iTTE1My42IDI3Ni40OEMxNjQuOTExIDI3Ni40OCAxNzQuMDggMjY3LjMxMSAxNzQuMDggMjU2QzE3NC4wOCAyNDQuNjg5IDE2NC45MTEgMjM1LjUyIDE1My42IDIzNS41MkMxNDIuMjg5IDIzNS41MiAxMzMuMTIgMjQ0LjY4OSAxMzMuMTIgMjU2QzEzMy4xMiAyNjcuMzExIDE0Mi4yODkgMjc2LjQ4IDE1My42IDI3Ni40OFoiIGZpbGw9IiM3QzVDRkMiLz4KPC9nPgo8ZGVmcz4KPGNsaXBQYXRoIGlkPSJjbGlwMF8yXzM3Ij4KPHJlY3Qgd2lkdGg9IjUxMiIgaGVpZ2h0PSI1MTIiIGZpbGw9IndoaXRlIi8+CjwvY2xpcFBhdGg+CjwvZGVmcz4KPC9zdmc+Cg==" alt="">
+          <span class="logo-wordmark" style="color:#ffffff;">Convo<span style="color:rgba(255,255,255,0.75);">CX</span></span>
+        </div>
+      </div>
+    </div>
+    <div class="subsection-title">Clear Space & Minimum Size</div>
+    <div class="body-text">Keep one <span class="body-bold">bubble-height</span> of clear space on all sides of the mark. Minimum display size is <span class="body-bold">24px</span> for the mark alone and <span class="body-bold">120px wide</span> for the wordmark lockup. Below 24px the three dots lose legibility — do not use smaller.</div>
+    <div class="sizing-row">
+      <div class="sizing-item"><img src="data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMjc0IiBoZWlnaHQ9IjM0MyIgdmlld0JveD0iMCAwIDI3NCAzNDMiIGZpbGw9Im5vbmUiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+CjxwYXRoIGQ9Ik0xNzIuMjQgNTdIODEuNzZDNTguNjk2NiA1NyA0MCA3Ny4wOTM1IDQwIDEwMS44OFYxOTkuMTJDNDAgMjIzLjkwNyA1OC42OTY2IDI0NCA4MS43NiAyNDRIMTcyLjI0QzE5NS4zMDMgMjQ0IDIxNCAyMjMuOTA3IDIxNCAxOTkuMTJWMTAxLjg4QzIxNCA3Ny4wOTM1IDE5NS4zMDMgNTcgMTcyLjI0IDU3WiIgZmlsbD0id2hpdGUiLz4KPHBhdGggZD0iTTY0Ljk5MjMgNzMuNTkyM0M0NS43ODg2IDkyLjc5NiAzNS4wMDAxIDExOC44NDIgMzUuMDAwMSAxNDZDMzIuMzY0OSAxNjYuMjI3IDM1LjgzMDUgMTg2Ljc4IDQ0Ljk1MjYgMjA1LjAyNEM1NC4wNzQ3IDIyMy4yNjggNjguNDM3NiAyMzguMzcyIDg2LjIwMDEgMjQ4LjRWMjk5LjZMMTM3LjQgMjQ4LjRDMTY0LjU1OCAyNDguNCAxOTAuNjA0IDIzNy42MTEgMjA5LjgwOCAyMTguNDA4QzIyOS4wMTIgMTk5LjIwNCAyMzkuOCAxNzMuMTU4IDIzOS44IDE0NkMyMzkuOCAxMTguODQyIDIyOS4wMTIgOTIuNzk2IDIwOS44MDggNzMuNTkyM0MxOTAuNjA0IDU0LjM4ODUgMTY0LjU1OCA0My42IDEzNy40IDQzLjZDMTEwLjI0MiA0My42IDg0LjE5NiA1NC4zODg1IDY0Ljk5MjMgNzMuNTkyM1oiIHN0cm9rZT0iIzdDNUNGQyIgc3Ryb2tlLXdpZHRoPSI0MC45NiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+CjxwYXRoIGQ9Ik0xMzcuNCAxNjYuNDhDMTQ4LjcxMSAxNjYuNDggMTU3Ljg4IDE1Ny4zMTEgMTU3Ljg4IDE0NkMxNTcuODggMTM0LjY4OSAxNDguNzExIDEyNS41MiAxMzcuNCAxMjUuNTJDMTI2LjA4OSAxMjUuNTIgMTE2LjkyIDEzNC42ODkgMTE2LjkyIDE0NkMxMTYuOTIgMTU3LjMxMSAxMjYuMDg5IDE2Ni40OCAxMzcuNCAxNjYuNDhaIiBmaWxsPSJ3aGl0ZSIvPgo8cGF0aCBkPSJNMjE0LjIgMTY2LjQ4QzIyNS41MTEgMTY2LjQ4IDIzNC42OCAxNTcuMzExIDIzNC42OCAxNDZDMjM0LjY4IDEzNC42ODkgMjI1LjUxMSAxMjUuNTIgMjE0LjIgMTI1LjUyQzIwMi44ODkgMTI1LjUyIDE5My43MiAxMzQuNjg5IDE5My43MiAxNDZDMTkzLjcyIDE1Ny4zMTEgMjAyLjg4OSAxNjYuNDggMjE0LjIgMTY2LjQ4WiIgZmlsbD0id2hpdGUiLz4KPHBhdGggZD0iTTYwLjYwMDEgMTY2LjQ4QzcxLjkxMDkgMTY2LjQ4IDgxLjA4MDEgMTU3LjMxMSA4MS4wODAxIDE0NkM4MS4wODAxIDEzNC42ODkgNzEuOTEwOSAxMjUuNTIgNjAuNjAwMSAxMjUuNTJDNDkuMjg5MyAxMjUuNTIgNDAuMTIwMSAxMzQuNjg5IDQwLjEyMDEgMTQ2QzQwLjEyMDEgMTU3LjMxMSA0OS4yODkzIDE2Ni40OCA2MC42MDAxIDE2Ni40OFoiIGZpbGw9IndoaXRlIi8+Cjwvc3ZnPgo=" width="96" alt=""><div class="sizing-label">96px</div></div>
+      <div class="sizing-item"><img src="data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMjc0IiBoZWlnaHQ9IjM0MyIgdmlld0JveD0iMCAwIDI3NCAzNDMiIGZpbGw9Im5vbmUiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+CjxwYXRoIGQ9Ik0xNzIuMjQgNTdIODEuNzZDNTguNjk2NiA1NyA0MCA3Ny4wOTM1IDQwIDEwMS44OFYxOTkuMTJDNDAgMjIzLjkwNyA1OC42OTY2IDI0NCA4MS43NiAyNDRIMTcyLjI0QzE5NS4zMDMgMjQ0IDIxNCAyMjMuOTA3IDIxNCAxOTkuMTJWMTAxLjg4QzIxNCA3Ny4wOTM1IDE5NS4zMDMgNTcgMTcyLjI0IDU3WiIgZmlsbD0id2hpdGUiLz4KPHBhdGggZD0iTTY0Ljk5MjMgNzMuNTkyM0M0NS43ODg2IDkyLjc5NiAzNS4wMDAxIDExOC44NDIgMzUuMDAwMSAxNDZDMzIuMzY0OSAxNjYuMjI3IDM1LjgzMDUgMTg2Ljc4IDQ0Ljk1MjYgMjA1LjAyNEM1NC4wNzQ3IDIyMy4yNjggNjguNDM3NiAyMzguMzcyIDg2LjIwMDEgMjQ4LjRWMjk5LjZMMTM3LjQgMjQ4LjRDMTY0LjU1OCAyNDguNCAxOTAuNjA0IDIzNy42MTEgMjA5LjgwOCAyMTguNDA4QzIyOS4wMTIgMTk5LjIwNCAyMzkuOCAxNzMuMTU4IDIzOS44IDE0NkMyMzkuOCAxMTguODQyIDIyOS4wMTIgOTIuNzk2IDIwOS44MDggNzMuNTkyM0MxOTAuNjA0IDU0LjM4ODUgMTY0LjU1OCA0My42IDEzNy40IDQzLjZDMTEwLjI0MiA0My42IDg0LjE5NiA1NC4zODg1IDY0Ljk5MjMgNzMuNTkyM1oiIHN0cm9rZT0iIzdDNUNGQyIgc3Ryb2tlLXdpZHRoPSI0MC45NiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+CjxwYXRoIGQ9Ik0xMzcuNCAxNjYuNDhDMTQ4LjcxMSAxNjYuNDggMTU3Ljg4IDE1Ny4zMTEgMTU3Ljg4IDE0NkMxNTcuODggMTM0LjY4OSAxNDguNzExIDEyNS41MiAxMzcuNCAxMjUuNTJDMTI2LjA4OSAxMjUuNTIgMTE2LjkyIDEzNC42ODkgMTE2LjkyIDE0NkMxMTYuOTIgMTU3LjMxMSAxMjYuMDg5IDE2Ni40OCAxMzcuNCAxNjYuNDhaIiBmaWxsPSJ3aGl0ZSIvPgo8cGF0aCBkPSJNMjE0LjIgMTY2LjQ4QzIyNS41MTEgMTY2LjQ4IDIzNC42OCAxNTcuMzExIDIzNC42OCAxNDZDMjM0LjY4IDEzNC42ODkgMjI1LjUxMSAxMjUuNTIgMjE0LjIgMTI1LjUyQzIwMi44ODkgMTI1LjUyIDE5My43MiAxMzQuNjg5IDE5My43MiAxNDZDMTkzLjcyIDE1Ny4zMTEgMjAyLjg4OSAxNjYuNDggMjE0LjIgMTY2LjQ4WiIgZmlsbD0id2hpdGUiLz4KPHBhdGggZD0iTTYwLjYwMDEgMTY2LjQ4QzcxLjkxMDkgMTY2LjQ4IDgxLjA4MDEgMTU3LjMxMSA4MS4wODAxIDE0NkM4MS4wODAxIDEzNC42ODkgNzEuOTEwOSAxMjUuNTIgNjAuNjAwMSAxMjUuNTJDNDkuMjg5MyAxMjUuNTIgNDAuMTIwMSAxMzQuNjg5IDQwLjEyMDEgMTQ2QzQwLjEyMDEgMTU3LjMxMSA0OS4yODkzIDE2Ni40OCA2MC42MDAxIDE2Ni40OFoiIGZpbGw9IndoaXRlIi8+Cjwvc3ZnPgo=" width="64" alt=""><div class="sizing-label">64px</div></div>
+      <div class="sizing-item"><img src="data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMjc0IiBoZWlnaHQ9IjM0MyIgdmlld0JveD0iMCAwIDI3NCAzNDMiIGZpbGw9Im5vbmUiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+CjxwYXRoIGQ9Ik0xNzIuMjQgNTdIODEuNzZDNTguNjk2NiA1NyA0MCA3Ny4wOTM1IDQwIDEwMS44OFYxOTkuMTJDNDAgMjIzLjkwNyA1OC42OTY2IDI0NCA4MS43NiAyNDRIMTcyLjI0QzE5NS4zMDMgMjQ0IDIxNCAyMjMuOTA3IDIxNCAxOTkuMTJWMTAxLjg4QzIxNCA3Ny4wOTM1IDE5NS4zMDMgNTcgMTcyLjI0IDU3WiIgZmlsbD0id2hpdGUiLz4KPHBhdGggZD0iTTY0Ljk5MjMgNzMuNTkyM0M0NS43ODg2IDkyLjc5NiAzNS4wMDAxIDExOC44NDIgMzUuMDAwMSAxNDZDMzIuMzY0OSAxNjYuMjI3IDM1LjgzMDUgMTg2Ljc4IDQ0Ljk1MjYgMjA1LjAyNEM1NC4wNzQ3IDIyMy4yNjggNjguNDM3NiAyMzguMzcyIDg2LjIwMDEgMjQ4LjRWMjk5LjZMMTM3LjQgMjQ4LjRDMTY0LjU1OCAyNDguNCAxOTAuNjA0IDIzNy42MTEgMjA5LjgwOCAyMTguNDA4QzIyOS4wMTIgMTk5LjIwNCAyMzkuOCAxNzMuMTU4IDIzOS44IDE0NkMyMzkuOCAxMTguODQyIDIyOS4wMTIgOTIuNzk2IDIwOS44MDggNzMuNTkyM0MxOTAuNjA0IDU0LjM4ODUgMTY0LjU1OCA0My42IDEzNy40IDQzLjZDMTEwLjI0MiA0My42IDg0LjE5NiA1NC4zODg1IDY0Ljk5MjMgNzMuNTkyM1oiIHN0cm9rZT0iIzdDNUNGQyIgc3Ryb2tlLXdpZHRoPSI0MC45NiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+CjxwYXRoIGQ9Ik0xMzcuNCAxNjYuNDhDMTQ4LjcxMSAxNjYuNDggMTU3Ljg4IDE1Ny4zMTEgMTU3Ljg4IDE0NkMxNTcuODggMTM0LjY4OSAxNDguNzExIDEyNS41MiAxMzcuNCAxMjUuNTJDMTI2LjA4OSAxMjUuNTIgMTE2LjkyIDEzNC42ODkgMTE2LjkyIDE0NkMxMTYuOTIgMTU3LjMxMSAxMjYuMDg5IDE2Ni40OCAxMzcuNCAxNjYuNDhaIiBmaWxsPSJ3aGl0ZSIvPgo8cGF0aCBkPSJNMjE0LjIgMTY2LjQ4QzIyNS41MTEgMTY2LjQ4IDIzNC42OCAxNTcuMzExIDIzNC42OCAxNDZDMjM0LjY4IDEzNC42ODkgMjI1LjUxMSAxMjUuNTIgMjE0LjIgMTI1LjUyQzIwMi44ODkgMTI1LjUyIDE5My43MiAxMzQuNjg5IDE5My43MiAxNDZDMTkzLjcyIDE1Ny4zMTEgMjAyLjg4OSAxNjYuNDggMjE0LjIgMTY2LjQ4WiIgZmlsbD0id2hpdGUiLz4KPHBhdGggZD0iTTYwLjYwMDEgMTY2LjQ4QzcxLjkxMDkgMTY2LjQ4IDgxLjA4MDEgMTU3LjMxMSA4MS4wODAxIDE0NkM4MS4wODAxIDEzNC42ODkgNzEuOTEwOSAxMjUuNTIgNjAuNjAwMSAxMjUuNTJDNDkuMjg5MyAxMjUuNTIgNDAuMTIwMSAxMzQuNjg5IDQwLjEyMDEgMTQ2QzQwLjEyMDEgMTU3LjMxMSA0OS4yODkzIDE2Ni40OCA2MC42MDAxIDE2Ni40OFoiIGZpbGw9IndoaXRlIi8+Cjwvc3ZnPgo=" width="40" alt=""><div class="sizing-label">40px</div></div>
+      <div class="sizing-item"><img src="data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMjc0IiBoZWlnaHQ9IjM0MyIgdmlld0JveD0iMCAwIDI3NCAzNDMiIGZpbGw9Im5vbmUiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+CjxwYXRoIGQ9Ik0xNzIuMjQgNTdIODEuNzZDNTguNjk2NiA1NyA0MCA3Ny4wOTM1IDQwIDEwMS44OFYxOTkuMTJDNDAgMjIzLjkwNyA1OC42OTY2IDI0NCA4MS43NiAyNDRIMTcyLjI0QzE5NS4zMDMgMjQ0IDIxNCAyMjMuOTA3IDIxNCAxOTkuMTJWMTAxLjg4QzIxNCA3Ny4wOTM1IDE5NS4zMDMgNTcgMTcyLjI0IDU3WiIgZmlsbD0id2hpdGUiLz4KPHBhdGggZD0iTTY0Ljk5MjMgNzMuNTkyM0M0NS43ODg2IDkyLjc5NiAzNS4wMDAxIDExOC44NDIgMzUuMDAwMSAxNDZDMzIuMzY0OSAxNjYuMjI3IDM1LjgzMDUgMTg2Ljc4IDQ0Ljk1MjYgMjA1LjAyNEM1NC4wNzQ3IDIyMy4yNjggNjguNDM3NiAyMzguMzcyIDg2LjIwMDEgMjQ4LjRWMjk5LjZMMTM3LjQgMjQ4LjRDMTY0LjU1OCAyNDguNCAxOTAuNjA0IDIzNy42MTEgMjA5LjgwOCAyMTguNDA4QzIyOS4wMTIgMTk5LjIwNCAyMzkuOCAxNzMuMTU4IDIzOS44IDE0NkMyMzkuOCAxMTguODQyIDIyOS4wMTIgOTIuNzk2IDIwOS44MDggNzMuNTkyM0MxOTAuNjA0IDU0LjM4ODUgMTY0LjU1OCA0My42IDEzNy40IDQzLjZDMTEwLjI0MiA0My42IDg0LjE5NiA1NC4zODg1IDY0Ljk5MjMgNzMuNTkyM1oiIHN0cm9rZT0iIzdDNUNGQyIgc3Ryb2tlLXdpZHRoPSI0MC45NiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+CjxwYXRoIGQ9Ik0xMzcuNCAxNjYuNDhDMTQ4LjcxMSAxNjYuNDggMTU3Ljg4IDE1Ny4zMTEgMTU3Ljg4IDE0NkMxNTcuODggMTM0LjY4OSAxNDguNzExIDEyNS41MiAxMzcuNCAxMjUuNTJDMTI2LjA4OSAxMjUuNTIgMTE2LjkyIDEzNC42ODkgMTE2LjkyIDE0NkMxMTYuOTIgMTU3LjMxMSAxMjYuMDg5IDE2Ni40OCAxMzcuNCAxNjYuNDhaIiBmaWxsPSJ3aGl0ZSIvPgo8cGF0aCBkPSJNMjE0LjIgMTY2LjQ4QzIyNS41MTEgMTY2LjQ4IDIzNC42OCAxNTcuMzExIDIzNC42OCAxNDZDMjM0LjY4IDEzNC42ODkgMjI1LjUxMSAxMjUuNTIgMjE0LjIgMTI1LjUyQzIwMi44ODkgMTI1LjUyIDE5My43MiAxMzQuNjg5IDE5My43MiAxNDZDMTkzLjcyIDE1Ny4zMTEgMjAyLjg4OSAxNjYuNDggMjE0LjIgMTY2LjQ4WiIgZmlsbD0id2hpdGUiLz4KPHBhdGggZD0iTTYwLjYwMDEgMTY2LjQ4QzcxLjkxMDkgMTY2LjQ4IDgxLjA4MDEgMTU3LjMxMSA4MS4wODAxIDE0NkM4MS4wODAxIDEzNC42ODkgNzEuOTEwOSAxMjUuNTIgNjAuNjAwMSAxMjUuNTJDNDkuMjg5MyAxMjUuNTIgNDAuMTIwMSAxMzQuNjg5IDQwLjEyMDEgMTQ2QzQwLjEyMDEgMTU3LjMxMSA0OS4yODkzIDE2Ni40OCA2MC42MDAxIDE2Ni40OFoiIGZpbGw9IndoaXRlIi8+Cjwvc3ZnPgo=" width="24" alt=""><div class="sizing-label">24px min</div></div>
+    </div>
+    <div class="subsection-title">Logo Do's & Don'ts</div>
+    <table class="brand-table">
+      <thead><tr><th>Scenario</th><th>Correct</th><th>Incorrect</th></tr></thead>
+      <tbody>
+        <tr><td>Logo source</td><td class="do-green">Use logos/logo-main.svg (swap colour on primary)</td><td class="dont">Any other bubble or square mark</td></tr>
+        <tr><td>Rotation</td><td class="do-green">Always upright</td><td class="dont">Tilted, angled, or flipped</td></tr>
+        <tr><td>Scaling</td><td class="do-green">Proportional scaling only</td><td class="dont">Stretched, squashed, or distorted</td></tr>
+        <tr><td>Color</td><td class="do-green">Approved surfaces: dark, primary, white</td><td class="dont">Custom colors, gradients, or shadows on the mark</td></tr>
+        <tr><td>Background</td><td class="do-green">Solid dark, primary, or white</td><td class="dont">Busy photos, patterns, or low-contrast surfaces</td></tr>
+        <tr><td>Effects</td><td class="do-green">Flat rendering only</td><td class="dont">Drop shadows, bevels, glows, or 3D</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- ===== 3. COLOR PALETTE & TYPOGRAPHY ===== -->
+  <div class="page-section">
+    <div class="section-tag">Chapter 03</div>
+    <div class="section-title">Color Palette & Typography</div>
+    <div class="divider"></div>
+    <div class="subsection-title">Brand Core</div>
+    <div class="swatch-grid">
+      <div class="swatch"><div class="swatch-color" style="background:#7c5cfc;"></div><div class="swatch-info"><div class="swatch-name">Primary</div><div class="swatch-hex">#7C5CFC</div><div class="swatch-role">Brand, CTAs, active states</div></div></div>
+      <div class="swatch"><div class="swatch-color" style="background:#5a3fd4;"></div><div class="swatch-info"><div class="swatch-name">Primary Dark</div><div class="swatch-hex">#5A3FD4</div><div class="swatch-role">Hover, pressed</div></div></div>
+      <div class="swatch"><div class="swatch-color" style="background:#a78bfa;"></div><div class="swatch-info"><div class="swatch-name">Primary Light</div><div class="swatch-hex">#A78BFA</div><div class="swatch-role">Highlights, links on dark</div></div></div>
+      <div class="swatch"><div class="swatch-color" style="background:#0a0a14;"></div><div class="swatch-info"><div class="swatch-name">Dark Surface</div><div class="swatch-hex">#0A0A14</div><div class="swatch-role">Page background (dark)</div></div></div>
+      <div class="swatch"><div class="swatch-color" style="background:#f0eef5;"></div><div class="swatch-info"><div class="swatch-name">Light Text</div><div class="swatch-hex">#F0EEF5</div><div class="swatch-role">Primary text on dark</div></div></div>
+      <div class="swatch"><div class="swatch-color" style="background:#ffffff;"></div><div class="swatch-info"><div class="swatch-name">White</div><div class="swatch-hex">#FFFFFF</div><div class="swatch-role">Light surfaces, on-primary text</div></div></div>
+    </div>
+    <div class="subsection-title">Semantic Colors</div>
+    <div class="swatch-grid">
+      <div class="swatch"><div class="swatch-color" style="background:#34d399;"></div><div class="swatch-info"><div class="swatch-name">Emerald</div><div class="swatch-hex">#34D399</div><div class="swatch-role">Success, connected, online</div></div></div>
+      <div class="swatch"><div class="swatch-color" style="background:#fbbf24;"></div><div class="swatch-info"><div class="swatch-name">Amber</div><div class="swatch-hex">#FBBF24</div><div class="swatch-role">Warning, pending, away</div></div></div>
+      <div class="swatch"><div class="swatch-color" style="background:#f87171;"></div><div class="swatch-info"><div class="swatch-name">Red</div><div class="swatch-hex">#F87171</div><div class="swatch-role">Error, disconnected, offline</div></div></div>
+    </div>
+    <div class="subsection-title">Channel Identity Colors</div>
+    <div class="body-text">Channel colors are used strictly and exclusively for <span class="body-bold">channel identification</span>: dots, badges, or borders next to conversations. Never as general UI accents or buttons.</div>
+    <div class="channel-row">
+      <div class="channel-chip"><div class="channel-dot" style="background:#25d366;"></div><div><div class="channel-label">WhatsApp</div><div class="channel-hex">#25D366</div></div></div>
+      <div class="channel-chip"><div class="channel-dot" style="background:#0084ff;"></div><div><div class="channel-label">Messenger</div><div class="channel-hex">#0084FF</div></div></div>
+      <div class="channel-chip"><div class="channel-dot" style="background:#e1306c;"></div><div><div class="channel-label">Instagram</div><div class="channel-hex">#E1306C</div></div></div>
+      <div class="channel-chip"><div class="channel-dot" style="background:#6b6b80;"></div><div><div class="channel-label">Email</div><div class="channel-hex">#6B6B80</div></div></div>
+      <div class="channel-chip"><div class="channel-dot" style="background:#4399ff;"></div><div><div class="channel-label">SMS</div><div class="channel-hex">#4399FF</div></div></div>
+      <div class="channel-chip"><div class="channel-dot" style="background:#7c5cfc;"></div><div><div class="channel-label">Web Chat</div><div class="channel-hex">#7C5CFC</div></div></div>
+      <div class="channel-chip"><div class="channel-dot" style="background:#29a9eb;"></div><div><div class="channel-label">Telegram</div><div class="channel-hex">#29A9EB</div></div></div>
+    </div>
+    <div class="subsection-title">Typography</div>
+    <div class="body-text">ConvoCX uses <span class="body-bold">Inter</span> as its sole typeface. A single family across UI and brand keeps the wordmark and interface perfectly matched. JetBrains Mono is reserved for code snippets and message IDs.</div>
+    <div class="type-specimen">
+      <div class="type-row"><div class="type-label">Display</div><div class="type-sample" style="font-size:36px; font-weight:800; letter-spacing:-1px;">ConvoCX Inbox</div><div class="type-meta">36 / 800</div></div>
+      <div class="type-row"><div class="type-label">H1</div><div class="type-sample" style="font-size:28px; font-weight:700; letter-spacing:-0.5px;">Section Heading</div><div class="type-meta">28 / 700</div></div>
+      <div class="type-row"><div class="type-label">H2</div><div class="type-sample" style="font-size:20px; font-weight:600;">Subsection Title</div><div class="type-meta">20 / 600</div></div>
+      <div class="type-row"><div class="type-label">Body</div><div class="type-sample" style="font-size:14px; font-weight:500;">The quick brown fox jumps over the lazy dog.</div><div class="type-meta">14 / 500</div></div>
+      <div class="type-row"><div class="type-label">Caption</div><div class="type-sample" style="font-size:12px; font-weight:400; color:#9994b8;">Secondary information and metadata text.</div><div class="type-meta">12 / 400</div></div>
+      <div class="type-row"><div class="type-label">Overline</div><div class="type-sample" style="font-size:10px; font-weight:700; color:#a78bfa; letter-spacing:2px; text-transform:uppercase;">LABEL TEXT</div><div class="type-meta">10 / 700</div></div>
+    </div>
+    <div class="subsection-title">Design Tokens</div>
+    <div class="body-text">All colors, spacing, radii, and type must be referenced through design tokens (see <span class="highlight">assets/design-tokens.css</span>). Raw hex values never appear outside the central token file. Tokens map 1:1 onto the Astryx theme system.</div>
+    <div class="code-block">
+<span class="code-comment">/* ConvoCX Design Tokens — canonical set */</span><br>
+<span class="code-key">--color-primary-500</span>: <span class="code-val">#7c5cfc</span>; <span class="code-comment">/* brand primary */</span><br>
+<span class="code-key">--bg-canvas</span>: <span class="code-val">#0a0a14</span>; <span class="code-comment">/* dark surface */</span><br>
+<span class="code-key">--text-primary</span>: <span class="code-val">#f0eef5</span>; <span class="code-comment">/* light text */</span><br>
+<span class="code-key">--font-sans</span>: <span class="code-val">Inter, sans-serif</span>;<br>
+<span class="code-key">--space-4</span>: <span class="code-val">16px</span>; <span class="code-key">--radius-2xl</span>: <span class="code-val">24px</span>;<br>
+<span class="code-comment">/* full set: assets/design-tokens.css */</span>
+    </div>
+  </div>
+
+  <!-- ===== 4. VOICE & TONE ===== -->
+  <div class="page-section">
+    <div class="section-tag">Chapter 04</div>
+    <div class="section-title">Voice & Tone</div>
+    <div class="divider"></div>
+    <div class="grid-2">
+      <div class="card card-accent"><div class="card-title">Clear Over Clever</div><div class="card-text">Straightforward language that communicates instantly. Clarity is the ultimate sophistication.</div></div>
+      <div class="card card-accent"><div class="card-title">Direct Over Decorative</div><div class="card-text">Every sentence earns its place. Cut filler words and redundant adjectives.</div></div>
+      <div class="card card-accent"><div class="card-title">Helpful Over Formal</div><div class="card-text">Write to help, not to impress. Use "you" and guide action.</div></div>
+      <div class="card card-accent"><div class="card-title">Confident Over Casual</div><div class="card-text">Active voice, definite statements, authoritative but approachable.</div></div>
+    </div>
+    <div class="subsection-title">Word Choice Reference</div>
+    <table class="word-table">
+      <thead><tr><th>Context</th><th>Use This</th><th>Not This</th></tr></thead>
+      <tbody>
+        <tr><td class="context-col">Main view</td><td class="word-use">Inbox</td><td class="word-avoid">Dashboard</td></tr>
+        <tr><td class="context-col">Message thread</td><td class="word-use">Conversation</td><td class="word-avoid">Ticket, Case, Thread</td></tr>
+        <tr><td class="context-col">Source platform</td><td class="word-use">Channel</td><td class="word-avoid">Integration, Provider</td></tr>
+        <tr><td class="context-col">Reply action</td><td class="word-use">Respond, Reply</td><td class="word-avoid">Action, Handle</td></tr>
+        <tr><td class="context-col">Contact person</td><td class="word-use">Contact, Person</td><td class="word-avoid">User, End user</td></tr>
+        <tr><td class="context-col">Team grouping</td><td class="word-use">Team</td><td class="word-avoid">Queue, Group</td></tr>
+      </tbody>
+    </table>
+    <div class="subsection-title">Sample Copy</div>
+    <div class="grid-2">
+      <div class="card"><div class="card-title">Empty State</div><div class="card-text">"No conversations yet. Connect a channel to start receiving messages."</div></div>
+      <div class="card"><div class="card-title">Success Toast</div><div class="card-text">"Conversation assigned to Sarah."</div></div>
+      <div class="card"><div class="card-title">Confirmation</div><div class="card-text">"Channel connected. Instagram DMs will appear in your Inbox."</div></div>
+      <div class="card"><div class="card-title">Error Recovery</div><div class="card-text">"Reply failed to send. Check your connection and try again."</div></div>
+    </div>
+  </div>
+
+  <!-- ===== 5. BRAND DO'S & DON'TS ===== -->
+  <div class="page-section">
+    <div class="section-tag">Chapter 05</div>
+    <div class="section-title">Brand Do's & Don'ts</div>
+    <div class="divider"></div>
+    <div class="do-dont-grid">
+      <div class="do-dont-card"><div class="do-dont-label do">Do</div><div class="card-text">Use the Chat Bubble logo (logos/logo-main.svg) everywhere; swap colour on primary; square icon sparingly. Reference tokens, never raw hex. Use Inter across all touchpoints. Reserve emerald for success/connected/online. Use channel colors strictly for channel identification. Keep dark mode as the default with light overrides. Maintain WCAG 2.1 AA contrast on every pair.</div></div>
+      <div class="do-dont-card"><div class="do-dont-label dont">Don't</div><div class="card-text">Never substitute a different logo mark. Never use channel colors as general UI accents. Never hardcode hex values in components. Never rotate, skew, or add effects to the logo. Never place the logo on busy or low-contrast backgrounds. Never mix font families beyond Inter.</div></div>
+    </div>
+    <div class="card" style="border-left:3px solid var(--c-primary);">
+      <div class="card-title">Astryx Integration</div>
+      <div class="card-text">The ConvoCX brand is implemented on top of the Astryx design system (astryx.atmeta.com). All tokens map 1:1 onto Astryx theme variables; components map onto Astryx primitives. See <span class="highlight">CONVOX_ASTRYX_INTEGRATION.md</span> and the Design System document for the full mapping and the implementation build integrated with CON-828.</div>
+    </div>
+    <div style="text-align:center; margin-top:48px;">
+      <img class="cx-logo-sm" src="data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMjc0IiBoZWlnaHQ9IjM0MyIgdmlld0JveD0iMCAwIDI3NCAzNDMiIGZpbGw9Im5vbmUiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+CjxwYXRoIGQ9Ik0xNzIuMjQgNTdIODEuNzZDNTguNjk2NiA1NyA0MCA3Ny4wOTM1IDQwIDEwMS44OFYxOTkuMTJDNDAgMjIzLjkwNyA1OC42OTY2IDI0NCA4MS43NiAyNDRIMTcyLjI0QzE5NS4zMDMgMjQ0IDIxNCAyMjMuOTA3IDIxNCAxOTkuMTJWMTAxLjg4QzIxNCA3Ny4wOTM1IDE5NS4zMDMgNTcgMTcyLjI0IDU3WiIgZmlsbD0id2hpdGUiLz4KPHBhdGggZD0iTTY0Ljk5MjMgNzMuNTkyM0M0NS43ODg2IDkyLjc5NiAzNS4wMDAxIDExOC44NDIgMzUuMDAwMSAxNDZDMzIuMzY0OSAxNjYuMjI3IDM1LjgzMDUgMTg2Ljc4IDQ0Ljk1MjYgMjA1LjAyNEM1NC4wNzQ3IDIyMy4yNjggNjguNDM3NiAyMzguMzcyIDg2LjIwMDEgMjQ4LjRWMjk5LjZMMTM3LjQgMjQ4LjRDMTY0LjU1OCAyNDguNCAxOTAuNjA0IDIzNy42MTEgMjA5LjgwOCAyMTguNDA4QzIyOS4wMTIgMTk5LjIwNCAyMzkuOCAxNzMuMTU4IDIzOS44IDE0NkMyMzkuOCAxMTguODQyIDIyOS4wMTIgOTIuNzk2IDIwOS44MDggNzMuNTkyM0MxOTAuNjA0IDU0LjM4ODUgMTY0LjU1OCA0My42IDEzNy40IDQzLjZDMTEwLjI0MiA0My42IDg0LjE5NiA1NC4zODg1IDY0Ljk5MjMgNzMuNTkyM1oiIHN0cm9rZT0iIzdDNUNGQyIgc3Ryb2tlLXdpZHRoPSI0MC45NiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+CjxwYXRoIGQ9Ik0xMzcuNCAxNjYuNDhDMTQ4LjcxMSAxNjYuNDggMTU3Ljg4IDE1Ny4zMTEgMTU3Ljg4IDE0NkMxNTcuODggMTM0LjY4OSAxNDguNzExIDEyNS41MiAxMzcuNCAxMjUuNTJDMTI2LjA4OSAxMjUuNTIgMTE2LjkyIDEzNC42ODkgMTE2LjkyIDE0NkMxMTYuOTIgMTU3LjMxMSAxMjYuMDg5IDE2Ni40OCAxMzcuNCAxNjYuNDhaIiBmaWxsPSJ3aGl0ZSIvPgo8cGF0aCBkPSJNMjE0LjIgMTY2LjQ4QzIyNS41MTEgMTY2LjQ4IDIzNC42OCAxNTcuMzExIDIzNC42OCAxNDZDMjM0LjY4IDEzNC42ODkgMjI1LjUxMSAxMjUuNTIgMjE0LjIgMTI1LjUyQzIwMi44ODkgMTI1LjUyIDE5My43MiAxMzQuNjg5IDE5My43MiAxNDZDMTkzLjcyIDE1Ny4zMTEgMjAyLjg4OSAxNjYuNDggMjE0LjIgMTY2LjQ4WiIgZmlsbD0id2hpdGUiLz4KPHBhdGggZD0iTTYwLjYwMDEgMTY2LjQ4QzcxLjkxMDkgMTY2LjQ4IDgxLjA4MDEgMTU3LjMxMSA4MS4wODAxIDE0NkM4MS4wODAxIDEzNC42ODkgNzEuOTEwOSAxMjUuNTIgNjAuNjAwMSAxMjUuNTJDNDkuMjg5MyAxMjUuNTIgNDAuMTIwMSAxMzQuNjg5IDQwLjEyMDEgMTQ2QzQwLjEyMDEgMTU3LjMxMSA0OS4yODkzIDE2Ni40OCA2MC42MDAxIDE2Ni40OFoiIGZpbGw9IndoaXRlIi8+Cjwvc3ZnPgo=" alt="ConvoCX">
+      <div style="font-size:24px; font-weight:800; color:var(--c-white); margin-top:12px;">Let's build something great.</div>
+      <div class="text-small" style="margin-top:8px;">ConvoCX Brand Book · V1.0 · convocx.com</div>
+    </div>
+  </div>
+
+</div>
+</body>
+</html>

@@ -1,0 +1,119 @@
+// ConvoCX unified inbox — API types (CON-845, consumes the P1-T1 API).
+
+export type ConversationStatus = 'open' | 'pending' | 'resolved' | 'snoozed';
+export type ConversationPriority = 'low' | 'normal' | 'high' | 'urgent';
+export type MessageDirection = 'inbound' | 'outbound';
+
+export interface ConversationLabel {
+  id: string;
+  name: string;
+  color: string;
+}
+
+export interface Conversation {
+  id: string;
+  channel_id: string | null;
+  channel_name?: string;
+  channel_platform?: string;
+  external_id: string | null;
+  subject: string | null;
+  status: ConversationStatus;
+  priority: ConversationPriority;
+  assigned_to: string | null;
+  assigned_to_name?: string;
+  participant_data: Record<string, unknown>;
+  last_message_at: string | null;
+  last_message_preview?: string;
+  last_message_direction?: MessageDirection;
+  account_id: string;
+  workspace_id?: string | null;
+  is_archived: boolean;
+  is_starred: boolean;
+  unread_count?: number;
+  last_read_at?: string | null;
+  labels?: ConversationLabel[];
+  created_at: string;
+  updated_at: string;
+}
+
+export type AttachmentFileType = 'image' | 'audio' | 'video' | 'file';
+
+export interface MessageAttachment {
+  id: string;
+  fileType: AttachmentFileType;
+  dataUrl: string;
+  thumbUrl?: string;
+  extension?: string;
+  fileSize?: number;
+  width?: number;
+  height?: number;
+}
+
+export interface Message {
+  id: string;
+  conversation_id: string;
+  external_id: string | null;
+  direction: MessageDirection;
+  body: string | null;
+  html_body: string | null;
+  metadata: Record<string, unknown>;
+  sender_data: Record<string, unknown>;
+  attachments?: MessageAttachment[];
+  delivered_at: string | null;
+  read_at?: string | null;
+  created_at: string;
+}
+
+export interface Label {
+  id: string;
+  name: string;
+  color: string;
+}
+
+export interface TeamMember {
+  id: string;
+  email: string;
+  displayName: string;
+  role: string;
+  avatarUrl: string | null;
+  createdAt: string;
+}
+
+export interface PaginatedResponse<T> {
+  data: T[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface LoginResponse {
+  token: string;
+  user: {
+    id: string;
+    email: string;
+    displayName: string;
+    role: string;
+    accountId: string;
+    accountName: string;
+    plan: string;
+  };
+}
+
+/** GET /api/auth/me — authoritative session profile (includes `role`, which the
+ * JWT payload does not carry, so role-gated UI survives a page reload). */
+export interface MeResponse {
+  user: {
+    id: string;
+    email: string;
+    displayName: string;
+    role: string;
+    roleLabel?: string;
+    avatarUrl?: string | null;
+  };
+  account: {
+    id: string;
+    name: string;
+    plan: string;
+    planStatus?: string;
+  };
+}

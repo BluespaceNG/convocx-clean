@@ -1,0 +1,421 @@
+import { Router, Request, Response } from 'express';
+import { Pool } from 'pg';
+import bcrypt from 'bcryptjs';
+import jwt from 'jsonwebtoken';
+import { v4 as uuidv4 } from 'uuid';
+import { config } from '../config';
+import { logger } from '../config/logger';
+import { authMiddleware } from '../middleware/auth';
+import { authLoginLimiter, authRegisterLimiter } from '../middleware/rateLimit';
+import { AuthenticatedRequest, PLAN_LIMITS } from '../middleware/types';
+import { getUserRbac, SSO_PROVIDERS, type SsoProvider, type UserRbac } from '../services/rbac';
+import { validate } from '../validation';
+import { registerSchema, loginSchema, createWorkspaceSchema } from '../validation/auth';
+
+export const authRouter: Router = Router();
+
+function generateToken(userId: string, email: string, accountId: string): string {
+  return jwt.sign({ userId, email, accountId }, config.jwt.secret, {
+    expiresIn: config.jwt.expiresIn,
+  } as jwt.SignOptions);
+}
+
+function roleResponse(rbac: UserRbac) {
+  return {
+    role: rbac.role,
+    roleLabel: rbac.roleLabel,
+    permissions: rbac.permissions,
+    superAdminStage: rbac.superAdminStage,
+    isSuperAdmin: rbac.isSuperAdmin,
+    canImpersonate: rbac.canImpersonate,
+  };
+}
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+authRouter.post('/register', authRegisterLimiter, validate(registerSchema), async (req: Request, res: Response): Promise<void> => {
+  const { accountName, email, password, displayName } = req.body;
+
+  const pg: Pool = req.app.locals.pg;
+
+  try {
+    const client = await pg.connect();
+
+    try {
+      await client.query('BEGIN');
+
+    const existing = await client.query<{ id: string }>(
+      'SELECT id FROM users WHERE email = $1',
+      [email.toLowerCase().trim()],
+    );
+
+    if (existing.rows.length > 0) {
+      await client.query('ROLLBACK');
+      res.status(409).json({ error: 'An account with this email already exists' });
+      return;
+    }
+
+    const passwordHash = await bcrypt.hash(password, 12);
+    const verificationToken = uuidv4();
+
+    const accountResult = await client.query<{
+      id: string;
+      name: string;
+      plan: string;
+      plan_status: string;
+      created_at: string;
+    }>(
+      `INSERT INTO accounts (name, plan, plan_status)
+       VALUES ($1, 'starter', 'active')
+       RETURNING id, name, plan, plan_status, created_at`,
+      [accountName],
+    );
+
+    const account = accountResult.rows[0];
+
+    const userResult = await client.query<{
+      id: string;
+      email: string;
+      display_name: string;
+      role: string;
+    }>(
+      `INSERT INTO users (email, password_hash, display_name, role, account_id, verification_token)
+       VALUES ($1, $2, $3, 'workspace_admin', $4, $5)
+       RETURNING id, email, display_name, role`,
+      [email.toLowerCase().trim(), passwordHash, displayName || accountName, account.id, verificationToken],
+    );
+
+    await client.query('COMMIT');
+
+    const user = userResult.rows[0];
+    const token = generateToken(user.id, user.email, account.id);
+
+    const rbac = await getUserRbac(client as unknown as Pool, user.id);
+    const limits = PLAN_LIMITS.starter;
+
+    res.status(201).json({
+      token,
+      user: {
+        id: user.id,
+        email: user.email,
+        displayName: user.display_name,
+        ...roleResponse(rbac),
+      },
+      account: {
+        id: account.id,
+        name: account.name,
+        plan: account.plan,
+        planStatus: account.plan_status,
+        limits: {
+          channels: limits.channels,
+          conversationsPerDay: limits.conversationsPerDay,
+          users: limits.users,
+          features: limits.features,
+        },
+      },
+    });
+    } catch (err: unknown) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+  } catch (err: unknown) {
+    logger.error({ err }, 'Registration failed');
+    res.status(500).json({ error: 'Registration failed' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+authRouter.post('/login', authLoginLimiter, validate(loginSchema), async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { email, password } = req.body;
+
+    const pg: Pool = req.app.locals.pg;
+
+    const result = await pg.query<{
+      id: string;
+      email: string;
+      password_hash: string;
+      display_name: string;
+      role: string;
+      account_id: string;
+      account_name: string;
+      plan: string;
+      plan_status: string;
+      created_at: string;
+      next_payment_date: string | null;
+      subscription_code: string | null;
+    }>(
+      `SELECT u.id, u.email, u.password_hash, u.display_name, u.role,
+              a.id AS account_id, a.name AS account_name, a.plan, a.plan_status,
+              a.created_at, a.next_payment_date, a.subscription_code
+       FROM users u
+       JOIN accounts a ON a.id = u.account_id
+       WHERE u.email = $1`,
+      [email.toLowerCase().trim()],
+    );
+
+    if (result.rows.length === 0) {
+      res.status(401).json({ error: 'Invalid email or password' });
+      return;
+    }
+
+    const user = result.rows[0];
+    const valid = await bcrypt.compare(password, user.password_hash);
+
+    if (!valid) {
+      res.status(401).json({ error: 'Invalid email or password' });
+      return;
+    }
+
+    const token = generateToken(user.id, user.email, user.account_id);
+
+    const rbac = await getUserRbac(pg, user.id);
+    const limits = PLAN_LIMITS[user.plan as keyof typeof PLAN_LIMITS] ?? PLAN_LIMITS.starter;
+
+    res.json({
+      token,
+      user: {
+        id: user.id,
+        email: user.email,
+        displayName: user.display_name,
+        ...roleResponse(rbac),
+      },
+      account: {
+        id: user.account_id,
+        name: user.account_name,
+        plan: user.plan,
+        planStatus: user.plan_status,
+        limits: {
+          channels: limits.channels,
+          conversationsPerDay: limits.conversationsPerDay,
+          users: limits.users,
+          features: limits.features,
+        },
+      },
+    });
+  } catch (err: unknown) {
+    logger.error({ err }, 'Login failed');
+    res.status(500).json({ error: 'Login failed' });
+  }
+});
+
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+authRouter.get('/verify', async (req: Request, res: Response): Promise<void> => {
+  const { token } = req.query;
+
+  if (!token || typeof token !== 'string') {
+    res.status(400).json({ error: 'Verification token is required' });
+    return;
+  }
+
+  const pg: Pool = req.app.locals.pg;
+
+  try {
+    const result = await pg.query<{ id: string; email: string }>(
+      `UPDATE users
+       SET verified = TRUE, verification_token = NULL
+       WHERE verification_token = $1 AND verified = FALSE
+       RETURNING id, email`,
+      [token],
+    );
+
+    if (result.rows.length === 0) {
+      res.status(404).json({ error: 'Invalid or expired verification token' });
+      return;
+    }
+
+    const user = result.rows[0];
+    res.json({ message: 'Email verified successfully', email: user.email });
+  } catch (err: unknown) {
+    logger.error({ err }, 'Email verification failed');
+    res.status(500).json({ error: 'Verification failed' });
+  }
+});
+
+authRouter.get(
+  '/me',
+  // @ts-expect-error TS2769 — Express v5 router overload incompatibility
+  authMiddleware(true),
+  async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+    const auth = req.auth!;
+    const pg: Pool = req.app.locals.pg;
+
+    try {
+      const result = await pg.query<{
+        id: string;
+        email: string;
+        display_name: string;
+        role: string;
+        avatar_url: string | null;
+        created_at: string;
+      }>(
+        'SELECT id, email, display_name, role, avatar_url, created_at FROM users WHERE id = $1',
+        [auth.userId],
+      );
+
+      if (result.rows.length === 0) {
+        res.status(404).json({ error: 'User not found' });
+        return;
+      }
+
+      const user = result.rows[0];
+      const limits = PLAN_LIMITS[auth.plan.tier];
+
+      res.json({
+        user: {
+          id: user.id,
+          email: user.email,
+          displayName: user.display_name,
+          role: user.role,
+          roleLabel: auth.roleLabel,
+          permissions: auth.permissions,
+          superAdminStage: auth.superAdminStage,
+          isSuperAdmin: auth.isSuperAdmin,
+          canImpersonate: auth.canImpersonate,
+          avatarUrl: user.avatar_url,
+          createdAt: user.created_at,
+        },
+        account: {
+          id: auth.accountId,
+          name: auth.accountName,
+          plan: auth.plan.tier,
+          planStatus: auth.plan.status,
+          limits: {
+            channels: limits.channels,
+            conversationsPerDay: limits.conversationsPerDay,
+            users: limits.users,
+            features: limits.features,
+          },
+        },
+      });
+    } catch (err) {
+      logger.error({ err }, 'Failed to fetch current user');
+      res.status(500).json({ error: 'Failed to fetch user info' });
+    }
+  },
+);
+
+// ── Workspace creation (FR-1.3) ──────────────────────────────────
+// A signed-in user may create an additional workspace. The creator is made the
+// workspace admin of the new workspace. A workspace maps to an account record.
+authRouter.post(
+  '/workspaces',
+  // @ts-expect-error TS2769 — Express v5 router overload incompatibility
+  authMiddleware(true),
+  validate(createWorkspaceSchema),
+  async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+    const auth = req.auth!;
+    const pg: Pool = req.app.locals.pg;
+    const { name } = req.body;
+
+    try {
+      const client = await pg.connect();
+      try {
+        await client.query('BEGIN');
+        const accountResult = await client.query<{ id: string; name: string }>(
+          `INSERT INTO accounts (name, plan, plan_status)
+           VALUES ($1, 'starter', 'active')
+           RETURNING id, name`,
+          [name],
+        );
+        const account = accountResult.rows[0];
+
+        await client.query(
+          `UPDATE users SET account_id = $1, updated_at = NOW() WHERE id = $2`,
+          [account.id, auth.userId],
+        );
+        await client.query('COMMIT');
+
+        const rbac = await getUserRbac(pg, auth.userId);
+        const token = generateToken(auth.userId, auth.userEmail, account.id);
+
+        res.status(201).json({
+          token,
+          workspace: {
+            id: account.id,
+            name: account.name,
+          },
+          user: {
+            id: auth.userId,
+            email: auth.userEmail,
+            displayName: auth.userEmail,
+            ...roleResponse(rbac),
+          },
+        });
+      } catch (err: unknown) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw err;
+      } finally {
+        client.release();
+      }
+    } catch (err) {
+      logger.error({ err }, 'Workspace creation failed');
+      res.status(500).json({ error: 'Workspace creation failed' });
+    }
+  },
+);
+
+// ── SSO stubs (FR-1.5): Google / Microsoft / OIDC ────────────────
+// These return deterministic stub responses. Real OAuth handshakes land in a
+// later phase; the shape of the contract (provider start + callback) is fixed
+// now so the frontend can wire buttons and the token flow stays stable.
+const SSO_PROVIDER_META: Record<SsoProvider, { name: string; authUrl: string }> = {
+  google: {
+    name: 'Google',
+    authUrl: 'https://accounts.google.com/o/oauth2/v2/auth',
+  },
+  microsoft: {
+    name: 'Microsoft Entra ID',
+    authUrl: 'https://login.microsoftonline.com/organizations/oauth2/v2.0/authorize',
+  },
+  oidc: {
+    name: 'Generic OIDC',
+    authUrl: 'https://oidc.example.com/authorize',
+  },
+};
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+authRouter.get('/sso/:provider/start', async (req: Request, res: Response): Promise<void> => {
+  const { provider } = req.params;
+  if (!SSO_PROVIDERS.includes(provider as SsoProvider)) {
+    res.status(400).json({ error: `Unsupported SSO provider: ${provider}` });
+    return;
+  }
+
+  const meta = SSO_PROVIDER_META[provider as SsoProvider];
+  res.json({
+    provider,
+    configured: false,
+    message: `${meta.name} SSO is not configured yet — stub only.`,
+    authUrl: meta.authUrl,
+    clientId: null,
+    redirectUri: `${config.frontendUrl}/auth/sso/callback`,
+    state: uuidv4(),
+  });
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+authRouter.get('/sso/:provider/callback', async (req: Request, res: Response): Promise<void> => {
+  const { provider } = req.params;
+  const { code, state } = req.query;
+
+  if (!SSO_PROVIDERS.includes(provider as SsoProvider)) {
+    res.status(400).json({ error: `Unsupported SSO provider: ${provider}` });
+    return;
+  }
+
+  if (!code) {
+    res.status(400).json({ error: 'Missing OAuth code' });
+    return;
+  }
+
+  // Stub: we do not exchange the code yet. A real integration would exchange
+  // code→token→userinfo and upsert the user. Returning 501 documents the seam.
+  res.status(501).json({
+    provider,
+    message: 'SSO callback is a stub — real token exchange is not implemented yet.',
+    received: { code: String(code), state: state ? String(state) : null },
+  });
+});

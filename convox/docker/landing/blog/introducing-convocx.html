@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Introducing ConvoCX — Every Conversation, One Inbox</title>
+<meta name="description" content="ConvoCX is live. A unified messaging inbox that brings WhatsApp, Telegram, email, and social media into a single dashboard. Built for teams that talk to customers." />
+<meta name="robots" content="index, follow" />
+<meta name="author" content="ConvoCX" />
+
+<meta property="og:title" content="Introducing ConvoCX — Every Conversation, One Inbox" />
+<meta property="og:description" content="ConvoCX is live. A unified messaging inbox that brings every channel into a single dashboard." />
+<meta property="og:type" content="article" />
+<meta property="og:url" content="https://convocx.com/blog/introducing-convocx" />
+<meta property="og:site_name" content="ConvoCX" />
+<meta property="og:image" content="https://convocx.com/og-image.png" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta property="og:image:alt" content="Introducing ConvoCX" />
+<meta property="article:published_time" content="2026-01-01T00:00:00Z" />
+<meta property="article:tag" content="SaaS" />
+<meta property="article:tag" content="Messaging" />
+
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content="Introducing ConvoCX — Every Conversation, One Inbox" />
+<meta name="twitter:description" content="ConvoCX is live. A unified messaging inbox that brings every channel into a single dashboard." />
+<meta name="twitter:image" content="https://convocx.com/og-image.png" />
+
+<link rel="canonical" href="https://convocx.com/blog/introducing-convocx" />
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%237C3AED'/><text x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' font-family='system-ui' font-weight='700' font-size='20' fill='white'>C</text></svg>" />
+<script defer data-domain="convocx.com" src="https://plausible.io/js/script.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+<link href="https://api.fontshare.com/v2/css?f[]=satoshi@400;500;700&display=swap" rel="stylesheet" />
+
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
+    background: #0F172A; color: #e4e4e7; min-height: 100vh; line-height: 1.7;
+  }
+  nav {
+    position: sticky; top: 0; z-index: 100;
+    height: 64px; display: flex; align-items: center; justify-content: space-between;
+    padding: 0 2rem; background: rgba(15,23,42,0.85); backdrop-filter: blur(12px);
+    border-bottom: 1px solid #334155;
+  }
+  nav .logo { font-family: 'Satoshi', 'Inter', sans-serif; font-size: 1.125rem; font-weight: 700; color: #e4e4e7; text-decoration: none; }
+  nav .logo span { color: #7C3AED; }
+  nav .links { display: flex; gap: 1.5rem; align-items: center; }
+  nav .links a { color: #94A3B8; text-decoration: none; font-size: 0.875rem; font-weight: 500; transition: color 0.2s; }
+  nav .links a:hover { color: #e4e4e7; }
+  nav .links a.cta {
+    background: #7C3AED; color: #fff; padding: 0.5rem 1rem; border-radius: 0.5rem;
+    font-weight: 600; font-size: 0.875rem; transition: background 0.2s;
+  }
+  nav .links a.cta:hover { background: #6D28D9; }
+
+  main { max-width: 720px; margin: 0 auto; padding: 3rem 2rem 6rem; }
+
+  .meta { display: flex; gap: 1rem; align-items: center; margin-bottom: 2rem; flex-wrap: wrap; }
+  .meta .tag {
+    background: rgba(124,58,237,0.15); color: #A78BFA; font-size: 0.75rem; font-weight: 600;
+    padding: 2px 10px; border-radius: 1rem;
+  }
+  .meta .date { color: #64748B; font-size: 0.875rem; }
+
+  h1 {
+    font-family: 'Satoshi', 'Inter', sans-serif;
+    font-size: 2.25rem; font-weight: 700; letter-spacing: -0.02em; color: #e4e4e7; margin-bottom: 1rem;
+    line-height: 1.3;
+  }
+  h1 span { color: #7C3AED; }
+  .subtitle { font-size: 1.125rem; color: #94A3B8; margin-bottom: 2rem; line-height: 1.6; }
+
+  h2 { font-size: 1.25rem; font-weight: 600; color: #e4e4e7; margin: 2.5rem 0 0.75rem; }
+  h3 { font-size: 1.0625rem; font-weight: 600; color: #cbd5e1; margin: 1.5rem 0 0.5rem; }
+  p { color: #a1a1aa; margin-bottom: 1.25rem; font-size: 1rem; line-height: 1.8; }
+  ul { color: #a1a1aa; margin: 0 0 1.25rem 1.5rem; font-size: 1rem; }
+  li { margin-bottom: 0.5rem; line-height: 1.7; }
+  a { color: #A78BFA; text-decoration: underline; text-underline-offset: 0.2em; }
+  strong { color: #cbd5e1; }
+  blockquote {
+    border-left: 3px solid #7C3AED; padding: 1rem 1.5rem; margin: 2rem 0;
+    background: #1E293B; border-radius: 0 0.5rem 0.5rem 0; color: #94A3B8; font-style: italic;
+  }
+  .cta-banner {
+    margin-top: 3rem; padding: 2rem; background: linear-gradient(135deg, #1E293B, #2D1B69);
+    border: 1px solid #334155; border-radius: 1rem; text-align: center;
+  }
+  .cta-banner h3 { font-size: 1.25rem; font-weight: 700; color: #e4e4e7; margin-bottom: 0.5rem; }
+  .cta-banner p { color: #94A3B8; margin-bottom: 1.25rem; font-size: 0.9375rem; }
+  .cta-banner .btn {
+    display: inline-block; background: #7C3AED; color: #fff; padding: 0.75rem 2rem;
+    border-radius: 0.5rem; font-weight: 600; text-decoration: none; font-size: 0.9375rem; transition: background 0.2s;
+  }
+  .cta-banner .btn:hover { background: #6D28D9; }
+
+  footer { text-align: center; padding: 2rem; font-size: 0.8125rem; color: #64748B; border-top: 1px solid #1E293B; }
+  footer a { color: #94A3B8; text-decoration: none; }
+
+  @media (max-width: 768px) {
+    nav { padding: 0 1rem; }
+    main { padding: 2rem 1rem 4rem; }
+    h1 { font-size: 1.75rem; }
+  }
+</style>
+</head>
+<body>
+<nav>
+  <a href="/" class="logo"><span>Convo</span>CX</a>
+  <div class="links">
+    <a href="/">Home</a>
+    <a href="/pricing">Pricing</a>
+    <a href="/blog/introducing-convocx">Blog</a>
+    <a href="https://app.convocx.com" class="cta">Start Free</a>
+  </div>
+</nav>
+
+<main>
+  <div class="meta">
+    <span class="tag">Product Launch</span>
+    <span class="date">January 1, 2026</span>
+  </div>
+
+  <h1>Introducing <span>ConvoCX</span> &mdash; Every Conversation, One Inbox</h1>
+  <p class="subtitle">ConvoCX is live. A unified messaging inbox that brings WhatsApp, Telegram, email, Facebook, Instagram, and Twitter/X into a single dashboard. Built for teams that talk to customers.</p>
+
+  <h2>Why We Built ConvoCX</h2>
+  <p>
+    Every team managing customer conversations faces the same problem: <strong>context switching</strong>. Jumping between WhatsApp, Telegram, email, Instagram DMs, and Twitter to reply to customers is exhausting. Messages get missed. Customers wait. Your team burns time.
+  </p>
+  <p>
+    The tools that solve this &mdash; Intercom, Zendesk, Front &mdash; cost $50&ndash;$150 per seat per month. If you have a 5-person support team, that's a serious line item before you've sent your first reply.
+  </p>
+  <p>
+    On the other end, free single-channel tools like WhatsApp Business or Telegram Desktop don't scale. You end up with five different apps and no unified view of your customer conversations.
+  </p>
+
+  <blockquote>
+    ConvoCX provides the middle ground: multi-channel, affordable, and simple enough that a 5-person team can set it up in minutes without a dev team.
+  </blockquote>
+
+  <h2>What ConvoCX Does</h2>
+  <p>ConvoCX connects your messaging channels into <strong>one unified inbox</strong>. Here's what you get at launch:</p>
+
+  <h3>Core Features</h3>
+  <ul>
+    <li><strong>Unified Inbox</strong> &mdash; Every message from every channel in one chronological feed. No more tab-hopping.</li>
+    <li><strong>6 Channels at Launch</strong> &mdash; WhatsApp, Telegram, Email, Facebook, Instagram, and Twitter/X. SMS, Line, and Slack are on the roadmap.</li>
+    <li><strong>Real-Time Sync</strong> &mdash; Messages appear instantly. No refresh button needed.</li>
+    <li><strong>Reply Composer</strong> &mdash; Reply to any channel from the same inbox. ConvoCX routes it to the right place.</li>
+    <li><strong>Team Collaboration</strong> &mdash; Assign conversations, leave internal notes, resolve together.</li>
+    <li><strong>Channel Status</strong> &mdash; See which channels are connected, disconnected, or reconnecting at a glance.</li>
+  </ul>
+
+  <h3>Pricing (Simple &amp; Transparent)</h3>
+  <ul>
+    <li><strong>Starter</strong> &mdash; Free forever. 1 channel, 1 user, 50 conversations/day. No credit card required.</li>
+    <li><strong>Growth</strong> &mdash; &#8358;7,900/mo. 5 channels, 5 users, 500 conversations/day. Analytics + canned responses.</li>
+    <li><strong>Business</strong> &mdash; &#8358;19,500/mo. Unlimited channels, unlimited users, custom branding, priority support, API access.</li>
+  </ul>
+  <p>Annual billing saves 17%. All paid plans include a 14-day free trial.</p>
+
+  <h2>How It Works</h2>
+  <p>
+    ConvoCX is built on <strong>Portal</strong>, our open-source channel engine. Portal handles the heavy lifting of channel connectivity &mdash; WhatsApp Business API, Telegram Bot API, Meta Graph API, Twitter API &mdash; while ConvoCX provides a modern React dashboard, billing, onboarding, and user management on top.
+  </p>
+  <p>
+    The two services run as separate Docker containers communicating via REST API &mdash; a legally sound architecture that keeps ConvoCX's proprietary code clean and independent.
+  </p>
+
+  <h2>Who Is This For?</h2>
+  <p>ConvoCX is built for <strong>small teams that talk to customers</strong>:</p>
+  <ul>
+    <li><strong>Agency owners</strong> managing client social media and support across WhatsApp, Instagram, and email</li>
+    <li><strong>E-commerce founders</strong> fielding customer questions on WhatsApp, Instagram DMs, and email</li>
+    <li><strong>Support teams</strong> tired of switching between 5 apps to reply to inquiries</li>
+    <li><strong>Solopreneurs</strong> running a business solo, replying across 3+ platforms</li>
+  </ul>
+
+  <h2>Built by Bluespace Technology</h2>
+  <p>
+    ConvoCX is built by <a href="https://bluespace.ng">Bluespace Technology</a>, a Nigerian marketing technology agency building open-source marketing infrastructure for African businesses and SMBs. We understand the needs of growing teams in emerging markets &mdash; which is why ConvoCX supports Naira billing (via Paystack) and targets Nigeria as the first market.
+  </p>
+
+  <h2>What's Next</h2>
+  <p>
+    This is v0.1.0 &mdash; the launch. Here's what's on the short-term roadmap:
+  </p>
+  <ul>
+    <li><strong>Knowledge base &amp; help center</strong> for self-service support</li>
+    <li><strong>SMS, LINE, and Slack channel support</strong></li>
+    <li><strong>More automation rules</strong> for smarter message routing</li>
+    <li><strong>Contact CRM</strong> with conversation history and notes</li>
+    <li><strong>API expansion</strong> for deeper integrations</li>
+  </ul>
+
+  <p>
+    We're shipping fast. If there's a feature you need, <a href="mailto:hello@convocx.com">tell us</a>.
+  </p>
+
+  <div class="cta-banner">
+    <h3>Ready to unify your inbox?</h3>
+    <p>Connect your first channel in under 2 minutes. Free forever on the Starter plan.</p>
+    <a href="https://app.convocx.com" class="btn">Get Started Free</a>
+  </div>
+</main>
+
+<footer>
+  &copy; 2026 <a href="https://convocx.com">ConvoCX</a> &mdash; Built by <a href="https://bluespace.ng">Bluespace Technology</a>
+</footer>
+</body>
+</html>

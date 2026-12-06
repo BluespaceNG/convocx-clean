@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ConvoCX — Brand Identity Guide</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    
+    :root {
+      --primary: #4F46E5;
+      --primary-dark: #3730A3;
+      --primary-light: #818CF8;
+      --primary-bg: #EEF2FF;
+      --error: #DC2626;
+      --success: #059669;
+      --warning: #D97706;
+      --bg: #F8F9FC;
+      --surface: #FFFFFF;
+      --text: #1E1B4B;
+      --text-secondary: #6B7280;
+      --border: #E5E7EB;
+    }
+
+    body {
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      text-wrap: pretty;
+    }
+
+    .container { max-width: 960px; margin: 0 auto; padding: 0 32px; }
+
+    header {
+      background: var(--text);
+      color: #EEF2FF;
+      padding: 80px 0 64px;
+      text-align: center;
+    }
+    header .logo-mark { margin-bottom: 24px; }
+    header h1 {
+      font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+      font-size: 48px;
+      font-weight: 700;
+      letter-spacing: -1px;
+      margin-bottom: 12px;
+    }
+    header p {
+      font-size: 20px;
+      color: #A5B4FC;
+      font-weight: 400;
+    }
+
+    section {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      margin: 40px 0;
+      padding: 40px;
+    }
+    section h2 {
+      font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+      font-size: 24px;
+      font-weight: 700;
+      margin-bottom: 28px;
+      letter-spacing: -0.5px;
+      padding-bottom: 16px;
+      border-bottom: 2px solid var(--border);
+    }
+
+    /* Logo */
+    .logo-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 24px;
+    }
+    .logo-card {
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 40px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 120px;
+    }
+    .logo-card.light { background: #fff; }
+    .logo-card.dark { background: var(--text); }
+    .logo-card-label {
+      font-size: 13px;
+      color: var(--text-secondary);
+      margin-top: 8px;
+      font-weight: 500;
+    }
+
+    /* Mark */
+    .mark-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 16px;
+    }
+    .mark-size {
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 24px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+    }
+    .mark-size-label {
+      font-size: 12px;
+      color: var(--text-secondary);
+      font-weight: 500;
+    }
+
+    /* Colors */
+    .color-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+      gap: 16px;
+    }
+    .color-swatch {
+      border-radius: 12px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+    }
+    .color-preview {
+      height: 80px;
+    }
+    .color-info {
+      padding: 12px;
+      background: var(--surface);
+    }
+    .color-name {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+    }
+    .color-hex {
+      font-size: 12px;
+      color: var(--text-secondary);
+      font-family: 'JetBrains Mono', 'Fira Code', monospace;
+    }
+    .color-role {
+      font-size: 11px;
+      color: var(--text-secondary);
+      margin-top: 2px;
+    }
+
+    /* Typography */
+    .type-row {
+      padding: 20px 0;
+      border-bottom: 1px solid var(--border);
+    }
+    .type-row:last-child { border-bottom: none; }
+    .type-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      margin-bottom: 8px;
+    }
+    .type-specimen-display {
+      font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+      font-size: 40px;
+      font-weight: 700;
+      letter-spacing: -1px;
+      line-height: 1.2;
+    }
+    .type-specimen-body {
+      font-family: 'Inter', system-ui, sans-serif;
+      font-size: 18px;
+      line-height: 1.6;
+      color: var(--text-secondary);
+    }
+    .type-specimen-mono {
+      font-family: 'JetBrains Mono', 'Fira Code', monospace;
+      font-size: 14px;
+      color: var(--primary);
+      background: var(--primary-bg);
+      padding: 4px 8px;
+      border-radius: 4px;
+      display: inline-block;
+    }
+
+    /* OG preview */
+    .og-preview {
+      border-radius: 12px;
+      overflow: hidden;
+      border: 2px solid var(--border);
+    }
+    .og-preview img {
+      width: 100%;
+      display: block;
+    }
+
+    footer {
+      text-align: center;
+      padding: 48px 32px;
+      color: var(--text-secondary);
+      font-size: 14px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="container">
+      <div class="logo-mark">
+        <svg width="80" height="80" viewBox="0 0 64 64" fill="none">
+          <defs>
+            <linearGradient id="hdr-grad" x1="12" y1="12" x2="52" y2="52">
+              <stop offset="0%" stop-color="#818CF8"/>
+              <stop offset="100%" stop-color="#C7D2FE"/>
+            </linearGradient>
+          </defs>
+          <path d="M32 8L56 20V44L32 56L8 44V20L32 8Z" stroke="url(#hdr-grad)" stroke-width="4.5" stroke-linejoin="round"/>
+          <path d="M32 20L44 26V38L32 44L20 38V26L32 20Z" fill="url(#hdr-grad)" opacity="0.85"/>
+          <circle cx="32" cy="32" r="6" fill="#1E1B4B"/>
+          <circle cx="32" cy="32" r="3" fill="#A5B4FC"/>
+        </svg>
+      </div>
+      <h1>ConvoCX Brand Identity</h1>
+      <p>Unified Messaging Inbox &mdash; Brand Guide v1.0</p>
+    </div>
+  </header>
+
+  <main class="container">
+
+    <!-- Logo -->
+    <section>
+      <h2>Logo</h2>
+      <p style="color: var(--text-secondary); font-size: 15px; margin-bottom: 24px;">
+        The ConvoCX logo combines a geometric convergence mark with a clean wordmark. The hexagonal mark represents the unified platform, the inner diamond signifies channel convergence, and the center dot is the user at the heart of every conversation.
+      </p>
+      <div class="logo-grid">
+        <div>
+          <div class="logo-card light">
+            <img src="convocx-logo.svg" alt="ConvoCX logo" style="max-width: 240px; height: auto;">
+          </div>
+          <div class="logo-card-label">Primary &mdash; on light backgrounds</div>
+        </div>
+        <div>
+          <div class="logo-card dark">
+            <img src="convocx-logo-white.svg" alt="ConvoCX logo white" style="max-width: 240px; height: auto;">
+          </div>
+          <div class="logo-card-label">Reversed &mdash; on dark backgrounds</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Icon Mark -->
+    <section>
+      <h2>Icon Mark</h2>
+      <p style="color: var(--text-secondary); font-size: 15px; margin-bottom: 24px;">
+        The standalone mark is used for favicon, app icon, and contexts where the full wordmark is unnecessary. Maintain clear space around the mark equal to 25% of its width.
+      </p>
+      <div class="mark-grid">
+        <div class="mark-size">
+          <svg width="64" height="64" viewBox="0 0 64 64" fill="none">
+            <defs><linearGradient id="ms1" x1="12" y1="12" x2="52" y2="52"><stop offset="0%" stop-color="#4F46E5"/><stop offset="100%" stop-color="#818CF8"/></linearGradient></defs>
+            <path d="M32 8L56 20V44L32 56L8 44V20L32 8Z" stroke="url(#ms1)" stroke-width="4.5" stroke-linejoin="round"/>
+            <path d="M32 20L44 26V38L32 44L20 38V26L32 20Z" fill="url(#ms1)" opacity="0.85"/>
+            <circle cx="32" cy="32" r="6" fill="#EEF2FF"/>
+            <circle cx="32" cy="32" r="3" fill="#4F46E5"/>
+          </svg>
+          <div class="mark-size-label">64×64</div>
+        </div>
+        <div class="mark-size">
+          <svg width="32" height="32" viewBox="0 0 64 64" fill="none">
+            <defs><linearGradient id="ms2" x1="12" y1="12" x2="52" y2="52"><stop offset="0%" stop-color="#4F46E5"/><stop offset="100%" stop-color="#818CF8"/></linearGradient></defs>
+            <path d="M32 8L56 20V44L32 56L8 44V20L32 8Z" stroke="url(#ms2)" stroke-width="4.5" stroke-linejoin="round"/>
+            <path d="M32 20L44 26V38L32 44L20 38V26L32 20Z" fill="url(#ms2)" opacity="0.85"/>
+            <circle cx="32" cy="32" r="6" fill="#EEF2FF"/>
+            <circle cx="32" cy="32" r="3" fill="#4F46E5"/>
+          </svg>
+          <div class="mark-size-label">32×32 (Favicon)</div>
+        </div>
+        <div class="mark-size">
+          <svg width="24" height="24" viewBox="0 0 64 64" fill="none">
+            <defs><linearGradient id="ms3" x1="12" y1="12" x2="52" y2="52"><stop offset="0%" stop-color="#4F46E5"/><stop offset="100%" stop-color="#818CF8"/></linearGradient></defs>
+            <path d="M32 8L56 20V44L32 56L8 44V20L32 8Z" stroke="url(#ms3)" stroke-width="4.5" stroke-linejoin="round"/>
+            <path d="M32 20L44 26V38L32 44L20 38V26L32 20Z" fill="url(#ms3)" opacity="0.85"/>
+            <circle cx="32" cy="32" r="6" fill="#EEF2FF"/>
+            <circle cx="32" cy="32" r="3" fill="#4F46E5"/>
+          </svg>
+          <div class="mark-size-label">24×24</div>
+        </div>
+        <div class="mark-size">
+          <svg width="16" height="16" viewBox="0 0 64 64" fill="none">
+            <defs><linearGradient id="ms4" x1="12" y1="12" x2="52" y2="52"><stop offset="0%" stop-color="#4F46E5"/><stop offset="100%" stop-color="#818CF8"/></linearGradient></defs>
+            <path d="M32 8L56 20V44L32 56L8 44V20L32 8Z" stroke="url(#ms4)" stroke-width="4.5" stroke-linejoin="round"/>
+            <path d="M32 20L44 26V38L32 44L20 38V26L32 20Z" fill="url(#ms4)" opacity="0.85"/>
+            <circle cx="32" cy="32" r="6" fill="#EEF2FF"/>
+            <circle cx="32" cy="32" r="3" fill="#4F46E5"/>
+          </svg>
+          <div class="mark-size-label">16×16</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Colors -->
+    <section>
+      <h2>Color Palette</h2>
+      <div class="color-grid">
+        <div class="color-swatch">
+          <div class="color-preview" style="background: #4F46E5;"></div>
+          <div class="color-info">
+            <div class="color-name">Primary</div>
+            <div class="color-hex">#4F46E5</div>
+            <div class="color-role">Buttons, links, brand</div>
+          </div>
+        </div>
+        <div class="color-swatch">
+          <div class="color-preview" style="background: #3730A3;"></div>
+          <div class="color-info">
+            <div class="color-name">Primary Dark</div>
+            <div class="color-hex">#3730A3</div>
+            <div class="color-role">Hover, active states</div>
+          </div>
+        </div>
+        <div class="color-swatch">
+          <div class="color-preview" style="background: #818CF8;"></div>
+          <div class="color-info">
+            <div class="color-name">Primary Light</div>
+            <div class="color-hex">#818CF8</div>
+            <div class="color-role">Accents, gradients</div>
+          </div>
+        </div>
+        <div class="color-swatch">
+          <div class="color-preview" style="background: #EEF2FF;"></div>
+          <div class="color-info">
+            <div class="color-name">Primary Bg</div>
+            <div class="color-hex">#EEF2FF</div>
+            <div class="color-role">Tinted backgrounds</div>
+          </div>
+        </div>
+        <div class="color-swatch">
+          <div class="color-preview" style="background: #1E1B4B;"></div>
+          <div class="color-info">
+            <div class="color-name">Text</div>
+            <div class="color-hex">#1E1B4B</div>
+            <div class="color-role">Primary text</div>
+          </div>
+        </div>
+        <div class="color-swatch">
+          <div class="color-preview" style="background: #6B7280;"></div>
+          <div class="color-info">
+            <div class="color-name">Text Secondary</div>
+            <div class="color-hex">#6B7280</div>
+            <div class="color-role">Secondary text</div>
+          </div>
+        </div>
+        <div class="color-swatch">
+          <div class="color-preview" style="background: #F8F9FC;"></div>
+          <div class="color-info">
+            <div class="color-name">Background</div>
+            <div class="color-hex">#F8F9FC</div>
+            <div class="color-role">Page background</div>
+          </div>
+        </div>
+        <div class="color-swatch">
+          <div class="color-preview" style="background: #FFFFFF; border-bottom: 1px solid var(--border);"></div>
+          <div class="color-info">
+            <div class="color-name">Surface</div>
+            <div class="color-hex">#FFFFFF</div>
+            <div class="color-role">Cards, modals</div>
+          </div>
+        </div>
+        <div class="color-swatch">
+          <div class="color-preview" style="background: #E5E7EB;"></div>
+          <div class="color-info">
+            <div class="color-name">Border</div>
+            <div class="color-hex">#E5E7EB</div>
+            <div class="color-role">Dividers, borders</div>
+          </div>
+        </div>
+        <div class="color-swatch">
+          <div class="color-preview" style="background: #DC2626;"></div>
+          <div class="color-info">
+            <div class="color-name">Error</div>
+            <div class="color-hex">#DC2626</div>
+            <div class="color-role">Errors, destructive</div>
+          </div>
+        </div>
+        <div class="color-swatch">
+          <div class="color-preview" style="background: #059669;"></div>
+          <div class="color-info">
+            <div class="color-name">Success</div>
+            <div class="color-hex">#059669</div>
+            <div class="color-role">Success states</div>
+          </div>
+        </div>
+        <div class="color-swatch">
+          <div class="color-preview" style="background: #D97706;"></div>
+          <div class="color-info">
+            <div class="color-name">Warning</div>
+            <div class="color-hex">#D97706</div>
+            <div class="color-role">Warnings, alerts</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Typography -->
+    <section>
+      <h2>Typography</h2>
+      <div class="type-row">
+        <div class="type-label">Display &amp; Headings</div>
+        <div class="type-specimen-display">Plus Jakarta Sans</div>
+        <p style="font-size: 14px; color: var(--text-secondary); margin-top: 8px;">
+          Geometric, modern, distinctive. Used for headings, logo wordmark, and display text.
+          Weights: 400 Regular, 500 Medium, 600 Semibold, 700 Bold.
+        </p>
+      </div>
+      <div class="type-row">
+        <div class="type-label">Body &amp; UI</div>
+        <div class="type-specimen-body">
+          The quick brown fox jumps over the lazy dog. ConvoCX consolidates social media, chat, web, and email messages into one unified inbox &mdash; so your team never misses a conversation.
+        </div>
+        <p style="font-size: 14px; color: var(--text-secondary); margin-top: 8px;">
+          Clean, readable, professional. Used for body text, UI labels, inputs, and all functional elements.
+          Weights: 400 Regular, 500 Medium, 600 Semibold.
+        </p>
+      </div>
+      <div class="type-row">
+        <div class="type-label">Code &amp; Data</div>
+        <div class="type-specimen-mono">const inbox = await ConvoCX.unify(channels)</div>
+        <p style="font-size: 14px; color: var(--text-secondary); margin-top: 8px;">
+          For code samples, technical data, and monospaced contexts. JetBrains Mono or Fira Code.
+        </p>
+      </div>
+    </section>
+
+    <!-- OG Image -->
+    <section>
+      <h2>Social Preview</h2>
+      <p style="color: var(--text-secondary); font-size: 15px; margin-bottom: 24px;">
+        1200&times;630 &mdash; Used for Open Graph and Twitter Card previews when sharing links.
+      </p>
+      <div class="og-preview">
+        <img src="convocx-og.svg" alt="ConvoCX social preview" style="width: 100%;">
+      </div>
+    </section>
+
+    <!-- Usage -->
+    <section>
+      <h2>Usage Guidelines</h2>
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 24px; font-size: 14px; color: var(--text-secondary);">
+        <div>
+          <strong style="color: var(--success); display: block; margin-bottom: 8px;">Do</strong>
+          <ul style="padding-left: 20px; line-height: 2;">
+            <li>Maintain clear space around the logo</li>
+            <li>Use the icon mark alone for favicon and app icon</li>
+            <li>Use the reversed logo on dark backgrounds</li>
+            <li>Keep the logo at its original proportions</li>
+          </ul>
+        </div>
+        <div>
+          <strong style="color: var(--error); display: block; margin-bottom: 8px;">Don't</strong>
+          <ul style="padding-left: 20px; line-height: 2;">
+            <li>Stretch, rotate, or distort the logo</li>
+            <li>Change the logo colors</li>
+            <li>Add drop shadows or effects</li>
+            <li>Place on busy or low-contrast backgrounds</li>
+            <li>Use the light logo on light backgrounds</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <footer>
+    <div class="container">
+      ConvoCX Brand Identity Guide &middot; v1.0 &middot; July 2026
+    </div>
+  </footer>
+</body>
+</html>

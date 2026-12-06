@@ -1,0 +1,159 @@
+/**
+ * CON-845 — smoke tests: the convocx theme registers, the app gates on auth
+ * (LoginGate without a session, InboxPage with a token), and the theme boots
+ * light-first (PRD D8) with a working dark opt-in toggle.
+ */
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { useEffect, useState } from 'react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { Theme } from '@astryxdesign/core';
+import { convocx, CONVOX_DEFAULT_THEME_MODE, registerConvocxTheme } from './theme/convocx';
+import { AuthProvider, useAuth } from './inbox/auth';
+import { App, type ThemeMode } from './App';
+
+// Mock the fetch layer so the inbox renders deterministically in jsdom.
+function mockApi() {
+  const empty = (data: unknown) => ({ data, total: 0, limit: 50, offset: 0 });
+  const conversation = {
+    id: 'conv-1',
+    channel_id: null,
+    channel_name: 'Email',
+    channel_platform: 'email',
+    external_id: 'e1',
+    subject: 'Hello',
+    status: 'open',
+    priority: 'normal',
+    assigned_to: null,
+    participant_data: { name: 'Jane Doe', email: 'jane@example.com' },
+    last_message_at: new Date().toISOString(),
+    last_message_preview: 'Hi there',
+    account_id: 'acc-1',
+    is_archived: false,
+    is_starred: false,
+    unread_count: 1,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  };
+  const responses: Record<string, unknown> = {
+    '/api/auth/login': { token: 'test-token', user: { id: 'u1', email: 'a@b.co', displayName: 'Agent' } },
+    '/api/conversations': empty([conversation]),
+    '/api/labels': { labels: [] },
+    '/api/teams/members': { members: [] },
+    '/api/conversations/conv-1/messages': empty([]),
+    '/api/conversations/conv-1/read': { id: 'conv-1' },
+  };
+  return vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    for (const [path, body] of Object.entries(responses)) {
+      if (url.startsWith(path)) {
+        return new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+    }
+    return new Response(JSON.stringify({ error: 'Not found' }), { status: 404 });
+  });
+}
+
+function AuthenticatedHarness({ initialMode = CONVOX_DEFAULT_THEME_MODE }: { initialMode?: ThemeMode }) {
+  const [mode, setMode] = useState<ThemeMode>(initialMode);
+  return (
+    <Theme theme={convocx} mode={mode}>
+      <AuthProvider>
+        <SeededApp mode={mode} onToggleMode={() => setMode((m) => (m === 'dark' ? 'light' : 'dark'))} />
+      </AuthProvider>
+    </Theme>
+  );
+}
+
+function SeededApp({ mode, onToggleMode }: { mode: ThemeMode; onToggleMode: () => void }) {
+  const { token, login } = useAuth();
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    if (!token && !ready) {
+      login('a@b.co', 'password').then(() => setReady(true));
+    }
+  }, [token, ready, login]);
+
+  if (!token) return null;
+  return <App mode={mode} onToggleMode={onToggleMode} />;
+}
+
+describe('ConvoCX Astryx app (CON-845)', () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    document.documentElement.setAttribute('data-theme', 'light');
+    localStorage.clear();
+    fetchMock = mockApi();
+    vi.stubGlobal('fetch', fetchMock);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('defaults to light mode per PRD D8', () => {
+    expect(CONVOX_DEFAULT_THEME_MODE).toBe('light');
+  });
+
+  it('registers the convocx theme under its stable name', () => {
+    registerConvocxTheme();
+    registerConvocxTheme();
+    expect(convocx.name).toBe('convocx');
+    expect(convocx.tokens['--color-accent']).toBeTruthy();
+  });
+
+  it('gates on auth: shows the login view when there is no session', () => {
+    render(
+      <Theme theme={convocx} mode="light">
+        <AuthProvider>
+          <App mode="light" onToggleMode={() => {}} />
+        </AuthProvider>
+      </Theme>,
+    );
+    expect(screen.getByText(/Sign in to your inbox/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Sign in' })).toBeTruthy();
+  });
+
+  it('exposes SSO, forgot-password, save-login, and sign-up on the login gate', () => {
+    render(
+      <Theme theme={convocx} mode="light">
+        <AuthProvider>
+          <App mode="light" onToggleMode={() => {}} />
+        </AuthProvider>
+      </Theme>,
+    );
+    expect(screen.getByRole('button', { name: 'Continue with Google' })).toBeTruthy();
+    expect(screen.getByLabelText(/Save login/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Forgot password?' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Create an account' }));
+    expect(screen.getByLabelText(/Workspace \/ company name/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Create account' })).toBeTruthy();
+  });
+
+  it('renders the three-pane inbox shell once authenticated, light default', async () => {
+    render(<AuthenticatedHarness initialMode="light" />);
+    await waitFor(() => expect(screen.getByTestId('inbox-queue')).toBeTruthy(), { timeout: 3000 });
+    expect(screen.getByTestId('inbox-thread')).toBeTruthy();
+    expect(screen.getByTestId('inbox-details')).toBeTruthy();
+    // Select the seeded conversation to expose the composer (wait for the
+    // async conversation fetch so the row is present before clicking).
+    const row = await waitFor(() => screen.getByTestId('inbox-queue-row'), { timeout: 3000 });
+    fireEvent.click(row);
+    await waitFor(() => expect(screen.getByTestId('inbox-composer')).toBeTruthy(), { timeout: 3000 });
+    expect(screen.getByTestId('inbox-shortcuts')).toBeTruthy();
+    // Light default: dark toggle is exposed (PRD D8).
+    expect(screen.getByRole('button', { name: 'Switch to dark' })).toBeTruthy();
+  });
+
+  it('encodes light-default / dark-override brand tokens per design-system-v1', () => {
+    expect(convocx.tokens['--color-accent']).toContain('#7c5cfc');
+    expect(convocx.tokens['--color-background-body']).toContain('#f7f7fb');
+    expect(convocx.tokens['--color-background-surface']).toContain('#ffffff');
+    expect(convocx.localTokens?.['--color-channel-whatsapp']).toBe('#25d366');
+  });
+});

@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pricing — ConvoCX</title>
+<meta name="description" content="ConvoCX pricing plans — start free, upgrade as you grow. Unified inbox for WhatsApp, Telegram, email, and social media." />
+<meta name="robots" content="index, follow" />
+
+<meta property="og:title" content="Pricing — ConvoCX" />
+<meta property="og:description" content="ConvoCX pricing plans — start free, upgrade as you grow. Starter (Free), Growth (₦7,900/mo), Business (₦19,500/mo)." />
+<meta property="og:type" content="website" />
+<meta property="og:url" content="https://convocx.com/pricing" />
+<meta property="og:site_name" content="ConvoCX" />
+<meta property="og:image" content="https://convocx.com/og-image.png" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta property="og:image:alt" content="ConvoCX Pricing" />
+
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content="Pricing — ConvoCX" />
+<meta name="twitter:description" content="ConvoCX pricing plans — start free, upgrade as you grow." />
+<meta name="twitter:image" content="https://convocx.com/og-image.png" />
+
+<link rel="canonical" href="https://convocx.com/pricing" />
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%237C3AED'/><text x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' font-family='system-ui' font-weight='700' font-size='20' fill='white'>C</text></svg>" />
+<script defer data-domain="convocx.com" src="https://plausible.io/js/script.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+<link href="https://api.fontshare.com/v2/css?f[]=satoshi@400;500;700&display=swap" rel="stylesheet" />
+
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
+    background: #0F172A; color: #e4e4e7; min-height: 100vh;
+  }
+  nav {
+    position: sticky; top: 0; z-index: 100;
+    height: 64px; display: flex; align-items: center; justify-content: space-between;
+    padding: 0 2rem; background: rgba(15,23,42,0.85); backdrop-filter: blur(12px);
+    border-bottom: 1px solid #334155;
+  }
+  nav .logo { font-family: 'Satoshi', 'Inter', sans-serif; font-size: 1.125rem; font-weight: 700; color: #e4e4e7; text-decoration: none; }
+  nav .logo span { color: #7C3AED; }
+  nav .links { display: flex; gap: 1.5rem; align-items: center; }
+  nav .links a { color: #94A3B8; text-decoration: none; font-size: 0.875rem; font-weight: 500; transition: color 0.2s; }
+  nav .links a:hover { color: #e4e4e7; }
+  nav .links a.cta {
+    background: #7C3AED; color: #fff; padding: 0.5rem 1rem; border-radius: 0.5rem;
+    font-weight: 600; text-decoration: none; font-size: 0.875rem; transition: background 0.2s;
+  }
+  nav .links a.cta:hover { background: #6D28D9; }
+
+  main { max-width: 1200px; margin: 0 auto; padding: 3rem 2rem 6rem; }
+
+  .header { text-align: center; margin-bottom: 3rem; }
+  .header h1 {
+    font-family: 'Satoshi', 'Inter', sans-serif;
+    font-size: 2.5rem; font-weight: 700; letter-spacing: -0.02em; color: #e4e4e7; margin-bottom: 0.75rem;
+  }
+  .header h1 span { color: #7C3AED; }
+  .header p { font-size: 1.125rem; color: #a1a1aa; max-width: 520px; margin: 0 auto; line-height: 1.6; }
+
+  .toggle {
+    display: inline-flex; background: #1E293B; border-radius: 2rem; padding: 3px; margin-bottom: 3rem;
+  }
+  .toggle button {
+    padding: 0.5rem 1.25rem; border-radius: 2rem; border: none; cursor: pointer;
+    font-size: 0.875rem; font-weight: 500; transition: all 0.2s; color: #94A3B8; background: transparent;
+  }
+  .toggle button.active { background: #7C3AED; color: #fff; }
+  .toggle .save-badge { font-size: 0.75rem; color: #34D399; margin-left: 0.25rem; }
+
+  .plans {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 1.5rem;
+    max-width: 1000px; margin: 0 auto;
+  }
+  .plan {
+    background: #1E293B; border: 1px solid #334155; border-radius: 1rem; padding: 2rem;
+    display: flex; flex-direction: column; position: relative;
+  }
+  .plan.popular { border-color: #7C3AED; }
+  .plan .badge {
+    position: absolute; top: -10px; left: 50%; transform: translateX(-50%);
+    background: #7C3AED; color: #fff; font-size: 0.75rem; font-weight: 600;
+    padding: 2px 12px; border-radius: 1rem;
+  }
+  .plan h3 { font-size: 1.25rem; font-weight: 700; color: #e4e4e7; margin-bottom: 0.25rem; }
+  .plan .desc { font-size: 0.875rem; color: #94A3B8; margin-bottom: 1.5rem; }
+  .plan .price { margin-bottom: 1.5rem; }
+  .plan .price .amt { font-size: 2.5rem; font-weight: 700; color: #e4e4e7; }
+  .plan .price .period { font-size: 0.875rem; color: #64748B; }
+  .plan .btn {
+    display: block; text-align: center; padding: 0.75rem; border-radius: 0.5rem;
+    font-size: 0.875rem; font-weight: 600; text-decoration: none; transition: all 0.2s;
+    margin-bottom: 1.5rem;
+  }
+  .plan .btn-primary { background: #7C3AED; color: #fff; }
+  .plan .btn-primary:hover { background: #6D28D9; }
+  .plan .btn-outline { background: transparent; color: #e4e4e7; border: 1px solid #334155; }
+  .plan .btn-outline:hover { border-color: #7C3AED; }
+
+  .plan .features { border-top: 1px solid #334155; padding-top: 1.25rem; flex: 1; }
+  .plan .features h4 {
+    font-size: 0.75rem; font-weight: 600; color: #64748B; text-transform: uppercase;
+    letter-spacing: 0.05em; margin-bottom: 1rem;
+  }
+  .plan .features .feat { font-size: 0.8125rem; color: #a1a1aa; margin-bottom: 0.625rem; padding-left: 1.25rem; position: relative; }
+  .plan .features .feat::before { content: '\2713'; position: absolute; left: 0; color: #34D399; font-weight: 700; }
+
+  .limits { margin-top: 1rem; }
+  .limits h4 {
+    font-size: 0.75rem; font-weight: 600; color: #64748B; text-transform: uppercase;
+    letter-spacing: 0.05em; margin-bottom: 0.75rem;
+  }
+  .limits .limit {
+    display: flex; justify-content: space-between; font-size: 0.8125rem; color: #64748B;
+    padding: 0.375rem 0; border-bottom: 1px solid #1E293B;
+  }
+  .limits .limit:last-child { border-bottom: none; }
+  .limits .limit span:last-child { color: #a1a1aa; font-weight: 500; }
+
+  .trial-notice { text-align: center; margin-top: 2rem; font-size: 0.875rem; color: #64748B; }
+  .trial-notice strong { color: #a1a1aa; }
+
+  footer { text-align: center; padding: 2rem; font-size: 0.8125rem; color: #64748B; border-top: 1px solid #1E293B; }
+  footer a { color: #94A3B8; text-decoration: none; }
+
+  @media (max-width: 768px) {
+    .plans { grid-template-columns: 1fr; max-width: 400px; }
+    nav { padding: 0 1rem; }
+    nav .links { gap: 1rem; }
+    nav .links .hide-mobile { display: none; }
+    .header h1 { font-size: 2rem; }
+  }
+</style>
+</head>
+<body>
+<nav>
+  <a href="/" class="logo"><span>Convo</span>CX</a>
+  <div class="links">
+    <a href="/" class="hide-mobile">Home</a>
+    <a href="/pricing">Pricing</a>
+    <a href="/blog/introducing-convocx" class="hide-mobile">Blog</a>
+    <a href="https://app.convocx.com" class="cta">Start Free</a>
+  </div>
+</nav>
+
+<main>
+  <div class="header">
+    <h1>Simple, <span>transparent</span> pricing</h1>
+    <p>Start free, upgrade as you grow. No hidden fees. Cancel anytime.</p>
+  </div>
+
+  <div style="text-align:center;">
+    <div class="toggle" id="billingToggle">
+      <button class="active" onclick="switchInterval('monthly', this)">Monthly</button>
+      <button onclick="switchInterval('annual', this)">Annual <span class="save-badge">Save 17%</span></button>
+    </div>
+  </div>
+
+  <div class="plans" id="plansContainer"></div>
+
+  <p class="trial-notice">All paid plans include a <strong>14-day free trial</strong>. No credit card required for Starter.</p>
+</main>
+
+<footer>
+  &copy; 2026 <a href="https://convocx.com">ConvoCX</a> &mdash; Built by <a href="https://bluespace.ng">Bluespace Technology</a>
+</footer>
+
+<script>
+  const plans = [
+    {
+      tier: 'starter', name: 'Starter', desc: 'For individuals getting started.',
+      priceMonthly: 0, priceAnnual: 0, currency: '',
+      channels: '1', conversations: '50/day', users: '1',
+      features: ['Unified inbox', 'Multi-channel messaging', 'Real-time sync'],
+      popular: false
+    },
+    {
+      tier: 'growth', name: 'Growth', desc: 'For growing teams with multiple channels.',
+      priceMonthly: 7900, priceAnnual: 6583, currency: '₦',
+      channels: '5', conversations: '500/day', users: '5',
+      features: ['Everything in Starter', 'Analytics dashboard', 'Canned responses', 'Team collaboration'],
+      popular: true
+    },
+    {
+      tier: 'business', name: 'Business', desc: 'For organizations that need unlimited scale.',
+      priceMonthly: 19500, priceAnnual: 16250, currency: '₦',
+      channels: 'Unlimited', conversations: 'Unlimited', users: 'Unlimited',
+      features: ['Everything in Growth', 'Custom branding', 'Priority support', 'API access', 'SLA management'],
+      popular: false
+    }
+  ];
+
+  function formatPrice(amount, currency) {
+    if (amount === 0) return 'Free';
+    return currency + amount.toLocaleString();
+  }
+
+  function renderPlans(interval) {
+    const container = document.getElementById('plansContainer');
+    container.innerHTML = plans.map(p => {
+      const price = interval === 'annual' ? p.priceAnnual : p.priceMonthly;
+      const isPopular = p.popular;
+      return `
+        <div class="plan ${isPopular ? 'popular' : ''}">
+          ${isPopular ? '<div class="badge">Most Popular</div>' : ''}
+          <h3>${p.name}</h3>
+          <p class="desc">${p.desc}</p>
+          <div class="price">
+            <span class="amt">${formatPrice(price, p.currency)}</span>
+            ${price > 0 ? `<span class="period">/${interval === 'annual' ? 'mo, billed annually' : 'month'}</span>` : ''}
+          </div>
+          <a href="https://app.convocx.com" class="btn ${price === 0 ? 'btn-outline' : 'btn-primary'}">
+            ${price === 0 ? 'Start Free' : 'Start Free Trial'}
+          </a>
+          <div class="features">
+            <h4>Features</h4>
+            ${p.features.map(f => `<div class="feat">${f}</div>`).join('')}
+          </div>
+          <div class="limits">
+            <h4>Limits</h4>
+            <div class="limit"><span>Channels</span><span>${p.channels}</span></div>
+            <div class="limit"><span>Conversations</span><span>${p.conversations}</span></div>
+            <div class="limit"><span>Users</span><span>${p.users}</span></div>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  function switchInterval(interval, btn) {
+    document.querySelectorAll('.toggle button').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    renderPlans(interval);
+  }
+
+  renderPlans('monthly');
+</script>
+</body>
+</html>

@@ -1,0 +1,280 @@
+{
+  "name": "Process Mautic Lead Pipeline",
+  "nodes": [
+    {
+      "parameters": {
+        "path": "process-mautic-lead",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "name": "Mautic Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [250, 300],
+      "id": "mautic-webhook",
+      "webhookId": "process-mautic-lead"
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $input.item.json.mautic_form || $input.item.json;\n\nconst lead = {\n  email: body.email || '',\n  firstName: body.firstname || body.first_name || '',\n  lastName: body.lastname || body.last_name || '',\n  company: body.company || '',\n  phone: body.phone || '',\n  source: body.lead_source || body.source || 'website',\n  calculatorResults: body.calculator_results || null,\n  companySize: body.company_size || '',\n  emailVolume: body.email_volume || '',\n  mauticContactId: body.id || body.contact_id || '',\n  timestamp: new Date().toISOString()\n};\n\nlet score = 0;\nlet tier = 'cold';\n\nif (lead.source === 'cost_calculator') {\n  score += 30;\n  if (lead.calculatorResults) score += 10;\n  if (lead.company) score += 5;\n  if (lead.phone) score += 5;\n}\n\nif (lead.source === 'comparison_pdf') {\n  score += 15;\n  if (lead.company) score += 5;\n}\n\nif (lead.companySize) {\n  const size = parseInt(lead.companySize);\n  if (size >= 50) score += 10;\n  if (size >= 200) score += 5;\n}\n\nif (lead.company) score += 5;\nif (lead.phone) score += 3;\n\nif (score >= 40) tier = 'hot';\nelse if (score >= 20) tier = 'warm';\nelse if (score >= 10) tier = 'lukewarm';\n\nlead.score = score;\nlead.tier = tier;\n\nreturn [{ json: lead }];"
+      },
+      "name": "Normalize & Score Lead",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [450, 300],
+      "id": "normalize-score"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.email }}",
+              "operation": "isNotEmpty"
+            }
+          ]
+        }
+      },
+      "name": "Has Email?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [650, 300],
+      "id": "has-email"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.TRACARDI_API_URL || 'http://marketing-tracardi:8181' }}/event",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "data",
+              "value": "={{ JSON.stringify({ type: 'lead_captured', source: { id: 'website-forms', name: 'Website Lead Forms' }, profile: { traits: { email: $json.email, name: $json.firstName + ' ' + $json.lastName, company: $json.company } }, properties: { form_type: $json.source, lead_source: $json.source, lead_score: $json.score, lead_tier: $json.tier } }) }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "Log to Tracardi",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [850, 200],
+      "id": "log-tracardi"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.FRAPPE_API_URL || 'http://frappe:8000' }}/api/resource/Lead",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Content-Type", "value": "application/json" },
+            { "name": "Authorization", "value": "token {{ $env.FRAPPE_API_KEY }}:{{ $env.FRAPPE_API_SECRET }}" }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            { "name": "lead_name", "value": "={{ $json.firstName + ' ' + $json.lastName }}" },
+            { "name": "email_id", "value": "={{ $json.email }}" },
+            { "name": "company_name", "value": "={{ $json.company }}" },
+            { "name": "mobile_no", "value": "={{ $json.phone }}" },
+            { "name": "source", "value": "={{ $json.source }}" },
+            { "name": "custom_lead_score", "value": "={{ $json.score }}" },
+            { "name": "custom_lead_tier", "value": "={{ $json.tier }}" },
+            { "name": "website", "value": "={{ $env.AGENCY_WEBSITE || '' }}" },
+            { "name": "status", "value": "Lead" },
+            { "name": "custom_lead_source_detail", "value": "={{ $json.source }}" }
+          ]
+        },
+        "options": {}
+      },
+      "name": "Create Frappe CRM Lead",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1050, 200],
+      "id": "create-frappe-lead"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.tier }}",
+              "operation": "equal",
+              "value2": "hot"
+            }
+          ]
+        }
+      },
+      "name": "Is Hot Lead?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1250, 200],
+      "id": "is-hot-lead"
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{ $env.MAILER_FROM || 'noreply@bluespace.ng' }}",
+        "toEmail": "={{ $env.SALES_EMAIL || 'sales@bluespace.ng' }}",
+        "subject": "=Hot Lead Alert: {{ $json.firstName }} {{ $json.lastName }} ({{ $json.company }})",
+        "text": "=Hot Lead Alert!\n\nContact: {{ $json.firstName }} {{ $json.lastName }}\nEmail: {{ $json.email }}\nCompany: {{ $json.company }}\nPhone: {{ $json.phone }}\nSource: {{ $json.source }}\nLead Score: {{ $json.score }}\nTier: {{ $json.tier }}\n\nCalculator Results: {{ JSON.stringify($json.calculatorResults) }}\n\nAction: Contact this lead within 30 minutes for highest conversion probability.\n\n---\nBluespace Marketing Stack",
+        "options": {}
+      },
+      "name": "Sales Email Notification",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2,
+      "position": [1450, 100],
+      "id": "sales-email-notification"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.TRACARDI_API_URL || 'http://marketing-tracardi:8181' }}/event",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "data",
+              "value": "={{ JSON.stringify({ type: 'lead_scored', source: { id: 'n8n', name: 'n8n Scoring Engine' }, profile: { traits: { email: $json.email } }, properties: { email: $json.email, score: $json.score, tier: $json.tier, source: $json.source } }) }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "Log Score Event",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1450, 300],
+      "id": "log-score-event"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={ \"status\": \"success\", \"message\": \"Lead processed: \" + $json.tier + \" (score: \" + $json.score + \")\", \"lead_email\": $json.email }",
+        "options": { "responseCode": 200 }
+      },
+      "name": "Success Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1650, 200],
+      "id": "success-response"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={ \"status\": \"rejected\", \"message\": \"Email is required\", \"tier\": $json.tier, \"score\": $json.score }",
+        "options": { "responseCode": 400 }
+      },
+      "name": "No Email Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [850, 400],
+      "id": "no-email-response"
+    },
+    {
+      "parameters": {
+        "jsCode": "const lead = $input.item.json;\n\nconst errors = [];\n\nif (!lead.email) errors.push('missing_email');\nif (lead.score === undefined || lead.score === null) errors.push('scoring_failed');\n\nif (errors.length > 0) {\n  const error = new Error('Lead processing failed');\n  error.data = { lead: lead, errors: errors, timestamp: new Date().toISOString() };\n  throw error;\n}\n\nreturn [{ json: lead }];"
+      },
+      "name": "Dead-Letter Check",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [450, 400],
+      "id": "dead-letter-check"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.N8N_EDITOR_URL || '' }}/rest/workflows/error",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "workflowId",
+              "value": "={{ $json._workflowId || $execution?.workflow?.id || 'unknown' }}"
+            },
+            {
+              "name": "executionId",
+              "value": "={{ $execution?.id || 'unknown' }}"
+            },
+            {
+              "name": "error",
+              "value": "={{ $json.error || 'Unknown error' }}"
+            },
+            {
+              "name": "timestamp",
+              "value": "={{ new Date().toISOString() }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "Log Error",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [650, 400],
+      "id": "log-error"
+    }
+  ],
+  "connections": {
+    "Mautic Webhook": { "main": [[{ "node": "Normalize & Score Lead", "type": "main", "index": 0 }]] },
+    "Normalize & Score Lead": { "main": [[{ "node": "Has Email?", "type": "main", "index": 0 }]] },
+    "Has Email?": {
+      "main": [
+        [{ "node": "Log to Tracardi", "type": "main", "index": 0 }],
+        [{ "node": "Dead-Letter Check", "type": "main", "index": 0 }]
+      ]
+    },
+    "Log to Tracardi": { "main": [[{ "node": "Create Frappe CRM Lead", "type": "main", "index": 0 }]] },
+    "Create Frappe CRM Lead": { "main": [[{ "node": "Is Hot Lead?", "type": "main", "index": 0 }]] },
+    "Is Hot Lead?": {
+      "main": [
+        [{ "node": "Sales Email Notification", "type": "main", "index": 0 }],
+        [{ "node": "Log Score Event", "type": "main", "index": 0 }]
+      ]
+    },
+    "Sales Email Notification": { "main": [[{ "node": "Log Score Event", "type": "main", "index": 0 }]] },
+    "Log Score Event": { "main": [[{ "node": "Success Response", "type": "main", "index": 0 }]] },
+    "Dead-Letter Check": { "main": [[{ "node": "Log Error", "type": "main", "index": 0 }]] }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": "",
+    "timezone": "Africa/Lagos",
+    "retryOnFail": true,
+    "maxTries": 3,
+    "waitBetweenTries": 300
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "currency": "NGN"
+  },
+  "versionId": "1",
+  "tags": [
+    { "name": "lead-capture" },
+    { "name": "core-workflow" },
+    { "name": "production" }
+  ]
+}

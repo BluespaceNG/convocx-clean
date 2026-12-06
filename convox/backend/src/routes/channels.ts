@@ -1,0 +1,507 @@
+import { Router, Response } from 'express';
+import crypto from 'crypto';
+import { Pool } from 'pg';
+import { authMiddleware } from '../middleware/auth';
+import { AuthenticatedRequest, PLAN_LIMITS } from '../middleware/types';
+import type { Db } from '../services/conversations';
+import { logger } from '../config/logger';
+// Native channels only - external inbox provider removed for legal clean-room.
+import { encryptCredentials } from '../utils/crypto';
+import { validate } from '../validation';
+import { createChannelSchema, updateChannelSchema } from '../validation/channels';
+import { validatePageAccessToken } from '../services/metaGraph';
+import { pollWorkspaceEmailChannels } from '../services/emailIngest';
+
+export const channelsRouter: Router = Router();
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+channelsRouter.use(authMiddleware(true));
+
+interface ChannelRow {
+  id: string;
+  name: string;
+  platform: string;
+  platform_metadata: Record<string, unknown>;
+  credentials: Record<string, unknown>;
+  is_active: boolean;
+  connection_status: string;
+  portal_inbox_id: number | null;
+  connection_error: string | null;
+  last_connected_at: string | null;
+  account_id: string;
+  workspace_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+function mapChannel(row: ChannelRow) {
+  return {
+    id: row.id,
+    name: row.name,
+    platform: row.platform,
+    platformMetadata: row.platform_metadata,
+    isActive: row.is_active,
+    connectionStatus: row.connection_status,
+    portalInboxId: null, // LEGAL: external inbox removed, kept for API compat
+    connectionError: row.connection_error,
+    lastConnectedAt: row.last_connected_at,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+channelsRouter.get('/', async (req: AuthenticatedRequest, res: Response) => {
+  const auth = req.auth!;
+  const pg: Db = req.db ?? (req.app.locals.pg as Pool);
+
+  try {
+    const result = await pg.query<ChannelRow>(
+      `SELECT * FROM channels
+       WHERE account_id = $1 AND workspace_id = $2
+       ORDER BY created_at DESC`,
+      [auth.accountId, auth.workspaceId ?? null],
+    );
+
+    const channels = result.rows.map(mapChannel);
+
+    res.json({ channels });
+  } catch (err) {
+    logger.error({ err }, 'Failed to list channels');
+    res.status(500).json({ error: 'Failed to list channels' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+channelsRouter.get('/status', async (req: AuthenticatedRequest, res: Response) => {
+  const auth = req.auth!;
+  const pg: Db = req.db ?? (req.app.locals.pg as Pool);
+
+  try {
+    const result = await pg.query<ChannelRow>(
+      `SELECT * FROM channels
+       WHERE account_id = $1 AND workspace_id = $2
+       ORDER BY created_at DESC`,
+      [auth.accountId, auth.workspaceId ?? null],
+    );
+
+    const channels = result.rows;
+
+    // LEGAL: no external inbox health to refresh - connection_status is managed locally.
+
+    res.json({
+      channels: channels.map(mapChannel),
+    });
+  } catch (err) {
+    logger.error({ err }, 'Failed to get channel statuses');
+    res.status(500).json({ error: 'Failed to get channel statuses' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+channelsRouter.get('/:id', async (req: AuthenticatedRequest, res: Response) => {
+  const auth = req.auth!;
+  const pg: Db = req.db ?? (req.app.locals.pg as Pool);
+
+  try {
+    const result = await pg.query<ChannelRow>(
+      'SELECT * FROM channels WHERE id::text = $1 AND account_id = $2 AND workspace_id = $3',
+      [req.params.id, auth.accountId, auth.workspaceId ?? null],
+    );
+
+    if (result.rows.length === 0) {
+      res.status(404).json({ error: 'Channel not found' });
+      return;
+    }
+
+    res.json({ channel: mapChannel(result.rows[0]) });
+  } catch (err) {
+    logger.error({ err }, 'Failed to get channel');
+    res.status(500).json({ error: 'Failed to get channel' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+channelsRouter.post('/', validate(createChannelSchema), async (req: AuthenticatedRequest, res: Response) => {
+  const auth = req.auth!;
+  const pg: Db = req.db ?? (req.app.locals.pg as Pool);
+
+  try {
+    const { name, platform, credentials } = req.body;
+
+    const limits = PLAN_LIMITS[auth.plan.tier];
+    const countResult = await pg.query<{ count: number }>(
+      'SELECT COUNT(*)::int AS count FROM channels WHERE account_id = $1 AND workspace_id = $2 AND is_active = true',
+      [auth.accountId, auth.workspaceId ?? null],
+    );
+    const currentCount = countResult.rows[0]?.count ?? 0;
+
+    if (limits.channels !== Infinity && currentCount >= limits.channels) {
+      res.status(402).json({
+        error: `Your ${auth.plan.tier} plan allows up to ${limits.channels} channel(s). Upgrade to add more channels.`,
+        currentCount,
+        limit: limits.channels,
+      });
+      return;
+    }
+
+    // LEGAL: native-only channels. No external inbox is created.
+    const portalInboxId: number | null = null;
+    const connectionStatus: string = 'connected';
+    let platformMetadata: Record<string, unknown> = {};
+
+    // Website channels power the embeddable web chat widget (FR-3.2.1). Each
+    // channel gets a unique public site key the widget uses to identify the
+    // inbox it writes into. The key is a per-workspace secret: anyone holding
+    // it can post into this channel's conversation queue.
+    if (platform === 'website') {
+      platformMetadata.widgetKey = crypto.randomBytes(24).toString('hex');
+      platformMetadata.greeting = 'Hi there! How can we help?';
+      platformMetadata.primaryColor = '#7c5cfc';
+    }
+
+    // For manual Messenger/Instagram connect, verify the page token against the
+    // Meta Graph API before we accept the channel, and capture page identity.
+    // Only hard-fail when Meta actually rejects the token; if the Graph API is
+    // unreachable we proceed with an unverified token and keep the channel
+    // status managed locally.
+    if (platform === 'facebook' && credentials?.pageAccessToken && credentials?.pageId) {
+      const validation = await validatePageAccessToken(credentials.pageAccessToken, credentials.pageId);
+      if (validation.valid) {
+        platformMetadata = { pageName: validation.pageName, pageId: validation.pageId };
+      } else if (validation.reachable) {
+        res.status(422).json({
+          error: validation.error || 'Page access token is invalid',
+          code: 'META_TOKEN_INVALID',
+        });
+        return;
+      } else {
+        logger.warn({ platform }, 'Meta Graph unreachable during manual connect, proceeding with unverified token');
+      }
+    }
+
+    // LEGAL: no external inbox provisioning. Channel is native-only.
+
+    const encryptedCredentials = credentials
+      ? encryptCredentials(credentials)
+      : {};
+
+    const result = await pg.query<ChannelRow>(
+      `INSERT INTO channels (name, platform, platform_metadata, credentials, is_active, connection_status, portal_inbox_id, account_id, workspace_id)
+       VALUES ($1, $2, $3, $4, true, $5, $6, $7, $8)
+       RETURNING *`,
+      [name, platform, JSON.stringify(platformMetadata), JSON.stringify(encryptedCredentials), connectionStatus, portalInboxId, auth.accountId, auth.workspaceId ?? null],
+    );
+
+    logger.info({ channelId: result.rows[0].id, platform }, 'Channel created (native)');
+
+    res.status(201).json({ channel: mapChannel(result.rows[0]) });
+  } catch (err) {
+    logger.error({ err }, 'Failed to create channel');
+    res.status(500).json({ error: 'Failed to create channel' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+channelsRouter.patch('/:id', validate(updateChannelSchema), async (req: AuthenticatedRequest, res: Response) => {
+  const auth = req.auth!;
+  const pg: Db = req.db ?? (req.app.locals.pg as Pool);
+
+  try {
+    const existing = await pg.query<ChannelRow>(
+      'SELECT * FROM channels WHERE id::text = $1 AND account_id = $2 AND workspace_id = $3',
+      [req.params.id, auth.accountId, auth.workspaceId ?? null],
+    );
+
+    if (existing.rows.length === 0) {
+      res.status(404).json({ error: 'Channel not found' });
+      return;
+    }
+
+    const { name, credentials } = req.body;
+    const sets: string[] = ['updated_at = NOW()'];
+    const values: unknown[] = [req.params.id, auth.accountId, auth.workspaceId ?? null];
+    let paramIndex = 4;
+
+    if (name !== undefined) {
+      sets.push(`name = $${paramIndex++}`);
+      values.push(name);
+    }
+
+    if (credentials !== undefined) {
+      const encryptedCredentials = encryptCredentials(credentials);
+      sets.push(`credentials = $${paramIndex++}`);
+      values.push(JSON.stringify(encryptedCredentials));
+
+      // LEGAL: credentials stored locally only.
+    }
+
+    const result = await pg.query<ChannelRow>(
+      `UPDATE channels SET ${sets.join(', ')} WHERE id::text = $1 AND account_id = $2 AND workspace_id = $3 RETURNING *`,
+      values,
+    );
+
+    res.json({ channel: mapChannel(result.rows[0]) });
+  } catch (err) {
+    logger.error({ err }, 'Failed to update channel');
+    res.status(500).json({ error: 'Failed to update channel' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+channelsRouter.delete('/:id', async (req: AuthenticatedRequest, res: Response) => {
+  const auth = req.auth!;
+  const pg: Db = req.db ?? (req.app.locals.pg as Pool);
+
+  try {
+    const existing = await pg.query<ChannelRow>(
+      'SELECT * FROM channels WHERE id::text = $1 AND account_id = $2 AND workspace_id = $3',
+      [req.params.id, auth.accountId, auth.workspaceId ?? null],
+    );
+
+    if (existing.rows.length === 0) {
+      res.status(404).json({ error: 'Channel not found' });
+      return;
+    }
+
+    // LEGAL: external inbox removed. Soft-deactivate locally only.
+
+    await pg.query(
+      'UPDATE channels SET is_active = false, connection_status = $1, connection_error = $2, updated_at = NOW() WHERE id = $3 AND account_id = $4 AND workspace_id = $5',
+      ['disconnected', 'Channel removed by user', req.params.id, auth.accountId, auth.workspaceId ?? null],
+    );
+
+    res.json({ disconnected: true });
+  } catch (err) {
+    logger.error({ err }, 'Failed to disconnect channel');
+    res.status(500).json({ error: 'Failed to disconnect channel' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+channelsRouter.post('/:id/reconnect', async (req: AuthenticatedRequest, res: Response) => {
+  const auth = req.auth!;
+  const pg: Db = req.db ?? (req.app.locals.pg as Pool);
+
+  try {
+    const existing = await pg.query<ChannelRow>(
+      'SELECT * FROM channels WHERE id::text = $1 AND account_id = $2 AND workspace_id = $3',
+      [req.params.id, auth.accountId, auth.workspaceId ?? null],
+    );
+
+    if (existing.rows.length === 0) {
+      res.status(404).json({ error: 'Channel not found' });
+      return;
+    }
+
+    // LEGAL: native reconnect - mark connected locally. Provider re-auth happens via credentials update.
+    await pg.query(
+      `UPDATE channels
+       SET connection_status = 'connected', last_connected_at = NOW(), connection_error = NULL, updated_at = NOW()
+       WHERE id::text = $1 AND account_id = $2 AND workspace_id = $3`,
+      [req.params.id, auth.accountId, auth.workspaceId ?? null],
+    );
+
+    const updated = await pg.query<ChannelRow>(
+      'SELECT * FROM channels WHERE id::text = $1 AND account_id = $2 AND workspace_id = $3',
+      [req.params.id, auth.accountId, auth.workspaceId ?? null],
+    );
+
+    res.json({ channel: mapChannel(updated.rows[0]) });
+  } catch (err) {
+    logger.error({ err }, 'Failed to reconnect channel');
+    res.status(500).json({ error: 'Failed to reconnect channel' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+channelsRouter.get('/:id/health', async (req: AuthenticatedRequest, res: Response) => {
+  const auth = req.auth!;
+  const pg: Db = req.db ?? (req.app.locals.pg as Pool);
+
+  try {
+    const result = await pg.query<ChannelRow>(
+      'SELECT * FROM channels WHERE id::text = $1 AND account_id = $2 AND workspace_id = $3',
+      [req.params.id, auth.accountId, auth.workspaceId ?? null],
+    );
+
+    if (result.rows.length === 0) {
+      res.status(404).json({ error: 'Channel not found' });
+      return;
+    }
+
+    const channel = result.rows[0];
+
+    // LEGAL: native health - connection_status is the source of truth.
+    res.json({
+      channelId: channel.id,
+      connected: channel.connection_status === 'connected',
+      status: channel.connection_status,
+    });
+  } catch (err) {
+    logger.error({ err }, 'Failed to check channel health');
+    res.status(500).json({ error: 'Failed to check channel health' });
+  }
+});
+
+// POST /sync/email — manually pull new Gmail mail into the inbox for this
+// workspace's connected email channels (FR-3.2.5). Idempotent; the same
+// message/thread never duplicates. The caller's req.db carries the RLS session
+// GUCs, so the poll runs scoped to this workspace.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+channelsRouter.post('/sync/email', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const pg = req.db ?? (req.app.locals.pg as Pool);
+    const since = req.query.since as string | undefined;
+    const results = await pollWorkspaceEmailChannels(pg, { since });
+    const totals = results.reduce(
+      (acc, r) => ({ newConversations: acc.newConversations + r.newConversations, newMessages: acc.newMessages + r.newMessages }),
+      { newConversations: 0, newMessages: 0 },
+    );
+    res.json({ channels: results, ...totals });
+  } catch (err: any) {
+    logger.error({ err }, 'Failed to sync email channels');
+    res.status(502).json({ error: err.message || 'Failed to sync email channels' });
+  }
+});
+
+// ─── Messenger (Meta Graph) connect ─────────────────────────────────────────
+// Owned-app OAuth for Messenger AND Instagram is served by the shared flow in
+// routes/metaOAuth.ts (POST /api/channels/oauth/authorize, platform=facebook,
+// plus the /callback). Manual page-token entry below validates the token against
+// the Meta Graph API before accepting the channel.
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+channelsRouter.get('/platforms/list', async (_req: AuthenticatedRequest, res: Response) => {
+  res.json({
+    platforms: [
+      {
+        id: 'email',
+        name: 'Email',
+        description: 'Gmail via ConvoCX-owned OAuth (recommended) or generic IMAP/SMTP',
+        icon: 'mail',
+        oauth: true,
+        oauthPlatform: 'email',
+        fields: [
+          { key: 'email', label: 'Email Address', type: 'email', required: true },
+          { key: 'imapAddress', label: 'IMAP Server', type: 'text', required: true, placeholder: 'imap.gmail.com' },
+          { key: 'imapPort', label: 'IMAP Port', type: 'number', required: true, default: '993' },
+          { key: 'imapLogin', label: 'IMAP Username', type: 'text', required: true },
+          { key: 'imapPassword', label: 'IMAP Password', type: 'password', required: true },
+          { key: 'smtpAddress', label: 'SMTP Server', type: 'text', required: true, placeholder: 'smtp.gmail.com' },
+          { key: 'smtpPort', label: 'SMTP Port', type: 'number', required: true, default: '587' },
+          { key: 'smtpLogin', label: 'SMTP Username', type: 'text', required: true },
+          { key: 'smtpPassword', label: 'SMTP Password', type: 'password', required: true },
+        ],
+      },
+      {
+        id: 'telegram',
+        name: 'Telegram',
+        description: 'Telegram Bot messages',
+        icon: 'send',
+        fields: [
+          { key: 'botToken', label: 'Bot Token', type: 'password', required: true, placeholder: '123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11' },
+        ],
+      },
+      {
+        id: 'facebook',
+        name: 'Facebook',
+        description: 'Facebook Page messages',
+        icon: 'facebook',
+        fields: [
+          { key: 'pageAccessToken', label: 'Page Access Token', type: 'password', required: true },
+          { key: 'pageId', label: 'Page ID', type: 'text', required: true },
+        ],
+      },
+      {
+        id: 'instagram',
+        name: 'Instagram',
+        description: 'Instagram Direct Messages (via Facebook)',
+        icon: 'instagram',
+        fields: [
+          { key: 'pageAccessToken', label: 'Facebook Page Access Token', type: 'password', required: true },
+          { key: 'pageId', label: 'Facebook Page ID', type: 'text', required: true },
+          { key: 'instagramPageId', label: 'Instagram Business Account ID', type: 'text', required: true },
+        ],
+      },
+      {
+        id: 'twitter',
+        name: 'Twitter / X',
+        description: 'Twitter Direct Messages',
+        icon: 'twitter',
+        fields: [
+          { key: 'profileId', label: 'Twitter Profile ID', type: 'text', required: true },
+          { key: 'twitterAppId', label: 'Twitter App ID (API Key)', type: 'text', required: true },
+          { key: 'twitterAppSecret', label: 'Twitter App Secret (API Key Secret)', type: 'password', required: true },
+          { key: 'accessToken', label: 'Access Token', type: 'password', required: true },
+          { key: 'accessTokenSecret', label: 'Access Token Secret', type: 'password', required: true },
+        ],
+      },
+      {
+        id: 'whatsapp',
+        name: 'WhatsApp',
+        description: 'WhatsApp Business Cloud API (Meta Embedded Signup)',
+        icon: 'whatsapp',
+        oauth: true,
+        oauthPlatform: 'whatsapp',
+        fields: [
+          { key: 'phoneNumber', label: 'Phone Number', type: 'text', required: true, placeholder: '+1234567890' },
+          { key: 'phoneNumberId', label: 'Phone Number ID', type: 'text', required: true },
+          { key: 'businessAccountId', label: 'Business Account ID', type: 'text', required: true },
+          { key: 'accessToken', label: 'Access Token', type: 'password', required: true },
+        ],
+      },
+      {
+        id: 'tiktok',
+        name: 'TikTok',
+        description: 'TikTok Direct Messages',
+        icon: 'tiktok',
+        fields: [
+          { key: 'tiktokBusinessAccountId', label: 'TikTok Business Account ID', type: 'text', required: true },
+          { key: 'accessToken', label: 'Access Token', type: 'password', required: true },
+        ],
+      },
+      {
+        id: 'sms',
+        name: 'SMS',
+        description: 'SMS via Twilio',
+        icon: 'message-square',
+        fields: [
+          { key: 'phoneNumber', label: 'Phone Number', type: 'text', required: true, placeholder: '+1234567890' },
+          { key: 'twilioAccountSid', label: 'Twilio Account SID', type: 'text', required: true },
+          { key: 'twilioAuthToken', label: 'Twilio Auth Token', type: 'password', required: true },
+          { key: 'twilioPhoneNumber', label: 'Twilio Phone Number', type: 'text', required: true, placeholder: '+1234567890' },
+        ],
+      },
+      {
+        id: 'voice',
+        name: 'Voice',
+        description: 'Voice calls via Twilio',
+        icon: 'phone',
+        fields: [
+          { key: 'phoneNumber', label: 'Phone Number', type: 'text', required: true, placeholder: '+1234567890' },
+          { key: 'twilioAccountSid', label: 'Twilio Account SID', type: 'text', required: true },
+          { key: 'twilioAuthToken', label: 'Twilio Auth Token', type: 'password', required: true },
+          { key: 'twilioPhoneNumber', label: 'Twilio Phone Number', type: 'text', required: true, placeholder: '+1234567890' },
+        ],
+      },
+      {
+        id: 'website',
+        name: 'Website',
+        description: 'Live chat widget for your website',
+        icon: 'globe',
+        fields: [],
+      },
+      {
+        id: 'linkedin',
+        name: 'LinkedIn',
+        description: 'LinkedIn Page messages',
+        icon: 'linkedin',
+        fields: [
+          { key: 'pageId', label: 'LinkedIn Page ID', type: 'text', required: true },
+          { key: 'accessToken', label: 'Access Token', type: 'password', required: true },
+        ],
+      },
+    ],
+  });
+});

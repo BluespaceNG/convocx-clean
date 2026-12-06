@@ -1,0 +1,53 @@
+<!-- ============================================================
+     Mautic Tracking Pixel — JavaScript Snippet
+     Place this before the closing </body> tag on all pages
+     you want to track.
+
+     Replace MAUTIC_BASE_URL with your Mautic instance URL
+     (e.g., https://mautic.cloudup.ng)
+     ============================================================ -->
+
+<script>
+(function(w,d,t,u,n,a,m){w['MauticTrackingObject']=n;
+    w[n]=w[n]||function(){(w[n].q=w[n].q||[]).push(arguments)},a=d.createElement(t),
+    m=d.getElementsByTagName(t)[0];a.async=1;a.src=u;m.parentNode.insertBefore(a,m)
+})(window,document,'script','MAUTIC_BASE_URL/mtc.js','mt');
+
+mt('send', 'pageview');
+</script>
+
+<!-- ============================================================
+     UTM Parameter Capture — add to landing pages with forms.
+     Reads UTM parameters from the URL and populates hidden
+     form fields so Mautic captures them on submission.
+     ============================================================ -->
+
+<script>
+(function() {
+    var utmParams = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content'];
+    var urlParams = new URLSearchParams(window.location.search);
+
+    utmParams.forEach(function(param) {
+        var value = urlParams.get(param);
+        if (value) {
+            var inputs = document.querySelectorAll('input[name="' + param + '"], input[name="mautic_form_' + param + '"]');
+            inputs.forEach(function(input) {
+                input.value = value;
+            });
+
+            document.cookie = param + '=' + encodeURIComponent(value) + ';path=/;max-age=2592000';
+        }
+    });
+
+    if (typeof mt === 'function') {
+        var tags = {};
+        utmParams.forEach(function(param) {
+            var val = urlParams.get(param);
+            if (val) tags[param] = val;
+        });
+        if (Object.keys(tags).length > 0) {
+            mt('send', 'pageview', tags);
+        }
+    }
+})();
+</script>

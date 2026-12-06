@@ -1,0 +1,13 @@
+Placeholder: verification tokens not yet obtained.
+
+To verify convocx.com:
+1. Google Search Console: Log in, add property "https://convocx.com", get the HTML verification token.
+2. Rename the downloaded HTML file to google-site-verification.html and place it here.
+3. Bing Webmaster Tools: Add site, get BingSiteAuth.xml, place it here.
+4. Uncomment the verification volume mounts in docker/docker-compose.prod.yml.
+5. Redeploy: docker compose -f docker/docker-compose.prod.yml up -d landing
+
+Alternatively, use DNS TXT record verification (no file mounts needed):
+  - Google: TXT record at @ with value "google-site-verification=XXXX"
+  - Bing:  CNAME record or TXT record per Bing instructions
+  - Add DNS records via Cloudflare dashboard or API

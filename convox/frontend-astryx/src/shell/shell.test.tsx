@@ -1,0 +1,253 @@
+/**
+ * CON-853 — app shell tests: side nav renders with role gating, hash routing
+ * navigates between FR-12.5 pages, document titles update (SEO), and the
+ * three-pane inbox remains the default route after login.
+ */
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { useEffect, useState } from 'react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
+import { Theme } from '@astryxdesign/core';
+import { convocx } from '../theme/convocx';
+import { AuthProvider, useAuth } from '../inbox/auth';
+import { App, type ThemeMode } from '../App';
+
+function mockApi() {
+  const empty = (data: unknown) => ({ data, total: 0, limit: 50, offset: 0 });
+  const conversation = {
+    id: 'conv-1',
+    channel_id: null,
+    channel_name: 'Email',
+    channel_platform: 'email',
+    external_id: 'e1',
+    subject: 'Hello',
+    status: 'open',
+    priority: 'normal',
+    assigned_to: null,
+    participant_data: { name: 'Jane Doe', email: 'jane@example.com' },
+    last_message_at: new Date().toISOString(),
+    last_message_preview: 'Hi there',
+    account_id: 'acc-1',
+    is_archived: false,
+    is_starred: false,
+    unread_count: 1,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  };
+  const responses: Record<string, unknown> = {
+    '/api/auth/login': {
+      token: 'test-token',
+      user: { id: 'u1', email: 'a@b.co', displayName: 'Agent', role: 'agent', accountId: 'acc-1', accountName: 'Acme', plan: 'starter' },
+    },
+    '/api/auth/workspaces': {
+      token: 'new-token',
+      workspace: { id: 'acc-2', name: 'New Workspace' },
+      user: { id: 'u1', email: 'a@b.co', displayName: 'Agent', role: 'workspace_admin' },
+    },
+    '/api/auth/me': {
+      user: { id: 'u1', email: 'a@b.co', displayName: 'Agent', role: 'agent' },
+      account: { id: 'acc-1', name: 'Acme', plan: 'starter' },
+    },
+    '/api/conversations': empty([conversation]),
+    '/api/labels': { labels: [] },
+    '/api/teams/members': { members: [] },
+    '/api/conversations/conv-1/messages': empty([]),
+    '/api/conversations/conv-1/read': { id: 'conv-1' },
+  };
+  return vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    for (const [path, body] of Object.entries(responses)) {
+      if (url.startsWith(path)) {
+        return new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+    }
+    return new Response(JSON.stringify({ error: 'Not found' }), { status: 404 });
+  });
+}
+
+function AuthenticatedHarness({ initialMode = 'light' }: { initialMode?: ThemeMode }) {
+  const [mode, setMode] = useState<ThemeMode>(initialMode);
+  return (
+    <Theme theme={convocx} mode={mode}>
+      <AuthProvider>
+        <SeededApp mode={mode} onToggleMode={() => setMode((m) => (m === 'dark' ? 'light' : 'dark'))} />
+      </AuthProvider>
+    </Theme>
+  );
+}
+
+function SeededApp({ mode, onToggleMode }: { mode: ThemeMode; onToggleMode: () => void }) {
+  const { token, login } = useAuth();
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    if (!token && !ready) {
+      login('a@b.co', 'password').then(() => setReady(true));
+    }
+  }, [token, ready, login]);
+
+  if (!token) return null;
+  return <App mode={mode} onToggleMode={onToggleMode} />;
+}
+
+describe('ConvoCX app shell (CON-853)', () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    document.documentElement.setAttribute('data-theme', 'light');
+    localStorage.clear();
+    window.location.hash = '';
+    fetchMock = mockApi();
+    vi.stubGlobal('fetch', fetchMock);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    window.location.hash = '';
+  });
+
+  it('renders the persistent side navigation after login', async () => {
+    render(<AuthenticatedHarness />);
+    await waitFor(() => expect(screen.getByTestId('shell-sidenav')).toBeTruthy(), { timeout: 3000 });
+    expect(screen.getByTestId('shell-nav-inbox')).toBeTruthy();
+    expect(screen.getByTestId('shell-nav-contacts')).toBeTruthy();
+    expect(screen.getByTestId('shell-nav-reports')).toBeTruthy();
+  });
+
+  it('defaults to the inbox three-pane workspace route', async () => {
+    render(<AuthenticatedHarness />);
+    await waitFor(() => expect(screen.getByTestId('ccx-inbox')).toBeTruthy(), { timeout: 3000 });
+    expect(screen.getByTestId('inbox-queue')).toBeTruthy();
+    expect(screen.getByTestId('inbox-thread')).toBeTruthy();
+    expect(screen.getByTestId('inbox-details')).toBeTruthy();
+    expect(document.title).toContain('Inbox');
+  });
+
+  it('navigates to Contacts & CRM and back to Inbox via the side nav', async () => {
+    render(<AuthenticatedHarness />);
+    await waitFor(() => expect(screen.getByTestId('shell-nav-contacts')).toBeTruthy(), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('shell-nav-contacts'));
+    await waitFor(() => expect(screen.getByRole('heading', { name: /Contacts & CRM/ })).toBeTruthy(), { timeout: 3000 });
+    expect(document.title).toContain('Contacts & CRM');
+
+    fireEvent.click(screen.getByTestId('shell-nav-inbox'));
+    await waitFor(() => expect(screen.getByTestId('ccx-inbox')).toBeTruthy(), { timeout: 3000 });
+  });
+
+  it('gates admin-only nav items for the agent role (least privilege)', async () => {
+    render(<AuthenticatedHarness />);
+    await waitFor(() => expect(screen.getByTestId('shell-nav-inbox')).toBeTruthy(), { timeout: 3000 });
+    // Agent role (login mock role: 'agent') must NOT see admin items.
+    expect(screen.queryByTestId('shell-nav-teams')).toBeNull();
+    expect(screen.queryByTestId('shell-nav-settings')).toBeNull();
+    expect(screen.queryByTestId('shell-nav-billing')).toBeNull();
+    // Role-gated routes fall back to inbox rather than rendering admin pages.
+    act(() => {
+      window.location.hash = '#/settings';
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    });
+    await waitFor(() => expect(screen.getByTestId('ccx-inbox')).toBeTruthy(), { timeout: 3000 });
+  });
+
+  it('shows admin nav items for workspace admins', async () => {
+    const adminResponses = mockApi();
+    const originalImpl = adminResponses.getMockImplementation();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.startsWith('/api/auth/login')) {
+          return new Response(
+            JSON.stringify({
+              token: 'admin-token',
+              user: { id: 'u2', email: 'admin@b.co', displayName: 'Admin', role: 'workspace_admin' },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return originalImpl?.(input) ?? new Response(JSON.stringify({ error: 'Not found' }), { status: 404 });
+      }),
+    );
+    render(<AuthenticatedHarness />);
+    await waitFor(() => expect(screen.getByTestId('shell-nav-teams')).toBeTruthy(), { timeout: 3000 });
+    expect(screen.getByTestId('shell-nav-settings')).toBeTruthy();
+    expect(screen.getByTestId('shell-nav-billing')).toBeTruthy();
+  });
+
+  it('restores the role from /api/auth/me on reload so the full menu list returns', async () => {
+    // A persisted (remember-me) session: the token survives, but the JWT has no
+    // role. Before the fix the sidebar silently fell back to the reduced agent
+    // list on every reload; /me must restore the real role.
+    localStorage.setItem('convox_token', 'persisted-token');
+    const base = mockApi();
+    const baseImpl = base.getMockImplementation();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input).startsWith('/api/auth/me')) {
+          return new Response(
+            JSON.stringify({
+              user: { id: 'u3', email: 'owner@b.co', displayName: 'Owner', role: 'workspace_admin' },
+              account: { id: 'acc-1', name: 'Acme', plan: 'growth' },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return baseImpl?.(input) ?? new Response(JSON.stringify({ error: 'Not found' }), { status: 404 });
+      }),
+    );
+    render(<AuthenticatedHarness />);
+    await waitFor(() => expect(screen.getByTestId('shell-nav-inbox')).toBeTruthy(), { timeout: 3000 });
+    await waitFor(() => expect(screen.getByTestId('shell-nav-teams')).toBeTruthy(), { timeout: 3000 });
+    expect(screen.getByTestId('shell-nav-settings')).toBeTruthy();
+    expect(screen.getByTestId('shell-nav-billing')).toBeTruthy();
+    expect(screen.getByTestId('shell-nav-canned')).toBeTruthy();
+    expect(screen.getByTestId('shell-nav-notifications')).toBeTruthy();
+  });
+
+  it('keeps the light-default dark toggle in the shell top nav', async () => {
+    render(<AuthenticatedHarness initialMode="light" />);
+    await waitFor(() => expect(screen.getByTestId('theme-toggle')).toBeTruthy(), { timeout: 3000 });
+    expect(screen.getByRole('button', { name: 'Switch to dark' })).toBeTruthy();
+  });
+
+  it('exposes multi-select status and channel filter dropdowns', async () => {
+    render(<AuthenticatedHarness />);
+    await waitFor(() => expect(screen.getByTestId('inbox-status-filter')).toBeTruthy(), { timeout: 3000 });
+    expect(screen.getByTestId('inbox-channel-filter')).toBeTruthy();
+  });
+
+  it('keeps a single brand instance in the sidebar header', async () => {
+    render(<AuthenticatedHarness />);
+    await waitFor(() => expect(screen.getByTestId('shell-sidenav')).toBeTruthy(), { timeout: 3000 });
+    const sideNav = document.querySelector('[data-testid="shell-sidenav"]');
+    // One logo mark in the sidebar brand header (deduped vs the old top-nav brand).
+    expect(sideNav?.querySelectorAll('svg[aria-label="ConvoCX"]').length).toBe(1);
+    // The route title drives the document title (and the top nav page heading).
+    expect(document.title).toContain('Inbox');
+  });
+
+  it('hosts the identity behind a profile dropdown and a workspace switcher', async () => {
+    render(<AuthenticatedHarness />);
+    await waitFor(() => expect(screen.getByTestId('shell-profile-menu')).toBeTruthy(), { timeout: 3000 });
+    expect(screen.getByTestId('shell-workspace-switcher')).toBeTruthy();
+  });
+
+  it('creates a new workspace from the switcher', async () => {
+    render(<AuthenticatedHarness />);
+    await waitFor(() => expect(screen.getByTestId('shell-workspace-switcher')).toBeTruthy(), { timeout: 3000 });
+
+    fireEvent.click(screen.getByTestId('shell-workspace-switcher'));
+    fireEvent.click(await screen.findByText('Add new workspace'));
+    const input = await screen.findByLabelText(/Workspace name/);
+    fireEvent.change(input, { target: { value: 'New Workspace' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create workspace' }));
+
+    await waitFor(() => {
+      const urls = fetchMock.mock.calls.map((c) => String(c[0]));
+      expect(urls.some((u) => u.startsWith('/api/auth/workspaces'))).toBe(true);
+    }, { timeout: 3000 });
+  });
+});

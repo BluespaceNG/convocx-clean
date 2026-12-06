@@ -1,0 +1,12 @@
+- id: stale-run-cascade-2026-05-21
+  type: observation
+  status: active
+  date: 2026-05-21
+  summary: >
+    The CEO agent accumulated ~30 stale_active_run_evaluation issues in 48h.
+    Evaluating silent CEO runs creates new silent runs, forming an infinite
+    cascade. Must break this cycle before strategic work can proceed.
+  related_issues:
+    - ALL-53 (done) - the specific evaluation handled this heartbeat
+    - ALL-59 (todo) - cascade cleanup task created
+    - ALL-56 (in_progress, locked) - broader cleanup issue

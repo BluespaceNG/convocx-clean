@@ -1,0 +1,16 @@
+# Environment files
+.env
+
+# Backup data
+backup/database/*.sql.gz
+backup/uploads/*.tar.gz
+backup/full/*.tar.gz
+backup/logs/*.log
+
+# Let's Encrypt data (managed by Traefik)
+*.pem
+*.key
+
+# OS files
+.DS_Store
+Thumbs.db

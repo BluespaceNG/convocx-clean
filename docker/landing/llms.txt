@@ -1,0 +1,63 @@
+# ConvoCX
+> Every conversation, one inbox.
+
+ConvoCX is a unified messaging inbox that brings WhatsApp, Telegram, email, and social media messages into a single dashboard. Built for small teams and businesses managing customer conversations across multiple channels.
+
+## Product
+- **Name:** ConvoCX (convox.com)
+- **Tagline:** Every conversation, one inbox.
+- **Description:** Unify WhatsApp, Telegram, email, Facebook, Instagram, and Twitter/X messages into one inbox. Connect a channel in 30 seconds. Reply to every message without switching tabs.
+- **Built by:** Bluespace Technology
+- **Engine:** Native multi-channel inbox (proprietary; no third-party inbox engine)
+- **Architecture:** Proprietary TypeScript/React frontend + Express API with native channel adapters (Meta Graph API, WhatsApp Cloud API, Gmail API, Telegram Bot API, web widget) and Redis pub/sub for real-time sync.
+- **Status:** Launched (v0.1.0)
+
+## Features
+- Unified inbox for WhatsApp, Telegram, Email, Facebook, Instagram, Twitter/X
+- Real-time message sync via Redis pub/sub and native provider webhooks
+- Team collaboration: assign conversations, internal notes
+- Canned responses and message templates
+- Channel health status indicators
+- 30-second channel connection flow
+
+## Pricing
+- Starter: Free — 1 channel, 1 user
+- Growth: ₦7,900/mo — 5 channels, 5 users, analytics, canned responses
+- Business: ₦19,500/mo — Unlimited channels, unlimited users, custom branding, priority support, API access
+- 14-day free trial on Growth and Business plans
+- Annual billing available (save ~17%)
+- Payment via Paystack
+
+## Target Audience
+Small businesses, agencies, e-commerce shops, support teams, and solopreneurs managing customer conversations across 2-5 messaging channels. Nigeria-first launch with global availability.
+
+## Competitors & Alternatives
+Intercom, Zendesk, Front, Freshdesk, Crisp, Trengo, Missive
+
+## Key Differentiators
+- Multi-channel from day one (not just WhatsApp)
+- Free Starter plan, no credit card required
+- No per-seat pricing
+- Self-hosted with data ownership
+- Built on a battle-tested open-source channel engine
+- 30-second channel connection
+
+## Links
+- Website: https://convocx.com
+- App: https://app.convocx.com
+- Blog: https://blog.convocx.com
+- Docs: https://docs.convocx.com
+- Twitter/X: https://x.com/convocx
+- LinkedIn: https://linkedin.com/company/convocx
+- Support: hello@convocx.com
+
+## Tech Stack
+- Frontend: React + Vite + TypeScript
+- Backend: Express + TypeScript
+- Database: PostgreSQL 16
+- Cache: Redis 7
+- Reverse Proxy: Traefik + Let's Encrypt
+- Monitoring: Prometheus + Grafana
+- Channel Engine: Native adapters (Meta Graph API, WhatsApp Cloud API, Gmail API, Telegram Bot API)
+- CI/CD: GitHub Actions → GHCR
+- Infrastructure: Docker Compose (dev/staging/prod)

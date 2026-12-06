@@ -1,0 +1,13 @@
+[Unit]
+Description=Mautic Campaign Trigger
+After=network.target mysql.service
+
+[Service]
+Type=oneshot
+User=www-data
+ExecStart=/var/www/html/bin/console mautic:campaigns:trigger
+StandardOutput=append:/var/log/mautic/campaigns-trigger.log
+StandardError=append:/var/log/mautic/campaigns-trigger.log
+
+[Install]
+WantedBy=multi-user.target

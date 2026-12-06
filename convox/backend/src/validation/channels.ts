@@ -1,0 +1,71 @@
+import { z } from 'zod';
+
+export const SUPPORTED_PLATFORMS = [
+  'email', 'telegram', 'facebook', 'instagram', 'twitter',
+  'whatsapp', 'tiktok', 'sms', 'voice', 'website', 'linkedin',
+] as const;
+
+// Required credential fields per platform. Only Meta channels (the F-02
+// scope of CON-732) are enforced here; other platforms validate credentials
+// presence only, leaving field-level checks to the native channel adapters.
+const REQUIRED_CREDENTIAL_FIELDS: Record<string, string[]> = {
+  whatsapp: ['phoneNumber', 'phoneNumberId', 'businessAccountId', 'accessToken'],
+  facebook: ['pageAccessToken', 'pageId'],
+  instagram: ['pageAccessToken', 'pageId', 'instagramPageId'],
+};
+
+export const createChannelSchema = z
+  .object({
+    name: z.string().min(1, 'Name is required').max(200),
+    platform: z.enum(SUPPORTED_PLATFORMS, {
+      message: `Unsupported platform. Must be one of: ${SUPPORTED_PLATFORMS.join(', ')}`,
+    }),
+    credentials: z.record(z.string(), z.unknown()).optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.platform === 'website') return;
+
+    if (data.credentials === undefined || data.credentials === null) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Credentials are required for this platform',
+        path: ['credentials'],
+      });
+      return;
+    }
+
+    const required = REQUIRED_CREDENTIAL_FIELDS[data.platform];
+    if (!required) return;
+
+    for (const key of required) {
+      const value = data.credentials[key];
+      if (typeof value !== 'string' || value.trim() === '') {
+        ctx.addIssue({
+          code: 'custom',
+          message: `${key} is required for ${data.platform}`,
+          path: ['credentials', key],
+        });
+      }
+    }
+  });
+
+export const updateChannelSchema = z.object({
+  name: z.string().min(1, 'Name cannot be empty').max(200).optional(),
+  credentials: z.record(z.string(), z.unknown()).optional(),
+});
+
+// OAuth-driven platforms connect via an authorize URL instead of pasted
+// credentials. TikTok connect is handled natively; Messenger (facebook) and
+// Instagram use the ConvoCX-owned Meta app OAuth flow (PRD D4, FR-3.2.2 /
+// FR-3.2.4) when FACEBOOK_APP_ID is configured, else fall back to manual
+// page-token entry. WhatsApp uses the Embedded Signup SDK flow
+// (routes/whatsappOAuth.ts) but is kept off OAUTH_PLATFORMS because its connect
+// is a client-side SDK handoff rather than a redirect-URI OAuth dialog.
+// Email uses the ConvoCX-owned Gmail OAuth flow (PRD D4, FR-3.2.5).
+export const OAUTH_PLATFORMS = ['tiktok', 'facebook', 'instagram', 'email'] as const;
+
+export const oauthAuthorizeSchema = z.object({
+  platform: z.enum(OAUTH_PLATFORMS, {
+    message: `OAuth authorize is supported only for: ${OAUTH_PLATFORMS.join(', ')}`,
+  }),
+});

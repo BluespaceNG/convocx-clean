@@ -1,0 +1,101 @@
+email,firstname,lastname,company,industry,city,prospect_tier,email_verified,prospect_website,linkedin_url,campaign_group
+john@aceplumbing.com,John,Smith,Ace Plumbing Co,Plumbing,"Austin, TX",A,true,aceplumbing.com,linkedin.com/in/johnsmith-ace,template_a
+sarah@brightsmiledental.com,Sarah,Lee,Bright Smile Dental,Dental,"Austin, TX",A,true,brightsmiledental.com,linkedin.com/in/sarahlee-dmd,template_b
+mike@greenlawncare.com,Mike,Johnson,Green Lawn Care,Landscaping,"Austin, TX",A,true,greenlawncare.com,linkedin.com/in/mikejohnson-lawn,template_a
+carlos@eliteautorepair.com,Carlos,Rodriguez,Elite Auto Repair,Auto Repair,"Austin, TX",A,true,eliteautorepair.com,linkedin.com/in/carlosrodriguez-auto,template_b
+lisa@freshbitescatering.com,Lisa,Chen,Fresh Bites Catering,Catering,"Austin, TX",A,true,freshbitescatering.com,linkedin.com/in/lisachen-catering,template_a
+david@summitaccounting.com,David,Park,Summit Accounting,Accounting,"Austin, TX",A,true,summitaccounting.com,linkedin.com/in/davidpark-cpa,template_b
+emma@harmonyyoga.com,Emma,Wilson,Harmony Yoga Studio,Fitness,"Austin, TX",A,true,harmonyyoga.com,linkedin.com/in/emmawilson-yoga,template_a
+robert@precisionhvac.com,Robert,Brown,Precision HVAC,HVAC,"Austin, TX",A,true,precisionhvac.com,linkedin.com/in/robertbrown-hvac,template_b
+amy@petpawsgrooming.com,Amy,Taylor,Pet Paws Grooming,Pet Services,"Austin, TX",A,true,petpawsgrooming.com,linkedin.com/in/amytaylor-pet,template_a
+james@cornerstonelegal.com,James,Anderson,Cornerstone Legal,Law,"Austin, TX",A,true,cornerstonelegal.com,linkedin.com/in/jamesanderson-law,template_b
+tom@blueskyroofing.com,Tom,Harris,Blue Sky Roofing,Roofing,"Austin, TX",A,true,blueskyroofing.com,linkedin.com/in/tomharris-roofing,template_a
+maria@purecleanservices.com,Maria,Garcia,Pure Clean Services,Cleaning,"Austin, TX",A,true,purecleanservices.com,linkedin.com/in/mariagarcia-clean,template_b
+kevin@techfixit.com,Kevin,White,TechFix IT Support,IT Services,"Austin, TX",A,true,techfixit.com,linkedin.com/in/kevinwhite-it,template_a
+patricia@goldenyearscare.com,Patricia,Moore,Golden Years Senior Care,Senior Care,"Austin, TX",A,true,goldenyearscare.com,linkedin.com/in/patriciamoore-care,template_b
+rachel@sunrisebakery.com,Rachel,Kim,Sunrise Bakery,Bakery,"Austin, TX",A,true,sunrisebakery.com,linkedin.com/in/rachelkim-bakery,template_a
+steve@propaintsolutions.com,Steve,Martinez,ProPaint Solutions,Painting,"Austin, TX",A,true,propaintsolutions.com,linkedin.com/in/stevemartinez-paint,template_b
+mark@vitalchiropractic.com,Mark,Davis,Vital Chiropractic,Chiropractic,"Austin, TX",A,true,vitalchiropractic.com,linkedin.com/in/markdavis-chiro,template_a
+brian@quicklubeexpress.com,Brian,Wilson,Quick Lube Express,Auto Service,"Austin, TX",A,true,quicklubeexpress.com,linkedin.com/in/brianwilson-auto,template_b
+jennifer@elegantevents.com,Jennifer,Lee,Elegant Events,Event Planning,"Austin, TX",A,true,elegantevents.com,linkedin.com/in/jenniferlee-events,template_a
+chris@safeguardsecurity.com,Chris,Thompson,SafeGuard Security,Security,"Austin, TX",A,true,safeguardsecurity.com,linkedin.com/in/christhompson-security,template_b
+angela@freshstartcleaning.com,Angela,Brown,Fresh Start Cleaning,Cleaning,"Austin, TX",A,true,freshstartcleaning.com,linkedin.com/in/angelabrown-clean,template_a
+susan@peakperformancept.com,Susan,Clark,Peak Performance PT,Physical Therapy,"Austin, TX",A,true,peakperformancept.com,linkedin.com/in/susanclark-pt,template_b
+paul@citywideelectric.com,Paul,Jackson,City Wide Electric,Electrical,"Austin, TX",A,true,citywideelectric.com,linkedin.com/in/pauljackson-electric,template_a
+nancy@bloomflorist.com,Nancy,White,Bloom Florist,Florist,"Austin, TX",A,true,bloomflorist.com,linkedin.com/in/nancywhite-florist,template_b
+george@precisiondentallab.com,George,Harris,Precision Dental Lab,Dental Lab,"Austin, TX",A,true,precisiondentallab.com,linkedin.com/in/georgeharris-dental,template_a
+daniel@apexlandscaping.com,Daniel,Martinez,Apex Landscaping,Landscaping,"Austin, TX",A,true,apexlandscaping.com,linkedin.com/in/danielmartinez-landscape,template_b
+linda@comfortzonehvac.com,Linda,Johnson,Comfort Zone HVAC,HVAC,"Austin, TX",A,true,comfortzonehvac.com,linkedin.com/in/lindajohnson-hvac,template_a
+richard@swiftdelivery.com,Richard,Taylor,Swift Delivery Co,Delivery,"Austin, TX",A,true,swiftdelivery.com,linkedin.com/in/richardtaylor-delivery,template_b
+karen@healthypawsvet.com,Karen,Wilson,Healthy Paws Vet,Veterinary,"Austin, TX",A,true,healthypawsvet.com,linkedin.com/in/karenwilson-vet,template_a
+william@masterlocksmith.com,William,Anderson,Master Locksmith,Locksmith,"Austin, TX",A,true,masterlocksmith.com,linkedin.com/in/williamanderson-lock,template_b
+michelle@brighteyesoptical.com,Michelle,Lee,Bright Eyes Optical,Optical,"Austin, TX",A,true,brighteyesoptical.com,linkedin.com/in/michellelee-optical,template_a
+jason@promovemovers.com,Jason,Brown,ProMove Movers,Moving,"Austin, TX",A,true,promovemovers.com,linkedin.com/in/jasonbrown-movers,template_b
+eric@cleancutlawn.com,Eric,Davis,Clean Cut Lawn,Landscaping,"Austin, TX",A,true,cleancutlawn.com,linkedin.com/in/ericdavis-lawn,template_a
+laura@familyfirstpeds.com,Laura,Garcia,Family First Pediatrics,Pediatrics,"Austin, TX",A,true,familyfirstpeds.com,linkedin.com/in/lauragarcia-peds,template_b
+frank@precisiontile.com,Frank,Miller,Precision Tile,Tile Installation,"Austin, TX",A,true,precisiontile.com,linkedin.com/in/frankmiller-tile,template_a
+helen@greenthumbnursery.com,Helen,Moore,Green Thumb Nursery,Garden Center,"Austin, TX",A,true,greenthumbnursery.com,linkedin.com/in/helenmoore-nursery,template_b
+sandra@elitecleaningpros.com,Sandra,Wilson,Elite Cleaning Pros,Cleaning,"Austin, TX",A,true,elitecleaningpros.com,linkedin.com/in/sandrawilson-clean,template_a
+tony@quickfixplumbing.com,Tony,Rodriguez,Quick Fix Plumbing,Plumbing,"Austin, TX",A,true,quickfixplumbing.com,linkedin.com/in/tonyrodriguez-plumb,template_b
+rebecca@smartstarttutoring.com,Rebecca,Clark,Smart Start Tutoring,Tutoring,"Austin, TX",A,true,smartstarttutoring.com,linkedin.com/in/rebeccaclark-tutor,template_a
+marcus@procareautodetail.com,Marcus,Johnson,ProCare Auto Detail,Auto Detail,"Austin, TX",A,true,procareautodetail.com,linkedin.com/in/marcusjohnson-detail,template_b
+diana@harmonymusicschool.com,Diana,Lee,Harmony Music School,Music School,"Austin, TX",A,true,harmonymusicschool.com,linkedin.com/in/dianalee-music,template_a
+kevin@precisionpools.com,Kevin,Harris,Precision Pools,Pool Service,"Austin, TX",A,true,precisionpools.com,linkedin.com/in/kevinharris-pools,template_b
+betty@freshairduct.com,Betty,White,Fresh Air Duct Clean,Duct Cleaning,"Austin, TX",A,true,freshairduct.com,linkedin.com/in/bettywhite-duct,template_a
+gary@elitepestcontrol.com,Gary,Martinez,Elite Pest Control,Pest Control,"Austin, TX",A,true,elitepestcontrol.com,linkedin.com/in/garymartinez-pest,template_b
+carol@brightfuturedaycare.com,Carol,Taylor,Bright Future Daycare,Daycare,"Austin, TX",A,true,brightfuturedaycare.com,linkedin.com/in/caroltaylor-daycare,template_a
+dennis@protechsecurity.com,Dennis,Anderson,ProTech Security,Security,"Austin, TX",A,true,protechsecurity.com,linkedin.com/in/dennisanderson-security,template_b
+ruth@cleansweepchimney.com,Ruth,Wilson,Clean Sweep Chimney,Chimney Service,"Austin, TX",A,true,cleansweepchimney.com,linkedin.com/in/ruthwilson-chimney,template_a
+alan@perfectsmileortho.com,Alan,Brown,Perfect Smile Orthodontics,Orthodontics,"Austin, TX",A,true,perfectsmileortho.com,linkedin.com/in/alanbrown-ortho,template_b
+peter@greenenergysolar.com,Peter,Davis,Green Energy Solar,Solar,"Austin, TX",A,true,greenenergysolar.com,linkedin.com/in/peterdavis-solar,template_a
+sharon@elitewindowclean.com,Sharon,Garcia,Elite Window Cleaning,Window Cleaning,"Austin, TX",A,true,elitewindowclean.com,linkedin.com/in/sharongarcia-window,template_b
+mike@coastalconstruction.com,Mike,Sullivan,Coastal Construction,Construction,"Houston, TX",B,true,coastalconstruction.com,linkedin.com/in/mikesullivan-construct,not_targeted
+sarah@urbanfitnessgym.com,Sarah,Kim,Urban Fitness Gym,Fitness,"Houston, TX",B,true,urbanfitnessgym.com,linkedin.com/in/sarahkim-fitness,not_targeted
+john@primerealestate.com,John,Davis,Prime Real Estate,Real Estate,"Houston, TX",B,true,primerealestate.com,linkedin.com/in/johndavis-realestate,not_targeted
+lisa@freshharvestfarm.com,Lisa,Brown,Fresh Harvest Farm,Agriculture,"Houston, TX",B,true,freshharvestfarm.com,linkedin.com/in/lisabrown-farm,not_targeted
+david@elitemartialarts.com,David,Lee,Elite Martial Arts,Martial Arts,"Houston, TX",B,true,elitemartialarts.com,linkedin.com/in/davidlee-martialarts,not_targeted
+maria@quickprintshop.com,Maria,Garcia,Quick Print Shop,Printing,"Houston, TX",B,true,quickprintshop.com,linkedin.com/in/mariagarcia-print,not_targeted
+jennifer@prostylesalon.com,Jennifer,Wilson,ProStyle Salon,Hair Salon,"Houston, TX",B,true,prostylesalon.com,linkedin.com/in/jenniferwilson-salon,not_targeted
+robert@citywidetowing.com,Robert,Martinez,Citywide Towing,Towing,"Houston, TX",B,true,citywidetowing.com,linkedin.com/in/robertmartinez-towing,not_targeted
+angela@brightmindslearning.com,Angela,Taylor,Bright Minds Learning,Tutoring,"Houston, TX",B,true,brightmindslearning.com,linkedin.com/in/angelataylor-tutor,not_targeted
+thomas@greenvalleygolf.com,Thomas,Anderson,Green Valley Golf,Golf Course,"Houston, TX",B,true,greenvalleygolf.com,linkedin.com/in/thomasanderson-golf,not_targeted
+kevin@precisionautoglass.com,Kevin,White,Precision Auto Glass,Auto Glass,"Houston, TX",B,true,precisionautoglass.com,linkedin.com/in/kevinwhite-autoglass,not_targeted
+patricia@elitehomeinspections.com,Patricia,Harris,Elite Home Inspections,Home Inspection,"Houston, TX",B,true,elitehomeinspections.com,linkedin.com/in/patriciaharris-inspect,not_targeted
+james@freshstartrecovery.com,James,Clark,Fresh Start Recovery,Restoration,"Houston, TX",B,true,freshstartrecovery.com,linkedin.com/in/jamesclark-restoration,not_targeted
+linda@procleanCarpet.com,Linda,Rodriguez,ProClean Carpet,Carpet Cleaning,"Houston, TX",B,true,procleanCarpet.com,linkedin.com/in/lindarodriguez-carpet,not_targeted
+william@summittreeservice.com,William,Johnson,Summit Tree Service,Tree Service,"Houston, TX",B,true,summittreeservice.com,linkedin.com/in/williamjohnson-tree,not_targeted
+richard@eliteautosales.com,Richard,Brown,Elite Auto Sales,Auto Dealer,"Houston, TX",B,true,eliteautosales.com,linkedin.com/in/richardbrown-auto,not_targeted
+susan@brightstarphoto.com,Susan,Davis,Bright Star Photography,Photography,"Houston, TX",B,true,brightstarphoto.com,linkedin.com/in/susandavis-photo,not_targeted
+daniel@promovestorage.com,Daniel,Wilson,ProMove Storage,Storage,"Houston, TX",B,true,promovestorage.com,linkedin.com/in/danielwilson-storage,not_targeted
+michelle@cleanairhvac.com,Michelle,Garcia,Clean Air HVAC,HVAC,"Houston, TX",B,true,cleanairhvac.com,linkedin.com/in/michellegarcia-hvac,not_targeted
+chris@elitelandscape.com,Christopher,Lee,Elite Landscaping Design,Landscaping,"Houston, TX",B,true,elitelandscape.com,linkedin.com/in/christopherlee-landscape,not_targeted
+karen@quickfixelectronics.com,Karen,Martinez,Quick Fix Electronics,Electronics Repair,"Houston, TX",B,true,quickfixelectronics.com,linkedin.com/in/karenmartinez-electronics,not_targeted
+brian@protechcomputer.com,Brian,Taylor,ProTech Computer Repair,Computer Repair,"Houston, TX",B,true,protechcomputer.com,linkedin.com/in/briantaylor-computer,not_targeted
+amy@freshbitesmealprep.com,Amy,Anderson,Fresh Bites Meal Prep,Meal Prep,"Houston, TX",B,true,freshbitesmealprep.com,linkedin.com/in/amyanderson-mealprep,not_targeted
+george@elitepettraining.com,George,White,Elite Pet Training,Pet Training,"Houston, TX",B,true,elitepettraining.com,linkedin.com/in/georgewhite-pet,not_targeted
+helen@precisionflooring.com,Helen,Harris,Precision Flooring,Flooring,"Houston, TX",B,true,precisionflooring.com,linkedin.com/in/helenharris-flooring,not_targeted
+frank@greencleaneo.com,Frank,Clark,Green Clean Eco,Eco Cleaning,"Houston, TX",B,true,greencleaneo.com,linkedin.com/in/frankclark-eco,not_targeted
+sandra@eliteautobody.com,Sandra,Rodriguez,Elite Auto Body,Auto Body,"Houston, TX",B,true,eliteautobody.com,linkedin.com/in/sandrarodriguez-autobody,not_targeted
+dennis@prostyleinteriors.com,Dennis,Wilson,ProStyle Interiors,Interior Design,"Houston, TX",B,true,prostyleinteriors.com,linkedin.com/in/denniswilson-interiors,not_targeted
+ruth@brightsmileskids.com,Ruth,Garcia,Bright Smiles Kids Dentistry,Pediatric Dental,"Houston, TX",B,true,brightsmileskids.com,linkedin.com/in/ruthgarcia-dental,not_targeted
+peter@eliteroofingsolutions.com,Peter,Martinez,Elite Roofing Solutions,Roofing,"Houston, TX",B,true,eliteroofingsolutions.com,linkedin.com/in/petermartinez-roofing,not_targeted
+alex@metromarketing.com,Alex,Thompson,Metro Marketing Agency,Marketing,"Dallas, TX",C,true,metromarketing.com,linkedin.com/in/alexthompson-marketing,not_targeted
+sarah@techsolutions.com,Sarah,Johnson,Tech Solutions Inc,IT Consulting,"Dallas, TX",C,true,techsolutions.com,linkedin.com/in/sarahjohnson-tech,not_targeted
+michael@premiumautogallery.com,Michael,Brown,Premium Auto Gallery,Luxury Auto,"Dallas, TX",C,true,premiumautogallery.com,linkedin.com/in/michaelbrown-auto,not_targeted
+jennifer@eliteweddingplanners.com,Jennifer,Davis,Elite Wedding Planners,Wedding Planning,"Dallas, TX",C,true,eliteweddingplanners.com,linkedin.com/in/jenniferdavis-wedding,not_targeted
+david@greenenergyconsulting.com,David,Wilson,Green Energy Consulting,Energy Consulting,"Dallas, TX",C,true,greenenergyconsulting.com,linkedin.com/in/davidwilson-energy,not_targeted
+lisa@profitnesstraining.com,Lisa,Garcia,Pro Fitness Training,Personal Training,"Dallas, TX",C,true,profitnesstraining.com,linkedin.com/in/lisagarcia-fitness,not_targeted
+robert@citywideplumbing.com,Robert,Martinez,Citywide Plumbing,Plumbing,"Dallas, TX",C,true,citywideplumbing.com,linkedin.com/in/robertmartinez-plumb,not_targeted
+karen@elitedentalgroup.com,Karen,Lee,Elite Dental Group,Dental,"Dallas, TX",C,true,elitedentalgroup.com,linkedin.com/in/karenlee-dental,not_targeted
+angela@freshstartcounseling.com,Angela,White,Fresh Start Counseling,Counseling,"Dallas, TX",C,true,freshstartcounseling.com,linkedin.com/in/angelawhite-counseling,not_targeted
+james@procleancommercial.com,James,Harris,ProClean Commercial,Commercial Cleaning,"Dallas, TX",C,true,procleancommercial.com,linkedin.com/in/jamesharris-commercial,not_targeted
+thomas@eliteautorepairchain.com,Thomas,Clark,Elite Auto Repair Chain,Auto Repair,"Dallas, TX",C,true,eliteautorepairchain.com,linkedin.com/in/thomasclark-auto,not_targeted
+patricia@brightfuturepreschool.com,Patricia,Rodriguez,Bright Future Preschool,Preschool,"Dallas, TX",C,true,brightfuturepreschool.com,linkedin.com/in/patriciarodriguez-preschool,not_targeted
+william@greenthumblandscaping.com,William,Taylor,Green Thumb Landscaping,Landscaping,"Dallas, TX",C,true,greenthumblandscaping.com,linkedin.com/in/williamtaylor-landscape,not_targeted
+richard@protechsecuritysystems.com,Richard,Anderson,ProTech Security Systems,Security,"Dallas, TX",C,true,protechsecuritysystems.com,linkedin.com/in/richardanderson-security,not_targeted
+susan@elitehomebuilders.com,Susan,Wilson,Elite Home Builders,Home Building,"Dallas, TX",C,true,elitehomebuilders.com,linkedin.com/in/susanwilson-builder,not_targeted
+daniel@freshairhvac.com,Daniel,Garcia,Fresh Air HVAC,HVAC,"Dallas, TX",C,true,freshairhvac.com,linkedin.com/in/danielgarcia-hvac,not_targeted
+michelle@precisionautocare.com,Michelle,Brown,Precision Auto Care,Auto Care,"Dallas, TX",C,true,precisionautocare.com,linkedin.com/in/michellebrown-auto,not_targeted
+chris@elitepetgrooming.com,Chris,Davis,Elite Pet Grooming,Pet Grooming,"Dallas, TX",C,true,elitepetgrooming.com,linkedin.com/in/christopherdavis-pet,not_targeted
+helen@brightstartutoring.com,Helen,Martinez,Bright Star Tutoring,Tutoring,"Dallas, TX",C,true,brightstartutoring.com,linkedin.com/in/helenmartinez-tutor,not_targeted
+frank@prostylefashion.com,Frank,Wilson,ProStyle Fashion,Fashion Retail,"Dallas, TX",C,true,prostylefashion.com,linkedin.com/in/frankwilson-fashion,not_targeted

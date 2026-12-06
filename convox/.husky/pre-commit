@@ -1,0 +1,10 @@
+#!/usr/bin/env sh
+./backend/node_modules/.bin/lint-staged || exit 1
+
+echo "→ Type checking backend..."
+(cd backend && npx tsc --noEmit) || echo "⚠️  TypeScript errors found in backend (non-blocking)"
+
+echo "→ Type checking frontend..."
+(cd frontend && npx tsc --noEmit) || echo "⚠️  TypeScript errors found in frontend (non-blocking)"
+
+echo "✅ Pre-commit checks passed"

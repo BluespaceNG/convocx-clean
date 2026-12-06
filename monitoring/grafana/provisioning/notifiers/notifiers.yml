@@ -1,0 +1,29 @@
+# Grafana Notification Channel Provisioning
+#
+# These channels are auto-created on Grafana startup.
+# Environment variables must be set in the Grafana container.
+#
+# Required env vars in docker-compose:
+#   ALERT_EMAIL_TO          — Recipient email address for alerts
+#   TELEGRAM_BOT_TOKEN      — Telegram bot token (optional, from @BotFather)
+#   TELEGRAM_CHAT_ID        — Telegram chat ID for alerts (optional)
+
+notifiers:
+  - name: "Email (ConvoCX Alerts)"
+    type: email
+    uid: convox-email-alerts
+    org_id: 1
+    is_default: true
+    send_reminder: false
+    settings:
+      addresses: "${ALERT_EMAIL_TO}"
+
+  - name: "Telegram (ConvoCX Alerts)"
+    type: telegram
+    uid: convox-telegram-alerts
+    org_id: 1
+    is_default: false
+    send_reminder: false
+    settings:
+      bottoken: "${TELEGRAM_BOT_TOKEN}"
+      chatid: "${TELEGRAM_CHAT_ID}"

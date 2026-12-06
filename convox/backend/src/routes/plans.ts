@@ -1,0 +1,44 @@
+import { Router, Request, Response } from 'express';
+import { PLAN_LIMITS } from '../middleware/types';
+import { PlanTier } from '../services/paystack';
+
+export const plansRouter: Router = Router();
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+plansRouter.get('/', (_req: Request, res: Response) => {
+  const plans: Record<PlanTier, {
+    tier: PlanTier;
+    name: string;
+    monthly: number;
+    annual: number;
+    currency: string;
+    limits: typeof PLAN_LIMITS.starter;
+  }> = {
+    starter: {
+      tier: 'starter',
+      name: 'Starter',
+      monthly: 0,
+      annual: 0,
+      currency: 'NGN',
+      limits: PLAN_LIMITS.starter,
+    },
+    growth: {
+      tier: 'growth',
+      name: 'Growth',
+      monthly: 7900,
+      annual: 79000,
+      currency: 'NGN',
+      limits: PLAN_LIMITS.growth,
+    },
+    business: {
+      tier: 'business',
+      name: 'Business',
+      monthly: 19500,
+      annual: 195000,
+      currency: 'NGN',
+      limits: PLAN_LIMITS.business,
+    },
+  };
+
+  res.json({ plans });
+});

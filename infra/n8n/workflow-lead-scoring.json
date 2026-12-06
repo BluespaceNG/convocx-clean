@@ -1,0 +1,225 @@
+{
+  "name": "Lead Scoring Engine",
+  "nodes": [
+    {
+      "parameters": {
+        "triggerTimes": {
+          "item": [
+            { "mode": "everyHour" }
+          ]
+        }
+      },
+      "name": "Hourly Schedule",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [250, 300],
+      "id": "hourly-schedule"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.TRACARDI_API_URL || 'http://marketing-tracardi:8181' }}/profiles",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "options": {}
+      },
+      "name": "Get All Profiles",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [450, 300],
+      "id": "get-all-profiles"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Calculate lead score based on behavioral signals\n// Scoring model:\n// - Email opened: +5 points\n// - Link clicked: +10 points\n// - Page visited: +3 points\n// - Form submitted: +15 points\n// - Company provided: +5 points\n// - Downloaded resource: +10 points\n\nconst profiles = $input.all().map(item => item.json);\n\nreturn profiles.map(profile => {\n  const events = profile.events || [];\n  let score = 0;\n  \n  events.forEach(event => {\n    switch (event.type) {\n      case 'email_opened':\n        score += 5;\n        break;\n      case 'link_clicked':\n        score += 10;\n        break;\n      case 'page_visited':\n        score += 3;\n        break;\n      case 'form_submitted':\n        score += 15;\n        break;\n      case 'resource_downloaded':\n        score += 10;\n        break;\n    }\n  });\n  \n  // Bonus for company info\n  if (profile.properties && profile.properties.company) {\n    score += 5;\n  }\n  \n  // Determine lead tier\n  let tier = 'cold';\n  if (score >= 50) tier = 'hot';\n  else if (score >= 25) tier = 'warm';\n  else if (score >= 10) tier = 'lukewarm';\n  \n  return {\n    json: {\n      profile_id: profile.id || profile.metadata?.id,\n      email: profile.metadata?.email,\n      score: score,\n      tier: tier,\n      previous_score: profile.properties?.lead_score || 0,\n      previous_tier: profile.properties?.lead_tier || 'cold'\n    }\n  };\n});"
+      },
+      "name": "Calculate Scores",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [650, 300],
+      "id": "calculate-scores"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "number": [
+            {
+              "value1": "={{ $json.score }}",
+              "operation": "largerEqual",
+              "value2": 10
+            }
+          ]
+        }
+      },
+      "name": "Score Changed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [850, 300],
+      "id": "score-changed"
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "={{ $env.TRACARDI_API_URL || 'http://marketing-tracardi:8181' }}/profile/{{ $json.profile_id }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "data",
+              "value": "={{ JSON.stringify({ metadata: { type: 'lead', email: $json.email }, properties: { lead_score: $json.score, lead_tier: $json.tier, score_updated_at: new Date().toISOString() } }) }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "Update Tracardi Score",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1050, 200],
+      "id": "update-tracardi-score"
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "={{ $env.MAUTIC_API_URL || 'http://marketing-mautic:80' }}/api/contacts/email/{{ $json.email }}/edit",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            { "name": "score", "value": "={{ $json.score }}" },
+            { "name": "stage", "value": "={{ $json.tier }}" }
+          ]
+        },
+        "options": {}
+      },
+      "name": "Update Mautic Score",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1250, 200],
+      "id": "update-mautic-score"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.TRACARDI_API_URL || 'http://marketing-tracardi:8181' }}/event",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "data",
+              "value": "={{ JSON.stringify({ type: 'lead_scored', source: 'n8n_scoring_engine', properties: { email: $json.email, score: $json.score, tier: $json.tier, previous_score: $json.previous_score, previous_tier: $json.previous_tier } }) }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "Track Score Event",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1450, 200],
+      "id": "track-score-event"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.tier }}",
+              "operation": "strictlyEqual",
+              "value2": "hot"
+            }
+          ]
+        }
+      },
+      "name": "Is Hot Lead?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1650, 200],
+      "id": "is-hot-lead"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.SLACK_WEBHOOK_URL || '' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "text",
+              "value": "=Hot lead alert! {{ $json.email }} scored {{ $json.score }} points (tier: {{ $json.tier }}). Company: {{ $json.company || 'N/A' }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "Slack Alert",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1850, 100],
+      "id": "slack-alert"
+    }
+  ],
+  "connections": {
+    "Hourly Schedule": { "main": [[{ "node": "Get All Profiles", "type": "main", "index": 0 }]] },
+    "Get All Profiles": { "main": [[{ "node": "Calculate Scores", "type": "main", "index": 0 }]] },
+    "Calculate Scores": { "main": [[{ "node": "Score Changed?", "type": "main", "index": 0 }]] },
+    "Score Changed?": {
+      "main": [
+        [{ "node": "Update Tracardi Score", "type": "main", "index": 0 }],
+        []
+      ]
+    },
+    "Update Tracardi Score": { "main": [[{ "node": "Update Mautic Score", "type": "main", "index": 0 }]] },
+    "Update Mautic Score": { "main": [[{ "node": "Track Score Event", "type": "main", "index": 0 }]] },
+    "Track Score Event": { "main": [[{ "node": "Is Hot Lead?", "type": "main", "index": 0 }]] },
+    "Is Hot Lead?": {
+      "main": [
+        [{ "node": "Slack Alert", "type": "main", "index": 0 }],
+        []
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "staticData": {
+      "currency": "NGN"
+    }
+  },
+  "meta": {
+    "currency": "NGN"
+  },
+  "versionId": "1",
+  "tags": [
+    { "name": "lead-scoring" },
+    { "name": "core-workflow" }
+  ]
+}

@@ -1,0 +1,56 @@
+node_modules/
+dist/
+.env
+.env.local
+.env.production
+.env.staging
+.env.*
+!.env.example
+!.env.*.example
+*.log
+.DS_Store
+coverage/
+.nyc_output/
+tmp/
+backups/*.tar.gz
+!backups/.gitkeep
+
+# Secrets and credentials
+*.token.json
+*-token.json
+*.pem
+*.key
+credentials/
+
+# Binary dumps
+core
+core.*
+
+# Python wheels (not a Python project)
+*.whl
+
+# Agent skill cache
+.agents/
+
+# Explicitly ignore nested git repo in convox/
+convox/.git
+
+# WordPress theme build artifacts
+infra/wordpress/build/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.bak
+
+# ESLint cache
+.eslintcache
+**/.eslintcache
+
+# Test artifacts
+test-results/
+playwright-report/
+
+# Runtime artifacts
+logs/

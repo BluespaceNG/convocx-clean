@@ -1,0 +1,171 @@
+{
+  "name": "Email Nurture Sequence",
+  "nodes": [
+    {
+      "parameters": {
+        "triggerTimes": {
+          "item": [
+            { "mode": "everyDay", "hour": 9, "minute": 0 }
+          ]
+        }
+      },
+      "name": "Daily Schedule",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [250, 300],
+      "id": "daily-schedule"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.TRACARDI_API_URL || 'http://marketing-tracardi:8181' }}/profiles",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "options": {
+          "query": {
+            "filter": "segment:nurture_pending"
+          }
+        }
+      },
+      "name": "Get Nurturing Leads",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [450, 300],
+      "id": "get-nurturing-leads"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Split leads into batches for processing\nconst leads = $input.all().map(item => item.json);\nreturn leads.map(lead => ({ json: lead }));"
+      },
+      "name": "Process Each Lead",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [650, 300],
+      "id": "process-each-lead"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.MAUTIC_API_URL || 'http://marketing-mautic:80' }}/api/contacts/email/{{ $json.email }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "options": {}
+      },
+      "name": "Check Mautic Contact",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [850, 300],
+      "id": "check-mautic-contact"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.MAUTIC_API_URL || 'http://marketing-mautic:80' }}/api/contacts/{{ $json.contact.id }}/dncampaign/add",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            { "name": "campaignId", "value": "={{ $env.NURTURE_CAMPAIGN_ID || 1 }}" }
+          ]
+        },
+        "options": {}
+      },
+      "name": "Add to Nurture Campaign",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1050, 300],
+      "id": "add-to-nurture-campaign"
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "={{ $env.TRACARDI_API_URL || 'http://marketing-tracardi:8181' }}/profile/{{ $json.profile_id }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "data",
+              "value": "={{ JSON.stringify({ metadata: { type: 'lead', email: $json.email }, properties: { nurture_status: 'enrolled', nurture_enrolled_at: new Date().toISOString() } }) }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "Update Tracardi Status",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1250, 300],
+      "id": "update-tracardi-status"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.TRACARDI_API_URL || 'http://marketing-tracardi:8181' }}/event",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "data",
+              "value": "={{ JSON.stringify({ type: 'nurture_enrolled', source: 'n8n_workflow', properties: { email: $json.email, campaign_id: $env.NURTURE_CAMPAIGN_ID || 1 } }) }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "Track Nurture Event",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1450, 300],
+      "id": "track-nurture-event"
+    }
+  ],
+  "connections": {
+    "Daily Schedule": { "main": [[{ "node": "Get Nurturing Leads", "type": "main", "index": 0 }]] },
+    "Get Nurturing Leads": { "main": [[{ "node": "Process Each Lead", "type": "main", "index": 0 }]] },
+    "Process Each Lead": { "main": [[{ "node": "Check Mautic Contact", "type": "main", "index": 0 }]] },
+    "Check Mautic Contact": { "main": [[{ "node": "Add to Nurture Campaign", "type": "main", "index": 0 }]] },
+    "Add to Nurture Campaign": { "main": [[{ "node": "Update Tracardi Status", "type": "main", "index": 0 }]] },
+    "Update Tracardi Status": { "main": [[{ "node": "Track Nurture Event", "type": "main", "index": 0 }]] }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "staticData": {
+      "currency": "NGN"
+    }
+  },
+  "meta": {
+    "currency": "NGN"
+  },
+  "versionId": "1",
+  "tags": [
+    { "name": "email-nurture" },
+    { "name": "core-workflow" }
+  ]
+}

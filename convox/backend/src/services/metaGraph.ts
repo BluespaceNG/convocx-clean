@@ -1,0 +1,324 @@
+import crypto from 'crypto';
+import { config } from '../config';
+import { logger } from '../config/logger';
+
+// Meta Graph (Instagram DM via owned Meta app — PRD v6.1 FR-3.2.4, D4).
+// The connect flow is a standard Meta OAuth dialog: the user authorizes our
+// owned app, we exchange the code for a long-lived token, then resolve the
+// linked Facebook Page + Instagram business account so a native ConvoCX
+// channel row can be stored.
+//
+// Scope note: app verification status is tracked in config (META_APP_VERIFICATION_STATUS)
+// because the Meta app itself must pass App Review / Business Verification
+// before production traffic; the OAuth dance works in Development mode for
+// test users. See CON-836 runbook + CON-839.
+
+const GRAPH_BASE = 'https://graph.facebook.com';
+
+export interface MetaPage {
+  id: string;
+  name: string;
+  accessToken?: string;
+  instagramBusinessAccount?: { id: string; username?: string } | null;
+}
+
+export interface InstagramBusinessAccount {
+  id: string;
+  username?: string;
+}
+
+export interface MetaTokenResponse {
+  access_token: string;
+  token_type?: string;
+  expires_in?: number;
+}
+
+export type TokenLike = string | MetaTokenResponse;
+
+function resolveToken(token: TokenLike): string {
+  return typeof token === 'string' ? token : token.access_token;
+}
+
+export function isMetaConfigured(): boolean {
+  return Boolean(config.meta.appId && config.meta.appSecret && config.meta.redirectUri);
+}
+
+export const metaGraphConfigured = isMetaConfigured;
+
+export function metaGraphUrl(version: string, path: string, query: Record<string, string | undefined>): string {
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(query)) {
+    if (v != null && v !== '') qs.set(k, v);
+  }
+  return `${GRAPH_BASE}/${version}${path}?${qs.toString()}`;
+}
+
+export function buildInstagramAuthorizeUrl(state: string): string {
+  const scope = [
+    'instagram_basic',
+    'instagram_manage_messages',
+    'instagram_manage_comments',
+    'pages_show_list',
+    'pages_read_engagement',
+    'business_management',
+  ].join(',');
+  const qs = new URLSearchParams({
+    client_id: config.meta.appId,
+    redirect_uri: config.meta.redirectUri,
+    scope,
+    state,
+    response_type: 'code',
+  });
+  return `https://www.facebook.com/${config.meta.apiVersion}/dialog/oauth?${qs.toString()}`;
+}
+
+export function buildMessengerAuthorizeUrl(state: string): string {
+  const scope = [
+    'pages_messaging',
+    'pages_show_list',
+    'pages_read_engagement',
+    'business_management',
+  ].join(',');
+  const qs = new URLSearchParams({
+    client_id: config.meta.appId,
+    redirect_uri: config.meta.redirectUri,
+    scope,
+    state,
+    response_type: 'code',
+  });
+  return `https://www.facebook.com/${config.meta.apiVersion}/dialog/oauth?${qs.toString()}`;
+}
+
+export async function exchangeCodeForToken(code: string): Promise<MetaTokenResponse> {
+  const url = metaGraphUrl(config.meta.apiVersion, '/oauth/access_token', {
+    client_id: config.meta.appId,
+    client_secret: config.meta.appSecret,
+    redirect_uri: config.meta.redirectUri,
+    code,
+  });
+
+  const res = await fetch(url, { method: 'POST' });
+  if (!res.ok) {
+    const body = await res.text();
+    logger.error({ status: res.status, body }, 'Meta code exchange failed');
+    throw new Error(`Meta code exchange failed: ${res.status}`);
+  }
+  return res.json() as Promise<MetaTokenResponse>;
+}
+
+export async function exchangeForLongLivedToken(shortLivedToken: TokenLike): Promise<MetaTokenResponse> {
+  const url = metaGraphUrl(config.meta.apiVersion, '/oauth/access_token', {
+    client_id: config.meta.appId,
+    client_secret: config.meta.appSecret,
+    grant_type: 'fb_exchange_token',
+    fb_exchange_token: resolveToken(shortLivedToken),
+  });
+
+  const res = await fetch(url, { method: 'POST' });
+  if (!res.ok) {
+    const body = await res.text();
+    logger.error({ status: res.status, body }, 'Meta long-lived token exchange failed');
+    throw new Error(`Meta long-lived token exchange failed: ${res.status}`);
+  }
+  return res.json() as Promise<MetaTokenResponse>;
+}
+
+export async function listUserPages(token: TokenLike): Promise<MetaPage[]> {
+  return getUserPages(resolveToken(token));
+}
+
+export async function getUserPages(userToken: string): Promise<MetaPage[]> {
+  const url = metaGraphUrl(config.meta.apiVersion, '/me/accounts', {
+    access_token: userToken,
+    fields: 'id,name,access_token,instagram_business_account{id,username}',
+  });
+
+  const res = await fetch(url);
+  if (!res.ok) {
+    const body = await res.text();
+    logger.error({ status: res.status, body }, 'Meta /me/accounts failed');
+    throw new Error(`Meta /me/accounts failed: ${res.status}`);
+  }
+  const json = (await res.json()) as {
+    data?: Array<{
+      id: string;
+      name: string;
+      access_token?: string;
+      instagram_business_account?: { id: string; username?: string } | null;
+    }>;
+    error?: { message?: string };
+  };
+  if (json.error?.message) {
+    throw new Error(`Meta /me/accounts error: ${json.error.message}`);
+  }
+  return (json.data ?? []).map((p) => ({
+    id: p.id,
+    name: p.name,
+    accessToken: p.access_token,
+    instagramBusinessAccount: p.instagram_business_account,
+  }));
+}
+
+export async function getInstagramBusinessAccount(
+  page: MetaPage,
+  pageAccessToken: string,
+): Promise<InstagramBusinessAccount | null> {
+  if (page.instagramBusinessAccount?.id) {
+    return { id: page.instagramBusinessAccount.id, username: page.instagramBusinessAccount.username };
+  }
+  // Fall back to a direct field lookup on the page node for newer Graph versions.
+  const url = metaGraphUrl(config.meta.apiVersion, `/${page.id}`, {
+    access_token: pageAccessToken,
+    fields: 'instagram_business_account{id,username}',
+  });
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      instagram_business_account?: { id: string; username?: string } | null;
+    };
+    return json.instagram_business_account
+      ? { id: json.instagram_business_account.id, username: json.instagram_business_account.username }
+      : null;
+  } catch (err: any) {
+    logger.warn({ err, pageId: page.id }, 'IG business account lookup failed');
+    return null;
+  }
+}
+
+export interface PageTokenValidation {
+  valid: boolean;
+  reachable: boolean;
+  pageName?: string;
+  pageId?: string;
+  error?: string;
+}
+
+export function verifyMetaWebhookSignature(rawBody: Buffer, signatureHeader: string | undefined): boolean {
+  if (!config.meta.appSecret) return false;
+  if (!signatureHeader) return false;
+
+  const expected = `sha256=${crypto
+    .createHmac('sha256', config.meta.appSecret)
+    .update(rawBody)
+    .digest('hex')}`;
+
+  const a = Buffer.from(expected);
+  const b = Buffer.from(signatureHeader);
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+export async function sendInstagramMessage(
+  pageId: string,
+  pageAccessToken: string,
+  recipientId: string,
+  message: string,
+): Promise<{ messageId?: string; error?: string }> {
+  const url = metaGraphUrl(config.meta.apiVersion, `/${pageId}/messages`, {
+    access_token: pageAccessToken,
+  });
+  const body = { recipient: { id: recipientId }, message: { text: message } };
+
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const json = (await res.json().catch(() => ({}))) as { message_id?: string; error?: { message?: string } };
+  if (!res.ok || json.error?.message) {
+    return { error: json.error?.message || `Meta message send failed: ${res.status}` };
+  }
+  return { messageId: json.message_id };
+}
+
+export function getAppVerificationStatus(): { status: string; configured: boolean; note: string } {
+  return {
+    status: config.meta.appVerificationStatus,
+    configured: isMetaConfigured(),
+    note:
+      config.meta.appVerificationStatus === 'verified'
+        ? 'Meta app is verified — production traffic permitted.'
+        : 'Meta app verification pending (App Review / Business Verification). Development-mode and test-user traffic works; production requires the verification to complete. See CON-836 runbook + CON-839.',
+  };
+}
+
+// ─── Messenger (FR-3.2.2) ───────────────────────────────────────────────────
+// Shared by CON-844 (Messenger) and CON-843 (Instagram). The generic Meta
+// OAuth flow lives in routes/metaOAuth.ts and serves both `platform: 'facebook'`
+// and `platform: 'instagram'`; the helpers below are the Messenger-specific
+// pieces: page-token validation and Send API replies.
+
+export class GraphApiCallError extends Error {
+  readonly code?: number;
+  readonly errorSubcode?: number;
+  readonly type?: string;
+
+  constructor(err: { message: string; type?: string; code?: number; error_subcode?: number }) {
+    super(err.message);
+    this.name = 'GraphApiCallError';
+    this.code = err.code;
+    this.errorSubcode = err.error_subcode;
+    this.type = err.type;
+  }
+}
+
+/**
+ * Validate a page access token + page id against the Graph API. Confirms the
+ * token is live and belongs to the given page. Returns page identity when valid.
+ *
+ * `reachable` distinguishes a definitive invalid-token rejection (Meta answered)
+ * from a network failure. Callers should hard-fail only on a reachable rejection;
+ * when the Graph API is unreachable the connect can proceed and the channel
+ * status stays managed locally.
+ */
+export async function validatePageAccessToken(
+  pageAccessToken: string,
+  pageId: string,
+): Promise<{ valid: boolean; reachable: boolean; pageId?: string; pageName?: string; error?: string }> {
+  try {
+    const url = metaGraphUrl(config.meta.apiVersion, `/${pageId}`, {
+      access_token: pageAccessToken,
+      fields: 'id,name',
+    });
+    const res = await fetch(url);
+    const json = (await res.json()) as {
+      id?: string;
+      name?: string;
+      data?: { id?: string; name?: string };
+      error?: { message?: string };
+    };
+    const id = json.id ?? json.data?.id;
+    const name = json.name ?? json.data?.name;
+    if (!res.ok || json.error?.message) {
+      return { valid: false, reachable: true, error: json.error?.message || `Graph API HTTP ${res.status}` };
+    }
+    return { valid: true, reachable: true, pageId: id, pageName: name };
+  } catch (err: any) {
+    logger.warn({ err }, 'Meta page token validation network failure');
+    return { valid: false, reachable: false, error: 'Meta Graph API unreachable — token not verified' };
+  }
+}
+
+/**
+ * Send a Messenger reply via the Graph Send API (PSID recipient).
+ */
+export async function sendMessengerMessage(
+  pageAccessToken: string,
+  psid: string,
+  text: string,
+): Promise<{ messageId?: string; error?: string }> {
+  const url = metaGraphUrl(config.meta.apiVersion, '/me/messages', { access_token: pageAccessToken });
+  const body = { recipient: { id: psid }, message: { text } };
+
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const json = (await res.json().catch(() => ({}))) as { message_id?: string; error?: { message?: string } };
+  if (!res.ok || json.error?.message) {
+    return { error: json.error?.message || `Meta message send failed: ${res.status}` };
+  }
+  return { messageId: json.message_id };
+}

@@ -1,0 +1,632 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import express, { Express } from 'express';
+import request from 'supertest';
+
+const mockListLocalConversations = vi.fn();
+const mockLocalGetConversation = vi.fn();
+const mockLocalUpdateConversation = vi.fn();
+const mockLocalGetMessages = vi.fn();
+const mockLocalSendMessage = vi.fn();
+const mockLocalMarkConversationRead = vi.fn();
+
+vi.mock('../services/conversations', () => ({
+  listConversations: mockListLocalConversations,
+  getConversation: mockLocalGetConversation,
+  updateConversation: mockLocalUpdateConversation,
+  getMessages: mockLocalGetMessages,
+  sendMessage: mockLocalSendMessage,
+  markConversationRead: mockLocalMarkConversationRead,
+}));
+
+// LEGAL: no external inbox mock - conversations are native-only.
+
+vi.mock('../middleware/auth', () => ({
+  authMiddleware: () => (req: any, _res: any, next: any) => {
+    req.auth = { userId: 'test-user-id', accountId: 'test-account-id', workspaceId: null };
+    next();
+  },
+}));
+
+vi.mock('../config/logger', () => ({
+  logger: {
+    error: vi.fn(),
+    warn: vi.fn(),
+    info: vi.fn(),
+    debug: vi.fn(),
+  },
+}));
+
+async function createApp(): Promise<Express> {
+  const app = express();
+  app.locals.pg = { query: vi.fn() };
+  app.locals.redis = { publish: vi.fn().mockResolvedValue(1) };
+  const { conversationsRouter } = await import('./conversations');
+  app.use(express.json());
+  app.use('/api/conversations', conversationsRouter);
+  return app;
+}
+
+const mockNativeConvo = () => ({
+  id: 'convo-1',
+  account_id: 'test-account-id',
+  channel_id: 'ch-1',
+  status: 'open',
+  participant_data: { name: 'Test User', email: 'test@test.com' },
+  created_at: new Date().toISOString(),
+  updated_at: new Date().toISOString(),
+});
+
+describe('GET /api/conversations', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('returns 200 with data array (native listing)', async () => {
+    mockListLocalConversations.mockResolvedValue({
+      data: [mockNativeConvo()],
+      total: 1,
+      limit: 50,
+      offset: 0,
+    });
+
+    const app = await createApp();
+    const res = await request(app)
+      .get('/api/conversations');
+
+    expect(res.status).toBe(200);
+    expect(res.body).toHaveProperty('data');
+    expect(res.body).toHaveProperty('total');
+    expect(Array.isArray(res.body.data)).toBe(true);
+  });
+
+  it('passes limit/offset to native listing', async () => {
+    mockListLocalConversations.mockResolvedValue({
+      data: [],
+      total: 0,
+      limit: 10,
+      offset: 5,
+    });
+
+    const app = await createApp();
+    await request(app)
+      .get('/api/conversations?limit=10&offset=5');
+
+    expect(mockListLocalConversations).toHaveBeenCalledWith(
+      expect.any(Object),
+      'test-account-id',
+      null,
+      expect.objectContaining({ limit: 10, offset: 5 }),
+    );
+  });
+
+  it('uses local DB path when search is provided', async () => {
+    mockListLocalConversations.mockResolvedValue({
+      data: [],
+      total: 0,
+      limit: 50,
+      offset: 0,
+    });
+
+    const app = await createApp();
+    await request(app)
+      .get('/api/conversations?search=hello');
+
+    expect(mockListLocalConversations).toHaveBeenCalledWith(
+      expect.any(Object),
+      'test-account-id',
+      null,
+      expect.objectContaining({ search: 'hello' }),
+    );
+  });
+
+  it('uses local DB path when channel_id is provided', async () => {
+    mockListLocalConversations.mockResolvedValue({
+      data: [],
+      total: 0,
+      limit: 50,
+      offset: 0,
+    });
+
+    const app = await createApp();
+    await request(app)
+      .get('/api/conversations?channel_id=chan-123');
+
+    expect(mockListLocalConversations).toHaveBeenCalledWith(
+      expect.any(Object),
+      'test-account-id',
+      null,
+      expect.objectContaining({ channel_id: ['chan-123'] }),
+    );
+  });
+
+  it('uses local DB path when assigned_to is provided', async () => {
+    mockListLocalConversations.mockResolvedValue({
+      data: [],
+      total: 0,
+      limit: 50,
+      offset: 0,
+    });
+
+    const app = await createApp();
+    await request(app)
+      .get('/api/conversations?assigned_to=user-1');
+
+    expect(mockListLocalConversations).toHaveBeenCalledWith(
+      expect.any(Object),
+      'test-account-id',
+      null,
+      expect.objectContaining({ assigned_to: 'user-1' }),
+    );
+  });
+
+  it('uses local DB path when date_from is provided', async () => {
+    mockListLocalConversations.mockResolvedValue({
+      data: [],
+      total: 0,
+      limit: 50,
+      offset: 0,
+    });
+
+    const app = await createApp();
+    await request(app)
+      .get('/api/conversations?date_from=2025-01-01');
+
+    expect(mockListLocalConversations).toHaveBeenCalledWith(
+      expect.any(Object),
+      'test-account-id',
+      null,
+      expect.objectContaining({ date_from: '2025-01-01' }),
+    );
+  });
+
+  it('uses local DB path when date_to is provided', async () => {
+    mockListLocalConversations.mockResolvedValue({
+      data: [],
+      total: 0,
+      limit: 50,
+      offset: 0,
+    });
+
+    const app = await createApp();
+    await request(app)
+      .get('/api/conversations?date_to=2025-12-31');
+
+    expect(mockListLocalConversations).toHaveBeenCalledWith(
+      expect.any(Object),
+      'test-account-id',
+      null,
+      expect.objectContaining({ date_to: '2025-12-31' }),
+    );
+  });
+
+  it('uses local DB path when status filter is provided', async () => {
+    mockListLocalConversations.mockResolvedValue({
+      data: [],
+      total: 0,
+      limit: 50,
+      offset: 0,
+    });
+
+    const app = await createApp();
+    await request(app)
+      .get('/api/conversations?status=closed');
+
+    expect(mockListLocalConversations).toHaveBeenCalledWith(
+      expect.any(Object),
+      'test-account-id',
+      null,
+      expect.objectContaining({ status: ['closed'] }),
+    );
+  });
+
+  it('uses local DB path when starred filter is provided', async () => {
+    mockListLocalConversations.mockResolvedValue({
+      data: [],
+      total: 0,
+      limit: 50,
+      offset: 0,
+    });
+
+    const app = await createApp();
+    await request(app)
+      .get('/api/conversations?starred=true');
+
+    expect(mockListLocalConversations).toHaveBeenCalledWith(
+      expect.any(Object),
+      'test-account-id',
+      null,
+      expect.objectContaining({ starred: true }),
+    );
+  });
+
+  it('uses local DB path when archived filter is provided', async () => {
+    mockListLocalConversations.mockResolvedValue({
+      data: [],
+      total: 0,
+      limit: 50,
+      offset: 0,
+    });
+
+    const app = await createApp();
+    await request(app)
+      .get('/api/conversations?archived=true');
+
+    expect(mockListLocalConversations).toHaveBeenCalledWith(
+      expect.any(Object),
+      'test-account-id',
+      null,
+      expect.objectContaining({ archived: true }),
+    );
+  });
+
+  it('passes combined filters to local DB path', async () => {
+    mockListLocalConversations.mockResolvedValue({
+      data: [],
+      total: 0,
+      limit: 50,
+      offset: 0,
+    });
+
+    const app = await createApp();
+    await request(app)
+      .get('/api/conversations?status=open&starred=true&channel_id=ch-1');
+
+    expect(mockListLocalConversations).toHaveBeenCalledWith(
+      expect.any(Object),
+      'test-account-id',
+      null,
+      expect.objectContaining({ status: ['open'], starred: true, channel_id: ['ch-1'] }),
+    );
+  });
+
+  it('splits comma-separated channel_id and status into arrays', async () => {
+    mockListLocalConversations.mockResolvedValue({
+      data: [],
+      total: 0,
+      limit: 50,
+      offset: 0,
+    });
+
+    const app = await createApp();
+    await request(app)
+      .get('/api/conversations?channel_id=whatsapp,email&status=open,pending');
+
+    expect(mockListLocalConversations).toHaveBeenCalledWith(
+      expect.any(Object),
+      'test-account-id',
+      null,
+      expect.objectContaining({ channel_id: ['whatsapp', 'email'], status: ['open', 'pending'] }),
+    );
+  });
+
+  it('always uses native listing (no external provider)', async () => {
+    mockListLocalConversations.mockResolvedValue({
+      data: [],
+      total: 0,
+      limit: 50,
+      offset: 0,
+    });
+
+    const app = await createApp();
+    await request(app)
+      .get('/api/conversations?inbox_id=3');
+
+    expect(mockListLocalConversations).toHaveBeenCalled();
+  });
+
+  it('handles native listing errors gracefully', async () => {
+    mockListLocalConversations.mockRejectedValue(new Error('Service unavailable'));
+
+    const app = await createApp();
+    const res = await request(app)
+      .get('/api/conversations');
+
+    expect(res.status).toBe(500);
+    expect(res.body.error).toContain('Service unavailable');
+  });
+});
+
+describe('PATCH /:id', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('updates is_archived flag', async () => {
+    mockLocalUpdateConversation.mockResolvedValue({
+      id: 'convo-1',
+      is_archived: true,
+      is_starred: false,
+      status: 'open',
+      priority: 'normal',
+      assigned_to: null,
+    });
+
+    const app = await createApp();
+    const res = await request(app)
+      .patch('/api/conversations/convo-1')
+      .send({ is_archived: true });
+
+    expect(res.status).toBe(200);
+    expect(res.body.is_archived).toBe(true);
+    expect(mockLocalUpdateConversation).toHaveBeenCalledWith(
+      expect.any(Object),
+      'convo-1',
+      'test-account-id',
+      null,
+      expect.objectContaining({ is_archived: true }),
+    );
+  });
+
+  it('updates is_starred flag', async () => {
+    mockLocalUpdateConversation.mockResolvedValue({
+      id: 'convo-1',
+      is_archived: false,
+      is_starred: true,
+      status: 'open',
+      priority: 'normal',
+      assigned_to: null,
+    });
+
+    const app = await createApp();
+    const res = await request(app)
+      .patch('/api/conversations/convo-1')
+      .send({ is_starred: true });
+
+    expect(res.status).toBe(200);
+    expect(res.body.is_starred).toBe(true);
+    expect(mockLocalUpdateConversation).toHaveBeenCalledWith(
+      expect.any(Object),
+      'convo-1',
+      'test-account-id',
+      null,
+      expect.objectContaining({ is_starred: true }),
+    );
+  });
+
+  it('returns 404 when conversation not found', async () => {
+    mockLocalUpdateConversation.mockResolvedValue(null);
+
+    const app = await createApp();
+    const res = await request(app)
+      .patch('/api/conversations/convo-1')
+      .send({ is_archived: true });
+
+    expect(res.status).toBe(404);
+  });
+});
+
+describe('POST /:id/archive', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('toggles archive on', async () => {
+    mockLocalGetConversation.mockResolvedValue({
+      id: 'convo-1',
+      is_archived: false,
+      is_starred: false,
+    });
+    mockLocalUpdateConversation.mockResolvedValue({
+      id: 'convo-1',
+      is_archived: true,
+      is_starred: false,
+    });
+
+    const app = await createApp();
+    const res = await request(app)
+      .post('/api/conversations/convo-1/archive');
+
+    expect(res.status).toBe(200);
+    expect(res.body.is_archived).toBe(true);
+  });
+
+  it('toggles archive off', async () => {
+    mockLocalGetConversation.mockResolvedValue({
+      id: 'convo-1',
+      is_archived: true,
+      is_starred: false,
+    });
+    mockLocalUpdateConversation.mockResolvedValue({
+      id: 'convo-1',
+      is_archived: false,
+      is_starred: false,
+    });
+
+    const app = await createApp();
+    const res = await request(app)
+      .post('/api/conversations/convo-1/archive');
+
+    expect(res.status).toBe(200);
+    expect(res.body.is_archived).toBe(false);
+  });
+
+  it('returns 404 when conversation not found', async () => {
+    mockLocalGetConversation.mockResolvedValue(null);
+
+    const app = await createApp();
+    const res = await request(app)
+      .post('/api/conversations/convo-1/archive');
+
+    expect(res.status).toBe(404);
+  });
+});
+
+describe('POST /:id/messages - validation', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('returns 422 when body and content are both missing', async () => {
+    const app = await createApp();
+    const res = await request(app)
+      .post('/api/conversations/1/messages')
+      .send({});
+
+    expect(res.status).toBe(422);
+    expect(res.body.error).toBe('Validation failed');
+    expect(res.body.details.some((d: any) =>
+      d.field === 'body' && d.message.toLowerCase().includes('required'),
+    )).toBe(true);
+  });
+
+  it('returns 422 when body is empty string', async () => {
+    const app = await createApp();
+    const res = await request(app)
+      .post('/api/conversations/1/messages')
+      .send({ body: '' });
+
+    expect(res.status).toBe(422);
+  });
+
+  it('passes validation with valid body', async () => {
+    mockLocalGetConversation.mockResolvedValue({
+      id: '11111111-1111-4111-8111-111111111111',
+      channel_id: 'ch-website',
+      participant_data: {},
+    });
+
+    const app = await createApp();
+    app.locals.pg = {
+      query: vi.fn().mockResolvedValue({
+        rows: [{ id: 'ch-website', platform: 'website', credentials: {} }],
+      }),
+    };
+    mockLocalSendMessage.mockResolvedValue({
+      id: 'msg-1',
+      body: 'Hello world',
+      created_at: new Date().toISOString(),
+    });
+
+    const res = await request(app)
+      .post('/api/conversations/11111111-1111-4111-8111-111111111111/messages')
+      .send({ body: 'Hello world' });
+
+    expect(res.status).not.toBe(422);
+  });
+});
+
+describe('GET /:id/messages - invalid id validation', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('returns 400 for a non-numeric, non-UUID id without touching the DB', async () => {
+    const app = await createApp();
+    const res = await request(app)
+      .get('/api/conversations/abc/messages');
+
+    expect(res.status).toBe(400);
+    expect(res.body.error).toContain('Invalid');
+  });
+
+  it('returns 400 for a non-numeric, non-UUID id like "not-a-number"', async () => {
+    const app = await createApp();
+    const res = await request(app)
+      .get('/api/conversations/not-a-number/messages');
+
+    expect(res.status).toBe(400);
+    expect(res.body.error).toContain('Invalid');
+  });
+});
+
+describe('PATCH /:id - validation', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('returns 422 for invalid status value', async () => {
+    const app = await createApp();
+    const res = await request(app)
+      .patch('/api/conversations/convo-1')
+      .send({ status: 'invalid_status' });
+
+    expect(res.status).toBe(422);
+    expect(res.body.error).toBe('Validation failed');
+    expect(res.body.details.some((d: any) => d.field === 'status')).toBe(true);
+  });
+
+  it('returns 422 for invalid priority value', async () => {
+    const app = await createApp();
+    const res = await request(app)
+      .patch('/api/conversations/convo-1')
+      .send({ priority: 'critical' });
+
+    expect(res.status).toBe(422);
+    expect(res.body.error).toBe('Validation failed');
+    expect(res.body.details.some((d: any) => d.field === 'priority')).toBe(true);
+  });
+
+  it('passes validation with valid update payload', async () => {
+    mockLocalUpdateConversation.mockResolvedValue({
+      id: 'convo-1',
+      is_archived: false,
+      is_starred: false,
+      status: 'resolved',
+      priority: 'high',
+      assigned_to: null,
+    });
+
+    const app = await createApp();
+    const res = await request(app)
+      .patch('/api/conversations/convo-1')
+      .send({ status: 'resolved', priority: 'high' });
+
+    expect(res.status).not.toBe(422);
+  });
+});
+
+describe('POST /:id/star', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('toggles star on', async () => {
+    mockLocalGetConversation.mockResolvedValue({
+      id: 'convo-1',
+      is_archived: false,
+      is_starred: false,
+    });
+    mockLocalUpdateConversation.mockResolvedValue({
+      id: 'convo-1',
+      is_archived: false,
+      is_starred: true,
+    });
+
+    const app = await createApp();
+    const res = await request(app)
+      .post('/api/conversations/convo-1/star');
+
+    expect(res.status).toBe(200);
+    expect(res.body.is_starred).toBe(true);
+  });
+
+  it('toggles star off', async () => {
+    mockLocalGetConversation.mockResolvedValue({
+      id: 'convo-1',
+      is_archived: false,
+      is_starred: true,
+    });
+    mockLocalUpdateConversation.mockResolvedValue({
+      id: 'convo-1',
+      is_archived: false,
+      is_starred: false,
+    });
+
+    const app = await createApp();
+    const res = await request(app)
+      .post('/api/conversations/convo-1/star');
+
+    expect(res.status).toBe(200);
+    expect(res.body.is_starred).toBe(false);
+  });
+
+  it('returns 404 when conversation not found', async () => {
+    mockLocalGetConversation.mockResolvedValue(null);
+
+    const app = await createApp();
+    const res = await request(app)
+      .post('/api/conversations/convo-1/star');
+
+    expect(res.status).toBe(404);
+  });
+});

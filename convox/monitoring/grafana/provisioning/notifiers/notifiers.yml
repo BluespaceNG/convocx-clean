@@ -1,0 +1,32 @@
+# Grafana Notification Channel Provisioning
+#
+# These channels are auto-created on Grafana startup.
+# Environment variables must be set in the Grafana container.
+#
+# Required env vars in docker-compose:
+#   ALERT_EMAIL_TO          — Recipient email address for alerts
+#   SLACK_WEBHOOK_URL       — Slack webhook URL (optional, omit if not using Slack)
+#
+# Grafana env var substitution: values use $ENV_VAR syntax.
+# These values are passed through the GF_NOTIFIERS_* pattern or
+# set directly on the grafana service in docker-compose.yml.
+
+notifiers:
+  - name: "Email (ConvoCX Alerts)"
+    type: email
+    uid: convox-email-alerts
+    org_id: 1
+    is_default: true
+    send_reminder: false
+    settings:
+      addresses: "${ALERT_EMAIL_TO}"
+
+  - name: "Slack (ConvoCX Alerts)"
+    type: slack
+    uid: convox-slack-alerts
+    org_id: 1
+    is_default: false
+    send_reminder: false
+    settings:
+      url: "${SLACK_WEBHOOK_URL}"
+      recipient: "#alerts"

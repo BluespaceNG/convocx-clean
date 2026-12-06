@@ -1,0 +1,70 @@
+/* ConvoCX app shell — persistent side nav + routed pages (CON-853).
+   Light-first; tokens come from the convocx Astryx theme. */
+
+.ccx-page {
+  padding: 32px 36px;
+  max-width: 1080px;
+}
+
+.ccx-page__title {
+  font-family: var(--font-family-heading, Inter, sans-serif);
+  font-size: 24px;
+  font-weight: 700;
+  color: var(--color-text-primary, #0a0a14);
+  margin: 0 0 4px;
+}
+
+.ccx-shell__drawer-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+}
+
+/* Sidebar brand header: single logo + wordmark, workspace switcher below. */
+.ccx-shell__side-head {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 4px 8px;
+}
+
+/* Sidebar quick action (LibreDesk-style primary CTA pinned under the header). */
+.ccx-shell__side-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 4px 10px;
+}
+
+.ccx-shell__workspace-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  min-width: 220px;
+}
+
+/* ── Touch targets: nav rows and controls ≥ 44px on coarse pointers ── */
+@media (pointer: coarse) {
+  .ccx-shell__drawer-head {
+    min-height: 48px;
+  }
+  [data-testid="shell-sidenav"] a,
+  [data-testid="shell-sidenav"] button,
+  [data-testid="shell-mobile-nav"] a,
+  [data-testid="shell-mobile-nav"] button {
+    min-height: 44px;
+  }
+}
+
+/* The thread back button is a mobile-first affordance; hidden on desktop. */
+.ccx-thread__back {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .ccx-thread__back {
+    display: inline-flex;
+  }
+}

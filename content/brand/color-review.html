@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ConvoCX — Brand Review</title>
+<style>
+  :root {
+    --bg: #0F172A; --card: #1E293B; --border: #334155;
+    --text: #F1F5F9; --muted: #94A3B8; --dim: #64748B;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    background: var(--bg); color: var(--text); padding: 3rem;
+  }
+  h1 { font-weight: 700; font-size: 2rem; margin-bottom: 0.25rem; }
+  h1 span { color: #A78BFA; }
+  h2 {
+    font-size: 1rem; font-weight: 600; color: var(--muted);
+    margin: 2.5rem 0 1rem; text-transform: uppercase; letter-spacing: 0.05em;
+  }
+  .palette {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+    gap: 0.75rem;
+  }
+  .swatch {
+    border-radius: 0.625rem; overflow: hidden; border: 1px solid var(--border);
+  }
+  .swatch-color { height: 72px; }
+  .swatch-label { background: var(--card); padding: 0.625rem 0.75rem; }
+  .swatch-name { font-size: 0.6875rem; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.03em; margin-bottom: 0.125rem; }
+  .swatch-hex { font-size: 0.8125rem; font-family: monospace; }
+  .swatch-rgb { font-size: 0.6875rem; color: var(--dim); font-family: monospace; }
+  .semantic-row {
+    display: flex; align-items: center; gap: 0.75rem;
+    padding: 0.625rem 0.75rem; background: var(--card);
+    border-radius: 0.5rem; margin-bottom: 0.375rem; border: 1px solid var(--border);
+  }
+  .semantic-dot { width: 28px; height: 28px; border-radius: 0.3125rem; flex-shrink: 0; }
+  .semantic-label { font-size: 0.8125rem; font-weight: 500; flex: 1; }
+  .semantic-hex { font-family: monospace; font-size: 0.75rem; color: var(--muted); }
+  .semantic-usage { font-size: 0.6875rem; color: var(--dim); width: 220px; text-align: right; }
+  .logo-section { display: flex; flex-wrap: wrap; gap: 1.5rem; align-items: flex-start; }
+  .logo-card {
+    background: var(--card); border-radius: 0.75rem;
+    padding: 1.25rem; border: 1px solid var(--border);
+    display: flex; flex-direction: column; align-items: center; gap: 0.75rem;
+  }
+  .logo-card.bg-dark { background: #0B1120; }
+  .logo-card.bg-violet { background: #7C3AED; }
+  .logo-card svg { filter: drop-shadow(0 2px 6px rgba(0,0,0,0.25)); }
+  .logo-name { font-size: 0.6875rem; color: var(--dim); text-transform: uppercase; letter-spacing: 0.04em; }
+  .bg-violet .logo-name { color: rgba(255,255,255,0.55); }
+  .bg-dark .logo-name { color: rgba(255,255,255,0.5); }
+</style>
+</head>
+<body>
+
+<h1>Convo<span>CX</span></h1>
+<p style="color:var(--muted); font-size:0.8125rem;">Brand System — Approval Review</p>
+
+<!-- ====== LOGOS ====== -->
+<h2>1. Logo Variants</h2>
+<div class="logo-section">
+
+  <!-- Primary horizontal -->
+  <div class="logo-card">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 64" width="260" height="56" fill="none">
+      <defs>
+        <linearGradient id="lh-in" x1="28" y1="12" x2="56" y2="52" gradientUnits="userSpaceOnUse">
+          <stop stop-color="#A78BFA"/><stop offset="0.5" stop-color="#8B5CF6"/><stop offset="1" stop-color="#7C3AED"/>
+        </linearGradient>
+        <style>@import url('https://api.fontshare.com/v2/css?f[]=satoshi@700&amp;display=swap'); .wm{font-family:'Satoshi',system-ui,sans-serif;font-weight:700;}</style>
+      </defs>
+      <g transform="translate(0,4)">
+        <path d="M4 14c0-5.523 4.477-10 10-10h20c5.523 0 10 4.477 10 10v24c0 5.523-4.477 10-10 10H26l-6 7v-7H14c-5.523 0-10-4.477-10-10V14z" fill="#7C3AED"/>
+        <path d="M22 30c0-5.523 4.477-10 10-10h14c5.523 0 10 4.477 10 10v18c0 5.523-4.477 10-10 10H40l-4 6v-6H32c-5.523 0-10-4.477-10-10V30z" fill="url(#lh-in)"/>
+        <circle cx="25" cy="34" r="2.5" fill="#059669"/>
+      </g>
+      <text x="66" y="44" class="wm" font-size="26" fill="#F1F5F9" letter-spacing="-0.5">Convo</text>
+      <text x="156" y="44" class="wm" font-size="26" fill="#A78BFA" letter-spacing="-0.5">CX</text>
+    </svg>
+    <span class="logo-name">Horizontal (primary)</span>
+  </div>
+
+  <!-- Icon only -->
+  <div class="logo-card">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="56" height="56" fill="none">
+      <defs>
+        <linearGradient id="li-in" x1="32" y1="36" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+          <stop stop-color="#A78BFA"/><stop offset="0.5" stop-color="#8B5CF6"/><stop offset="1" stop-color="#7C3AED"/>
+        </linearGradient>
+      </defs>
+      <path d="M8 12C8 6.477 12.477 2 18 2h24c5.523 0 10 4.477 10 10v28c0 5.523-4.477 10-10 10H34l-7 9v-9H18c-5.523 0-10-4.477-10-10V12z" fill="#7C3AED"/>
+      <path d="M28 30c0-5.523 4.477-10 10-10h16c5.523 0 10 4.477 10 10v22c0 5.523-4.477 10-10 10H48l-5 7v-7H38c-5.523 0-10-4.477-10-10V30z" fill="url(#li-in)"/>
+      <circle cx="31" cy="35" r="3" fill="#059669"/>
+    </svg>
+    <span class="logo-name">Icon</span>
+  </div>
+
+  <!-- Stacked -->
+  <div class="logo-card">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 140 100" width="110" height="78" fill="none">
+      <defs>
+        <linearGradient id="ls-in" x1="40" y1="24" x2="100" y2="64" gradientUnits="userSpaceOnUse">
+          <stop stop-color="#A78BFA"/><stop offset="0.5" stop-color="#8B5CF6"/><stop offset="1" stop-color="#7C3AED"/>
+        </linearGradient>
+        <style>@import url('https://api.fontshare.com/v2/css?f[]=satoshi@700&amp;display=swap'); .wm{font-family:'Satoshi',system-ui,sans-serif;font-weight:700;}</style>
+      </defs>
+      <g transform="translate(34,4)">
+        <path d="M4 10c0-4.418 3.582-8 8-8h16c4.418 0 8 3.582 8 8v20c0 4.418-3.582 8-8 8H22l-5 6v-6H12c-4.418 0-8-3.582-8-8V10z" fill="#7C3AED"/>
+        <path d="M20 24c0-4.418 3.582-8 8-8h12c4.418 0 8 3.582 8 8v16c0 4.418-3.582 8-8 8H34l-4 5v-5H28c-4.418 0-8-3.582-8-8V24z" fill="url(#ls-in)"/>
+        <circle cx="22" cy="28" r="2" fill="#059669"/>
+      </g>
+      <text x="70" y="90" text-anchor="middle" class="wm" font-size="20" fill="#F1F5F9" letter-spacing="-0.5">Convo<tspan fill="#A78BFA">CX</tspan></text>
+    </svg>
+    <span class="logo-name">Stacked</span>
+  </div>
+
+  <!-- White -->
+  <div class="logo-card bg-violet">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 64" width="220" height="48" fill="none">
+      <defs><style>@import url('https://api.fontshare.com/v2/css?f[]=satoshi@700&amp;display=swap'); .wm{font-family:'Satoshi',system-ui,sans-serif;font-weight:700;}</style></defs>
+      <g transform="translate(0,4)">
+        <path d="M4 14c0-5.523 4.477-10 10-10h20c5.523 0 10 4.477 10 10v24c0 5.523-4.477 10-10 10H26l-6 7v-7H14c-5.523 0-10-4.477-10-10V14z" fill="#FFFFFF"/>
+        <path d="M22 30c0-5.523 4.477-10 10-10h14c5.523 0 10 4.477 10 10v18c0 5.523-4.477 10-10 10H40l-4 6v-6H32c-5.523 0-10-4.477-10-10V30z" fill="#FFFFFF" opacity="0.85"/>
+        <circle cx="25" cy="34" r="2.5" fill="#FFFFFF"/>
+      </g>
+      <text x="66" y="44" class="wm" font-size="26" fill="#FFFFFF" letter-spacing="-0.5">Convo</text>
+      <text x="156" y="44" class="wm" font-size="26" fill="#FFFFFF" opacity="0.85" letter-spacing="-0.5">CX</text>
+    </svg>
+    <span class="logo-name">White (on violet)</span>
+  </div>
+
+  <!-- Monochrome -->
+  <div class="logo-card bg-dark">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 64" width="220" height="48" fill="none" style="filter:brightness(0) invert(1);">
+      <defs><style>@import url('https://api.fontshare.com/v2/css?f[]=satoshi@700&amp;display=swap'); .wm{font-family:'Satoshi',system-ui,sans-serif;font-weight:700;}</style></defs>
+      <g transform="translate(0,4)">
+        <path d="M4 14c0-5.523 4.477-10 10-10h20c5.523 0 10 4.477 10 10v24c0 5.523-4.477 10-10 10H26l-6 7v-7H14c-5.523 0-10-4.477-10-10V14z" fill="#000"/>
+        <path d="M22 30c0-5.523 4.477-10 10-10h14c5.523 0 10 4.477 10 10v18c0 5.523-4.477 10-10 10H40l-4 6v-6H32c-5.523 0-10-4.477-10-10V30z" fill="#000" opacity="0.7"/>
+        <circle cx="25" cy="34" r="2.5" fill="#000"/>
+      </g>
+      <text x="66" y="44" class="wm" font-size="26" fill="#000" letter-spacing="-0.5">Convo</text>
+      <text x="156" y="44" class="wm" font-size="26" fill="#000" opacity="0.7" letter-spacing="-0.5">CX</text>
+    </svg>
+    <span class="logo-name">Monochrome</span>
+  </div>
+
+  <!-- Wordmark -->
+  <div class="logo-card">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 40" width="160" height="36" fill="none">
+      <defs><style>@import url('https://api.fontshare.com/v2/css?f[]=satoshi@700&amp;display=swap'); .wm{font-family:'Satoshi',system-ui,sans-serif;font-weight:700;}</style></defs>
+      <text x="0" y="30" class="wm" font-size="28" fill="#F1F5F9" letter-spacing="-0.5">Convo</text>
+      <text x="90" y="30" class="wm" font-size="28" fill="#A78BFA" letter-spacing="-0.5">CX</text>
+    </svg>
+    <span class="logo-name">Wordmark only</span>
+  </div>
+
+</div>
+
+<!-- ====== COLORS ====== -->
+<h2>2. Brand Colors</h2>
+<div class="palette">
+  <div class="swatch"><div class="swatch-color" style="background:#7C3AED;"></div><div class="swatch-label"><div class="swatch-name">Primary Violet</div><div class="swatch-hex">#7C3AED</div><div class="swatch-rgb">rgb(124, 58, 237)</div></div></div>
+  <div class="swatch"><div class="swatch-color" style="background:#5B21B6;"></div><div class="swatch-label"><div class="swatch-name">Violet Dark (hover)</div><div class="swatch-hex">#5B21B6</div><div class="swatch-rgb">rgb(91, 33, 182)</div></div></div>
+  <div class="swatch"><div class="swatch-color" style="background:#8B5CF6;"></div><div class="swatch-label"><div class="swatch-name">Violet Light</div><div class="swatch-hex">#8B5CF6</div><div class="swatch-rgb">rgb(139, 92, 246)</div></div></div>
+  <div class="swatch"><div class="swatch-color" style="background:#059669;"></div><div class="swatch-label"><div class="swatch-name">Emerald Accent</div><div class="swatch-hex">#059669</div><div class="swatch-rgb">rgb(5, 150, 105)</div></div></div>
+  <div class="swatch"><div class="swatch-color" style="background:#10B981;"></div><div class="swatch-label"><div class="swatch-name">Emerald Light</div><div class="swatch-hex">#10B981</div><div class="swatch-rgb">rgb(16, 185, 129)</div></div></div>
+  <div class="swatch"><div class="swatch-color" style="background:#F59E0B;"></div><div class="swatch-label"><div class="swatch-name">Amber Accent</div><div class="swatch-hex">#F59E0B</div><div class="swatch-rgb">rgb(245, 158, 11)</div></div></div>
+</div>
+
+<h2>3. Dark Mode Neutrals (Default)</h2>
+<div class="palette">
+  <div class="swatch"><div class="swatch-color" style="background:#0F172A;"></div><div class="swatch-label"><div class="swatch-name">Dark BG</div><div class="swatch-hex">#0F172A</div><div class="swatch-rgb">rgb(15, 23, 42)</div></div></div>
+  <div class="swatch"><div class="swatch-color" style="background:#1E293B;"></div><div class="swatch-label"><div class="swatch-name">Card BG</div><div class="swatch-hex">#1E293B</div><div class="swatch-rgb">rgb(30, 41, 59)</div></div></div>
+  <div class="swatch"><div class="swatch-color" style="background:#334155;"></div><div class="swatch-label"><div class="swatch-name">Surface / Borders</div><div class="swatch-hex">#334155</div><div class="swatch-rgb">rgb(51, 65, 85)</div></div></div>
+  <div class="swatch"><div class="swatch-color" style="background:#94A3B8;"></div><div class="swatch-label"><div class="swatch-name">Muted Text</div><div class="swatch-hex">#94A3B8</div><div class="swatch-rgb">rgb(148, 163, 184)</div></div></div>
+  <div class="swatch"><div class="swatch-color" style="background:#F1F5F9;"></div><div class="swatch-label"><div class="swatch-name">Light Text</div><div class="swatch-hex" style="color:#0F172A;">#F1F5F9</div><div class="swatch-rgb">rgb(241, 245, 249)</div></div></div>
+</div>
+
+<h2>4. Light Mode Neutrals</h2>
+<div class="palette">
+  <div class="swatch"><div class="swatch-color" style="background:#F8FAFC;"></div><div class="swatch-label"><div class="swatch-name">Light BG</div><div class="swatch-hex" style="color:#0F172A;">#F8FAFC</div><div class="swatch-rgb">rgb(248, 250, 252)</div></div></div>
+  <div class="swatch"><div class="swatch-color" style="background:#FFFFFF;"></div><div class="swatch-label"><div class="swatch-name">Light Card</div><div class="swatch-hex" style="color:#0F172A;">#FFFFFF</div><div class="swatch-rgb">rgb(255, 255, 255)</div></div></div>
+  <div class="swatch"><div class="swatch-color" style="background:#E2E8F0;"></div><div class="swatch-label"><div class="swatch-name">Light Border</div><div class="swatch-hex" style="color:#0F172A;">#E2E8F0</div><div class="swatch-rgb">rgb(226, 232, 240)</div></div></div>
+  <div class="swatch"><div class="swatch-color" style="background:#64748B;"></div><div class="swatch-label"><div class="swatch-name">Light Muted Text</div><div class="swatch-hex">#64748B</div><div class="swatch-rgb">rgb(100, 116, 139)</div></div></div>
+  <div class="swatch"><div class="swatch-color" style="background:#1E293B;"></div><div class="swatch-label"><div class="swatch-name">Light Text</div><div class="swatch-hex">#1E293B</div><div class="swatch-rgb">rgb(30, 41, 59)</div></div></div>
+</div>
+
+<h2>5. Semantic + Channel</h2>
+<div class="semantic-row"><div class="semantic-dot" style="background:#059669;"></div><span class="semantic-label">Success / Online</span><span class="semantic-hex">#059669</span><span class="semantic-usage">Confirmation, delivered</span></div>
+<div class="semantic-row"><div class="semantic-dot" style="background:#F59E0B;"></div><span class="semantic-label">Warning / Away</span><span class="semantic-hex">#F59E0B</span><span class="semantic-usage">Attention, pending</span></div>
+<div class="semantic-row"><div class="semantic-dot" style="background:#DC2626;"></div><span class="semantic-label">Error / Offline</span><span class="semantic-hex">#DC2626</span><span class="semantic-usage">Failure, critical</span></div>
+<div class="semantic-row"><div class="semantic-dot" style="background:#3B82F6;"></div><span class="semantic-label">Info</span><span class="semantic-hex">#3B82F6</span><span class="semantic-usage">Tips, hints</span></div>
+
+<div class="semantic-row"><div class="semantic-dot" style="background:#25D366;"></div><span class="semantic-label">WhatsApp</span><span class="semantic-hex">#25D366</span><span class="semantic-usage">Channel indicator</span></div>
+<div class="semantic-row"><div class="semantic-dot" style="background:#0088CC;"></div><span class="semantic-label">Telegram</span><span class="semantic-hex">#0088CC</span><span class="semantic-usage">Channel indicator</span></div>
+<div class="semantic-row"><div class="semantic-dot" style="background:#64748B;"></div><span class="semantic-label">Email</span><span class="semantic-hex">#64748B</span><span class="semantic-usage">Channel indicator</span></div>
+<div class="semantic-row"><div class="semantic-dot" style="background:#1DA1F2;"></div><span class="semantic-label">Twitter/X</span><span class="semantic-hex">#1DA1F2</span><span class="semantic-usage">Channel indicator</span></div>
+<div class="semantic-row"><div class="semantic-dot" style="background:#E4405F;"></div><span class="semantic-label">Instagram</span><span class="semantic-hex">#E4405F</span><span class="semantic-usage">Channel indicator</span></div>
+<div class="semantic-row"><div class="semantic-dot" style="background:#0A66C2;"></div><span class="semantic-label">LinkedIn</span><span class="semantic-hex">#0A66C2</span><span class="semantic-usage">Channel indicator</span></div>
+<div class="semantic-row"><div class="semantic-dot" style="background:#1877F2;"></div><span class="semantic-label">Facebook</span><span class="semantic-hex">#1877F2</span><span class="semantic-usage">Channel indicator</span></div>
+
+<h2>6. Typography</h2>
+<div class="palette">
+  <div class="swatch" style="min-height:unset;"><div class="swatch-label"><div class="swatch-name">Display (headings)</div><div class="swatch-hex" style="font-size:1rem;">Satoshi Bold, 700</div><div class="swatch-rgb">Google Fonts / Fontshare</div></div></div>
+  <div class="swatch" style="min-height:unset;"><div class="swatch-label"><div class="swatch-name">Body</div><div class="swatch-hex" style="font-size:1rem;">Inter, 400–600</div><div class="swatch-rgb">Google Fonts</div></div></div>
+  <div class="swatch" style="min-height:unset;"><div class="swatch-label"><div class="swatch-name">Code</div><div class="swatch-hex" style="font-size:1rem;">JetBrains Mono, 400</div><div class="swatch-rgb">Google Fonts</div></div></div>
+</div>
+
+</body>
+</html>

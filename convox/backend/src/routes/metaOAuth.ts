@@ -1,0 +1,198 @@
+import { Router, Response } from 'express';
+import type { Pool } from 'pg';
+import jwt from 'jsonwebtoken';
+import { authMiddleware } from '../middleware/auth';
+import { AuthenticatedRequest } from '../middleware/types';
+import { config } from '../config';
+import { logger } from '../config/logger';
+import {
+  buildInstagramAuthorizeUrl,
+  buildMessengerAuthorizeUrl,
+  exchangeCodeForToken,
+  exchangeForLongLivedToken,
+  getUserPages,
+  getInstagramBusinessAccount,
+  isMetaConfigured,
+  getAppVerificationStatus,
+} from '../services/metaGraph';
+import { encryptCredentials } from '../utils/crypto';
+// LEGAL: native channels only - external inbox provider removed.
+import { validate } from '../validation';
+import { oauthAuthorizeSchema } from '../validation/channels';
+
+export const metaOAuthRouter: Router = Router();
+
+interface OAuthState {
+  accountId: string;
+  workspaceId: string | null;
+  userId: string;
+  channelName: string;
+  platform: 'instagram' | 'facebook';
+}
+
+function signState(payload: OAuthState): string {
+  return jwt.sign(payload, config.jwt.secret, { expiresIn: '10m' });
+}
+
+function verifyState(state: string): OAuthState | null {
+  try {
+    const payload = jwt.verify(state, config.jwt.secret) as OAuthState;
+    return payload;
+  } catch {
+    return null;
+  }
+}
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+metaOAuthRouter.post('/authorize', authMiddleware(true), validate(oauthAuthorizeSchema), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    if (!isMetaConfigured()) {
+      res.status(503).json({
+        error: 'Meta OAuth is not configured. FACEBOOK_APP_ID / FACEBOOK_APP_SECRET / META_REDIRECT_URI must be set.',
+        code: 'META_NOT_CONFIGURED',
+      });
+      return;
+    }
+
+    const auth = req.auth!;
+    const platform = req.body.platform as OAuthState['platform'];
+    const channelName = `${platform === 'instagram' ? 'Instagram' : 'Messenger'} — ${auth.accountName || auth.accountId}`;
+
+    const state = signState({
+      accountId: auth.accountId,
+      workspaceId: auth.workspaceId,
+      userId: auth.userId,
+      channelName,
+      platform,
+    });
+
+    const url = platform === 'instagram'
+      ? buildInstagramAuthorizeUrl(state)
+      : buildMessengerAuthorizeUrl(state);
+
+    res.json({ url, state, platform });
+  } catch (err: any) {
+    logger.error({ err }, 'Meta OAuth authorize failed');
+    res.status(500).json({ error: err.message || 'Failed to start Meta OAuth flow' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+metaOAuthRouter.get('/status', authMiddleware(true), (_req: AuthenticatedRequest, res: Response) => {
+  const status = getAppVerificationStatus();
+  res.json({
+    platform: 'instagram',
+    ...status,
+    authorizeUrl: isMetaConfigured() ? buildInstagramAuthorizeUrl('__placeholder__') : null,
+  });
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+metaOAuthRouter.get('/callback', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const { code, state, error, error_description } = req.query;
+
+    if (error) {
+      logger.warn({ error, error_description }, 'Meta OAuth callback error');
+      res.redirect(`${config.frontendUrl}/channels?meta=denied&reason=${encodeURIComponent(String(error_description || error))}`);
+      return;
+    }
+
+    if (!code || !state) {
+      res.status(400).json({ error: 'Missing code or state' });
+      return;
+    }
+
+    const oauth = verifyState(String(state));
+    if (!oauth) {
+      res.status(400).json({ error: 'Invalid or expired OAuth state' });
+      return;
+    }
+
+    const shortLived = await exchangeCodeForToken(String(code));
+    const longLived = await exchangeForLongLivedToken(shortLived.access_token);
+    const userToken = longLived.access_token;
+
+    const pages = await getUserPages(userToken);
+
+    let pageId: string | null = null;
+    let pageToken = userToken;
+    let instagramAccountId: string | null = null;
+    let instagramUsername: string | null = null;
+
+    if (oauth.platform === 'instagram') {
+      for (const page of pages) {
+        const ig = await getInstagramBusinessAccount(page, page.accessToken || userToken);
+        if (ig) {
+          pageId = page.id;
+          pageToken = page.accessToken || userToken;
+          instagramAccountId = ig.id;
+          instagramUsername = ig.username ?? null;
+          break;
+        }
+      }
+    } else {
+      const page = pages[0];
+      if (page) {
+        pageId = page.id;
+        pageToken = page.accessToken || userToken;
+      }
+    }
+
+    if (!pageId) {
+      res.redirect(`${config.frontendUrl}/channels?meta=error&reason=${encodeURIComponent('No linked Facebook Page / Instagram business account found on this Meta app.')}`);
+      return;
+    }
+
+    const credentials: Record<string, string> = oauth.platform === 'instagram'
+      ? {
+          pageAccessToken: pageToken,
+          pageId,
+          instagramPageId: instagramAccountId || '',
+          instagramUsername: instagramUsername || '',
+          longLivedUserToken: userToken,
+        }
+      : {
+          pageAccessToken: pageToken,
+          pageId,
+          longLivedUserToken: userToken,
+        };
+
+    const encryptedCredentials = encryptCredentials(credentials);
+
+    const pg: Pool = req.app.locals.pg;
+    const client = await pg.connect();
+    try {
+      await client.query('SELECT set_config($1, $2, false)', ['app.workspace_id', oauth.workspaceId]);
+      await client.query('SELECT set_config($1, $2, false)', ['app.user_id', oauth.userId]);
+      await client.query(
+        `INSERT INTO channels (name, platform, platform_metadata, credentials, is_active, connection_status, account_id, workspace_id)
+         VALUES ($1, $2, $3, $4, true, $5, $6, $7)
+         RETURNING id`,
+        [
+          oauth.channelName,
+          oauth.platform,
+          JSON.stringify({ oauth: true, platform: oauth.platform }),
+          JSON.stringify(encryptedCredentials),
+          'connected',
+          oauth.accountId,
+          oauth.workspaceId,
+        ],
+      );
+
+      // LEGAL: native-only channels. No external inbox provisioning.
+      // All channel writes run on the same GUC-carrying client so RLS policy
+      // (workspace visibility) evaluates with the OAuth user's session context.
+    } finally {
+      await client.query("SELECT set_config('app.workspace_id', NULL, false)").catch(() => {});
+      await client.query("SELECT set_config('app.user_id', NULL, false)").catch(() => {});
+      client.release();
+    }
+
+    logger.info({ accountId: oauth.accountId, platform: oauth.platform }, 'Meta OAuth connect flow completed');
+    res.redirect(`${config.frontendUrl}/channels?meta=connected&platform=${oauth.platform}`);
+  } catch (err: any) {
+    logger.error({ err }, 'Meta OAuth callback failed');
+    res.redirect(`${config.frontendUrl}/channels?meta=error&reason=${encodeURIComponent(err.message || 'Meta OAuth callback failed')}`);
+  }
+});
