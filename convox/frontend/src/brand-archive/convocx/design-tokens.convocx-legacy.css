@@ -1,0 +1,352 @@
+/* ============================================================================
+   ConvoCX Design Tokens  —  V1.0.0
+   Single source of truth for the ConvoCX product UI.
+   Brand primary: #7c5cfc  |  Dark surface: #0a0a14  |  Light text: #f0eef5
+   Type: Inter  |  Display wordmark: "Convo" (600) + "CX" (800)
+   Logo: Chat Bubble — main logo has NO background (purple outline #7c5cfc, white
+         body, white dots). On primary, use the rounded-square reference (logo-on-primary.svg).
+         Square icon (logo-icon.svg) reserved for app icons/favicons — use sparingly.
+         Files: logos/logo-main.svg · logos/logo-on-primary.svg · logos/logo-icon.svg.
+   Astryx: tokens map 1:1 onto the Astryx theme system (@astryxdesign/core).
+           See CONVOX_ASTRYX_INTEGRATION.md for the component mapping.
+   ----------------------------------------------------------------------------
+   Usage: reference token names (*never* raw values) in component CSS.
+   Light theme is default; [data-theme="dark"] overrides.
+   Accessibility: every text/background pair below meets WCAG 2.1 AA (>=4.5:1
+   for normal text, >=3:1 for large text / UI components).
+   ========================================================================== */
+
+:root {
+  /* ---- Color / Primitive (shared) ---- */
+  --color-primary-50:  #f4f1fe;
+  --color-primary-100: #ebe5fd;
+  --color-primary-200: #d6c9fb;
+  --color-primary-300: #b9a3f9;
+  --color-primary-400: #9a7df7;
+  --color-primary-500: #7c5cfc;  /* BRAND PRIMARY */
+  --color-primary-600: #6a3fff;  /* AA text on light (5.57:1) */
+  --color-primary-700: #5124d8;  /* AAA text on light (8.10:1) */
+  --color-primary-800: #4320b0;
+  --color-primary-900: #361c8e;
+  --color-primary-950: #24115c;
+
+  --color-accent-50:  #ecfeff;
+  --color-accent-100: #cffafe;
+  --color-accent-200: #a5f3fc;
+  --color-accent-300: #67e8f9;
+  --color-accent-400: #22d3ee;
+  --color-accent-500: #06b6d4;
+  --color-accent-600: #0891b2;
+  --color-accent-700: #0e7490;  /* AA text on light (5.36:1) */
+
+  --color-success-50:  #f0fdf4;
+  --color-success-100: #dcfce7;
+  --color-success-500: #22c55e;  /* AA on dark (8.64:1) → dark-mode text */
+  --color-success-600: #16a34a;
+  --color-success-700: #15803d;  /* AA text on light (5.02:1) */
+
+  --color-warning-50:  #fffbeb;
+  --color-warning-100: #fef3c7;
+  --color-warning-500: #f59e0b;  /* AA on dark (9.17:1) → dark-mode text */
+  --color-warning-600: #d97706;
+  --color-warning-700: #b45309;  /* AA text on light (5.02:1) */
+
+  --color-danger-50:   #fef2f2;
+  --color-danger-100:  #fee2e2;
+  --color-danger-500:  #ef4444;  /* AA on dark (5.23:1) → dark-mode text */
+  --color-danger-600:  #dc2626;  /* AA text on light (4.83:1) */
+  --color-danger-700:  #b91c1c;  /* AA text on light (6.47:1) */
+
+  --color-neutral-0:   #ffffff;
+  --color-neutral-50:  #f7f7fb;
+  --color-neutral-100: #f1f1f7;
+  --color-neutral-200: #e4e4ee;
+  --color-neutral-300: #cfd0dc;
+  --color-neutral-400: #a3a3b5;
+  --color-neutral-500: #6b6b80;
+  --color-neutral-600: #4b4b63;  /* AA text on light (8.45:1) */
+  --color-neutral-700: #3a3a4e;
+  --color-neutral-800: #1a1a2e;  /* wordmark dark text */
+  --color-neutral-900: #0a0a14;  /* dark surface / ink */
+
+  /* Brand surfaces extracted from final logo system */
+  --brand-dark-surface:   #0a0a14;
+  --brand-light-text:     #f0eef5;
+  --brand-white:          #ffffff;
+
+  /* Channel identity colors (unified-inbox conversation avatars) */
+  --color-channel-whatsapp:   #25d366;
+  --color-channel-messenger:  #0084ff;
+  --color-channel-instagram:  #e1306c;
+  --color-channel-email:      #6b6b80;
+  --color-channel-sms:       #4399ff;
+  --color-channel-web:        #7c5cfc;
+  --color-channel-telegram:  #29a9eb;
+
+  /* ============================================================================
+     SEMANTIC TOKENS — LIGHT THEME (default)
+     Components reference *only* these semantic tokens.
+     ========================================================================== */
+
+  /* Surfaces */
+  --bg-canvas:         var(--color-neutral-50);   /* app background */
+  --bg-surface:        var(--color-neutral-0);    /* cards, panels */
+  --bg-surface-raised: var(--color-neutral-0);   /* modals, popover */
+  --bg-surface-sunken: var(--color-neutral-100); /* inset tracks, inputs bg */
+  --bg-overlay:        rgba(10, 10, 20, 0.45);   /* modal scrim */
+  --bg-primary:        var(--color-primary-500);  /* primary fills, logo bar */
+
+  /* Text */
+  --text-primary:      var(--color-neutral-900);  /* 19.69:1 */
+  --text-secondary:    var(--color-neutral-700);  /* 11.08:1 */
+  --text-muted:        var(--color-neutral-500);
+  --text-disabled:     var(--color-neutral-400);
+  --text-on-primary:   var(--brand-white);       /* large/UI on #7c5cfc: 4.38 (AA-large) */
+  --text-on-accent:    var(--brand-white);
+  --text-link:         var(--color-primary-600);  /* 5.57:1 AA */
+  --text-link-hover:   var(--color-primary-700); /* 8.10:1 AAA */
+
+  /* Borders */
+  --border-default:     var(--color-neutral-200);
+  --border-strong:      var(--color-neutral-300);
+  --border-subtle:      var(--color-neutral-100);
+  --border-focus:       var(--color-primary-500);
+  --border-primary:     var(--color-primary-500);
+
+  /* Interactive / primary */
+  --interactive-primary:        var(--color-primary-500);
+  --interactive-primary-hover:  var(--color-primary-600);
+  --interactive-primary-active: var(--color-primary-700);
+  --interactive-primary-subtle: var(--color-primary-50);
+  --interactive-primary-subtle-hover: var(--color-primary-100);
+
+  /* Status fills / icons */
+  --status-success-bg:   var(--color-success-50);
+  --status-success-fg:   var(--color-success-700);
+  --status-warning-bg:   var(--color-warning-50);
+  --status-warning-fg:   var(--color-warning-700);
+  --status-danger-bg:    var(--color-danger-50);
+  --status-danger-fg:    var(--color-danger-700);
+
+  /* Avatars */
+  --avatar-default-bg:   var(--color-primary-100);
+  --avatar-default-fg:   var(--color-primary-700);
+  --avatar-online-ring:  var(--color-success-500);
+  --avatar-offline-ring: var(--color-neutral-300);
+
+  /* Focus ring (visible on light + dark, AA 3:1) */
+  --focus-ring:          0 0 0 3px var(--color-primary-200);
+  --focus-ring-inset:    inset 0 0 0 2px var(--color-primary-400);
+
+  /* ---- Typography ---- */
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", "SF Mono", ui-monospace, "Cascadia Code", monospace;
+
+  --font-weight-regular:  400;
+  --font-weight-medium:   500;
+  --font-weight-semibold: 600;
+  --font-weight-bold:     700;
+  --font-weight-extrabold: 800;
+
+  /* Modular scale (ratio 1.125), base 16px */
+  --text-xs:     12px;  --text-xs--lh: 1.33;   /* 16 */
+  --text-sm:     14px;  --text-sm--lh: 1.43;   /* 20 */
+  --text-base:   16px;  --text-base--lh: 1.5;  /* 24 */
+  --text-md:     18px;  --text-md--lh: 1.45;   /* 26 */
+  --text-lg:     20px;  --text-lg--lh: 1.4;    /* 28 */
+  --text-xl:     24px;  --text-xl--lh: 1.33;   /* 32 */
+  --text-2xl:    30px;  --text-2xl--lh: 1.27;  /* 38 */
+  --text-3xl:    36px;  --text-3xl--lh: 1.22;  /* 44 */
+  --text-4xl:    48px;  --text-4xl--lh: 1.15;  /* 56 */
+  --text-display:  60px;--text-display--lh:1.1; /* 66 */
+
+  /* Type roles */
+  --heading-family: var(--font-sans);
+  --heading-weight: var(--font-weight-semibold);
+  --body-family:    var(--font-sans);
+  --body-weight:    var(--font-weight-regular);
+  --label-weight:   var(--font-weight-medium);
+
+  /* ---- Spacing (4px base grid) ---- */
+  --space-0:  0;
+  --space-1:  4px;
+  --space-2:  8px;
+  --space-3:  12px;
+  --space-4:  16px;
+  --space-5:  20px;
+  --space-6:  24px;
+  --space-8:  32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+  --space-20: 80px;
+  --space-24: 96px;
+
+  /* Layout */
+  --sidebar-width:        260px;
+  --sidebar-collapsed:    72px;
+  --conversation-list-width: 360px;
+  --app-max-width:        1440px;
+  --content-padding:      var(--space-6);
+
+  /* ---- Radii ---- */
+  --radius-none: 0;
+  --radius-sm:   4px;
+  --radius-md:   8px;
+  --radius-lg:   12px;
+  --radius-xl:   16px;
+  --radius-2xl:  24px;   /* matches logo mark rx=24 on 100 box */
+  --radius-pill: 999px;
+  --radius-circle: 50%;
+
+  /* ---- Shadows (light) ---- */
+  --shadow-xs: 0 1px 2px rgba(10, 10, 20, 0.05);
+  --shadow-sm: 0 1px 3px rgba(10, 10, 20, 0.08), 0 1px 2px rgba(10, 10, 20, 0.04);
+  --shadow-md: 0 4px 12px rgba(10, 10, 20, 0.08), 0 2px 4px rgba(10, 10, 20, 0.04);
+  --shadow-lg: 0 12px 32px rgba(10, 10, 20, 0.10), 0 4px 8px rgba(10, 10, 20, 0.06);
+  --shadow-xl: 0 24px 56px rgba(10, 10, 20, 0.14), 0 8px 16px rgba(10, 10, 20, 0.08);
+  --shadow-primary:  0 8px 20px rgba(124, 92, 252, 0.32);
+  --shadow-primary-lg: 0 16px 40px rgba(124, 92, 252, 0.28);
+
+  /* ---- Motion ---- */
+  --duration-instant: 0ms;
+  --duration-fast:    100ms;
+  --duration-quick:   150ms;
+  --duration-base:    200ms;
+  --duration-slow:    300ms;
+  --duration-slower:  450ms;
+  --ease-standard:    cubic-bezier(0.2, 0.0, 0.0, 1.0);
+  --ease-emphasized:  cubic-bezier(0.3, 0.0, 0.0, 1.0);
+  --ease-deceleration: cubic-bezier(0.0, 0.0, 0.2, 1.0);
+
+  /* ---- Z-index ---- */
+  --z-base:     0;
+  --z-dropdown: 100;
+  --z-sticky:   200;
+  --z-overlay:  900;
+  --z-modal:    1000;
+  --z-toast:    1200;
+  --z-tooltip:  1300;
+
+  /* ---- Misc ---- */
+  --transition-base: var(--duration-quick) var(--ease-standard);
+  --control-height-sm: 28px;
+  --control-height-md: 36px;
+  --control-height-lg: 44px;
+  --interactive-cursor-disabled: not-allowed;
+}
+
+/* ============================================================================
+   DARK THEME
+   ========================================================================== */
+[data-theme="dark"] {
+  /* Surfaces */
+  --bg-canvas:           #0d0d18;
+  --bg-surface:          var(--brand-dark-surface);   /* #0a0a14 */
+  --bg-surface-raised:   #15151f;
+  --bg-surface-sunken:   #070710;
+  --bg-overlay:          rgba(0, 0, 0, 0.60);
+  --bg-primary:          var(--color-primary-500);
+
+  /* Text */
+  --text-primary:        var(--brand-light-text);       /* #f0eef5 17.12:1 AAA */
+  --text-secondary:      #c7c5d8;
+  --text-muted:          #8d8da6;
+  --text-disabled:       #50506a;
+  --text-on-primary:     var(--brand-white);            /* on #7c5cfc large */
+  --text-on-accent:      #06222a;
+  --text-link:           var(--color-primary-300);      /* #b9a3f9 9.07:1 AAA on dark */
+  --text-link-hover:     var(--color-primary-200);      /* #d6c9fb on dark */
+
+  /* Borders */
+  --border-default:      #26263a;
+  --border-strong:       #363650;
+  --border-subtle:       #1d1d2c;
+  --border-focus:        var(--color-primary-400);
+  --border-primary:      var(--color-primary-500);
+
+  /* Interactive primary — keep brand violet, hover lighter on dark */
+  --interactive-primary:        var(--color-primary-500);
+  --interactive-primary-hover:  var(--color-primary-400);
+  --interactive-primary-active: var(--color-primary-300);
+  --interactive-primary-subtle: rgba(124, 92, 252, 0.16);
+  --interactive-primary-subtle-hover: rgba(124, 92, 252, 0.24);
+
+  /* Status (dark-mode text uses -500 shades, AA on #0a0a14) */
+  --status-success-bg:   rgba(34, 197, 94, 0.16);
+  --status-success-fg:   var(--color-success-500);
+  --status-warning-bg:   rgba(245, 158, 11, 0.16);
+  --status-warning-fg:   var(--color-warning-500);
+  --status-danger-bg:    rgba(239, 68, 68, 0.16);
+  --status-danger-fg:    var(--color-danger-500);
+
+  /* Avatars */
+  --avatar-default-bg:   rgba(124, 92, 252, 0.24);
+  --avatar-default-fg:   var(--color-primary-300);
+
+  /* Focus ring visible on dark */
+  --focus-ring:          0 0 0 3px rgba(124, 92, 252, 0.45);
+  --focus-ring-inset:    inset 0 0 0 2px var(--color-primary-400);
+
+  /* Shadows (deeper, softer on dark) */
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.5), 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.5), 0 2px 4px rgba(0, 0, 0, 0.3);
+  --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.55), 0 4px 8px rgba(0, 0, 0, 0.4);
+  --shadow-xl: 0 24px 56px rgba(0, 0, 0, 0.6), 0 8px 16px rgba(0, 0, 0, 0.5);
+  --shadow-primary:  0 8px 20px rgba(124, 92, 252, 0.36);
+  --shadow-primary-lg: 0 16px 40px rgba(124, 92, 252, 0.32);
+}
+
+
+/* ============================================================================
+   EXTENDED LAYOUT + CHANNEL TOKENS (product-specific, kept from the old port)
+   Channel extras beyond the v1 core set; layout tokens used by page components.
+   ========================================================================== */
+:root {
+  /* Extended channel identity (v1 core: whatsapp/messenger/instagram/email/sms/web/telegram) */
+  --color-channel-twitter:    #1DA1F2;
+  --color-channel-linkedin:   #0A66C2;
+  --color-channel-facebook:   #1877F2;
+  --color-channel-line:       #00C300;
+  --color-channel-voice:      #f97316;
+  --color-channel-tiktok:     #010101;
+  --color-channel-api:        #6366F1;
+
+  /* Extended layout tokens (used by page components) */
+  --space-14:            56px;
+  --space-0p5:           2px;
+  --space-1p5:           6px;
+  --space-2p5:           10px;
+  --avatar-md:           2.5rem;
+  --composer-height:     64px;
+  --message-header-height: 56px;
+  --container-xs:        480px;
+  --container-sm:        640px;
+  --container-md:        768px;
+  --container-lg:        1024px;
+  --container-xl:        1280px;
+
+  /* Message bubble semantic (v1 has outbound = primary-500) */
+  --message-inbound-bg:  #f4f3fa;
+  --message-inbound-fg:  var(--text-primary);
+  --message-outbound-bg: var(--color-primary-500);
+  --message-outbound-fg: var(--brand-white);
+  --radius-message:      16px;
+
+  /* Status presence (v1 core) */
+  --status-online:       #22C55E;
+  --status-away:         #F59E0B;
+  --status-error:        #ba1a1a;
+  --error-container:     #ffdad6;
+
+  /* Error-specific aliases */
+  --color-error-bg:      var(--status-danger-bg);
+  --color-error-fg:      var(--status-danger-fg);
+
+  /* Containers (v1 semantic bg aliases) */
+  --bg-surface-card:        var(--bg-surface);
+  --bg-surface-container:   var(--color-neutral-200);
+  --bg-surface-container-low:  var(--color-neutral-100);
+  --bg-surface-container-high: var(--color-neutral-300);
+}

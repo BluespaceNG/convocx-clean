@@ -1,8 +1,9 @@
 /**
  * ConvoCX Astryx theme — registered convocx brand theme.
  *
- * Source of truth: design-system-v1 (CON-829).
- *  - Brand primary  : #7c5cfc
+ * Source of truth: Allpost brand tokens (inherited); ConvoCX violet identity
+ * preserved in brand-archive/convocx/ for future standalone use.
+ *  - Brand primary  : #1db954 (Allpost live theme)
  *  - Light is the product default (PRD D8); dark is an opt-in override.
  *  - Token mapping follows CONVOX_ASTRYX_INTEGRATION.md §3.
  *
@@ -18,9 +19,9 @@ import { defineTheme, registerTheme, type TokenValue } from '@astryxdesign/core/
 const mode = (light: string, dark: string): TokenValue => [light, dark];
 
 export const CONVOX_BRAND = {
-  primary: '#7c5cfc',
-  primaryHover: '#6a3fff',
-  primaryOnDarkHover: '#9a7df7',
+  primary: '#1db954',
+  primaryHover: '#17a34a',
+  primaryOnDarkHover: '#4adc7f',
   canvasLight: '#f7f7fb',
   canvasDark: '#0d0d18',
   surfaceLight: '#ffffff',
@@ -33,18 +34,18 @@ export const CONVOX_BRAND = {
   textDark: '#f0eef5',
   textMutedLight: '#6b6b80',
   textMutedDark: '#8d8da6',
-  textLinkLight: '#6a3fff',
-  textLinkDark: '#b9a3f9',
-  success: '#22c55e',
-  warning: '#f59e0b',
-  danger: '#ef4444',
+  textLinkLight: '#13823b',
+  textLinkDark: '#8ff0b3',
+  success: '#00714a',
+  warning: '#cc893d',
+  danger: '#a33131',
   channel: {
     whatsapp: '#25d366',
     messenger: '#0084ff',
     instagram: '#e1306c',
     email: '#6b6b80',
     sms: '#4399ff',
-    web: '#7c5cfc',
+    web: '#1db954',
     telegram: '#29a9eb',
   },
 } as const;
@@ -77,10 +78,10 @@ export const convocx = defineTheme({
   tokens: {
     // Brand primary (accent) + hover, both modes.
     '--color-accent': mode(CONVOX_BRAND.primary, CONVOX_BRAND.primary),
-    '--color-accent-muted': mode('#7c5cfc1f', '#7c5cfc2e'),
+    '--color-accent-muted': mode('#1db9541f', '#1db9542e'),
     '--color-on-accent': mode('#ffffff', '#ffffff'),
     '--color-text-accent': mode(CONVOX_BRAND.textLinkLight, CONVOX_BRAND.textLinkDark),
-    '--color-icon-accent': mode(CONVOX_BRAND.primary, '#b9a3f9'),
+    '--color-icon-accent': mode(CONVOX_BRAND.primary, '#8ff0b3'),
 
     // Surfaces — light default, dark override on [data-theme=dark].
     '--color-background-body': mode(CONVOX_BRAND.canvasLight, CONVOX_BRAND.canvasDark),
@@ -107,8 +108,8 @@ export const convocx = defineTheme({
 
     // Overlays.
     '--color-overlay': mode('rgba(10, 10, 20, 0.45)', 'rgba(0, 0, 0, 0.60)'),
-    '--color-overlay-hover': mode('rgba(124, 92, 252, 0.06)', 'rgba(124, 92, 252, 0.10)'),
-    '--color-overlay-pressed': mode('rgba(124, 92, 252, 0.12)', 'rgba(124, 92, 252, 0.16)'),
+    '--color-overlay-hover': mode('rgba(29, 185, 84, 0.06)', 'rgba(29, 185, 84, 0.10)'),
+    '--color-overlay-pressed': mode('rgba(29, 185, 84, 0.12)', 'rgba(29, 185, 84, 0.16)'),
     '--color-neutral': mode('rgba(10, 10, 20, 0.06)', 'rgba(240, 238, 245, 0.10)'),
     '--color-tint-hover': mode('#0a0a14', '#f0eef5'),
     '--color-shadow': mode('rgba(10, 10, 20, 0.08)', 'rgba(0, 0, 0, 0.5)'),

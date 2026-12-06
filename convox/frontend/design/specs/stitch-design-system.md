@@ -1,5 +1,10 @@
 # ConvoCX Design System — Google Stitch (Light, default)
 
+> SUPERSEDED for live UI (Dec 2026): the product UI now inherits the Allpost
+> brand system (green #1db954, sharp radii, Inter) — see
+> `convox/frontend/src/design-tokens.css` and `brand-archive/convocx/`.
+> This spec is retained as design reference only.
+
 > **Status: ACTIVE.** This is the canonical design system for the ConvoCX product
 > UI, and the default light-mode theme as of `CON-812`. Source of truth lives in
 > the Google Stitch project "ConvoCX Unified Inbox"

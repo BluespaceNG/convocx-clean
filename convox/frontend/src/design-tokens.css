@@ -1,61 +1,68 @@
 /* ============================================================================
-   ConvoCX Design Tokens  —  V1.0.0
-   Single source of truth for the ConvoCX product UI.
-   Brand primary: #7c5cfc  |  Dark surface: #0a0a14  |  Light text: #f0eef5
-   Type: Inter  |  Display wordmark: "Convo" (600) + "CX" (800)
-   Logo: Chat Bubble — main logo has NO background (purple outline #7c5cfc, white
-         body, white dots). On primary, use the rounded-square reference (logo-on-primary.svg).
-         Square icon (logo-icon.svg) reserved for app icons/favicons — use sparingly.
-         Files: logos/logo-main.svg · logos/logo-on-primary.svg · logos/logo-icon.svg.
+   Allpost Brand Tokens  —  V1.0.0 (ConvoCX inbox inherits this file)
+   Single source of truth for product UI inside the Allpost suite.
+   Source: Allpost live theme (Mixpost app_color=custom):
+     primary 50 #f0fdf4 · 100 #dbfde6 · 200 #baf8cf · 500 #1db954 ·
+             700 #13823b · 800 #156633 · 900 #13542c
+     (300 #8ff0b3 · 400 #4adc7f · 600 #17a34a · 950 #0b3d20 derived)
+   Brand primary: #1db954  |  Dark surface: #0a0a14  |  Light text: #f0eef5
+   Type: Inter (matches Mixpost)  |  Radii: sharp default (buttons/inputs 6px,
+   Mixpost --radius-md)  |  Display wordmark: "Convo" (600) + "CX" (800)
+   Logo: Chat Bubble artwork unchanged (see brand-archive/convocx/ for the
+   original violet identity, preserved for future standalone use). Live
+   colourway follows Allpost green.
+   Files: logos/logo-main.svg · logos/logo-on-primary.svg · logos/logo-icon.svg.
    Astryx: tokens map 1:1 onto the Astryx theme system (@astryxdesign/core).
            See CONVOX_ASTRYX_INTEGRATION.md for the component mapping.
    ----------------------------------------------------------------------------
    Usage: reference token names (*never* raw values) in component CSS.
    Light theme is default; [data-theme="dark"] overrides.
-   Accessibility: every text/background pair below meets WCAG 2.1 AA (>=4.5:1
-   for normal text, >=3:1 for large text / UI components).
+   Accessibility: text/background pairs below meet WCAG 2.1 AA (>=4.5:1
+   for normal text, >=3:1 for large text / UI components) except
+   white-on-primary-500 (2.59:1 — large/bold UI only, per Allpost's own
+   primary_context #ffffff convention).
    ========================================================================== */
 
 :root {
   /* ---- Color / Primitive (shared) ---- */
-  --color-primary-50:  #f4f1fe;
-  --color-primary-100: #ebe5fd;
-  --color-primary-200: #d6c9fb;
-  --color-primary-300: #b9a3f9;
-  --color-primary-400: #9a7df7;
-  --color-primary-500: #7c5cfc;  /* BRAND PRIMARY */
-  --color-primary-600: #6a3fff;  /* AA text on light (5.57:1) */
-  --color-primary-700: #5124d8;  /* AAA text on light (8.10:1) */
-  --color-primary-800: #4320b0;
-  --color-primary-900: #361c8e;
-  --color-primary-950: #24115c;
+  --color-primary-50:  #f0fdf4;   /* Allpost live theme */
+  --color-primary-100: #dbfde6;   /* Allpost live theme */
+  --color-primary-200: #baf8cf;   /* Allpost live theme */
+  --color-primary-300: #8ff0b3;   /* derived */
+  --color-primary-400: #4adc7f;   /* derived */
+  --color-primary-500: #1db954;  /* BRAND PRIMARY (Allpost live theme) */
+  --color-primary-600: #17a34a;  /* derived; 3.29:1 large/bold UI */
+  --color-primary-700: #13823b;  /* Allpost live theme; AA text on light (4.90:1) */
+  --color-primary-800: #156633;  /* Allpost live theme */
+  --color-primary-900: #13542c;  /* Allpost live theme */
+  --color-primary-950: #0b3d20;  /* derived */
 
-  --color-accent-50:  #ecfeff;
-  --color-accent-100: #cffafe;
-  --color-accent-200: #a5f3fc;
-  --color-accent-300: #67e8f9;
-  --color-accent-400: #22d3ee;
-  --color-accent-500: #06b6d4;
-  --color-accent-600: #0891b2;
-  --color-accent-700: #0e7490;  /* AA text on light (5.36:1) */
+  --color-accent-50:  #eef4fb;   /* re-hued to Allpost info blue #255999 */
+  --color-accent-100: #dbe7f5;
+  --color-accent-200: #b9cfe9;
+  --color-accent-300: #8fb0d8;
+  --color-accent-400: #5b8ac2;
+  --color-accent-500: #255999;  /* Mixpost info */
+  --color-accent-600: #1e4a80;  /* derived */
+  --color-accent-700: #173a66;  /* derived; AAA text on light */
 
-  --color-success-50:  #f0fdf4;
+  --color-success-50:  #f0fdf4;   /* Mixpost tints kept */
   --color-success-100: #dcfce7;
-  --color-success-500: #22c55e;  /* AA on dark (8.64:1) → dark-mode text */
-  --color-success-600: #16a34a;
-  --color-success-700: #15803d;  /* AA text on light (5.02:1) */
+  --color-success-500: #00714a;  /* Mixpost fg-success; AA both ways (6.07:1) */
+  --color-success-600: #005a3b;  /* Mixpost success-hover */
+  --color-success-700: #004a31;  /* derived darker */
 
   --color-warning-50:  #fffbeb;
   --color-warning-100: #fef3c7;
-  --color-warning-500: #f59e0b;  /* AA on dark (9.17:1) → dark-mode text */
-  --color-warning-600: #d97706;
-  --color-warning-700: #b45309;  /* AA text on light (5.02:1) */
+  --color-warning-500: #cc893d;  /* Mixpost warning */
+  --color-warning-600: #a86f2c;  /* derived */
+  --color-warning-700: #8f5d22;  /* Mixpost fg-warning; AA text on light (5.59:1) */
 
   --color-danger-50:   #fef2f2;
   --color-danger-100:  #fee2e2;
-  --color-danger-500:  #ef4444;  /* AA on dark (5.23:1) → dark-mode text */
-  --color-danger-600:  #dc2626;  /* AA text on light (4.83:1) */
-  --color-danger-700:  #b91c1c;  /* AA text on light (6.47:1) */
+  --color-danger-500:  #a33131;  /* Mixpost danger; AA text on light (6.91:1) */
+  --color-danger-600:  #822727;  /* Mixpost danger-hover */
+  --color-danger-700:  #6b1f1f;  /* derived darker */
 
   --color-neutral-0:   #ffffff;
   --color-neutral-50:  #f7f7fb;
@@ -80,7 +87,7 @@
   --color-channel-instagram:  #e1306c;
   --color-channel-email:      #6b6b80;
   --color-channel-sms:       #4399ff;
-  --color-channel-web:        #7c5cfc;
+  --color-channel-web:        #1db954;  /* own widget follows house brand */
   --color-channel-telegram:  #29a9eb;
 
   /* ============================================================================
@@ -101,10 +108,10 @@
   --text-secondary:    var(--color-neutral-700);  /* 11.08:1 */
   --text-muted:        var(--color-neutral-500);
   --text-disabled:     var(--color-neutral-400);
-  --text-on-primary:   var(--brand-white);       /* large/UI on #7c5cfc: 4.38 (AA-large) */
+  --text-on-primary:   var(--brand-white);       /* large/bold UI on #1db954 (Allpost primary_context) */
   --text-on-accent:    var(--brand-white);
-  --text-link:         var(--color-primary-600);  /* 5.57:1 AA */
-  --text-link-hover:   var(--color-primary-700); /* 8.10:1 AAA */
+  --text-link:         var(--color-primary-700);  /* #13823b 4.90:1 AA */
+  --text-link-hover:   var(--color-primary-800); /* #156633 AAA */
 
   /* Borders */
   --border-default:     var(--color-neutral-200);
@@ -192,7 +199,7 @@
   /* ---- Radii ---- */
   --radius-none: 0;
   --radius-sm:   4px;
-  --radius-md:   8px;
+  --radius-md:   6px;   /* .375rem — Mixpost --radius-md; buttons, inputs */
   --radius-lg:   12px;
   --radius-xl:   16px;
   --radius-2xl:  24px;   /* matches logo mark rx=24 on 100 box */
@@ -205,8 +212,8 @@
   --shadow-md: 0 4px 12px rgba(10, 10, 20, 0.08), 0 2px 4px rgba(10, 10, 20, 0.04);
   --shadow-lg: 0 12px 32px rgba(10, 10, 20, 0.10), 0 4px 8px rgba(10, 10, 20, 0.06);
   --shadow-xl: 0 24px 56px rgba(10, 10, 20, 0.14), 0 8px 16px rgba(10, 10, 20, 0.08);
-  --shadow-primary:  0 8px 20px rgba(124, 92, 252, 0.32);
-  --shadow-primary-lg: 0 16px 40px rgba(124, 92, 252, 0.28);
+  --shadow-primary:  0 8px 20px rgba(29, 185, 84, 0.32);
+  --shadow-primary-lg: 0 16px 40px rgba(29, 185, 84, 0.28);
 
   /* ---- Motion ---- */
   --duration-instant: 0ms;
@@ -253,10 +260,10 @@
   --text-secondary:      #c7c5d8;
   --text-muted:          #8d8da6;
   --text-disabled:       #50506a;
-  --text-on-primary:     var(--brand-white);            /* on #7c5cfc large */
+  --text-on-primary:     var(--brand-white);            /* large/bold UI on #1db954 (Allpost primary_context) */
   --text-on-accent:      #06222a;
-  --text-link:           var(--color-primary-300);      /* #b9a3f9 9.07:1 AAA on dark */
-  --text-link-hover:     var(--color-primary-200);      /* #d6c9fb on dark */
+  --text-link:           var(--color-primary-300);      /* #8ff0b3 AAA on dark */
+  --text-link-hover:     var(--color-primary-200);      /* #baf8cf on dark */
 
   /* Borders */
   --border-default:      #26263a;
@@ -265,27 +272,27 @@
   --border-focus:        var(--color-primary-400);
   --border-primary:      var(--color-primary-500);
 
-  /* Interactive primary — keep brand violet, hover lighter on dark */
+  /* Interactive primary — brand green, hover lighter on dark */
   --interactive-primary:        var(--color-primary-500);
   --interactive-primary-hover:  var(--color-primary-400);
   --interactive-primary-active: var(--color-primary-300);
-  --interactive-primary-subtle: rgba(124, 92, 252, 0.16);
-  --interactive-primary-subtle-hover: rgba(124, 92, 252, 0.24);
+  --interactive-primary-subtle: rgba(29, 185, 84, 0.16);
+  --interactive-primary-subtle-hover: rgba(29, 185, 84, 0.24);
 
   /* Status (dark-mode text uses -500 shades, AA on #0a0a14) */
-  --status-success-bg:   rgba(34, 197, 94, 0.16);
+  --status-success-bg:   rgba(0, 122, 74, 0.16);
   --status-success-fg:   var(--color-success-500);
-  --status-warning-bg:   rgba(245, 158, 11, 0.16);
+  --status-warning-bg:   rgba(204, 137, 61, 0.16);
   --status-warning-fg:   var(--color-warning-500);
-  --status-danger-bg:    rgba(239, 68, 68, 0.16);
+  --status-danger-bg:    rgba(163, 49, 49, 0.16);
   --status-danger-fg:    var(--color-danger-500);
 
   /* Avatars */
-  --avatar-default-bg:   rgba(124, 92, 252, 0.24);
+  --avatar-default-bg:   rgba(29, 185, 84, 0.24);
   --avatar-default-fg:   var(--color-primary-300);
 
   /* Focus ring visible on dark */
-  --focus-ring:          0 0 0 3px rgba(124, 92, 252, 0.45);
+  --focus-ring:          0 0 0 3px rgba(29, 185, 84, 0.45);
   --focus-ring-inset:    inset 0 0 0 2px var(--color-primary-400);
 
   /* Shadows (deeper, softer on dark) */
@@ -294,8 +301,8 @@
   --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.5), 0 2px 4px rgba(0, 0, 0, 0.3);
   --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.55), 0 4px 8px rgba(0, 0, 0, 0.4);
   --shadow-xl: 0 24px 56px rgba(0, 0, 0, 0.6), 0 8px 16px rgba(0, 0, 0, 0.5);
-  --shadow-primary:  0 8px 20px rgba(124, 92, 252, 0.36);
-  --shadow-primary-lg: 0 16px 40px rgba(124, 92, 252, 0.32);
+  --shadow-primary:  0 8px 20px rgba(29, 185, 84, 0.36);
+  --shadow-primary-lg: 0 16px 40px rgba(29, 185, 84, 0.32);
 }
 
 

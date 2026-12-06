@@ -1,18 +1,18 @@
 {
   "$meta": {
-    "name": "ConvoCX Design Tokens",
-    "version": "1.0.0",
+    "name": "Allpost Brand Tokens (ConvoCX inbox inherits)",
+    "version": "2.0.0",
     "brand": {
-      "primary": "#7c5cfc",
+      "primary": "#1db954",
       "darkSurface": "#0a0a14",
       "lightText": "#f0eef5",
       "white": "#ffffff"
     },
     "logo": {
       "file": "logos/chat-bubble.svg",
-      "mark": "Chat Bubble — chat-bubble outline in #7c5cfc, white bubble body, three white conversation dots",
-      "note": "ONLY approved logo. No background. On the primary colour #7c5cfc the same artwork recolours: white bubble outline, primary dots. Rounded-square variants are NOT approved.",
-      "outline": "#7c5cfc",
+      "mark": "Chat Bubble \u2014 chat-bubble outline in Allpost green #1db954, white bubble body, three white conversation dots (live colourway; original violet artwork preserved in brand-archive/convocx/)",
+      "note": "ONLY approved logo. No background. Live colourway follows Allpost; violet originals kept in brand-archive for future standalone use.",
+      "outline": "#1db954",
       "body": "#ffffff",
       "dotFill": "#ffffff"
     },
@@ -21,58 +21,318 @@
       "doc": "CONVOX_ASTRYX_INTEGRATION.md"
     },
     "typeface": "Inter",
-    "wordmark": { "base": "Convo", "weightBase": 600, "accent": "CX", "weightAccent": 800 },
-    "standard": "WCAG 2.1 AA — every text/bg pair >=4.5:1 (normal) or >=3:1 (large/UI)",
-    "note": "Reference token names in components, never raw values. Use semantic tokens; primitive/tint tokens only for charts/illustration."
+    "wordmark": {
+      "base": "Convo",
+      "weightBase": 600,
+      "accent": "CX",
+      "weightAccent": 800
+    },
+    "standard": "WCAG 2.1 AA \u2014 every text/bg pair >=4.5:1 (normal) or >=3:1 (large/UI)",
+    "note": "Allpost brand system. Reference token names in components, never raw values. ConvoCX violet identity archived in brand-archive/convocx/."
   },
   "color": {
     "primitive": {
-      "primary": { "50": "#f4f1fe", "100": "#ebe5fd", "200": "#d6c9fb", "300": "#b9a3f9", "400": "#9a7df7", "500": "#7c5cfc", "600": "#6a3fff", "700": "#5124d8", "800": "#4320b0", "900": "#361c8e", "950": "#24115c" },
-      "accent":   { "50": "#ecfeff", "100": "#cffafe", "200": "#a5f3fc", "300": "#67e8f9", "400": "#22d3ee", "500": "#06b6d4", "600": "#0891b2", "700": "#0e7490" },
-      "success":  { "50": "#f0fdf4", "100": "#dcfce7", "500": "#22c55e", "600": "#16a34a", "700": "#15803d" },
-      "warning":  { "50": "#fffbeb", "100": "#fef3c7", "500": "#f59e0b", "600": "#d97706", "700": "#b45309" },
-      "danger":   { "50": "#fef2f2", "100": "#fee2e2", "500": "#ef4444", "600": "#dc2626", "700": "#b91c1c" },
-      "neutral":  { "0": "#ffffff", "50": "#f7f7fb", "100": "#f1f1f7", "200": "#e4e4ee", "300": "#cfd0dc", "400": "#a3a3b5", "500": "#6b6b80", "600": "#4b4b63", "700": "#3a3a4e", "800": "#1a1a2e", "900": "#0a0a14" },
-      "channel":  { "whatsapp": "#25d366", "messenger": "#0084ff", "instagram": "#e1306c", "email": "#6b6b80", "sms": "#4399ff", "web": "#7c5cfc", "telegram": "#29a9eb" }
+      "primary": {
+        "50": "#f0fdf4",
+        "100": "#dbfde6",
+        "200": "#baf8cf",
+        "300": "#8ff0b3",
+        "400": "#4adc7f",
+        "500": "#1db954",
+        "600": "#17a34a",
+        "700": "#13823b",
+        "800": "#156633",
+        "900": "#13542c",
+        "950": "#0b3d20"
+      },
+      "accent": {
+        "50": "#eef4fb",
+        "100": "#dbe7f5",
+        "200": "#b9cfe9",
+        "300": "#8fb0d8",
+        "400": "#5b8ac2",
+        "500": "#255999",
+        "600": "#1e4a80",
+        "700": "#173a66"
+      },
+      "success": {
+        "50": "#f0fdf4",
+        "100": "#dcfce7",
+        "500": "#00714a",
+        "600": "#005a3b",
+        "700": "#004a31"
+      },
+      "warning": {
+        "50": "#fffbeb",
+        "100": "#fef3c7",
+        "500": "#cc893d",
+        "600": "#a86f2c",
+        "700": "#8f5d22"
+      },
+      "danger": {
+        "50": "#fef2f2",
+        "100": "#fee2e2",
+        "500": "#a33131",
+        "600": "#822727",
+        "700": "#6b1f1f"
+      },
+      "neutral": {
+        "0": "#ffffff",
+        "50": "#f7f7fb",
+        "100": "#f1f1f7",
+        "200": "#e4e4ee",
+        "300": "#cfd0dc",
+        "400": "#a3a3b5",
+        "500": "#6b6b80",
+        "600": "#4b4b63",
+        "700": "#3a3a4e",
+        "800": "#1a1a2e",
+        "900": "#0a0a14"
+      },
+      "channel": {
+        "whatsapp": "#25d366",
+        "messenger": "#0084ff",
+        "instagram": "#e1306c",
+        "email": "#6b6b80",
+        "sms": "#4399ff",
+        "web": "#1db954",
+        "telegram": "#29a9eb"
+      }
     },
     "semantic": {
       "light": {
-        "bg":            { "canvas": "neutral.50", "surface": "neutral.0", "raised": "neutral.0", "sunken": "neutral.100", "primary": "primary.500" },
-        "text":          { "primary": "neutral.900", "secondary": "neutral.700", "muted": "neutral.500", "disabled": "neutral.400", "onPrimary": "white", "link": "primary.600", "linkHover": "primary.700" },
-        "border":        { "default": "neutral.200", "strong": "neutral.300", "subtle": "neutral.100", "focus": "primary.500" },
-        "interactive":   { "primary": "primary.500", "primaryHover": "primary.600", "primaryActive": "primary.700", "primarySubtle": "primary.50", "primarySubtleHover": "primary.100" },
-        "status":        { "success": { "bg": "success.50", "fg": "success.700" }, "warning": { "bg": "warning.50", "fg": "warning.700" }, "danger": { "bg": "danger.50", "fg": "danger.700" } }
+        "bg": {
+          "canvas": "neutral.50",
+          "surface": "neutral.0",
+          "raised": "neutral.0",
+          "sunken": "neutral.100",
+          "primary": "primary.500"
+        },
+        "text": {
+          "primary": "neutral.900",
+          "secondary": "neutral.700",
+          "muted": "neutral.500",
+          "disabled": "neutral.400",
+          "onPrimary": "white",
+          "link": "primary.600",
+          "linkHover": "primary.700"
+        },
+        "border": {
+          "default": "neutral.200",
+          "strong": "neutral.300",
+          "subtle": "neutral.100",
+          "focus": "primary.500"
+        },
+        "interactive": {
+          "primary": "primary.500",
+          "primaryHover": "primary.600",
+          "primaryActive": "primary.700",
+          "primarySubtle": "primary.50",
+          "primarySubtleHover": "primary.100"
+        },
+        "status": {
+          "success": {
+            "bg": "success.50",
+            "fg": "success.700"
+          },
+          "warning": {
+            "bg": "warning.50",
+            "fg": "warning.700"
+          },
+          "danger": {
+            "bg": "danger.50",
+            "fg": "danger.700"
+          }
+        }
       },
       "dark": {
-        "bg":            { "canvas": "#0d0d18", "surface": "#0a0a14", "raised": "#15151f", "sunken": "#070710", "primary": "primary.500" },
-        "text":          { "primary": "#f0eef5", "secondary": "#c7c5d8", "muted": "#8d8da6", "disabled": "#50506a", "onPrimary": "white", "link": "primary.300", "linkHover": "primary.200" },
-        "border":        { "default": "#26263a", "strong": "#363650", "subtle": "#1d1d2c", "focus": "primary.400" },
-        "interactive":   { "primary": "primary.500", "primaryHover": "primary.400", "primaryActive": "primary.300", "primarySubtle": "rgba(124,92,252,.16)", "primarySubtleHover": "rgba(124,92,252,.24)" },
-        "status":        { "success": { "bg": "rgba(34,197,94,.16)", "fg": "success.500" }, "warning": { "bg": "rgba(245,158,11,.16)", "fg": "warning.500" }, "danger": { "bg": "rgba(239,68,68,.16)", "fg": "danger.500" } }
+        "bg": {
+          "canvas": "#0d0d18",
+          "surface": "#0a0a14",
+          "raised": "#15151f",
+          "sunken": "#070710",
+          "primary": "primary.500"
+        },
+        "text": {
+          "primary": "#f0eef5",
+          "secondary": "#c7c5d8",
+          "muted": "#8d8da6",
+          "disabled": "#50506a",
+          "onPrimary": "white",
+          "link": "primary.300",
+          "linkHover": "primary.200"
+        },
+        "border": {
+          "default": "#26263a",
+          "strong": "#363650",
+          "subtle": "#1d1d2c",
+          "focus": "primary.400"
+        },
+        "interactive": {
+          "primary": "primary.500",
+          "primaryHover": "primary.400",
+          "primaryActive": "primary.300",
+          "primarySubtle": "rgba(29,185,84,.16)",
+          "primarySubtleHover": "rgba(29,185,84,.24)"
+        },
+        "status": {
+          "success": {
+            "bg": "rgba(0,122,74,.16)",
+            "fg": "success.500"
+          },
+          "warning": {
+            "bg": "rgba(204,137,61,.16)",
+            "fg": "warning.500"
+          },
+          "danger": {
+            "bg": "rgba(163,49,49,.16)",
+            "fg": "danger.500"
+          }
+        }
       }
     }
   },
   "typography": {
-    "family": { "sans": "Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif", "mono": "'JetBrains Mono', ui-monospace, monospace" },
-    "weight": { "regular": 400, "medium": 500, "semibold": 600, "bold": 700, "extrabold": 800 },
+    "family": {
+      "sans": "Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+      "mono": "'JetBrains Mono', ui-monospace, monospace"
+    },
+    "weight": {
+      "regular": 400,
+      "medium": 500,
+      "semibold": 600,
+      "bold": 700,
+      "extrabold": 800
+    },
     "scale": [
-      { "name": "xs",   "size": 12, "lineHeight": 16, "tracking": 0.4 },
-      { "name": "sm",   "size": 14, "lineHeight": 20, "tracking": 0.2 },
-      { "name": "base", "size": 16, "lineHeight": 24, "tracking": 0 },
-      { "name": "md",   "size": 18, "lineHeight": 26, "tracking": 0 },
-      { "name": "lg",   "size": 20, "lineHeight": 28, "tracking": -0.2 },
-      { "name": "xl",   "size": 24, "lineHeight": 32, "tracking": -0.4 },
-      { "name": "2xl",  "size": 30, "lineHeight": 38, "tracking": -0.6 },
-      { "name": "3xl",  "size": 36, "lineHeight": 44, "tracking": -0.8 },
-      { "name": "4xl",  "size": 48, "lineHeight": 56, "tracking": -1.2 },
-      { "name": "display", "size": 60, "lineHeight": 66, "tracking": -1.6 }
+      {
+        "name": "xs",
+        "size": 12,
+        "lineHeight": 16,
+        "tracking": 0.4
+      },
+      {
+        "name": "sm",
+        "size": 14,
+        "lineHeight": 20,
+        "tracking": 0.2
+      },
+      {
+        "name": "base",
+        "size": 16,
+        "lineHeight": 24,
+        "tracking": 0
+      },
+      {
+        "name": "md",
+        "size": 18,
+        "lineHeight": 26,
+        "tracking": 0
+      },
+      {
+        "name": "lg",
+        "size": 20,
+        "lineHeight": 28,
+        "tracking": -0.2
+      },
+      {
+        "name": "xl",
+        "size": 24,
+        "lineHeight": 32,
+        "tracking": -0.4
+      },
+      {
+        "name": "2xl",
+        "size": 30,
+        "lineHeight": 38,
+        "tracking": -0.6
+      },
+      {
+        "name": "3xl",
+        "size": 36,
+        "lineHeight": 44,
+        "tracking": -0.8
+      },
+      {
+        "name": "4xl",
+        "size": 48,
+        "lineHeight": 56,
+        "tracking": -1.2
+      },
+      {
+        "name": "display",
+        "size": 60,
+        "lineHeight": 66,
+        "tracking": -1.6
+      }
     ],
-    "roles": { "code": "mono", "headingWeight": 600, "bodyWeight": 400, "labelWeight": 500 }
+    "roles": {
+      "code": "mono",
+      "headingWeight": 600,
+      "bodyWeight": 400,
+      "labelWeight": 500
+    }
   },
-  "space": { "scale": [0, 4, 8, 12, 16, 20, 24, 32, 40, 48, 64, 80, 96] },
-  "radius": { "none": 0, "sm": 4, "md": 8, "lg": 12, "xl": 16, "2xl": 24, "pill": 999, "circle": "50%" },
-  "shadow": { "xs": "0 1px 2px rgba(10,10,20,.05)", "sm": "0 1px 3px rgba(10,10,20,.08),0 1px 2px rgba(10,10,20,.04)", "md": "0 4px 12px rgba(10,10,20,.08),0 2px 4px rgba(10,10,20,.04)", "lg": "0 12px 32px rgba(10,10,20,.10),0 4px 8px rgba(10,10,20,.06)", "primary": "0 8px 20px rgba(124,92,252,.32)" },
-  "motion": { "duration": { "fast": 100, "quick": 150, "base": 200, "slow": 300 }, "easing": { "standard": "cubic-bezier(.2,0,0,1)", "emphasized": "cubic-bezier(.3,0,0,1)", "deceleration": "cubic-bezier(0,0,.2,1)" } },
-  "layout": { "sidebar": 260, "sidebarCollapsed": 72, "conversationList": 360, "appMax": 1440 },
-  "zIndex": { "base": 0, "dropdown": 100, "sticky": 200, "overlay": 900, "modal": 1000, "toast": 1200, "tooltip": 1300 }
+  "space": {
+    "scale": [
+      0,
+      4,
+      8,
+      12,
+      16,
+      20,
+      24,
+      32,
+      40,
+      48,
+      64,
+      80,
+      96
+    ]
+  },
+  "radius": {
+    "none": 0,
+    "sm": 4,
+    "md": 6,
+    "lg": 12,
+    "xl": 16,
+    "2xl": 24,
+    "pill": 999,
+    "circle": "50%"
+  },
+  "shadow": {
+    "xs": "0 1px 2px rgba(10,10,20,.05)",
+    "sm": "0 1px 3px rgba(10,10,20,.08),0 1px 2px rgba(10,10,20,.04)",
+    "md": "0 4px 12px rgba(10,10,20,.08),0 2px 4px rgba(10,10,20,.04)",
+    "lg": "0 12px 32px rgba(10,10,20,.10),0 4px 8px rgba(10,10,20,.06)",
+    "primary": "0 8px 20px rgba(29,185,84,.32)"
+  },
+  "motion": {
+    "duration": {
+      "fast": 100,
+      "quick": 150,
+      "base": 200,
+      "slow": 300
+    },
+    "easing": {
+      "standard": "cubic-bezier(.2,0,0,1)",
+      "emphasized": "cubic-bezier(.3,0,0,1)",
+      "deceleration": "cubic-bezier(0,0,.2,1)"
+    }
+  },
+  "layout": {
+    "sidebar": 260,
+    "sidebarCollapsed": 72,
+    "conversationList": 360,
+    "appMax": 1440
+  },
+  "zIndex": {
+    "base": 0,
+    "dropdown": 100,
+    "sticky": 200,
+    "overlay": 900,
+    "modal": 1000,
+    "toast": 1200,
+    "tooltip": 1300
+  }
 }

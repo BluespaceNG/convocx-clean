@@ -22,7 +22,7 @@ interface WorkspaceSettings {
 const DEFAULT_SETTINGS: WorkspaceSettings = {
   workspaceName: '',
   timezone: 'Pacific Time (US & Canada)',
-  brandColor: '#7c5cfc',
+  brandColor: '#1db954',
   autoAssign: true,
   soundNotifications: true,
   desktopNotifications: false,
