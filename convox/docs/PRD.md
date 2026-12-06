@@ -87,13 +87,63 @@ Single source of truth: `convox/frontend/src/design-tokens.css`
   at rest, RLS on hot tables, consent banner + logging, erasure flow,
   no plaintext secrets (CI secret-scan enforced).
 
-## 5. Out of Scope (Phase 4 hooks preserved, not built)
+## 5. Feature Catalog (user-facing)
+
+Status tags: **[Shipped]** live in prod · **[Phase 3]** to build for bundle launch · **[Phase 4]** standalone only. Each item maps to §4 scope.
+
+### Inbox (core)
+| # | Feature | Status | Maps to |
+|---|---------|--------|---------|
+| F-01 | Unified three-pane inbox (queue, thread, composer) | Shipped | B-3.1 |
+| F-02 | Filters: search, channel, status, assignee, starred, archived, date range | Shipped | B-3.1 |
+| F-03 | Send/receive per channel, incl. attachments | Shipped | B-3.1 |
+| F-04 | Archive/star, mark read, priorities, assignment | Shipped | B-3.1 |
+| F-05 | Realtime delivery over WebSocket | Shipped | B-3.2 |
+| F-06 | Canned responses + WhatsApp templates (incl. 24h-window rules) | Shipped | B-3.1 |
+| F-07 | Labels and internal notes | Shipped | B-3.1 |
+| F-08 | Widget pre-chat form + greeting | Shipped | B-2.3 |
+
+### Channels
+| # | Feature | Status | Maps to |
+|---|---------|--------|---------|
+| F-09 | WhatsApp Cloud API via Embedded Signup (+ manual credentials) | Shipped | B-2.3 |
+| F-10 | Messenger + Instagram via Meta OAuth (+ manual page token) | Shipped (OAuth live after Meta verification) | B-2.3 |
+| F-11 | Gmail OAuth + generic IMAP/SMTP | Shipped | B-2.3 |
+| F-12 | Telegram bot channels | Shipped | B-2.3 |
+| F-13 | TikTok (manual credentials; native send later — see OQ-1) | Partial | B-2.3 |
+| F-14 | SMS/Voice via Twilio | Shipped | B-2.3 |
+| F-15 | Website live-chat widget | Shipped | B-2.3 |
+| F-16 | Channel health status + one-click reconnect | Shipped | B-2.3 |
+| F-17 | Borrow Allpost social connections (no double-connect) | Phase 3 | B-2.1, B-2.2 |
+
+### Team & Workspaces
+| # | Feature | Status | Maps to |
+|---|---------|--------|---------|
+| F-18 | Workspaces per brand/client, RLS-isolated | Shipped | B-1.2 |
+| F-19 | Roles (admin/member/viewer) + invites | Shipped | B-1.2 |
+| F-20 | Shared Allpost nav (Social + Inbox) | Phase 3 | B-1.3 |
+| F-21 | Single sign-on across `*.allpost.co` | Phase 3 | B-1.1 |
+
+### Billing & Plans
+| # | Feature | Status | Maps to |
+|---|---------|--------|---------|
+| F-22 | Plans, trials, Paystack checkout, entitlements, usage limits | Shipped | B-4.2 |
+| F-23 | Pro includes Inbox (combined bill) | Phase 3 | B-4.1 |
+| F-24 | Solo plan + standalone checkout | Phase 4 | §6 |
+
+### Trust & Platform
+| # | Feature | Status | Maps to |
+|---|---------|--------|---------|
+| F-25 | Cookie consent + privacy/terms + erasure flow | Shipped | B-6 |
+| F-26 | Allpost brand theme + dark mode | Shipped (re-skin) | B-5 |
+
+## 6. Out of Scope (Phase 4 hooks preserved, not built)
 * Standalone signup/login/billing UI; Solo pricing page.
 * Second Meta app + separate webhook endpoints (architecture decided, §2).
 * TikTok native send path beyond credential storage (manual creds supported).
 * Column DROP (`portal_inbox_id`): scheduled post-stability, tracked separately.
 
-## 6. Non-Functional Requirements
+## 7. Non-Functional Requirements
 * NFR-1 Availability: single-CT prod today; health (`/live`, `/ready`, full)
   green; 72h error-budget watch before each phase gate.
 * NFR-2 Data: nightly Postgres dumps (verified by monthly restore-to-staging);
@@ -105,7 +155,7 @@ Single source of truth: `convox/frontend/src/design-tokens.css`
 * NFR-5 Legal: zero third-party inbox code/images/webhooks in tree, images,
   or running stack (verified by grep + image/volume audit each release).
 
-## 7. Rollout
+## 8. Rollout
 1. **M0 Harden** — prod 72h watch, backup-restore drill, alert channel live.
 2. **M1 Staging repair** — auto-deploy from `main`, seeded demo workspace,
    green e2e (93 Playwright) on every push.
@@ -118,7 +168,7 @@ Single source of truth: `convox/frontend/src/design-tokens.css`
 6. **M5 Clean-repo cutover** — infra deploys from `convocx-clean`; old repo
    archived; old GHCR packages deleted.
 
-## 8. Acceptance Criteria (Phase 3 done)
+## 9. Acceptance Criteria (Phase 3 done)
 * [ ] New user connects a Facebook Page once in Allpost → page appears in
       inbox with no second login (B-2.1, B-2.2).
 * [ ] Scheduled Mixpost post publishes; inbound DM arrives; agent replies
@@ -127,7 +177,7 @@ Single source of truth: `convox/frontend/src/design-tokens.css`
 * [ ] `npm audit` critical-clean, secret-scan green, e2e 93/93 on `main` (B-6).
 * [ ] Brand audit: no violet/teal/rounded legacy values in live UI (B-5).
 
-## 9. Risks & Mitigations
+## 10. Risks & Mitigations
 * **Meta verification drags** → ship bundle with manual-token + Gmail/WhatsApp
   first; Meta OAuth flips on without code change (already built).
 * **Single-CT prod** → backups + rollback rehearsal (M0); multi-CT later.
@@ -135,7 +185,7 @@ Single source of truth: `convox/frontend/src/design-tokens.css`
   images rule.
 * **Legal regression** → NFR-5 audit each release; clean repo is the only origin.
 
-## 10. Open Questions
+## 11. Open Questions
 * OQ-1 TikTok native send: build in Phase 3 or defer to standalone?
 * OQ-2 Alert channel: Telegram vs email vs Slack (CON-495)?
 * OQ-3 Inbox button placement in Mixpost nav (LC sidebar vs top bar)?
