@@ -136,6 +136,40 @@ describe('ConvoCX Astryx app (CON-845)', () => {
     expect(screen.getByRole('button', { name: 'Create account' })).toBeTruthy();
   });
 
+  it('silently resumes AllPost SSO only for previously linked browsers', async () => {
+    window.localStorage.setItem('convox_sso_allpost_linked', '1');
+    render(
+      <Theme theme={convocx} mode="light">
+        <AuthProvider>
+          <App mode="light" onToggleMode={() => {}} />
+        </AuthProvider>
+      </Theme>,
+    );
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringContaining('/api/auth/sso/allpost/start'),
+        expect.anything(),
+      ),
+    );
+  });
+
+  it('never auto-starts SSO for fresh browsers (no silent bounce)', async () => {
+    render(
+      <Theme theme={convocx} mode="light">
+        <AuthProvider>
+          <App mode="light" onToggleMode={() => {}} />
+        </AuthProvider>
+      </Theme>,
+    );
+    // Let any mount effects settle; the gate must stay fully manual.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const ssoCalls = fetchMock.mock.calls.filter(([input]) =>
+      String(input).includes('/api/auth/sso/'),
+    );
+    expect(ssoCalls).toHaveLength(0);
+    expect(screen.getByRole('button', { name: 'Continue with AllPost' })).toBeTruthy();
+  });
+
   it('renders the three-pane inbox shell once authenticated, light default', async () => {
     render(<AuthenticatedHarness initialMode="light" />);
     await waitFor(() => expect(screen.getByTestId('inbox-queue')).toBeTruthy(), { timeout: 3000 });

@@ -3,7 +3,7 @@
 // "remember me" (save login), forgot-password notice, and an account creation
 // toggle wired to the backend /auth/register.
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Button,
   Card,
@@ -28,6 +28,44 @@ export function LoginGate() {
   const [remember, setRemember] = useState(true);
   const [ssoNotice, setSsoNotice] = useState<string | null>(null);
   const [forgotNotice, setForgotNotice] = useState(false);
+  const autoTried = useRef(false);
+
+  // Silent SSO (PRD B-1.1): after the first explicit AllPost connection this
+  // browser resumes with zero clicks — visit → bounce through Mixpost (which
+  // auto-approves returning users) → land logged in. Guards: only when a
+  // previous link exists (email-only users are never bounced), not after an
+  // explicit logout (tab-scoped opt-out), not on error returns (no loops),
+  // and exactly once per mount (StrictMode-safe).
+  useEffect(() => {
+    if (autoTried.current) return;
+    autoTried.current = true;
+    let linked = false;
+    let skipped = false;
+    try {
+      linked = window.localStorage.getItem('convox_sso_allpost_linked') === '1';
+      skipped = window.sessionStorage.getItem('convox_sso_skip_auto') === '1';
+    } catch {
+      return;
+    }
+    if (!linked || skipped) return;
+    if (window.location.hash.startsWith('#sso=')) return;
+    void (async () => {
+      try {
+        const meta = await api.ssoStart('allpost');
+        if (meta.configured && meta.authUrl) {
+          try {
+            window.sessionStorage.setItem('convox_sso_skip_auto', '1');
+          } catch {
+            // ignore — worst case is one retry next visit
+          }
+          setSsoNotice('Signing you in with AllPost…');
+          window.location.href = meta.authUrl;
+        }
+      } catch {
+        // Backend unreachable or SSO disabled: stay on manual login quietly.
+      }
+    })();
+  }, []);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();

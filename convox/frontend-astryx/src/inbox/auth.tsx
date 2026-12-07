@@ -6,6 +6,14 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 import { api, getToken, setToken } from './api';
 import type { LoginResponse } from './types';
 
+// Silent SSO bookkeeping (PRD B-1.1): after the first explicit AllPost
+// connection we remember it per browser (localStorage survives tabs) and
+// auto-resume future visits with zero clicks. Email-only users are never
+// bounced — they have no linked flag. Explicit logout opts the tab out
+// (sessionStorage dies with the tab, so the next fresh visit resumes).
+const SSO_LINKED_KEY = 'convox_sso_allpost_linked';
+const SSO_SKIP_KEY = 'convox_sso_skip_auto';
+
 interface AuthContextValue {
   token: string | null;
   user: LoginResponse['user'] | null;
@@ -44,6 +52,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const reason = params.get('sso') === 'error' ? params.get('reason') : null;
     window.history.replaceState(null, '', window.location.pathname + window.location.search);
     if (done) {
+      try {
+        window.localStorage.setItem(SSO_LINKED_KEY, '1');
+        // Clear any skip flag: the next token expiry in this tab should
+        // auto-resume too. Explicit logout re-sets it (see logout()).
+        window.sessionStorage.removeItem(SSO_SKIP_KEY);
+      } catch {
+        // private mode — silent SSO just won't auto-start next visit
+      }
       setToken(done, true);
       setTokenState(done);
     } else if (reason) {
@@ -145,6 +161,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const logout = useCallback(() => {
+    try {
+      // Explicit logout opts this tab out of silent SSO: without this the
+      // login gate would immediately bounce the user back in.
+      window.sessionStorage.setItem(SSO_SKIP_KEY, '1');
+    } catch {
+      // ignore storage failures — worst case is one extra SSO attempt
+    }
     setToken(null);
     setTokenState(null);
     setUser(null);
