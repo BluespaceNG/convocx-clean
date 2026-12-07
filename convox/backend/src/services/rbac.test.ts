@@ -133,6 +133,6 @@ describe('rbac service', () => {
   it('exports the expected role and provider sets', () => {
     expect(WORKSPACE_ROLES).toEqual(['agent', 'workspace_admin']);
     expect(SUPER_ADMIN_ROLES).toEqual(['super_admin_s1', 'super_admin_s2']);
-    expect(SSO_PROVIDERS).toEqual(['google', 'microsoft', 'oidc']);
+    expect(SSO_PROVIDERS).toEqual(['google', 'microsoft', 'oidc', 'allpost']);
   });
 });

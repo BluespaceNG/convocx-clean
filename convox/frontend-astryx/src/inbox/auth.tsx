@@ -34,6 +34,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // OAuth finish: the AllPost callback redirects back to /#sso=done&token=…
+  // (hash, so the token never touches server logs). Claim it once on boot.
+  useEffect(() => {
+    const hash = window.location.hash.replace(/^#/, '');
+    if (!hash.startsWith('sso=')) return;
+    const params = new URLSearchParams(hash);
+    const done = params.get('sso') === 'done' ? params.get('token') : null;
+    const reason = params.get('sso') === 'error' ? params.get('reason') : null;
+    window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    if (done) {
+      setToken(done, true);
+      setTokenState(done);
+    } else if (reason) {
+      setError(reason);
+    }
+  }, []);
+
   useEffect(() => {
     if (!token) return;
     let cancelled = false;

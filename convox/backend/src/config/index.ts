@@ -73,6 +73,32 @@ export const config = {
 
   encryptionKey: process.env.ENCRYPTION_KEY || '',
 
+  allpost: {
+    // AllPost (Mixpost) as OAuth2 IdP for bundle SSO (PRD B-1.1, M2).
+    // Mixpost ships a native provider: {issuer}/oauth/authorize + /oauth/token
+    // (authorization_code + PKCE S256, scopes: api). Human step: register a
+    // client at app.allpost.co → Admin → System → OAuth apps with redirect URI
+    // {ALLPOST_REDIRECT_URI}, then set the three secrets below. Empty =
+    // SSO disabled (start/callback return the 501 stub contract).
+    // ALLPOST_JWT_PUBLIC_KEY verifies the access-token signature (RS256);
+    // obtain from Mixpost: SELECT public_key FROM mixpost_oauth_keys LIMIT 1.
+    // MIXPOST_DB_* is a least-privilege read-only MySQL login on CT112 used
+    // ONLY to resolve the token sub → email/name/workspaces for first login.
+    enabled: process.env.ALLPOST_SSO_ENABLED === 'true',
+    issuer: (process.env.ALLPOST_ISSUER || 'https://app.allpost.co/in').replace(/\/$/, ''),
+    clientId: process.env.ALLPOST_CLIENT_ID || '',
+    clientSecret: process.env.ALLPOST_CLIENT_SECRET || '',
+    redirectUri: process.env.ALLPOST_REDIRECT_URI || '',
+    jwtPublicKey: (process.env.ALLPOST_JWT_PUBLIC_KEY || '').replace(/\\n/g, '\n'),
+    mixpostDb: {
+      host: process.env.MIXPOST_DB_HOST || '',
+      port: parseInt(process.env.MIXPOST_DB_PORT || '3306', 10),
+      database: process.env.MIXPOST_DB_NAME || 'mxbluedb',
+      user: process.env.MIXPOST_DB_USER || '',
+      password: process.env.MIXPOST_DB_PASSWORD || '',
+    },
+  },
+
   deployWebhookSecret: process.env.DEPLOY_WEBHOOK_SECRET || '',
 
   maxBodySize: process.env.MAX_BODY_SIZE || '100kb',

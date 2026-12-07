@@ -9,6 +9,18 @@ import { authMiddleware } from '../middleware/auth';
 import { authLoginLimiter, authRegisterLimiter } from '../middleware/rateLimit';
 import { AuthenticatedRequest, PLAN_LIMITS } from '../middleware/types';
 import { getUserRbac, SSO_PROVIDERS, type SsoProvider, type UserRbac } from '../services/rbac';
+import {
+  allpostEnabled,
+  buildAllpostAuthorizeUrl,
+  createMixpostQueryFn,
+  createPkcePair,
+  exchangeAllpostCode,
+  fetchAllpostIdentity,
+  linkOrCreateConvoxUser,
+  signAllpostState,
+  verifyAllpostAccessToken,
+  verifyAllpostState,
+} from '../services/allpost';
 import { validate } from '../validation';
 import { registerSchema, loginSchema, createWorkspaceSchema } from '../validation/auth';
 
@@ -374,6 +386,10 @@ const SSO_PROVIDER_META: Record<SsoProvider, { name: string; authUrl: string }> 
     name: 'Generic OIDC',
     authUrl: 'https://oidc.example.com/authorize',
   },
+  allpost: {
+    name: 'AllPost',
+    authUrl: 'https://app.allpost.co/in/oauth/authorize',
+  },
 };
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
@@ -381,6 +397,43 @@ authRouter.get('/sso/:provider/start', async (req: Request, res: Response): Prom
   const { provider } = req.params;
   if (!SSO_PROVIDERS.includes(provider as SsoProvider)) {
     res.status(400).json({ error: `Unsupported SSO provider: ${provider}` });
+    return;
+  }
+
+  // AllPost is the one live provider (bundle SSO, PRD B-1.1): Mixpost ships a
+  // native OAuth2 server (authorize + token, PKCE S256, scope `api`). The
+  // other three remain stubs until their integrations land.
+  if (provider === 'allpost') {
+    if (!allpostEnabled()) {
+      res.json({
+        provider,
+        configured: false,
+        message: 'AllPost SSO is not configured yet — set ALLPOST_* env.',
+        authUrl: `${config.allpost.issuer}/oauth/authorize`,
+        clientId: null,
+        redirectUri: config.allpost.redirectUri || null,
+        state: null,
+      });
+      return;
+    }
+    const { verifier, challenge } = createPkcePair();
+    const state = signAllpostState({ nonce: uuidv4(), verifier });
+    const authUrl = buildAllpostAuthorizeUrl({
+      issuer: config.allpost.issuer,
+      clientId: config.allpost.clientId,
+      redirectUri: config.allpost.redirectUri,
+      state,
+      challenge,
+    });
+    res.json({
+      provider,
+      configured: true,
+      message: 'Redirect to AllPost to sign in.',
+      authUrl,
+      clientId: config.allpost.clientId,
+      redirectUri: config.allpost.redirectUri,
+      state,
+    });
     return;
   }
 
@@ -403,6 +456,47 @@ authRouter.get('/sso/:provider/callback', async (req: Request, res: Response): P
 
   if (!SSO_PROVIDERS.includes(provider as SsoProvider)) {
     res.status(400).json({ error: `Unsupported SSO provider: ${provider}` });
+    return;
+  }
+
+  // AllPost live callback: code + PKCE verifier → Mixpost token → verify →
+  // read-only identity lookup → find-or-create ConvoCX user → redirect to the
+  // SPA with the session token in the hash (never in server logs). Slice 1
+  // always lands on config.frontendUrl; per-workspace return hosts ride the
+  // M2-b SSO follow-up (state carries the workspace by then).
+  if (provider === 'allpost') {
+    if (!allpostEnabled()) {
+      res.status(501).json({ provider, message: 'AllPost SSO is not configured yet — set ALLPOST_* env.' });
+      return;
+    }
+    const { code, state, error, error_description } = req.query;
+    const finish = (hash: string) => res.redirect(`${config.frontendUrl}/#${hash}`);
+    if (error) {
+      finish(`sso=error&reason=${encodeURIComponent(String(error_description || error))}`);
+      return;
+    }
+    if (!code || !state) {
+      res.status(400).json({ error: 'Missing OAuth code or state' });
+      return;
+    }
+    const oauth = verifyAllpostState(String(state));
+    if (!oauth) {
+      res.status(400).json({ error: 'Invalid or expired OAuth state' });
+      return;
+    }
+    try {
+      const { accessToken } = await exchangeAllpostCode(String(code), oauth.verifier);
+      const sub = verifyAllpostAccessToken(accessToken);
+      const identity = await fetchAllpostIdentity(sub, createMixpostQueryFn());
+      const pg: Pool = req.app.locals.pg;
+      const linked = await linkOrCreateConvoxUser(pg, identity);
+      const token = generateToken(linked.userId, linked.email, linked.accountId);
+      await pg.query('UPDATE users SET updated_at = NOW() WHERE id = $1', [linked.userId]);
+      finish(`sso=done&token=${token}`);
+    } catch (err) {
+      logger.error({ err }, 'AllPost SSO callback failed');
+      finish('sso=error&reason=' + encodeURIComponent('AllPost sign-in failed — please try again or use email sign-in.'));
+    }
     return;
   }
 
