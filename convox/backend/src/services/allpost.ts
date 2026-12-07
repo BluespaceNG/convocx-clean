@@ -114,10 +114,32 @@ export async function exchangeAllpostCode(
   return { accessToken: data.access_token, tokenType: data.token_type ?? 'Bearer' };
 }
 
-/** Verify the RS256 access token and return the Mixpost user id (`sub`). */
+/** Verify the RS256 access token and return the Mixpost user id (`sub`).
+ * clockTolerance absorbs normal cross-host NTP drift between the Mixpost
+ * issuer (CT112) and this backend (CT104/CT500): without it a token minted
+ * seconds in the future 500s the login (seen 2026-12-07, NotBeforeError). */
 export function verifyAllpostAccessToken(accessToken: string, publicKey?: string): string {
   const key = publicKey ?? config.allpost.jwtPublicKey;
-  const payload = jwt.verify(accessToken, key, { algorithms: ['RS256'] }) as { sub?: string | number };
+  let payload: { sub?: string | number; nbf?: number; iat?: number };
+  try {
+    payload = jwt.verify(accessToken, key, { algorithms: ['RS256'], clockTolerance: 120 }) as {
+      sub?: string | number;
+      nbf?: number;
+      iat?: number;
+    };
+  } catch (err) {
+    const now = Math.floor(Date.now() / 1000);
+    try {
+      const unverified = jwt.decode(accessToken) as { nbf?: number; iat?: number; exp?: number } | null;
+      logger.warn(
+        { now, nbf: unverified?.nbf, iat: unverified?.iat, exp: unverified?.exp },
+        'AllPost access token failed verification (clock skew diagnostic, no PII)',
+      );
+    } catch {
+      // decode failed too — nothing more to report
+    }
+    throw err;
+  }
   const sub = payload?.sub;
   if (sub === undefined || sub === null || sub === '') {
     throw new Error('AllPost access token has no subject');

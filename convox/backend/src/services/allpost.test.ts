@@ -79,6 +79,16 @@ describe('allpost SSO service', () => {
       const noSub = jwt.sign({}, priv, { algorithm: 'RS256' });
       expect(() => verifyAllpostAccessToken(noSub, pub)).toThrow(/subject/);
     });
+
+    it('tolerates issuer clock skew (nbf slightly in the future)', () => {
+      const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+      const pub = publicKey.export({ type: 'spki', format: 'pem' }).toString();
+      const priv = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+      const skewed = jwt.sign({ sub: '7', nbf: Math.floor(Date.now() / 1000) + 60 }, priv, {
+        algorithm: 'RS256',
+      });
+      expect(verifyAllpostAccessToken(skewed, pub)).toBe('7');
+    });
   });
 
   describe('code exchange', () => {
