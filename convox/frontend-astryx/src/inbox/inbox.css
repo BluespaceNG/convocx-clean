@@ -26,7 +26,7 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  background: var(--color-background-body, #f7f7fb);
+  background: var(--color-background-canvas, #fafafc);
 }
 
 .ccx-inbox__details {
@@ -228,42 +228,58 @@
 }
 
 /* ── Thread ─────────────────────────────────────────────── */
+/* ── Thread (Mixpost ConversationThreadHeader language) ───────────
+   Verified 2026-12-07: 52px bar (h-nav), 24px gutters, white surface,
+   hairline bottom border, 16px/600 name, 12px secondary meta, sm actions
+   with 8px gaps. Inbox-native extras kept: status pill, channel, unread. */
 .ccx-thread__head {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 10px 16px;
+  min-height: 52px;
+  padding: 0 24px;
   border-bottom: 1px solid var(--color-border, #e4e4ee);
   background: var(--color-background-card, #ffffff);
   flex-shrink: 0;
 }
 
 .ccx-thread__name {
-  font-size: 14px;
-  font-weight: 700;
+  font-size: 16px;
+  font-weight: 600;
   color: var(--color-text-primary, #0a0a14);
 }
 
 .ccx-thread__meta {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--color-text-secondary, #3a3a4e);
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 }
 
 .ccx-thread__actions {
   margin-left: auto;
   display: flex;
-  gap: 6px;
+  gap: 8px;
   align-items: center;
+}
+
+.ccx-thread__actions .astryx-button[data-variant="ghost"]:hover {
+  background: var(--control-nav-hover, rgba(0, 0, 0, 0.025));
 }
 
 .ccx-thread__body {
   flex: 1;
   overflow-y: auto;
   min-height: 0;
-  padding: 14px 20px 10px;
+  padding: 24px;
+  background: var(--color-background-canvas, #fafafc);
+}
+
+/* Message rhythm matches Mixpost space-y-m (18px). role=log is the stable
+   ChatMessageList container hook (core class names are obfuscated). */
+.ccx-thread__body [role="log"] {
+  gap: 18px;
 }
 
 .ccx-thread__state {
@@ -291,8 +307,9 @@
 }
 
 /* ── Composer ───────────────────────────────────────────── */
+/* ── Composer (Mixpost ConversationComposer: border-t, surface, 24/18) */
 .ccx-thread__composer {
-  padding: 8px 16px 12px;
+  padding: 18px 24px;
   border-top: 1px solid var(--color-border, #e4e4ee);
   background: var(--color-background-card, #ffffff);
   flex-shrink: 0;
