@@ -91,7 +91,7 @@
   align-items: center;
   gap: 10px;
   padding: 8px 10px;
-  border-radius: 8px;
+  border-radius: var(--radius-md, 6px);
   cursor: pointer;
   border: 1px solid transparent;
   margin-bottom: 1px;
@@ -378,7 +378,7 @@
   line-height: 1.5;
   color: var(--color-text-disabled, #a3a3b5);
   background: var(--color-background-muted, #f1f1f7);
-  border-radius: 8px;
+  border-radius: var(--radius-md, 6px);
   padding: 10px 12px;
 }
 
@@ -509,4 +509,21 @@
 .ccx-login__link:hover {
   color: var(--text-link-hover, #13823b);
   text-decoration: underline;
+}
+
+/* ── AllPost input parity (Mixpost Input md, verified 2026-12-07) ──────
+   h-9 (36px), px-s (12px), rounded-default (live: square), transition-all
+   200ms. Container-scoped so Astryx core class names can evolve freely. */
+.ccx-queue__search input,
+.ccx-thread__composer input,
+.ccx-thread__composer textarea,
+.ccx-login input {
+  min-height: var(--control-min-height, 36px);
+  padding-left: var(--control-input-padding-x, 12px);
+  padding-right: var(--control-input-padding-x, 12px);
+  border-radius: var(--control-radius, 0);
+  font-size: var(--control-font-size, 14px);
+  transition: border-color var(--control-transition, 200ms) ease-in-out,
+    box-shadow var(--control-transition, 200ms) ease-in-out,
+    background-color var(--control-transition, 200ms) ease-in-out;
 }
