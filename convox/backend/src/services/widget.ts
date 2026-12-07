@@ -69,7 +69,7 @@ export async function getWidgetConfig(
     enabled: row.is_active,
     name: row.channel_name || 'ConvoCX',
     greeting: row.greeting || 'Hi there! How can we help?',
-    primaryColor: row.primary_color || '#7c5cfc',
+    primaryColor: row.primary_color || '#1db954', // Allpost brand default
     chatBubble: '/chat-bubble.svg',
     siteKey,
   };
