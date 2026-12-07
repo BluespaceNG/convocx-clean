@@ -16,9 +16,12 @@ import { convocx, CONVOX_DEFAULT_THEME_MODE, registerConvocxTheme } from './them
 import { initErrorForwarder } from './telemetry/errorForwarder';
 import { AuthProvider } from './inbox/auth';
 import { App } from './App';
-import './theme/design-tokens.css';
 import '@astryxdesign/core/reset.css';
 import '@astryxdesign/core/astryx.css';
+// Brand tokens LAST: our overrides must win over the Astryx core cascade
+// (equal specificity resolves by source order). Verified 2026-12-07: with
+// tokens first, core atomic classes silently beat .astryx-button overrides.
+import './theme/design-tokens.css';
 
 registerConvocxTheme();
 initErrorForwarder();
