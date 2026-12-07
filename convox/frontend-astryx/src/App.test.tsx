@@ -152,8 +152,9 @@ describe('ConvoCX Astryx app (CON-845)', () => {
   });
 
   it('encodes light-default / dark-override brand tokens per Allpost brand system', () => {
-    expect(convocx.tokens['--color-accent']).toContain('#1db954');
-    expect(convocx.tokens['--color-background-body']).toContain('#f7f7fb');
+    // Allpost accent (#84e9f5) + Allpost canvas (#ffffff) — parity with CT112.
+    expect(convocx.tokens['--color-accent']).toContain('#84e9f5');
+    expect(convocx.tokens['--color-background-body']).toContain('#ffffff');
     expect(convocx.tokens['--color-background-surface']).toContain('#ffffff');
     expect(convocx.localTokens?.['--color-channel-whatsapp']).toBe('#25d366');
   });

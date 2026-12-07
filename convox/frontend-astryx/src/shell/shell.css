@@ -7,11 +7,11 @@
 }
 
 .ccx-page__title {
-  font-family: var(--font-family-heading, Inter, sans-serif);
+  font-family: var(--font-family-heading);
   font-size: 20px;
   line-height: 28px;
   font-weight: 600;
-  color: var(--color-text-primary, #0a0a14);
+  color: var(--color-text-primary);
   margin: 0 0 4px;
 }
 
@@ -92,31 +92,31 @@
   font-size: 14px;
   line-height: 22px;
   font-weight: 500;
-  color: var(--color-text-primary, #0a0a14);
+  color: var(--color-text-primary);
   transition: background-color 200ms ease-in-out;
 }
 
 [data-testid="shell-sidenav"] a svg,
 [data-testid="shell-sidenav"] button svg {
-  color: var(--color-text-secondary, #3a3a4e);
+  color: var(--color-text-secondary);
   flex-shrink: 0;
 }
 
 [data-testid="shell-sidenav"] a:hover,
 [data-testid="shell-sidenav"] button:hover {
-  background: var(--control-nav-hover, rgba(0, 0, 0, 0.025));
+  background: var(--control-nav-hover));
 }
 
 [data-testid="shell-sidenav"] a[aria-current="page"],
 [data-testid="shell-sidenav"] button[aria-current="page"] {
-  background: var(--control-nav-active, rgba(0, 0, 0, 0.05));
+  background: var(--control-nav-active));
 }
 
 [data-testid="shell-sidenav"] div[role="group"] > span:first-child > span:first-child {
   display: block;
   font-size: 12px;
   font-weight: 500;
-  color: var(--color-text-secondary, #3a3a4e);
+  color: var(--color-text-secondary);
   margin: 0 0 12px;
 }
 

@@ -10,7 +10,9 @@
     "build:widget": "vite build --config vite.widget.config.ts",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "tokens": "node scripts/build-tokens.mjs",
+    "prebuild": "node scripts/build-tokens.mjs"
   },
   "dependencies": {
     "@astryxdesign/core": "0.6.2",

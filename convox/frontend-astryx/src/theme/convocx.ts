@@ -1,74 +1,97 @@
 /**
  * ConvoCX Astryx theme — registered convocx brand theme.
  *
- * Source of truth: Allpost brand tokens (inherited); ConvoCX violet identity
- * preserved in brand-archive/convocx/ for future standalone use.
- *  - Brand primary  : #1db954 (Allpost live theme)
+ * ALL brand values come from src/theme/brand.json (the single source of
+ * truth; the design-tokens.css shipped to the browser is generated from the
+ * same file by scripts/build-tokens.mjs). No colour literals live here —
+ * to change the look, edit brand.json and run the sync script.
+ *
+ *  - Brand primary  : Allpost live theme (#1db954 ramp)
+ *  - Accent         : Allpost --color-accent #84e9f5 (Mixpost fg-accent pairing)
  *  - Light is the product default (PRD D8); dark is an opt-in override.
  *  - Token mapping follows CONVOX_ASTRYX_INTEGRATION.md §3.
  *
  * NOTE: The integration guide's snippet uses `createTheme(...)`. The public
- * @astryxdesign/core API ships `defineTheme(...)` + `registerTheme(...)` — the
- * same flat token-map theme object the guide describes, under the real names.
- * We export `convocxTheme` (defined) and `registerConvocxTheme()` (registered),
- * plus `convocx` as the canonical token object for consumers.
+ * @astryxdesign/core API ships `defineTheme(...)` + `registerTheme(...)` —
+ * the same flat token-map theme object the guide describes, under the real
+ * names. We export `convocxTheme` (defined) and `registerConvocxTheme()`
+ * (registered), plus `convocx` as the canonical token object for consumers.
  */
 import { defineTheme, registerTheme, type TokenValue } from '@astryxdesign/core/theme';
+import brand from './brand.json';
 
 /** Per-mode token value helper: [light, dark] tuple → light-dark() */
-const mode = (light: string, dark: string): TokenValue => [light, dark];
+const mode = (light: TokenValue, dark: TokenValue): TokenValue => [light, dark] as TokenValue;
 
+const C = brand.color as BrandColors;
+const T = brand.typography;
+
+/** brand.json, typed for the fields this module consumes. */
+interface BrandColors {
+  primary: Record<string, string> & { hoverFormula: string; activeFormula: string };
+  accent: {
+    base: string; fgLight: string; fgLightFallback: string;
+    fgDark: string; fgDarkFallback: string; muted: string; on: string;
+  };
+  status: Record<'success' | 'warning' | 'danger', {
+    light: string; dark: string; mutedFormula: string;
+    hoverFormula: string; hoverFallback: string;
+    activeFormula: string; activeFallback: string; fgDark?: string;
+  }>;
+  neutrals: { light: Record<string, string>; dark: Record<string, string> };
+  surface: Record<'canvas' | 'surface' | 'raised' | 'inverted', { light: string; dark: string }>;
+  text: { light: Record<string, string>; dark: Record<string, string> };
+  border: { light: Record<string, string>; dark: Record<string, string> };
+  wash: Record<string, any>;
+  link: Record<string, string>;
+  channel: Record<string, string>;
+}
+
+/** Canonical brand constants for TS consumers (widget, tests). */
 export const CONVOX_BRAND = {
-  primary: '#1db954',
-  primaryHover: '#17a34a',
-  primaryOnDarkHover: '#4adc7f',
-  canvasLight: '#f7f7fb',
-  canvasDark: '#0d0d18',
-  surfaceLight: '#ffffff',
-  surfaceDark: '#0a0a14',
-  surfaceRaisedLight: '#ffffff',
-  surfaceRaisedDark: '#15151f',
-  borderLight: '#e4e4ee',
-  borderDark: '#26263a',
-  textLight: '#0a0a14',
-  textDark: '#f0eef5',
-  textMutedLight: '#6b6b80',
-  textMutedDark: '#8d8da6',
-  textLinkLight: '#13823b',
-  textLinkDark: '#8ff0b3',
-  success: '#00714a',
-  warning: '#cc893d',
-  danger: '#a33131',
-  channel: {
-    whatsapp: '#25d366',
-    messenger: '#0084ff',
-    instagram: '#e1306c',
-    email: '#6b6b80',
-    sms: '#4399ff',
-    web: '#1db954',
-    telegram: '#29a9eb',
-  },
+  primary: C.primary['500'],
+  primaryHover: C.primary['600'],
+  primaryOnDarkHover: C.primary['400'],
+  accent: C.accent.base,
+  canvasLight: C.surface.canvas.light,
+  canvasDark: C.surface.canvas.dark,
+  surfaceLight: C.surface.surface.light,
+  surfaceDark: C.surface.surface.dark,
+  surfaceRaisedLight: C.surface.raised.light,
+  surfaceRaisedDark: C.surface.raised.dark,
+  borderLight: C.border.light.default,
+  borderDark: C.border.dark.default,
+  textLight: C.text.light.primary,
+  textDark: C.text.dark.primary,
+  textMutedLight: C.text.light.muted,
+  textMutedDark: C.text.dark.muted,
+  textLinkLight: C.link.light,
+  textLinkDark: C.link.dark,
+  success: C.status.success.light,
+  warning: C.status.warning.light,
+  danger: C.status.danger.light,
+  channel: { ...C.channel },
 } as const;
 
 export const convocx = defineTheme({
   name: 'convocx',
   // Brand typography: Inter is the sole family (loaded in index.html).
   typography: {
-    scale: { base: 16, ratio: 1.125 },
+    scale: { base: T.scaleBase, ratio: T.scaleRatio },
     body: {
-      family: 'Inter',
-      fallbacks: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif',
+      family: T.sans,
+      fallbacks: T.sansFallback,
       weight: 'normal',
     },
     heading: {
-      family: 'Inter',
-      fallbacks: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif',
+      family: T.sans,
+      fallbacks: T.sansFallback,
       weight: 'semibold',
       weights: { 1: 'bold', 2: 'bold', 3: 'bold' },
     },
     code: {
-      family: 'JetBrains Mono',
-      fallbacks: '"SF Mono", Monaco, Consolas, monospace',
+      family: T.mono,
+      fallbacks: T.monoFallback,
     },
   },
   // 4px base grid (1:1 with design-tokens.css --space-*).
@@ -76,67 +99,66 @@ export const convocx = defineTheme({
   // Brand motion: quick/standard default (design-tokens.css --duration-*).
   motion: { fast: 100, medium: 200, slow: 300, ratio: 0.75 },
   tokens: {
-    // Brand primary (accent) + hover, both modes.
-    '--color-accent': mode(CONVOX_BRAND.primary, CONVOX_BRAND.primary),
-    '--color-accent-muted': mode('#1db9541f', '#1db9542e'),
-    '--color-on-accent': mode('#ffffff', '#ffffff'),
-    '--color-text-accent': mode(CONVOX_BRAND.textLinkLight, CONVOX_BRAND.textLinkDark),
-    '--color-icon-accent': mode(CONVOX_BRAND.primary, '#8ff0b3'),
+    // Allpost accent (#84e9f5) + Mixpost fg-accent pairing, both modes.
+    '--color-accent': mode(C.accent.base, C.accent.base),
+    '--color-accent-muted': mode(C.accent.muted, C.accent.muted),
+    '--color-on-accent': mode(C.accent.on, C.accent.on),
+    '--color-text-accent': mode(C.accent.fgLight, C.accent.fgDark),
+    '--color-icon-accent': mode(C.accent.fgLight, C.accent.fgDark),
 
-    // Surfaces — light default, dark override on [data-theme=dark].
-    '--color-background-body': mode(CONVOX_BRAND.canvasLight, CONVOX_BRAND.canvasDark),
-    '--color-background-surface': mode(CONVOX_BRAND.surfaceLight, CONVOX_BRAND.surfaceDark),
-    '--color-background-card': mode(CONVOX_BRAND.surfaceLight, CONVOX_BRAND.surfaceDark),
-    '--color-background-popover': mode(CONVOX_BRAND.surfaceRaisedLight, CONVOX_BRAND.surfaceRaisedDark),
-    '--color-background-muted': mode('#f1f1f7', '#15151f'),
-    '--color-background-inverted': mode(CONVOX_BRAND.textLight, CONVOX_BRAND.textDark),
-    '--color-background-error-inverted': mode(CONVOX_BRAND.danger, CONVOX_BRAND.danger),
+    // Surfaces — light default, dark override.
+    '--color-background-body': mode(C.surface.canvas.light, C.surface.canvas.dark),
+    '--color-background-surface': mode(C.surface.surface.light, C.surface.surface.dark),
+    '--color-background-card': mode(C.surface.surface.light, C.surface.surface.dark),
+    '--color-background-popover': mode(C.surface.raised.light, C.surface.raised.dark),
+    // Thread canvas = Mixpost container-neutral-solid (2.5% black over canvas).
+    '--color-background-muted': mode(C.wash.mutedBg.light, C.wash.mutedBg.dark),
+    '--color-background-inverted': mode(C.surface.inverted.light, C.surface.inverted.dark),
+    '--color-background-error-inverted': mode(C.status.danger.light, C.status.danger.dark),
 
     // Text.
-    '--color-text-primary': mode(CONVOX_BRAND.textLight, CONVOX_BRAND.textDark),
-    '--color-text-secondary': mode('#3a3a4e', '#c7c5d8'),
-    '--color-text-disabled': mode('#a3a3b5', '#50506a'),
-    '--color-icon-primary': mode(CONVOX_BRAND.textLight, CONVOX_BRAND.textDark),
-    '--color-icon-secondary': mode('#6b6b80', '#8d8da6'),
-    '--color-icon-disabled': mode('#a3a3b5', '#50506a'),
+    '--color-text-primary': mode(C.text.light.primary, C.text.dark.primary),
+    '--color-text-secondary': mode(C.text.light.secondary, C.text.dark.secondary),
+    '--color-text-disabled': mode(C.text.light.disabled, C.text.dark.disabled),
+    '--color-icon-primary': mode(C.text.light.primary, C.text.dark.primary),
+    '--color-icon-secondary': mode(C.text.light.muted, C.text.dark.muted),
+    '--color-icon-disabled': mode(C.text.light.disabled, C.text.dark.disabled),
 
     // Borders.
-    '--color-border': mode(CONVOX_BRAND.borderLight, CONVOX_BRAND.borderDark),
-    '--color-border-emphasized': mode('#cfd0dc', '#363650'),
-    '--color-skeleton': mode('#e4e4ee', '#26263a'),
-    '--color-track': mode('#cfd0dc', '#363650'),
+    '--color-border': mode(C.border.light.default, C.border.dark.default),
+    '--color-border-emphasized': mode(C.border.light.strong, C.border.dark.strong),
+    '--color-skeleton': mode(C.wash.skeleton.light, C.wash.skeleton.dark),
+    '--color-track': mode(C.wash.track.light, C.wash.track.dark),
 
     // Overlays.
-    '--color-overlay': mode('rgba(10, 10, 20, 0.45)', 'rgba(0, 0, 0, 0.60)'),
-    '--color-overlay-hover': mode('rgba(29, 185, 84, 0.06)', 'rgba(29, 185, 84, 0.10)'),
-    '--color-overlay-pressed': mode('rgba(29, 185, 84, 0.12)', 'rgba(29, 185, 84, 0.16)'),
-    '--color-neutral': mode('rgba(10, 10, 20, 0.06)', 'rgba(240, 238, 245, 0.10)'),
-    '--color-tint-hover': mode('#0a0a14', '#f0eef5'),
-    '--color-shadow': mode('rgba(10, 10, 20, 0.08)', 'rgba(0, 0, 0, 0.5)'),
+    '--color-overlay': mode(C.wash.overlay.light, C.wash.overlay.dark),
+    '--color-overlay-hover': mode('color-mix(in srgb, var(--color-primary-500) 6%, transparent)', 'color-mix(in srgb, var(--color-primary-500) 10%, transparent)'),
+    '--color-overlay-pressed': mode('color-mix(in srgb, var(--color-primary-500) 12%, transparent)', 'color-mix(in srgb, var(--color-primary-500) 16%, transparent)'),
+    '--color-neutral': mode(C.wash.navActive.light, C.wash.navActive.dark),
+    '--color-tint-hover': mode(C.surface.inverted.light, C.surface.inverted.dark),
+    '--color-shadow': mode('rgba(0, 0, 0, 0.08)', 'rgba(0, 0, 0, 0.5)'),
 
-    // Semantic status (design-tokens.css §3.2).
-    '--color-success': mode('#16a34a', CONVOX_BRAND.success),
-    '--color-success-muted': mode('#22c55e2e', '#22c55e29'),
+    // Semantic status (Mixpost values; dark uses Mixpost dark fg).
+    '--color-success': mode(C.status.success.light, C.status.success.dark),
+    '--color-success-muted': mode(C.status.success.mutedFormula, C.status.success.mutedFormula),
     '--color-on-success': mode('#ffffff', '#ffffff'),
-    '--color-warning': mode('#d97706', CONVOX_BRAND.warning),
-    '--color-warning-muted': mode('#f59e0b2e', '#f59e0b29'),
-    '--color-on-warning': mode('#ffffff', '#0a0a14'),
-    '--color-error': mode('#dc2626', CONVOX_BRAND.danger),
-    '--color-error-muted': mode('#ef44442e', '#ef444429'),
+    '--color-warning': mode(C.status.warning.light, C.status.warning.dark),
+    '--color-warning-muted': mode(C.status.warning.mutedFormula, C.status.warning.mutedFormula),
+    '--color-on-warning': mode('#ffffff', '#ffffff'),
+    '--color-error': mode(C.status.danger.light, C.status.danger.dark),
+    '--color-error-muted': mode(C.status.danger.mutedFormula, C.status.danger.mutedFormula),
     '--color-on-error': mode('#ffffff', '#ffffff'),
-
-    },
+  },
+  // NOTE: --color-background-canvas (thread wash) and --color-accent-strong
+  // are ConvoCX-local names defined in the GENERATED design-tokens.css —
+  // Astryx's TokenName union doesn't know them, so they ship via CSS only.
   // Channel identity (reserved — never generic UI accents). These are
   // ConvoCX-local custom-property names, declared via localTokens.
-  localTokens: {
-    '--color-channel-whatsapp': CONVOX_BRAND.channel.whatsapp,
-    '--color-channel-messenger': CONVOX_BRAND.channel.messenger,
-    '--color-channel-instagram': CONVOX_BRAND.channel.instagram,
-    '--color-channel-email': CONVOX_BRAND.channel.email,
-    '--color-channel-sms': CONVOX_BRAND.channel.sms,
-    '--color-channel-web': CONVOX_BRAND.channel.web,
-    '--color-channel-telegram': CONVOX_BRAND.channel.telegram,
-  },
+  localTokens: Object.fromEntries(
+    Object.entries(C.channel)
+      .filter(([name]) => !name.startsWith('$'))
+      .map(([name, value]) => [`--color-channel-${name}`, value]),
+  ) as Record<string, string>,
 });
 
 /** Register convocx under its stable name (SSR-safe resolvers + preview). */
