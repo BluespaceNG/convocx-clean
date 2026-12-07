@@ -36,7 +36,7 @@ on:
 
 env:
   REGISTRY: ghcr.io
-  IMAGE_BASE: ghcr.io/bluespaceng/convocx/convox
+  IMAGE_BASE: ghcr.io/bluespaceng/convocx-clean/convox
 
 jobs:
   # ── Compute short SHA (used by build, deploy, and rollback) ──

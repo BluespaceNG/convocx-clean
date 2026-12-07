@@ -8,7 +8,7 @@
 # LXC note: AppArmor is disabled in prod compose. No need to re-declare here.
 services:
   backend:
-    image: ghcr.io/bluespaceng/convocx/convox:develop-backend
+    image: ghcr.io/bluespaceng/convocx-clean/convox:develop-backend
     pull_policy: always
     environment:
       NODE_ENV: staging
@@ -24,7 +24,7 @@ services:
       - "traefik.http.services.convocx-api-staging.loadbalancer.server.port=3001"
 
   frontend:
-    image: ghcr.io/bluespaceng/convocx/convox:develop-frontend
+    image: ghcr.io/bluespaceng/convocx-clean/convox:develop-frontend
     pull_policy: always
     labels:
       - "traefik.enable=true"
