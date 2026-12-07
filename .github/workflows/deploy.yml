@@ -5,6 +5,12 @@ name: Build & Deploy
 #   main    → auto-deploys to production (only updated when the Product Lead asks)
 # Images are tagged per branch: develop-backend/-frontend, main-backend/-frontend,
 # plus immutable sha-<short>-* tags for rollback.
+# Concurrency: rapid merges used to race tag pushes (stale run overwrote fresh
+# floating tags — seen 2026-12-07). Newer pushes cancel superseded runs so the
+# floating tag always ends on the newest commit.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 on:
   push:
     branches: [develop, main]
