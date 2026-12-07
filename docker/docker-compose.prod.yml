@@ -126,7 +126,7 @@ services:
     build:
       context: ../convox/backend
       dockerfile: Dockerfile
-    image: ghcr.io/bluespaceng/convocx/convox:main-backend
+    image: ghcr.io/bluespaceng/convocx-clean/convox:main-backend
     container_name: convox-backend
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
@@ -198,7 +198,7 @@ services:
     build:
       context: ../frontend
       dockerfile: Dockerfile
-    image: ghcr.io/bluespaceng/convocx/convox:main-frontend
+    image: ghcr.io/bluespaceng/convocx-clean/convox:main-frontend
     container_name: convox-frontend
     labels:
       - "traefik.enable=true"
