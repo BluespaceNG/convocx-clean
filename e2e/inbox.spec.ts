@@ -261,9 +261,11 @@ test.describe('Inbox E2E', () => {
         localStorage.setItem('convox_token', token);
       }, testToken);
       await page.goto('/inbox');
-      // The inbox page should show the conversation list sidebar
-      // (empty state when the workspace has no conversations yet).
-      await expect(page.locator('input[placeholder*="Search"]').or(page.getByText(/No conversations/i))).toBeVisible({
+      // The inbox page always shows the conversation list sidebar with its
+      // search box (plus the empty state when the workspace has no
+      // conversations yet). Assert the search box directly: pairing it with
+      // the empty-state text in one locator trips strict mode when both show.
+      await expect(page.getByRole('searchbox', { name: 'Search conversations' })).toBeVisible({
         timeout: 10000,
       });
     });
