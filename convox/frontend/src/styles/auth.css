@@ -3,7 +3,7 @@
 .auth-page{font-family:var(--font-sans);background:var(--bg-canvas);color:var(--text-primary);display:flex;align-items:center;justify-content:center;min-height:100vh;padding:var(--space-4);position:relative;overflow-x:hidden}
 
 /* ===== LOGIN ===== */
-.auth-page::before{content:'';position:absolute;top:-50%;left:-20%;width:70%;height:70%;background:radial-gradient(ellipse at center,rgba(124,92,252,0.08) 0%,transparent 70%);pointer-events:none}
+.auth-page::before{content:'';position:absolute;top:-50%;left:-20%;width:70%;height:70%;background:radial-gradient(ellipse at center,rgba(29,185,84,0.08) 0%,transparent 70%);pointer-events:none}
 .auth-page::after{content:'';position:absolute;bottom:-30%;right:-15%;width:60%;height:60%;background:radial-gradient(ellipse at center,rgba(13,148,136,0.06) 0%,transparent 70%);pointer-events:none}
 .auth-page .login-card{background:var(--bg-surface);border-radius:var(--radius-xl);box-shadow:var(--shadow-lg);width:100%;max-width:440px;padding:var(--space-10);position:relative;z-index:1;border:1px solid var(--border-subtle)}
 .auth-page .brand{display:flex;align-items:center;justify-content:center;gap:var(--space-3);margin-bottom:var(--space-2)}

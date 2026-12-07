@@ -215,7 +215,7 @@ export function ConversationQueue({
                 <div className="ccx-queue__row-preview">
                   <span
                     className="ccx-channel-dot"
-                    style={{ background: `var(--color-channel-${c.channel_platform ?? 'web'}, #7c5cfc)` }}
+                    style={{ background: `var(--color-channel-${c.channel_platform ?? 'web'}, #1db954)` }}
                   />
                   <span className="ccx-queue__row-preview-text">
                     {preview || channelLabel(c.channel_platform) || 'No messages yet'}
@@ -225,7 +225,7 @@ export function ConversationQueue({
                 {(c.labels?.length ?? 0) > 0 && (
                   <div className="ccx-queue__row-labels">
                     {c.labels!.map((l) => (
-                      <span key={l.id} className="ccx-queue__label" style={{ background: l.color || 'var(--color-accent, #7c5cfc)' }}>
+                      <span key={l.id} className="ccx-queue__label" style={{ background: l.color || 'var(--color-accent, #1db954)' }}>
                         {l.name}
                       </span>
                     ))}

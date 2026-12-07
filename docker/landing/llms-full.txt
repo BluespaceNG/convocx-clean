@@ -100,7 +100,7 @@ Global SMBs, e-commerce shops, support teams, and solopreneurs looking for an af
 - **Name:** ConvoCX
 - **Tagline:** "Every conversation, one inbox."
 - **Voice:** Connected, Efficient, Friendly, Clear, Reliable
-- **Colors:** Primary Violet (#7C3AED), Emerald Accent (#059669), Dark theme default
+- **Colors:** Allpost brand system — Primary Green (#1db954 scale), info/success/warning/danger per Allpost live theme, Inter, light default with dark override. (Standalone violet identity archived in-repo for future use.)
 - **Font:** Inter (UI/body), JetBrains Mono (code)
 - **Parent:** Bluespace Technology
 

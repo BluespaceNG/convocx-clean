@@ -95,8 +95,8 @@ export function ConversationDetails({
             {labels.map((l) => {
               const active = (conversation.labels ?? []).some((cl) => cl.id === l.id);
               return (
-                <span key={l.id} className={`ccx-tag${active ? ' is-active' : ''}`} style={{ background: active ? l.color || 'var(--color-accent, #7c5cfc)' : undefined }}>
-                  <span className="ccx-tag__dot" style={{ background: l.color || 'var(--color-accent, #7c5cfc)' }} />
+                <span key={l.id} className={`ccx-tag${active ? ' is-active' : ''}`} style={{ background: active ? l.color || 'var(--color-accent, #1db954)' : undefined }}>
+                  <span className="ccx-tag__dot" style={{ background: l.color || 'var(--color-accent, #1db954)' }} />
                   {l.name}
                   <Button
                     label={active ? `Remove label ${l.name}` : `Add label ${l.name}`}
