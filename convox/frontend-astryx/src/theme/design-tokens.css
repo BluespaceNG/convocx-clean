@@ -331,6 +331,10 @@
   --control-transition: 200ms;
   --control-primary-hover: var(--color-primary-600, #17a34a);
   --control-primary-active: var(--color-primary-700, #13823b);
+  /* Thread canvas: Mixpost thread column is a barely-there neutral wash
+     (bg-container-neutral) so inbound ghost rows read on canvas and outbound
+     primary-50 panels lift off it. Dark-mode value is a follow-up. */
+  --color-background-canvas: #fafafc;
   /* Sidebar washes match Mixpost black-alpha neutrals (light theme).
      Dark-mode tuning is a visual-sign-off follow-up. */
   --control-nav-hover: rgba(0, 0, 0, 0.025);
