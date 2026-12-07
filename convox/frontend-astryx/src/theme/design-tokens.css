@@ -1,234 +1,298 @@
 /* ============================================================================
-   ConvoCX Design Tokens  —  V1.0.0
-   Single source of truth for the ConvoCX product UI.
-   Brand primary: #1db954  |  Dark surface: #0a0a14  |  Light text: #f0eef5
-   Type: Inter  |  Display wordmark: "Convo" (600) + "CX" (800)
-   Logo: Chat Bubble (logos/chat-bubble.svg) — the ONLY approved logo.
-         Chat-bubble outline in #1db954, white bubble body, three white
-         conversation dots. No background; recolour the same artwork when
-         placed on the primary colour #1db954 (white outline, primary dots).
-   Astryx: tokens map 1:1 onto the Astryx theme system (@astryxdesign/core).
-           See CONVOX_ASTRYX_INTEGRATION.md for the component mapping.
-   ----------------------------------------------------------------------------
-   Usage: reference token names (*never* raw values) in component CSS.
-   Light theme is default; [data-theme="dark"] overrides.
-   Accessibility: every text/background pair below meets WCAG 2.1 AA (>=4.5:1
-   for normal text, >=3:1 for large text / UI components).
+   ConvoCX Design Tokens — v2.1.0  (GENERATED — do not edit)
+   Single source of truth: src/theme/brand.json — edit that, then run:
+     node scripts/build-tokens.mjs
+   Sources: Mixpost live theme (CT112, app_color=custom) — primary ramp, accent, canvas, surfaces, navigation, radii, Inter
+            Mixpost vendor CSS (app bundle) — status fg/hover/active, alpha washes, link colors, thread-canvas and sunken formulas
+   Verified: 2026-12-08 against /vendor/mixpost/assets/app-CurufLuz.css on the live AllPost instance
+   Values that differ per mode are declared here (light, the product default)
+   and overridden in the [data-theme="dark"] block below.
    ========================================================================== */
 
 :root {
-  /* ---- Color / Primitive (shared) ---- */
-  --color-primary-50:  #f0fdf4;
+  --color-primary-50: #f0fdf4;
   --color-primary-100: #dbfde6;
   --color-primary-200: #baf8cf;
   --color-primary-300: #8ff0b3;
   --color-primary-400: #4adc7f;
-  --color-primary-500: #1db954;  /* BRAND PRIMARY */
-  --color-primary-600: #17a34a;  /* AA text on light (5.57:1) */
-  --color-primary-700: #13823b;  /* AAA text on light (8.10:1) */
+  --color-primary-500: #1db954;
+  --color-primary-600: #17a34a;
+  --color-primary-700: #13823b;
   --color-primary-800: #156633;
   --color-primary-900: #13542c;
   --color-primary-950: #0b3d20;
+  --color-primary-hover: color-mix(in srgb, var(--color-primary-500) 85%, black);
+  --color-primary-active: color-mix(in srgb, var(--color-primary-500) 72%, black);
+  
+  /* Allpost accent (#84e9f5) — fg pairs text with accent surfaces (Mixpost fg-accent) */
+  --color-accent: #84e9f5;
+  --color-accent-fg: #3b696e;
+  --color-accent-fg: color-mix(in srgb, var(--color-accent) 45%, black);
+  --color-accent-muted: #84e9f533;
+  --color-accent-muted: color-mix(in srgb, var(--color-accent) 20%, transparent);
+  --color-on-accent: #06222a;
+  
+  --color-success: #00714a;
+  --color-success-hover: #005a3b;
+  --color-success-hover: color-mix(in srgb, var(--color-success) 80%, black);
+  --color-success-active: #004d32;
+  --color-success-active: color-mix(in srgb, var(--color-success) 68%, black);
+  --color-success-muted: color-mix(in srgb, var(--color-success) 25%, var(--color-surface));
+  --color-warning: #cc893d;
+  --color-warning-hover: #d49b5a;
+  --color-warning-hover: color-mix(in srgb, var(--color-warning) 85%, white);
+  --color-warning-active: #daaa73;
+  --color-warning-active: color-mix(in srgb, var(--color-warning) 72%, white);
+  --color-warning-muted: color-mix(in srgb, var(--color-warning) 25%, var(--color-surface));
+  --color-danger: #a33131;
+  --color-danger-hover: #822727;
+  --color-danger-hover: color-mix(in srgb, var(--color-danger) 80%, black);
+  --color-danger-active: #6f2121;
+  --color-danger-active: color-mix(in srgb, var(--color-danger) 68%, black);
+  --color-danger-muted: color-mix(in srgb, var(--color-danger) 25%, var(--color-surface));
+  
+  --color-neutral-0: #ffffff;
+  --color-neutral-50: #f9f9f9;
+  --color-neutral-100: #f2f2f2;
+  --color-neutral-200: rgba(0, 0, 0, 0.10);
+  --color-neutral-300: rgba(0, 0, 0, 0.20);
+  --color-neutral-400: rgba(0, 0, 0, 0.35);
+  --color-neutral-500: rgba(0, 0, 0, 0.55);
+  --color-neutral-600: rgba(0, 0, 0, 0.70);
+  --color-neutral-700: rgba(0, 0, 0, 0.78);
+  --color-neutral-800: #222224;
+  --color-neutral-900: #131315;
+  
+  /* Channel identity (conversation avatars) */
+  --color-channel-whatsapp: #25d366;
+  --color-channel-messenger: #0084ff;
+  --color-channel-instagram: #e4405f;
+  --color-channel-email: #6b6b80;
+  --color-channel-sms: #4399ff;
+  --color-channel-web: #1db954;
+  --color-channel-telegram: #29a9eb;
+  --color-channel-twitter: #000000;
+  --color-channel-facebook: #1877f2;
+  --color-channel-linkedin: #0a66c2;
+  --color-channel-line: #00c300;
+  --color-channel-voice: #f97316;
+  --color-channel-tiktok: #fe2c55;
+  --color-channel-api: #6366f1;
+  
+  /* Links (Mixpost link blue) */
+  --color-link: #1a6ac9;
+  --color-link-hover: #1555a1;
+  --color-link-hover: color-mix(in srgb, var(--color-link) 80%, black);
+  
+  --brand-white: #ffffff;
+}
 
-  --color-accent-50:  #eef4fb;
-  --color-accent-100: #dbe7f5;
-  --color-accent-200: #b9cfe9;
-  --color-accent-300: #8fb0d8;
-  --color-accent-400: #5b8ac2;
-  --color-accent-500: #255999;
-  --color-accent-600: #1e4a80;
-  --color-accent-700: #173a66;  /* AA text on light (5.36:1) */
-
-  --color-success-50:  #f0fdf4;
-  --color-success-100: #dcfce7;
-  --color-success-500: #00714a;  /* AA on dark (8.64:1) → dark-mode text */
-  --color-success-600: #005a3b;
-  --color-success-700: #004a31;  /* AA text on light (5.02:1) */
-
-  --color-warning-50:  #fffbeb;
-  --color-warning-100: #fef3c7;
-  --color-warning-500: #cc893d;  /* AA on dark (9.17:1) → dark-mode text */
-  --color-warning-600: #a86f2c;
-  --color-warning-700: #8f5d22;  /* AA text on light (5.02:1) */
-
-  --color-danger-50:   #fef2f2;
-  --color-danger-100:  #fee2e2;
-  --color-danger-500:  #a33131;  /* AA on dark (5.23:1) → dark-mode text */
-  --color-danger-600:  #822727;  /* AA text on light (4.83:1) */
-  --color-danger-700:  #6b1f1f;  /* AA text on light (6.47:1) */
-
-  --color-neutral-0:   #ffffff;
-  --color-neutral-50:  #f7f7fb;
-  --color-neutral-100: #f1f1f7;
-  --color-neutral-200: #e4e4ee;
-  --color-neutral-300: #cfd0dc;
-  --color-neutral-400: #a3a3b5;
-  --color-neutral-500: #6b6b80;
-  --color-neutral-600: #4b4b63;  /* AA text on light (8.45:1) */
-  --color-neutral-700: #3a3a4e;
-  --color-neutral-800: #1a1a2e;  /* wordmark dark text */
-  --color-neutral-900: #0a0a14;  /* dark surface / ink */
-
-  /* Brand surfaces extracted from final logo system */
-  --brand-dark-surface:   #0a0a14;
-  --brand-light-text:     #f0eef5;
-  --brand-white:          #ffffff;
-
-  /* Channel identity colors (unified-inbox conversation avatars) */
-  --color-channel-whatsapp:   #25d366;
-  --color-channel-messenger:  #0084ff;
-  --color-channel-instagram:  #e1306c;
-  --color-channel-email:      #6b6b80;
-  --color-channel-sms:       #4399ff;
-  --color-channel-web:        #1db954;
-  --color-channel-telegram:  #29a9eb;
-
-  /* ============================================================================
-     SEMANTIC TOKENS — LIGHT THEME (default)
-     Components reference *only* these semantic tokens.
-     ========================================================================== */
-
+:root {
   /* Surfaces */
-  --bg-canvas:         var(--color-neutral-50);   /* app background */
-  --bg-surface:        var(--color-neutral-0);    /* cards, panels */
-  --bg-surface-raised: var(--color-neutral-0);   /* modals, popover */
-  --bg-surface-sunken: var(--color-neutral-100); /* inset tracks, inputs bg */
-  --bg-overlay:        rgba(10, 10, 20, 0.45);   /* modal scrim */
-  --bg-primary:        var(--color-primary-500);  /* primary fills, logo bar */
-
+  --bg-canvas: #ffffff;
+  --bg-surface: #ffffff;
+  --bg-surface-raised: #ffffff;
+  --bg-surface-sunken: #f2f2f2;
+  --bg-surface-sunken: color-mix(in srgb, black 5%, white);
+  --bg-overlay: rgba(0, 0, 0, 0.45);
+  --bg-primary: var(--color-primary-500);
+  
   /* Text */
-  --text-primary:      var(--color-neutral-900);  /* 19.69:1 */
-  --text-secondary:    var(--color-neutral-700);  /* 11.08:1 */
-  --text-muted:        var(--color-neutral-500);
-  --text-disabled:     var(--color-neutral-400);
-  --text-on-primary:   var(--brand-white);       /* large/UI on #1db954: 4.38 (AA-large) */
-  --text-on-accent:    var(--brand-white);
-  --text-link:         var(--color-primary-600);  /* 5.57:1 AA */
-  --text-link-hover:   var(--color-primary-700); /* 8.10:1 AAA */
-
+  --text-primary: rgba(0, 0, 0, 0.90);
+  --text-secondary: rgba(0, 0, 0, 0.60);
+  --text-muted: rgba(0, 0, 0, 0.55);
+  --text-disabled: rgba(0, 0, 0, 0.30);
+  --text-on-primary: var(--brand-white);
+  --text-on-accent: #06222a;
+  --text-link: #1a6ac9;
+  --text-link-hover: #1555a1;
+  --text-link-hover: color-mix(in srgb, var(--color-link) 80%, black);
+  
   /* Borders */
-  --border-default:     var(--color-neutral-200);
-  --border-strong:      var(--color-neutral-300);
-  --border-subtle:      var(--color-neutral-100);
-  --border-focus:       var(--color-primary-500);
-  --border-primary:     var(--color-primary-500);
-
+  --border-default: rgba(0, 0, 0, 0.10);
+  --border-strong: rgba(0, 0, 0, 0.20);
+  --border-subtle: rgba(0, 0, 0, 0.05);
+  --border-focus: var(--color-primary-500);
+  --border-primary: var(--color-primary-500);
+  
   /* Interactive / primary */
-  --interactive-primary:        var(--color-primary-500);
-  --interactive-primary-hover:  var(--color-primary-600);
-  --interactive-primary-active: var(--color-primary-700);
+  --interactive-primary: var(--color-primary-500);
+  --interactive-primary-hover: var(--color-primary-hover);
+  --interactive-primary-active: var(--color-primary-active);
   --interactive-primary-subtle: var(--color-primary-50);
   --interactive-primary-subtle-hover: var(--color-primary-100);
-
+  
   /* Status fills / icons */
-  --status-success-bg:   var(--color-success-50);
-  --status-success-fg:   var(--color-success-700);
-  --status-warning-bg:   var(--color-warning-50);
-  --status-warning-fg:   var(--color-warning-700);
-  --status-danger-bg:    var(--color-danger-50);
-  --status-danger-fg:    var(--color-danger-700);
-
+  --status-success-bg: var(--color-success-muted);
+  --status-success-fg: var(--color-success-active);
+  --status-warning-bg: var(--color-warning-muted);
+  --status-warning-fg: var(--color-warning-active);
+  --status-danger-bg: var(--color-danger-muted);
+  --status-danger-fg: var(--color-danger-active);
+  
   /* Avatars */
-  --avatar-default-bg:   var(--color-primary-100);
-  --avatar-default-fg:   var(--color-primary-700);
-  --avatar-online-ring:  var(--color-success-500);
+  --avatar-default-bg: var(--color-primary-100);
+  --avatar-default-fg: var(--color-primary-700);
+  --avatar-online-ring: var(--color-success);
   --avatar-offline-ring: var(--color-neutral-300);
+  
+  /* Focus ring (Allpost: primary wash) */
+  --focus-ring: 0 0 0 3px var(--color-primary-200);
+  --focus-ring-inset: inset 0 0 0 2px var(--color-primary-400);
+  
+  /* Shadows */
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.05);
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.04);
+  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.08), 0 2px 4px rgba(0, 0, 0, 0.04);
+  --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.10), 0 4px 8px rgba(0, 0, 0, 0.06);
+  --shadow-xl: 0 24px 56px rgba(0, 0, 0, 0.14), 0 8px 16px rgba(0, 0, 0, 0.08);
+  --shadow-primary: 0 8px 20px rgba(29, 185, 84, 0.32);
+  --shadow-primary: 0 8px 20px color-mix(in srgb, var(--color-primary-500) 32%, transparent);
+  --shadow-primary-lg: 0 16px 40px rgba(29, 185, 84, 0.28);
+  --shadow-primary-lg: 0 16px 40px color-mix(in srgb, var(--color-primary-500) 28%, transparent);
+}
 
-  /* Focus ring (visible on light + dark, AA 3:1) */
-  --focus-ring:          0 0 0 3px var(--color-primary-200);
-  --focus-ring-inset:    inset 0 0 0 2px var(--color-primary-400);
+:root {
+  /* Surfaces (Astryx runtime names — same values as the semantic set above) */
+  --color-background-body: #ffffff;
+  --color-background-surface: #ffffff;
+  --color-background-card: #ffffff;
+  --color-background-popover: #ffffff;
+  --color-background-canvas: #f9f9f9;
+  --color-background-canvas: color-mix(in srgb, black 2.5%, var(--color-canvas));
+  --color-background-muted: #f2f2f2;
+  --color-background-muted: color-mix(in srgb, black 5%, white);
+  --color-background-inverted: #131315;
+  --color-background-error-inverted: #a33131;
+  
+  /* Text + icons */
+  --color-text-primary: rgba(0, 0, 0, 0.90);
+  --color-text-secondary: rgba(0, 0, 0, 0.60);
+  --color-text-disabled: rgba(0, 0, 0, 0.30);
+  --color-icon-primary: rgba(0, 0, 0, 0.90);
+  --color-icon-secondary: rgba(0, 0, 0, 0.55);
+  --color-icon-disabled: rgba(0, 0, 0, 0.30);
+  --color-text-accent: #3b696e;
+  --color-text-accent: color-mix(in srgb, var(--color-accent) 45%, black);
+  --color-icon-accent: #3b696e;
+  --color-icon-accent: color-mix(in srgb, var(--color-accent) 45%, black);
+  
+  /* Borders, tracks, overlays */
+  --color-border: rgba(0, 0, 0, 0.10);
+  --color-border-emphasized: rgba(0, 0, 0, 0.20);
+  --color-skeleton: rgba(0, 0, 0, 0.10);
+  --color-track: rgba(0, 0, 0, 0.20);
+  --color-overlay: rgba(0, 0, 0, 0.45);
+  --color-overlay-hover: color-mix(in srgb, var(--color-primary-500) 6%, transparent);
+  --color-overlay-pressed: color-mix(in srgb, var(--color-primary-500) 12%, transparent);
+  --color-neutral: rgba(0, 0, 0, 0.05);
+  --color-tint-hover: #131315;
+  --color-shadow: rgba(0, 0, 0, 0.08);
+  
+  /* Semantic status (runtime names — alias the primitive tokens) */
+  --color-success-muted: var(--color-success-muted);
+  --color-on-success: var(--brand-white);
+  --color-warning-muted: var(--color-warning-muted);
+  --color-on-warning: var(--brand-white);
+  --color-error: var(--color-danger);
+  --color-error-muted: var(--color-danger-muted);
+  --color-on-error: var(--brand-white);
+  
+  /* Accent runtime extras */
+  --color-accent-strong: var(--color-primary-600);
+}
 
-  /* ---- Typography ---- */
-  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  --font-mono: "JetBrains Mono", "SF Mono", ui-monospace, "Cascadia Code", monospace;
-
-  --font-weight-regular:  400;
-  --font-weight-medium:   500;
+:root {
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-mono: "JetBrains Mono", "SF Mono", Monaco, Consolas, monospace;
+  
+  --font-weight-regular: 400;
+  --font-weight-medium: 500;
   --font-weight-semibold: 600;
-  --font-weight-bold:     700;
+  --font-weight-bold: 700;
   --font-weight-extrabold: 800;
-
-  /* Modular scale (ratio 1.125), base 16px */
-  --text-xs:     12px;  --text-xs--lh: 1.33;   /* 16 */
-  --text-sm:     14px;  --text-sm--lh: 1.43;   /* 20 */
-  --text-base:   16px;  --text-base--lh: 1.5;  /* 24 */
-  --text-md:     18px;  --text-md--lh: 1.45;   /* 26 */
-  --text-lg:     20px;  --text-lg--lh: 1.4;    /* 28 */
-  --text-xl:     24px;  --text-xl--lh: 1.33;   /* 32 */
-  --text-2xl:    30px;  --text-2xl--lh: 1.27;  /* 38 */
-  --text-3xl:    36px;  --text-3xl--lh: 1.22;  /* 44 */
-  --text-4xl:    48px;  --text-4xl--lh: 1.15;  /* 56 */
-  --text-display:  60px;--text-display--lh:1.1; /* 66 */
-
-  /* Type roles */
+  
+  --text-xs: 12px;  --text-xs--lh: 1.33;
+  --text-sm: 14px;  --text-sm--lh: 1.43;
+  --text-base: 16px;  --text-base--lh: 1.5;
+  --text-md: 18px;  --text-md--lh: 1.45;
+  --text-lg: 20px;  --text-lg--lh: 1.4;
+  --text-xl: 24px;  --text-xl--lh: 1.33;
+  --text-2xl: 30px;  --text-2xl--lh: 1.27;
+  --text-3xl: 36px;  --text-3xl--lh: 1.22;
+  --text-4xl: 48px;  --text-4xl--lh: 1.15;
+  --text-display: 60px;  --text-display--lh: 1.1;
+  
   --heading-family: var(--font-sans);
   --heading-weight: var(--font-weight-semibold);
-  --body-family:    var(--font-sans);
-  --body-weight:    var(--font-weight-regular);
-  --label-weight:   var(--font-weight-medium);
-
-  /* ---- Spacing (4px base grid) ---- */
-  --space-0:  0;
-  --space-1:  4px;
-  --space-2:  8px;
-  --space-3:  12px;
-  --space-4:  16px;
-  --space-5:  20px;
-  --space-6:  24px;
-  --space-8:  32px;
+  --body-family: var(--font-sans);
+  --body-weight: var(--font-weight-regular);
+  --label-weight: var(--font-weight-medium);
+  
+  /* Spacing (4px base grid) */
+  --space-0: 0;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
   --space-10: 40px;
   --space-12: 48px;
   --space-16: 64px;
   --space-20: 80px;
   --space-24: 96px;
-
+  --space-14: 56px;
+  --space-0p5: 2px;
+  --space-1p5: 6px;
+  --space-2p5: 10px;
+  
   /* Layout */
-  --sidebar-width:        260px;
-  --sidebar-collapsed:    72px;
+  --sidebar-width: 260px;
+  --sidebar-collapsed: 72px;
   --conversation-list-width: 360px;
-  --app-max-width:        1440px;
-  --content-padding:      var(--space-6);
-
-  /* ---- Radii ---- */
+  --app-max-width: 1440px;
+  --content-padding: var(--space-6);
+  --avatar-md: 2.5rem;
+  --composer-height: 64px;
+  --message-header-height: 56px;
+  --container-xs: 480px;
+  --container-sm: 640px;
+  --container-md: 768px;
+  --container-lg: 1024px;
+  --container-xl: 1280px;
+  
+  /* Radii (Allpost live: sharp controls) */
   --radius-none: 0;
-  --radius-sm:   4px;
-  --radius-md:   6px;
-  --radius-lg:   12px;
-  --radius-xl:   16px;
-  --radius-2xl:  24px;   /* matches logo mark rx=24 on 100 box */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-2xl: 24px;
   --radius-pill: 999px;
   --radius-circle: 50%;
-
-  /* ---- Shadows (light) ---- */
-  --shadow-xs: 0 1px 2px rgba(10, 10, 20, 0.05);
-  --shadow-sm: 0 1px 3px rgba(10, 10, 20, 0.08), 0 1px 2px rgba(10, 10, 20, 0.04);
-  --shadow-md: 0 4px 12px rgba(10, 10, 20, 0.08), 0 2px 4px rgba(10, 10, 20, 0.04);
-  --shadow-lg: 0 12px 32px rgba(10, 10, 20, 0.10), 0 4px 8px rgba(10, 10, 20, 0.06);
-  --shadow-xl: 0 24px 56px rgba(10, 10, 20, 0.14), 0 8px 16px rgba(10, 10, 20, 0.08);
-  --shadow-primary:  0 8px 20px rgba(29, 185, 84, 0.32);
-  --shadow-primary-lg: 0 16px 40px rgba(29, 185, 84, 0.28);
-
-  /* ---- Motion ---- */
+  --radius-control: 0;
+  
   --duration-instant: 0ms;
-  --duration-fast:    100ms;
-  --duration-quick:   150ms;
-  --duration-base:    200ms;
-  --duration-slow:    300ms;
-  --duration-slower:  450ms;
-  --ease-standard:    cubic-bezier(0.2, 0.0, 0.0, 1.0);
-  --ease-emphasized:  cubic-bezier(0.3, 0.0, 0.0, 1.0);
+  --duration-fast: 100ms;
+  --duration-quick: 150ms;
+  --duration-base: 200ms;
+  --duration-slow: 300ms;
+  --duration-slower: 450ms;
+  --ease-standard: cubic-bezier(0.2, 0.0, 0.0, 1.0);
+  --ease-emphasized: cubic-bezier(0.3, 0.0, 0.0, 1.0);
   --ease-deceleration: cubic-bezier(0.0, 0.0, 0.2, 1.0);
-
-  /* ---- Z-index ---- */
-  --z-base:     0;
+  
+  /* Z-index */
+  --z-base: 0;
   --z-dropdown: 100;
-  --z-sticky:   200;
-  --z-overlay:  900;
-  --z-modal:    1000;
-  --z-toast:    1200;
-  --z-tooltip:  1300;
-
-  /* ---- Misc ---- */
+  --z-sticky: 200;
+  --z-overlay: 900;
+  --z-modal: 1000;
+  --z-toast: 1200;
+  --z-tooltip: 1300;
+  
   --transition-base: var(--duration-quick) var(--ease-standard);
   --control-height-sm: 28px;
   --control-height-md: 36px;
@@ -236,91 +300,144 @@
   --interactive-cursor-disabled: not-allowed;
 }
 
-/* ============================================================================
-   DARK THEME
-   ========================================================================== */
 [data-theme="dark"] {
   /* Surfaces */
-  --bg-canvas:           #0d0d18;
-  --bg-surface:          var(--brand-dark-surface);   /* #0a0a14 */
-  --bg-surface-raised:   #15151f;
-  --bg-surface-sunken:   #070710;
-  --bg-overlay:          rgba(0, 0, 0, 0.60);
-  --bg-primary:          var(--color-primary-500);
-
+  --bg-canvas: #131315;
+  --bg-surface: #1b1b1d;
+  --bg-surface-raised: #222224;
+  --bg-surface-sunken: #2d2d2f;
+  --bg-surface-sunken: color-mix(in srgb, white 8%, var(--color-surface));
+  --bg-overlay: rgba(0, 0, 0, 0.60);
+  --bg-primary: var(--color-primary-500);
+  
   /* Text */
-  --text-primary:        var(--brand-light-text);       /* #f0eef5 17.12:1 AAA */
-  --text-secondary:      #c7c5d8;
-  --text-muted:          #8d8da6;
-  --text-disabled:       #50506a;
-  --text-on-primary:     var(--brand-white);            /* on #1db954 large */
-  --text-on-accent:      #06222a;
-  --text-link:           var(--color-primary-300);      /* #8ff0b3 9.07:1 AAA on dark */
-  --text-link-hover:     var(--color-primary-200);      /* #baf8cf on dark */
-
+  --text-primary: rgba(255, 255, 255, 0.90);
+  --text-secondary: rgba(255, 255, 255, 0.70);
+  --text-muted: rgba(255, 255, 255, 0.55);
+  --text-disabled: rgba(255, 255, 255, 0.28);
+  --text-on-primary: var(--brand-white);
+  --text-on-accent: #06222a;
+  --text-link: #6ea8f2;
+  --text-link-hover: #4888d4;
+  --text-link-hover: color-mix(in srgb, var(--color-link) 80%, white);
+  
   /* Borders */
-  --border-default:      #26263a;
-  --border-strong:       #363650;
-  --border-subtle:       #1d1d2c;
-  --border-focus:        var(--color-primary-400);
-  --border-primary:      var(--color-primary-500);
-
-  /* Interactive primary — brand green, hover lighter on dark */
-  --interactive-primary:        var(--color-primary-500);
-  --interactive-primary-hover:  var(--color-primary-400);
+  --border-default: rgba(255, 255, 255, 0.10);
+  --border-strong: rgba(255, 255, 255, 0.18);
+  --border-subtle: rgba(255, 255, 255, 0.06);
+  --border-focus: var(--color-primary-400);
+  --border-primary: var(--color-primary-500);
+  
+  /* Interactive primary — hover lighter on dark */
+  --interactive-primary: var(--color-primary-500);
+  --interactive-primary-hover: var(--color-primary-400);
   --interactive-primary-active: var(--color-primary-300);
-  --interactive-primary-subtle: rgba(29, 185, 84, 0.16);
-  --interactive-primary-subtle-hover: rgba(29, 185, 84, 0.24);
-
-  /* Status (dark-mode text uses -500 shades, AA on #0a0a14) */
-  --status-success-bg:   rgba(0, 122, 74, 0.16);
-  --status-success-fg:   var(--color-success-500);
-  --status-warning-bg:   rgba(204, 137, 61, 0.16);
-  --status-warning-fg:   var(--color-warning-500);
-  --status-danger-bg:    rgba(163, 49, 49, 0.16);
-  --status-danger-fg:    var(--color-danger-500);
-
+  --interactive-primary-subtle: color-mix(in srgb, var(--color-primary-500) 16%, transparent);
+  --interactive-primary-subtle-hover: color-mix(in srgb, var(--color-primary-500) 24%, transparent);
+  
+  /* Status — dark fg uses Mixpost dark shades */
+  --color-success: #45c08a;
+  --color-warning: #e2a55b;
+  --color-danger: #b93737;
+  --color-fg-danger: #ef6b6b;
+  --status-success-bg: var(--color-success-muted);
+  --status-success-fg: var(--color-success);
+  --status-warning-bg: var(--color-warning-muted);
+  --status-warning-fg: var(--color-warning);
+  --status-danger-bg: var(--color-danger-muted);
+  --status-danger-fg: var(--color-danger);
+  
+  /* Neutrals flip to white-alpha so direct neutral usages stay readable */
+  --color-neutral-0: #1b1b1d;
+  --color-neutral-50: #1c1c1e;
+  --color-neutral-100: #2d2d2f;
+  --color-neutral-200: rgba(255, 255, 255, 0.10);
+  --color-neutral-300: rgba(255, 255, 255, 0.18);
+  --color-neutral-400: rgba(255, 255, 255, 0.35);
+  --color-neutral-500: rgba(255, 255, 255, 0.55);
+  --color-neutral-600: rgba(255, 255, 255, 0.70);
+  --color-neutral-700: rgba(255, 255, 255, 0.78);
+  --color-neutral-800: rgba(255, 255, 255, 0.90);
+  --color-neutral-900: rgba(255, 255, 255, 0.92);
+  
   /* Avatars */
-  --avatar-default-bg:   rgba(29, 185, 84, 0.24);
-  --avatar-default-fg:   var(--color-primary-300);
-
-  /* Focus ring visible on dark */
-  --focus-ring:          0 0 0 3px rgba(29, 185, 84, 0.45);
-  --focus-ring-inset:    inset 0 0 0 2px var(--color-primary-400);
-
+  --avatar-default-bg: color-mix(in srgb, var(--color-primary-500) 24%, transparent);
+  --avatar-default-fg: var(--color-primary-300);
+  
+  /* Focus ring */
+  --focus-ring: 0 0 0 3px color-mix(in srgb, var(--color-primary-500) 45%, transparent);
+  --focus-ring-inset: inset 0 0 0 2px var(--color-primary-400);
+  
   /* Shadows (deeper, softer on dark) */
   --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.4);
   --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.5), 0 1px 2px rgba(0, 0, 0, 0.3);
   --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.5), 0 2px 4px rgba(0, 0, 0, 0.3);
   --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.55), 0 4px 8px rgba(0, 0, 0, 0.4);
   --shadow-xl: 0 24px 56px rgba(0, 0, 0, 0.6), 0 8px 16px rgba(0, 0, 0, 0.5);
-  --shadow-primary:  0 8px 20px rgba(29, 185, 84, 0.36);
-  --shadow-primary-lg: 0 16px 40px rgba(29, 185, 84, 0.32);
+  --shadow-primary: 0 8px 20px color-mix(in srgb, var(--color-primary-500) 36%, transparent);
+  --shadow-primary-lg: 0 16px 40px color-mix(in srgb, var(--color-primary-500) 32%, transparent);
+}
+
+[data-theme="dark"] {
+  /* Surfaces (runtime names) */
+  --color-background-body: #131315;
+  --color-background-surface: #1b1b1d;
+  --color-background-card: #1b1b1d;
+  --color-background-popover: #222224;
+  --color-background-canvas: #1c1c1e;
+  --color-background-canvas: color-mix(in srgb, white 4%, var(--color-canvas));
+  --color-background-muted: #2d2d2f;
+  --color-background-muted: color-mix(in srgb, white 8%, var(--color-surface));
+  --color-background-inverted: #e8e8ea;
+  --color-background-error-inverted: #b93737;
+  
+  /* Text + icons */
+  --color-text-primary: rgba(255, 255, 255, 0.90);
+  --color-text-secondary: rgba(255, 255, 255, 0.70);
+  --color-text-disabled: rgba(255, 255, 255, 0.28);
+  --color-icon-primary: rgba(255, 255, 255, 0.90);
+  --color-icon-secondary: rgba(255, 255, 255, 0.55);
+  --color-icon-disabled: rgba(255, 255, 255, 0.28);
+  --color-text-accent: #9dedf7;
+  --color-text-accent: color-mix(in srgb, var(--color-accent) 80%, white);
+  --color-icon-accent: #9dedf7;
+  --color-icon-accent: color-mix(in srgb, var(--color-accent) 80%, white);
+  
+  /* Borders, tracks, overlays */
+  --color-border: rgba(255, 255, 255, 0.10);
+  --color-border-emphasized: rgba(255, 255, 255, 0.18);
+  --color-skeleton: rgba(255, 255, 255, 0.10);
+  --color-track: rgba(255, 255, 255, 0.18);
+  --color-overlay: rgba(0, 0, 0, 0.60);
+  --color-overlay-hover: color-mix(in srgb, var(--color-primary-500) 10%, transparent);
+  --color-overlay-pressed: color-mix(in srgb, var(--color-primary-500) 16%, transparent);
+  --color-neutral: rgba(255, 255, 255, 0.06);
+  --color-tint-hover: #e8e8ea;
+  --color-shadow: rgba(0, 0, 0, 0.5);
+  
+  /* Semantic status (runtime names — dark fg overrides) */
+  --color-success-muted: var(--color-success-muted);
+  --color-on-success: var(--brand-white);
+  --color-warning-muted: var(--color-warning-muted);
+  --color-on-warning: var(--brand-white);
+  --color-error: var(--color-danger);
+  --color-error-muted: var(--color-danger-muted);
+  --color-on-error: var(--brand-white);
+  
+  /* Accent runtime extras */
+  --color-accent-strong: var(--color-primary-400);
 }
 
 /* ---- Accessibility override (CON-853) ---------------------------------
    White text on the brand primary #1db954 is 4.38:1 — WCAG AA-large only.
-   Primary (solid) buttons therefore use the AA-safe primary-600 (#17a34a,
-   5.57:1) fill so normal-size label text meets WCAG 2.1 AA (FR-12.4). The
-   Astryx primary button renders with `astryx-button` + `data-variant`. */
+   Primary (solid) buttons use the AA-safe primary-600 fill so normal-size
+   label text meets WCAG 2.1 AA (FR-12.4). */
 .astryx-button[data-variant="primary"] {
-  background-color: var(--interactive-primary-aa, var(--color-primary-600, #17a34a));
+  background-color: var(--interactive-primary-aa, var(--color-primary-600));
 }
 
-/* ---- AllPost control parity (Mixpost live theme, verified 2026-12-07) --
-   Source of truth: Mixpost ButtonCore/Input + live Custom theme
-   (primary #1db954, radius 0, white navigation).
-   - Button md: min-h-9 (36px), px-4/py-1.5 (16px/6px), text-sm (14px/22px),
-     font-medium (500), rounded-default (live: 0), inline-flex, 200ms.
-   - Hover/active: color-mix 85%/72% of primary toward black (Mixpost engine);
-     solid fallbacks keep no-color-mix browsers on the AA-safe 600 ramp.
-   - Input md: h-9 (36px), px-s (12px), rounded-default (live: 0),
-     transition-all 200ms. Applies to Astryx TextInput + ChatComposer fields
-     via container scoping in inbox.css (never depends on core class names).
-   - Queue rows / empty states align to --radius-md (6px, same as Mixpost
-     rounded-md). Pills, badges, dots, avatars keep full/circle (Mixpost has
-     rounded-full too). Message bubbles stay 6px: inbox-native, no Mixpost
-     counterpart — flag for visual sign-off. */
+/* ---- AllPost control parity (Mixpost live theme) ----------------------
+   Values come from brand.control / brand.radius — change them there. */
 :root {
   --control-radius: 0;
   --control-min-height: 36px;
@@ -329,23 +446,15 @@
   --control-font-size: 14px;
   --control-font-weight: 500;
   --control-transition: 200ms;
-  --control-primary-hover: var(--color-primary-600, #17a34a);
-  --control-primary-active: var(--color-primary-700, #13823b);
-  /* Thread canvas: Mixpost thread column is a barely-there neutral wash
-     (bg-container-neutral) so inbound ghost rows read on canvas and outbound
-     primary-50 panels lift off it. Dark-mode value is a follow-up. */
-  --color-background-canvas: #fafafc;
-  /* Sidebar washes match Mixpost black-alpha neutrals (light theme).
-     Dark-mode tuning is a visual-sign-off follow-up. */
+  --control-primary-hover: var(--color-primary-hover);
+  --control-primary-active: var(--color-primary-active);
   --control-nav-hover: rgba(0, 0, 0, 0.025);
   --control-nav-active: rgba(0, 0, 0, 0.05);
 }
 
-@supports (color: color-mix(in srgb, red 85%, black)) {
-  :root {
-    --control-primary-hover: color-mix(in srgb, var(--color-primary-500, #1db954) 85%, black);
-    --control-primary-active: color-mix(in srgb, var(--color-primary-500, #1db954) 72%, black);
-  }
+[data-theme="dark"] {
+  --control-nav-hover: rgba(255, 255, 255, 0.03);
+  --control-nav-active: rgba(255, 255, 255, 0.06);
 }
 
 .astryx-button {

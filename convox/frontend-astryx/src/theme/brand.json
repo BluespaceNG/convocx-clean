@@ -1,0 +1,272 @@
+{
+  "$meta": {
+    "name": "Allpost brand tokens — ConvoCX single source of truth",
+    "version": "2.1.0",
+    "generated": ["src/theme/design-tokens.css", "src/theme/design-tokens.json"],
+    "sync": "node scripts/build-tokens.mjs",
+    "sources": {
+      "allpost": "Mixpost live theme (CT112, app_color=custom) — primary ramp, accent, canvas, surfaces, navigation, radii, Inter",
+      "mixpost": "Mixpost vendor CSS (app bundle) — status fg/hover/active, alpha washes, link colors, thread-canvas and sunken formulas",
+      "verified": "2026-12-08 against /vendor/mixpost/assets/app-CurufLuz.css on the live AllPost instance"
+    },
+    "rule": "Components reference token names, never raw values. To change the look: edit THIS file, run 'node scripts/build-tokens.mjs', commit the regenerated CSS/JSON. CI test theme-consistency fails if generated files drift from this file.",
+    "formulas": "Derived colours are color-mix() formulas over the base values, so they follow any re-brand automatically. Literal fallbacks (pre-color-mix browsers) are emitted just before each formula, Mixpost-style."
+  },
+
+  "color": {
+    "primary": {
+      "$doc": "Allpost live theme stops 50/100/200/500/700/800/900 are verbatim; 300/400/600/950 are the design-sweep derivations.",
+      "50": "#f0fdf4",
+      "100": "#dbfde6",
+      "200": "#baf8cf",
+      "300": "#8ff0b3",
+      "400": "#4adc7f",
+      "500": "#1db954",
+      "600": "#17a34a",
+      "700": "#13823b",
+      "800": "#156633",
+      "900": "#13542c",
+      "950": "#0b3d20",
+      "hoverFormula": "color-mix(in srgb, var(--color-primary-500) 85%, black)",
+      "activeFormula": "color-mix(in srgb, var(--color-primary-500) 72%, black)"
+    },
+    "accent": {
+      "$doc": "Allpost --color-accent #84e9f5 (single value on the live theme). fg values pair text with accent surfaces exactly as Mixpost does (fg-accent).",
+      "base": "#84e9f5",
+      "fgLight": "color-mix(in srgb, var(--color-accent) 45%, black)",
+      "fgLightFallback": "#3b696e",
+      "fgDark": "color-mix(in srgb, var(--color-accent) 80%, white)",
+      "fgDarkFallback": "#9dedf7",
+      "muted": "color-mix(in srgb, var(--color-accent) 20%, transparent)",
+      "mutedFallback": "#84e9f533",
+      "on": "#06222a",
+      "$docOn": "Text ON an accent surface — near-black cyan ink, readable on #84e9f5 in both modes."
+    },
+    "status": {
+      "$doc": "fg values are Mixpost's own (light theme). Dark fg values are Mixpost's [data-appearance=dark] set. muted = Mixpost '25% over surface' formula.",
+      "success": {
+        "light": "#00714a",
+        "hoverFormula": "color-mix(in srgb, var(--color-success) 80%, black)",
+        "hoverFallback": "#005a3b",
+        "activeFormula": "color-mix(in srgb, var(--color-success) 68%, black)",
+        "activeFallback": "#004d32",
+        "dark": "#45c08a",
+        "mutedFormula": "color-mix(in srgb, var(--color-success) 25%, var(--color-surface))"
+      },
+      "warning": {
+        "light": "#cc893d",
+        "hoverFormula": "color-mix(in srgb, var(--color-warning) 85%, white)",
+        "hoverFallback": "#d49b5a",
+        "activeFormula": "color-mix(in srgb, var(--color-warning) 72%, white)",
+        "activeFallback": "#daaa73",
+        "dark": "#e2a55b",
+        "mutedFormula": "color-mix(in srgb, var(--color-warning) 25%, var(--color-surface))"
+      },
+      "danger": {
+        "light": "#a33131",
+        "hoverFormula": "color-mix(in srgb, var(--color-danger) 80%, black)",
+        "hoverFallback": "#822727",
+        "activeFormula": "color-mix(in srgb, var(--color-danger) 68%, black)",
+        "activeFallback": "#6f2121",
+        "dark": "#b93737",
+        "fgDark": "#ef6b6b",
+        "mutedFormula": "color-mix(in srgb, var(--color-danger) 25%, var(--color-surface))"
+      }
+    },
+    "neutrals": {
+      "$doc": "Pure black-alpha greys (Mixpost system), replacing the old purple-tinted ramp. In dark mode the ramp flips to white-alpha so component usages stay readable.",
+      "light": {
+        "0": "#ffffff",
+        "50": "#f9f9f9",
+        "100": "#f2f2f2",
+        "200": "rgba(0, 0, 0, 0.10)",
+        "300": "rgba(0, 0, 0, 0.20)",
+        "400": "rgba(0, 0, 0, 0.35)",
+        "500": "rgba(0, 0, 0, 0.55)",
+        "600": "rgba(0, 0, 0, 0.70)",
+        "700": "rgba(0, 0, 0, 0.78)",
+        "800": "#222224",
+        "900": "#131315"
+      },
+      "dark": {
+        "0": "#1b1b1d",
+        "50": "#1c1c1e",
+        "100": "#2d2d2f",
+        "200": "rgba(255, 255, 255, 0.10)",
+        "300": "rgba(255, 255, 255, 0.18)",
+        "400": "rgba(255, 255, 255, 0.35)",
+        "500": "rgba(255, 255, 255, 0.55)",
+        "600": "rgba(255, 255, 255, 0.70)",
+        "700": "rgba(255, 255, 255, 0.78)",
+        "800": "rgba(255, 255, 255, 0.90)",
+        "900": "rgba(255, 255, 255, 0.92)"
+      }
+    },
+    "surface": {
+      "$doc": "Mixpost canvas/surface verbatim: #fff / #131315 canvas, #1b1b1d dark surface, #222224 = Allpost --theme-navigation (dark raised). inverted = Mixpost container-inverted (#131315 light ink / #e8e8ea dark).",
+      "canvas": { "light": "#ffffff", "dark": "#131315" },
+      "surface": { "light": "#ffffff", "dark": "#1b1b1d" },
+      "raised": { "light": "#ffffff", "dark": "#222224" },
+      "inverted": { "light": "#131315", "dark": "#e8e8ea" }
+    },
+    "text": {
+      "light": {
+        "primary": "rgba(0, 0, 0, 0.90)",
+        "secondary": "rgba(0, 0, 0, 0.60)",
+        "muted": "rgba(0, 0, 0, 0.55)",
+        "disabled": "rgba(0, 0, 0, 0.30)"
+      },
+      "dark": {
+        "primary": "rgba(255, 255, 255, 0.90)",
+        "secondary": "rgba(255, 255, 255, 0.70)",
+        "muted": "rgba(255, 255, 255, 0.55)",
+        "disabled": "rgba(255, 255, 255, 0.28)"
+      }
+    },
+    "border": {
+      "$doc": "Mixpost border alphas: default 10%, strong 20% light / 18% dark, subtle 5% light / 6% dark.",
+      "light": { "default": "rgba(0, 0, 0, 0.10)", "strong": "rgba(0, 0, 0, 0.20)", "subtle": "rgba(0, 0, 0, 0.05)" },
+      "dark": { "default": "rgba(255, 255, 255, 0.10)", "strong": "rgba(255, 255, 255, 0.18)", "subtle": "rgba(255, 255, 255, 0.06)" }
+    },
+    "wash": {
+      "$doc": "Alpha washes + formulas, Mixpost-verified. threadCanvas = container-neutral-solid; sunken = container-neutral-strong-solid; nav = black/white alpha on the sidebar.",
+      "navHover": { "light": "rgba(0, 0, 0, 0.025)", "dark": "rgba(255, 255, 255, 0.03)" },
+      "navActive": { "light": "rgba(0, 0, 0, 0.05)", "dark": "rgba(255, 255, 255, 0.06)" },
+      "threadCanvas": {
+        "light": "color-mix(in srgb, black 2.5%, var(--color-canvas))",
+        "lightFallback": "#f9f9f9",
+        "dark": "color-mix(in srgb, white 4%, var(--color-canvas))",
+        "darkFallback": "#1c1c1e"
+      },
+      "sunken": {
+        "light": "color-mix(in srgb, black 5%, white)",
+        "lightFallback": "#f2f2f2",
+        "dark": "color-mix(in srgb, white 8%, var(--color-surface))",
+        "darkFallback": "#2d2d2f"
+      },
+      "mutedBg": {
+        "light": "color-mix(in srgb, black 5%, white)",
+        "lightFallback": "#f2f2f2",
+        "dark": "color-mix(in srgb, white 8%, var(--color-surface))",
+        "darkFallback": "#2d2d2f"
+      },
+      "overlay": { "light": "rgba(0, 0, 0, 0.45)", "dark": "rgba(0, 0, 0, 0.60)" },
+      "skeleton": { "light": "rgba(0, 0, 0, 0.10)", "dark": "rgba(255, 255, 255, 0.10)" },
+      "track": { "light": "rgba(0, 0, 0, 0.20)", "dark": "rgba(255, 255, 255, 0.18)" }
+    },
+    "link": {
+      "$doc": "Mixpost link colours — AllPost renders links blue, not brand green.",
+      "light": "#1a6ac9",
+      "hoverFormula": "color-mix(in srgb, var(--color-link) 80%, black)",
+      "hoverFallback": "#1555a1",
+      "dark": "#6ea8f2",
+      "hoverDarkFormula": "color-mix(in srgb, var(--color-link) 80%, white)",
+      "hoverDarkFallback": "#4888d4"
+    },
+    "channel": {
+      "$doc": "Platform identity colours for conversation avatars. Instagram/Twitter aligned to Mixpost's current values.",
+      "whatsapp": "#25d366",
+      "messenger": "#0084ff",
+      "instagram": "#e4405f",
+      "email": "#6b6b80",
+      "sms": "#4399ff",
+      "web": "#1db954",
+      "telegram": "#29a9eb",
+      "twitter": "#000000",
+      "facebook": "#1877f2",
+      "linkedin": "#0a66c2",
+      "line": "#00c300",
+      "voice": "#f97316",
+      "tiktok": "#fe2c55",
+      "api": "#6366f1"
+    }
+  },
+
+  "typography": {
+    "$doc": "Inter is the sole face (matches Mixpost). Loaded via Google Fonts in index.html and the widget loader.",
+    "sans": "Inter",
+    "sansFallback": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
+    "mono": "JetBrains Mono",
+    "monoFallback": "\"SF Mono\", Monaco, Consolas, monospace",
+    "weights": { "regular": 400, "medium": 500, "semibold": 600, "bold": 700, "extrabold": 800 },
+    "scaleBase": 16,
+    "scaleRatio": 1.125
+  },
+
+  "radius": {
+    "$doc": "Allpost live: radius-default 0 (buttons/inputs), radius-md 6px (.375rem). Pills and circles for chips/avatars/dots.",
+    "none": "0",
+    "sm": "4px",
+    "md": "6px",
+    "lg": "12px",
+    "xl": "16px",
+    "2xl": "24px",
+    "pill": "999px",
+    "circle": "50%",
+    "control": "0"
+  },
+
+  "control": {
+    "$doc": "AllPost control parity (Mixpost ButtonCore/Input md, verified against the live theme).",
+    "minHeight": "36px",
+    "buttonPadding": "6px 16px",
+    "inputPaddingX": "12px",
+    "fontSize": "14px",
+    "lineHeight": "22px",
+    "fontWeight": "500",
+    "transition": "200ms"
+  },
+
+  "motion": {
+    "instant": "0ms",
+    "fast": "100ms",
+    "quick": "150ms",
+    "base": "200ms",
+    "slow": "300ms",
+    "slower": "450ms",
+    "easeStandard": "cubic-bezier(0.2, 0.0, 0.0, 1.0)",
+    "easeEmphasized": "cubic-bezier(0.3, 0.0, 0.0, 1.0)",
+    "easeDeceleration": "cubic-bezier(0.0, 0.0, 0.2, 1.0)"
+  },
+
+  "shadow": {
+    "$doc": "Elevation + brand glow. The brand glow derives from primary so a re-brand recolours shadows automatically.",
+    "xs": "0 1px 2px rgba(0, 0, 0, 0.05)",
+    "sm": "0 1px 3px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.04)",
+    "md": "0 4px 12px rgba(0, 0, 0, 0.08), 0 2px 4px rgba(0, 0, 0, 0.04)",
+    "lg": "0 12px 32px rgba(0, 0, 0, 0.10), 0 4px 8px rgba(0, 0, 0, 0.06)",
+    "xl": "0 24px 56px rgba(0, 0, 0, 0.14), 0 8px 16px rgba(0, 0, 0, 0.08)",
+    "primary": "0 8px 20px color-mix(in srgb, var(--color-primary-500) 32%, transparent)",
+    "primaryFallback": "0 8px 20px rgba(29, 185, 84, 0.32)",
+    "primaryLg": "0 16px 40px color-mix(in srgb, var(--color-primary-500) 28%, transparent)",
+    "primaryLgFallback": "0 16px 40px rgba(29, 185, 84, 0.28)",
+    "darkXs": "0 1px 2px rgba(0, 0, 0, 0.4)",
+    "darkSm": "0 1px 3px rgba(0, 0, 0, 0.5), 0 1px 2px rgba(0, 0, 0, 0.3)",
+    "darkMd": "0 4px 12px rgba(0, 0, 0, 0.5), 0 2px 4px rgba(0, 0, 0, 0.3)",
+    "darkLg": "0 12px 32px rgba(0, 0, 0, 0.55), 0 4px 8px rgba(0, 0, 0, 0.4)",
+    "darkXl": "0 24px 56px rgba(0, 0, 0, 0.6), 0 8px 16px rgba(0, 0, 0, 0.5)"
+  },
+
+  "widget": {
+    "$doc": "Embedded chat widget (shadow root). Surfaces/borders/text follow the Allpost canvas and alpha system; the floating window keeps radius-lg, controls follow the Allpost control radius.",
+    "windowRadius": "12px",
+    "controlRadius": "0"
+  },
+
+  "layout": {
+    "sidebarWidth": "260px",
+    "sidebarCollapsed": "72px",
+    "conversationListWidth": "360px",
+    "appMaxWidth": "1440px",
+    "space": ["0", "4px", "8px", "12px", "16px", "20px", "24px", "32px", "40px", "48px", "64px", "80px", "96px"],
+    "spaceExtra": { "14": "56px", "0p5": "2px", "1p5": "6px", "2p5": "10px" },
+    "controlHeight": { "sm": "28px", "md": "36px", "lg": "44px" },
+    "avatarMd": "2.5rem",
+    "composerHeight": "64px",
+    "messageHeaderHeight": "56px",
+    "containers": { "xs": "480px", "sm": "640px", "md": "768px", "lg": "1024px", "xl": "1280px" },
+    "message": { "inboundBg": "color-mix(in srgb, black 3%, white)", "inboundBgFallback": "#f7f7f7", "inboundDarkBg": "color-mix(in srgb, white 3%, var(--color-surface))", "inboundDarkBgFallback": "#26262a", "outboundBg": "var(--color-primary-50)", "outboundFg": "rgba(0, 0, 0, 0.90)", "radius": "16px" }
+  },
+
+  "zIndex": { "base": 0, "dropdown": 100, "sticky": 200, "overlay": 900, "modal": 1000, "toast": 1200, "tooltip": 1300 }
+}
