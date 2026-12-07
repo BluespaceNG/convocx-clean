@@ -14,23 +14,11 @@ inhibit_rules:
 
 receivers:
   - name: "default"
-    email_configs:
-      - to: "${ALERT_EMAIL_TO}"
-        from: "${SMTP_USER}"
-        smarthost: "${SMTP_HOST}:${SMTP_PORT}"
-        auth_username: "${SMTP_USER}"
-        auth_password: "${SMTP_PASSWORD}"
-        require_tls: true
-    slack_configs:
-      - api_url: "${SLACK_WEBHOOK_URL}"
-        channel: "#alerts"
-        title: "[{{ .Status | toUpper }}] {{ .GroupLabels.alertname }}"
-        text: |-
-          {{ range .Alerts }}
-          *Alert:* {{ .Annotations.summary }}
-          *Severity:* {{ .Labels.severity }}
-          *Description:* {{ .Annotations.description }}
-          {{ end }}
+#DEFAULT_RECEIVER_CONFIG#
+
+  # Blackhole receiver used when no real alerting channel is configured.
+  # Keeps Alertmanager stable when all optional configs are stripped.
+  - name: "blackhole"
     webhook_configs:
-      - url: "${WEBHOOK_URL}"
-        send_resolved: true
+      - url: "http://127.0.0.1:1"
+        send_resolved: false

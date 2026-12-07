@@ -5,63 +5,96 @@ SRC="${ALERTMANAGER_CONFIG_SRC:-/etc/alertmanager/alertmanager.yml}"
 DST="${ALERTMANAGER_CONFIG_DST:-/tmp/alertmanager.yml}"
 
 mkdir -p "$(dirname "$DST")"
+
 cp "$SRC" "$DST"
 
-for envvar in ALERT_EMAIL_TO SMTP_HOST SMTP_PORT SMTP_USER SMTP_PASSWORD SLACK_WEBHOOK_URL WEBHOOK_URL; do
-  val="$(printenv "$envvar" 2>/dev/null || true)"
-  if [ -n "$val" ]; then
-    sed -i "s|\${${envvar}}|${val}|g" "$DST"
-  fi
-done
+# Read notification settings from the container environment.
+EMAIL_TO="${ALERT_EMAIL_TO:-}"
+SMTP_HOST="${SMTP_HOST:-}"
+SMTP_PORT="${SMTP_PORT:-}"
+SMTP_USER="${SMTP_USER:-}"
+SMTP_PASSWORD="${SMTP_PASSWORD:-}"
+SLACK_URL="${SLACK_WEBHOOK_URL:-}"
+WEBHOOK_URL="${WEBHOOK_URL:-}"
 
-has_email=1
-for v in ALERT_EMAIL_TO SMTP_HOST SMTP_PORT SMTP_USER SMTP_PASSWORD; do
-  val="$(printenv "$v" 2>/dev/null || true)"
-  [ -z "$val" ] && has_email=0
-done
+DEFAULT_CONFIG=""
+HAS_REAL_CHANNEL=0
 
-has_slack=1
-SLACK_URL="$(printenv "SLACK_WEBHOOK_URL" 2>/dev/null || true)"
-[ -z "$SLACK_URL" ] && has_slack=0
+if [ -n "$EMAIL_TO" ] && [ -n "$SMTP_HOST" ] && [ -n "$SMTP_PORT" ] && [ -n "$SMTP_USER" ] && [ -n "$SMTP_PASSWORD" ]; then
+  DEFAULT_CONFIG="${DEFAULT_CONFIG}    email_configs:
+      - to: \"$EMAIL_TO\"
+        from: \"$SMTP_USER\"
+        smarthost: \"$SMTP_HOST:$SMTP_PORT\"
+        auth_username: \"$SMTP_USER\"
+        auth_password: \"$SMTP_PASSWORD\"
+        require_tls: true
+"
+  HAS_REAL_CHANNEL=1
+fi
 
-cleanup_section() {
-  _marker="$1"
-  _file="$2"
-  awk -v marker="$_marker" '
-    BEGIN { skip=0; depth=0 }
-    $0 ~ marker { skip=1; next }
-    skip {
-      line = $0
-      sub("^ +", "", line)
-      indent = length($0) - length(line)
-      if (depth == 0) depth = indent
-      if (line ~ /^[a-zA-Z_-]+:/ && indent <= depth) { skip=0 }
-      else { next }
+if [ -n "$SLACK_URL" ]; then
+  DEFAULT_CONFIG="${DEFAULT_CONFIG}    slack_configs:
+      - api_url: \"$SLACK_URL\"
+        channel: \"#alerts\"
+        title: \"[{{ .Status | toUpper }}] {{ .GroupLabels.alertname }}\"
+        text: |-
+          {{ range .Alerts }}
+          *Alert:* {{ .Annotations.summary }}
+          *Severity:* {{ .Labels.severity }}
+          *Description:* {{ .Annotations.description }}
+          {{ end }}
+"
+  HAS_REAL_CHANNEL=1
+fi
+
+TELEGRAM_BOT_TOKEN="${TELEGRAM_BOT_TOKEN:-}"
+TELEGRAM_CHAT_ID="${TELEGRAM_CHAT_ID:-}"
+if [ -n "$TELEGRAM_BOT_TOKEN" ] && [ -n "$TELEGRAM_CHAT_ID" ]; then
+  DEFAULT_CONFIG="${DEFAULT_CONFIG}    telegram_configs:
+      - bot_token: \"$TELEGRAM_BOT_TOKEN\"
+        chat_id: $TELEGRAM_CHAT_ID
+"
+  HAS_REAL_CHANNEL=1
+fi
+
+if [ -n "$WEBHOOK_URL" ]; then
+  DEFAULT_CONFIG="${DEFAULT_CONFIG}    webhook_configs:
+      - url: \"$WEBHOOK_URL\"
+        send_resolved: true
+"
+  HAS_REAL_CHANNEL=1
+elif [ "$HAS_REAL_CHANNEL" -eq 0 ]; then
+  # No real notification channel configured. Route default receiver to a local
+  # blackhole so Alertmanager stays up and the config validates, even though
+  # no alerts are delivered. This is the safe fallback when notification
+  # secrets are not set.
+  DEFAULT_CONFIG="${DEFAULT_CONFIG}    webhook_configs:
+      - url: \"http://127.0.0.1:1\"
+        send_resolved: false
+"
+fi
+
+# Trim a leading blank line so the replacement sits cleanly under the receiver.
+DEFAULT_CONFIG=$(printf '%s' "$DEFAULT_CONFIG" | sed -e '/./,$!d')
+
+# Replace the placeholder with the generated receiver configuration.
+# Using awk avoids sed escaping issues (e.g. "&" in secrets/URLs).
+awk -v p="#DEFAULT_RECEIVER_CONFIG#" -v v="$DEFAULT_CONFIG" '
+  {
+    line = $0
+    result = ""
+    while ((idx = index(line, p)) > 0) {
+      result = result substr(line, 1, idx-1) v
+      line = substr(line, idx + length(p))
     }
-    !skip { print }
-  ' "$_file" > "${_file}.tmp" && mv "${_file}.tmp" "$_file"
-}
+    result = result line
+    print result
+  }
+' "$DST" > "${DST}.tmp" && mv "${DST}.tmp" "$DST"
 
-if [ "$has_email" = "0" ]; then
-  cleanup_section "email_configs:" "$DST" || true
-  echo "[alertmanager-entrypoint] email_configs stripped (missing SMTP vars)"
-fi
-
-if [ "$has_slack" = "0" ]; then
-  cleanup_section "slack_configs:" "$DST" || true
-  echo "[alertmanager-entrypoint] slack_configs stripped (missing SLACK_WEBHOOK_URL)"
-fi
-
-has_webhook=1
-WEBHOOK_URL_VAL="$(printenv "WEBHOOK_URL" 2>/dev/null || true)"
-[ -z "$WEBHOOK_URL_VAL" ] && has_webhook=0
-
-if [ "$has_webhook" = "0" ]; then
-  cleanup_section "webhook_configs:" "$DST" || true
-  echo "[alertmanager-entrypoint] webhook_configs stripped (missing WEBHOOK_URL)"
-fi
-
+# Remove blank lines that the placeholder replacement may leave behind.
 sed -i '/^\s*$/d' "$DST"
+
 echo "[alertmanager-entrypoint] Generated config at $DST"
 
 exec /bin/alertmanager --config.file="$DST" --storage.path=/alertmanager
