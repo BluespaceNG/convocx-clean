@@ -181,12 +181,18 @@ export async function createMixpostQueryFn(): Promise<MixpostQueryFn> {
   // after allpostEnabled() passes).
   const mysql = await import('mysql2/promise');
   const c = config.allpost.mixpostDb;
+  // CT112 MySQL 8 uses caching_sha2_password: the driver must either talk TLS
+  // (the server presents auto-generated certs; LAN-only link, no CA to verify
+  // against, so verification is off) or fetch the RSA key in clear. TLS is the
+  // safer of the two. Seen 2026-12-08: without this the login dies with
+  // PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED after a good code exchange + verify.
   const pool = mysql.createPool({
     host: c.host,
     port: c.port,
     database: c.database,
     user: c.user,
     password: c.password,
+    ssl: { rejectUnauthorized: false },
     waitForConnections: true,
     connectionLimit: 2,
   });

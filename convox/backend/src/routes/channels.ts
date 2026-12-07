@@ -157,7 +157,7 @@ channelsRouter.post('/', validate(createChannelSchema), async (req: Authenticate
     if (platform === 'website') {
       platformMetadata.widgetKey = crypto.randomBytes(24).toString('hex');
       platformMetadata.greeting = 'Hi there! How can we help?';
-      platformMetadata.primaryColor = '#7c5cfc';
+      platformMetadata.primaryColor = '#1db954'; // Allpost brand
     }
 
     // For manual Messenger/Instagram connect, verify the page token against the
