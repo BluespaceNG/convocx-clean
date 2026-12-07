@@ -19,6 +19,17 @@ services:
       NODE_ENV: staging
       ENCRYPTION_KEY: ${ENCRYPTION_KEY}
       FRONTEND_URL: https://app.${STAGING_DOMAIN}
+      ALLPOST_SSO_ENABLED: ${ALLPOST_SSO_ENABLED:-}
+      ALLPOST_ISSUER: ${ALLPOST_ISSUER:-}
+      ALLPOST_CLIENT_ID: ${ALLPOST_CLIENT_ID:-}
+      ALLPOST_CLIENT_SECRET: ${ALLPOST_CLIENT_SECRET:-}
+      ALLPOST_REDIRECT_URI: ${ALLPOST_REDIRECT_URI:-}
+      ALLPOST_JWT_PUBLIC_KEY: ${ALLPOST_JWT_PUBLIC_KEY:-}
+      MIXPOST_DB_HOST: ${MIXPOST_DB_HOST:-}
+      MIXPOST_DB_PORT: ${MIXPOST_DB_PORT:-}
+      MIXPOST_DB_NAME: ${MIXPOST_DB_NAME:-}
+      MIXPOST_DB_USER: ${MIXPOST_DB_USER:-}
+      MIXPOST_DB_PASSWORD: ${MIXPOST_DB_PASSWORD:-}
     labels:
       - "traefik.enable=true"
       - "traefik.http.routers.convocx-api.rule=Host(`app.${STAGING_DOMAIN}`) && PathPrefix(`/api`)"
