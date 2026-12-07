@@ -331,6 +331,10 @@
   --control-transition: 200ms;
   --control-primary-hover: var(--color-primary-600, #17a34a);
   --control-primary-active: var(--color-primary-700, #13823b);
+  /* Sidebar washes match Mixpost black-alpha neutrals (light theme).
+     Dark-mode tuning is a visual-sign-off follow-up. */
+  --control-nav-hover: rgba(0, 0, 0, 0.025);
+  --control-nav-active: rgba(0, 0, 0, 0.05);
 }
 
 @supports (color: color-mix(in srgb, red 85%, black)) {

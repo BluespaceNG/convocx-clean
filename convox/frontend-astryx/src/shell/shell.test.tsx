@@ -143,6 +143,16 @@ describe('ConvoCX app shell (CON-853)', () => {
     await waitFor(() => expect(screen.getByTestId('ccx-inbox')).toBeTruthy(), { timeout: 3000 });
   });
 
+  it('marks the selected nav item with aria-current (AllPost sidebar parity hook)', async () => {
+    render(<AuthenticatedHarness />);
+    await waitFor(() => expect(screen.getByTestId('shell-nav-contacts')).toBeTruthy(), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('shell-nav-contacts'));
+    await waitFor(
+      () => expect(screen.getByTestId('shell-nav-contacts').getAttribute('aria-current')).toBe('page'),
+      { timeout: 3000 },
+    );
+  });
+
   it('gates admin-only nav items for the agent role (least privilege)', async () => {
     render(<AuthenticatedHarness />);
     await waitFor(() => expect(screen.getByTestId('shell-nav-inbox')).toBeTruthy(), { timeout: 3000 });
