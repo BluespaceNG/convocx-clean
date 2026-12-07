@@ -218,8 +218,8 @@ services:
       - "traefik.http.routers.convocx-prometheus.entrypoints=web"
       - "traefik.http.services.convocx-prometheus.loadbalancer.server.port=9090"
     volumes:
-      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
-      - ./monitoring/prometheus-alerts.yml:/etc/prometheus/prometheus-alerts.yml:ro
+      - ../monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ../monitoring/prometheus-alerts.yml:/etc/prometheus/prometheus-alerts.yml:ro
       - prometheus-data:/prometheus
     networks:
       - convox-prod
@@ -243,8 +243,8 @@ services:
       - "traefik.http.middlewares.convocx-alertmanager-strip.stripprefix.prefixes=/alertmanager"
       - "traefik.http.services.convocx-alertmanager.loadbalancer.server.port=9093"
     volumes:
-      - ./monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
-      - ./monitoring/alertmanager-entrypoint.sh:/etc/alertmanager/alertmanager-entrypoint.sh:ro
+      - ../monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - ../monitoring/alertmanager-entrypoint.sh:/etc/alertmanager/alertmanager-entrypoint.sh:ro
       - alertmanager-data:/alertmanager
     environment:
       ALERT_EMAIL_TO: ${ALERT_EMAIL_TO}
@@ -293,7 +293,7 @@ services:
       - "traefik.http.services.convocx-grafana.loadbalancer.server.port=3000"
     volumes:
       - grafana-data:/var/lib/grafana
-      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ../monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
     networks:
       - convox-prod
     restart: unless-stopped
