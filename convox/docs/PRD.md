@@ -47,7 +47,8 @@ Single source of truth: `convox/frontend/src/design-tokens.css`
 * B-1.2 Workspaces map 1:1 to Mixpost workspaces (same `account_id`,
   `workspace_id`, RLS policies). Roles: admin / member / viewer (+ agent
   semantics already in RBAC).
-* B-1.3 One nav: Social (Mixpost) + Inbox (ConvoCX), shared header/brand.
+* B-1.3 One nav: Social (Mixpost) + Inbox (ConvoCX) in the shared left sidebar,
+  shared header/brand (placement per OQ-3 resolved 2026-12-07).
 
 ### B-2 Connections (no double-connect)
 * B-2.1 Inbox **borrows** Allpost's social OAuth tokens via internal API
@@ -110,7 +111,7 @@ Status tags: **[Shipped]** live in prod · **[Phase 3]** to build for bundle lau
 | F-10 | Messenger + Instagram via Meta OAuth (+ manual page token) | Shipped (OAuth live after Meta verification) | B-2.3 |
 | F-11 | Gmail OAuth + generic IMAP/SMTP | Shipped | B-2.3 |
 | F-12 | Telegram bot channels | Shipped | B-2.3 |
-| F-13 | TikTok (manual credentials; native send later — see OQ-1) | Partial | B-2.3 |
+| F-13 | TikTok (manual credentials today → native send in Phase 3) | Phase 3 (was Partial; OQ-1 resolved 2026-12-07: include) | B-2.3, B-3.2 |
 | F-14 | SMS/Voice via Twilio | Shipped | B-2.3 |
 | F-15 | Website live-chat widget | Shipped | B-2.3 |
 | F-16 | Channel health status + one-click reconnect | Shipped | B-2.3 |
@@ -140,8 +141,9 @@ Status tags: **[Shipped]** live in prod · **[Phase 3]** to build for bundle lau
 ## 6. Out of Scope (Phase 4 hooks preserved, not built)
 * Standalone signup/login/billing UI; Solo pricing page.
 * Second Meta app + separate webhook endpoints (architecture decided, §2).
-* TikTok native send path beyond credential storage (manual creds supported).
 * Column DROP (`portal_inbox_id`): scheduled post-stability, tracked separately.
+* Note: TikTok native send was previously listed here; per OQ-1 resolved
+  2026-12-07 it is now Phase 3 scope (F-13). Manual creds remain the interim path.
 
 ## 7. Non-Functional Requirements
 * NFR-1 Availability: single-CT prod today; health (`/live`, `/ready`, full)
@@ -151,7 +153,7 @@ Status tags: **[Shipped]** live in prod · **[Phase 3]** to build for bundle lau
 * NFR-3 Security: `npm audit --audit-level=critical` clean both workspaces;
   scoped tokens (90-day rotation); deploy keys per repo with write-only-where-needed.
 * NFR-4 Observability: Grafana dashboards (5xx, health, Redis mem, PG disk);
-  alert channel per CON-495.
+  alert channel Telegram per OQ-2 resolved 2026-12-07 (CON-495).
 * NFR-5 Legal: zero third-party inbox code/images/webhooks in tree, images,
   or running stack (verified by grep + image/volume audit each release).
 
@@ -185,7 +187,7 @@ Status tags: **[Shipped]** live in prod · **[Phase 3]** to build for bundle lau
   images rule.
 * **Legal regression** → NFR-5 audit each release; clean repo is the only origin.
 
-## 11. Open Questions
-* OQ-1 TikTok native send: build in Phase 3 or defer to standalone?
-* OQ-2 Alert channel: Telegram vs email vs Slack (CON-495)?
-* OQ-3 Inbox button placement in Mixpost nav (LC sidebar vs top bar)?
+## 11. Open Questions — Resolved 2026-12-07
+* OQ-1 TikTok native send: **include in Phase 3** (was deferred; now F-13 Phase 3).
+* OQ-2 Alert channel: **Telegram** (CON-495).
+* OQ-3 Inbox button placement in Mixpost nav: **left sidebar** (B-1.3, F-20).
