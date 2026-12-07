@@ -116,6 +116,13 @@ describe('ConvoCX app shell (CON-853)', () => {
     expect(screen.getByTestId('shell-nav-reports')).toBeTruthy();
   });
 
+  it('shows the AllPost back-nav link to every role (bundle, Option A)', async () => {
+    render(<AuthenticatedHarness />);
+    await waitFor(() => expect(screen.getByTestId('shell-nav-allpost')).toBeTruthy(), { timeout: 3000 });
+    const link = screen.getByTestId('shell-nav-allpost').closest('a');
+    expect(link?.getAttribute('href')).toBe('https://app.allpost.co');
+  });
+
   it('defaults to the inbox three-pane workspace route', async () => {
     render(<AuthenticatedHarness />);
     await waitFor(() => expect(screen.getByTestId('ccx-inbox')).toBeTruthy(), { timeout: 3000 });
