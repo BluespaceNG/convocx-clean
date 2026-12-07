@@ -306,3 +306,56 @@
 .astryx-button[data-variant="primary"] {
   background-color: var(--interactive-primary-aa, var(--color-primary-600, #17a34a));
 }
+
+/* ---- AllPost control parity (Mixpost live theme, verified 2026-12-07) --
+   Source of truth: Mixpost ButtonCore/Input + live Custom theme
+   (primary #1db954, radius 0, white navigation).
+   - Button md: min-h-9 (36px), px-4/py-1.5 (16px/6px), text-sm (14px/22px),
+     font-medium (500), rounded-default (live: 0), inline-flex, 200ms.
+   - Hover/active: color-mix 85%/72% of primary toward black (Mixpost engine);
+     solid fallbacks keep no-color-mix browsers on the AA-safe 600 ramp.
+   - Input md: h-9 (36px), px-s (12px), rounded-default (live: 0),
+     transition-all 200ms. Applies to Astryx TextInput + ChatComposer fields
+     via container scoping in inbox.css (never depends on core class names).
+   - Queue rows / empty states align to --radius-md (6px, same as Mixpost
+     rounded-md). Pills, badges, dots, avatars keep full/circle (Mixpost has
+     rounded-full too). Message bubbles stay 6px: inbox-native, no Mixpost
+     counterpart — flag for visual sign-off. */
+:root {
+  --control-radius: 0;
+  --control-min-height: 36px;
+  --control-button-padding: 6px 16px;
+  --control-input-padding-x: 12px;
+  --control-font-size: 14px;
+  --control-font-weight: 500;
+  --control-transition: 200ms;
+  --control-primary-hover: var(--color-primary-600, #17a34a);
+  --control-primary-active: var(--color-primary-700, #13823b);
+}
+
+@supports (color: color-mix(in srgb, red 85%, black)) {
+  :root {
+    --control-primary-hover: color-mix(in srgb, var(--color-primary-500, #1db954) 85%, black);
+    --control-primary-active: color-mix(in srgb, var(--color-primary-500, #1db954) 72%, black);
+  }
+}
+
+.astryx-button {
+  min-height: var(--control-min-height);
+  padding: var(--control-button-padding);
+  font-size: var(--control-font-size);
+  line-height: 22px;
+  font-weight: var(--control-font-weight);
+  border-radius: var(--control-radius);
+  transition: background-color var(--control-transition) ease-in-out,
+    border-color var(--control-transition) ease-in-out,
+    box-shadow var(--control-transition) ease-in-out;
+}
+
+.astryx-button[data-variant="primary"]:hover {
+  background-color: var(--control-primary-hover);
+}
+
+.astryx-button[data-variant="primary"]:active {
+  background-color: var(--control-primary-active);
+}
