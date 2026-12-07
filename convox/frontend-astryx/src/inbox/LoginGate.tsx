@@ -61,6 +61,20 @@ export function LoginGate() {
     }
   };
 
+  const handleAllPost = async () => {
+    setSsoNotice(null);
+    try {
+      const meta = await api.ssoStart('allpost');
+      if (meta.configured && meta.authUrl) {
+        window.location.href = meta.authUrl;
+        return;
+      }
+      setSsoNotice('AllPost SSO is being set up — use email sign-in for now.');
+    } catch {
+      setSsoNotice('AllPost SSO is not ready yet — use email sign-in for now.');
+    }
+  };
+
   return (
     <main>
       <Center minHeight="100vh" width="100%" padding={4}>
@@ -83,6 +97,14 @@ export function LoginGate() {
               icon={<GoogleMark />}
               isDisabled={loading}
               onClick={() => void handleGoogle()}
+            />
+            <Button
+              label="Continue with AllPost"
+              variant="secondary"
+              size="md"
+              width="fill"
+              isDisabled={loading}
+              onClick={() => void handleAllPost()}
             />
             {ssoNotice && (
               <Text type="supporting" role="status" style={{ textAlign: 'center' }}>

@@ -1,0 +1,247 @@
+// AllPost (Mixpost) OAuth2 client for bundle SSO (PRD B-1.1, M2-a).
+//
+// Mixpost ships a native provider: {issuer}/oauth/authorize + /oauth/token
+// (authorization_code, PKCE S256, scope `api`). After code exchange the
+// access token is a JWT whose `sub` is the Mixpost user id; identity
+// (email/name/workspaces) resolves via a least-privilege read-only MySQL
+// login on the Mixpost database (CT112). No Mixpost files are touched.
+//
+// Pure helpers (PKCE, authorize URL, state sign/verify) are unit-tested in
+// allpost.test.ts. Network/DB touchpoints take injectable fns so tests never
+// need a live Mixpost.
+import crypto from 'crypto';
+import jwt from 'jsonwebtoken';
+import type { Pool as PgPool } from 'pg';
+import { config } from '../config';
+import { logger } from '../config/logger';
+
+export interface AllpostOAuthState {
+  nonce: string;
+  verifier: string;
+}
+
+export interface AllpostWorkspaceRef {
+  uuid: string;
+  name: string;
+  role: string;
+}
+
+export interface AllpostIdentity {
+  providerUserId: string;
+  email: string;
+  displayName: string;
+  workspaces: AllpostWorkspaceRef[];
+}
+
+const STATE_TTL_SECONDS = 600;
+
+export function allpostEnabled(): boolean {
+  const c = config.allpost;
+  return c.enabled && !!c.clientId && !!c.clientSecret && !!c.redirectUri && !!c.jwtPublicKey;
+}
+
+/** PKCE S256 pair (RFC 7636). Verifier lives in the signed state JWT. */
+export function createPkcePair(): { verifier: string; challenge: string } {
+  const verifier = crypto.randomBytes(32).toString('base64url');
+  const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
+  return { verifier, challenge };
+}
+
+export function signAllpostState(state: AllpostOAuthState): string {
+  return jwt.sign(state, config.jwt.secret, { expiresIn: STATE_TTL_SECONDS } as jwt.SignOptions);
+}
+
+export function verifyAllpostState(token: string): AllpostOAuthState | null {
+  try {
+    const payload = jwt.verify(token, config.jwt.secret) as AllpostOAuthState;
+    if (!payload?.nonce || !payload?.verifier) return null;
+    return { nonce: payload.nonce, verifier: payload.verifier };
+  } catch {
+    return null;
+  }
+}
+
+export function buildAllpostAuthorizeUrl(args: {
+  issuer: string;
+  clientId: string;
+  redirectUri: string;
+  state: string;
+  challenge: string;
+}): string {
+  const params = new URLSearchParams({
+    response_type: 'code',
+    client_id: args.clientId,
+    redirect_uri: args.redirectUri,
+    scope: 'api',
+    state: args.state,
+    code_challenge: args.challenge,
+    code_challenge_method: 'S256',
+  });
+  return `${args.issuer.replace(/\/$/, '')}/oauth/authorize?${params.toString()}`;
+}
+
+export interface TokenExchangeDeps {
+  fetchFn?: typeof fetch;
+}
+
+export async function exchangeAllpostCode(
+  code: string,
+  verifier: string,
+  deps: TokenExchangeDeps = {},
+): Promise<{ accessToken: string; tokenType: string }> {
+  const c = config.allpost;
+  const fetchFn = deps.fetchFn ?? fetch;
+  const body = new URLSearchParams({
+    grant_type: 'authorization_code',
+    client_id: c.clientId,
+    client_secret: c.clientSecret,
+    redirect_uri: c.redirectUri,
+    code,
+    code_verifier: verifier,
+  });
+  const res = await fetchFn(`${c.issuer}/oauth/token`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+    body,
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    logger.warn({ status: res.status, text: text.slice(0, 200) }, 'AllPost token exchange failed');
+    throw new Error(`AllPost token exchange failed (HTTP ${res.status})`);
+  }
+  const data = (await res.json()) as { access_token?: string; token_type?: string };
+  if (!data.access_token) throw new Error('AllPost token response missing access_token');
+  return { accessToken: data.access_token, tokenType: data.token_type ?? 'Bearer' };
+}
+
+/** Verify the RS256 access token and return the Mixpost user id (`sub`). */
+export function verifyAllpostAccessToken(accessToken: string, publicKey?: string): string {
+  const key = publicKey ?? config.allpost.jwtPublicKey;
+  const payload = jwt.verify(accessToken, key, { algorithms: ['RS256'] }) as { sub?: string | number };
+  const sub = payload?.sub;
+  if (sub === undefined || sub === null || sub === '') {
+    throw new Error('AllPost access token has no subject');
+  }
+  return String(sub);
+}
+
+export type MixpostQueryFn = (sql: string, params: unknown[]) => Promise<Array<Record<string, unknown>>>;
+
+export async function fetchAllpostIdentity(
+  providerUserId: string,
+  queryFn: MixpostQueryFn,
+): Promise<AllpostIdentity> {
+  const users = await queryFn('SELECT id, name, email FROM users WHERE id = ? LIMIT 1', [providerUserId]);
+  const row = users[0];
+  if (!row?.email) throw new Error('AllPost user not found for this login');
+  const ws = await queryFn(
+    `SELECT w.uuid, w.name, wu.role FROM mixpost_workspaces w
+     JOIN mixpost_workspace_user wu ON wu.workspace_id = w.id
+     WHERE wu.user_id = ?`,
+    [providerUserId],
+  );
+  return {
+    providerUserId: String(row.id ?? providerUserId),
+    email: String(row.email).toLowerCase().trim(),
+    displayName: String(row.name ?? row.email),
+    workspaces: ws.map((w) => ({
+      uuid: String(w.uuid ?? ''),
+      name: String(w.name ?? ''),
+      role: String((w as Record<string, unknown>).role ?? ''),
+    })),
+  };
+}
+
+/** Default query fn: lazy mysql2 pool against the read-only Mixpost login. */
+export async function createMixpostQueryFn(): Promise<MixpostQueryFn> {
+  // Dynamic import keeps mysql2 out of the module graph for unit tests and
+  // for deploys without Mixpost DB configured (the factory is only called
+  // after allpostEnabled() passes).
+  const mysql = await import('mysql2/promise');
+  const c = config.allpost.mixpostDb;
+  const pool = mysql.createPool({
+    host: c.host,
+    port: c.port,
+    database: c.database,
+    user: c.user,
+    password: c.password,
+    waitForConnections: true,
+    connectionLimit: 2,
+  });
+  return async (sql: string, params: unknown[]) => {
+    const [rows] = await pool.query(sql, params);
+    return rows as Array<Record<string, unknown>>;
+  };
+}
+
+export interface LinkResult {
+  userId: string;
+  email: string;
+  accountId: string;
+  created: boolean;
+}
+
+/**
+ * Find-or-create the ConvoCX user for an AllPost identity (email match), then
+ * record the SSO link. New users get their own starter account named after
+ * their first Mixpost workspace (or display name); workspace consolidation
+ * across the bundle is an M2-b follow-up, not silent merging.
+ */
+export async function linkOrCreateConvoxUser(
+  pg: PgPool,
+  identity: AllpostIdentity,
+): Promise<LinkResult> {
+  const existing = await pg.query<{ id: string; account_id: string }>(
+    'SELECT id, account_id FROM users WHERE email = $1',
+    [identity.email],
+  );
+  if (existing.rows[0]?.account_id) {
+    const row = existing.rows[0];
+    await pg.query(
+      `INSERT INTO sso_links (convox_user_id, provider, provider_user_id, provider_workspace_id)
+       VALUES ($1, 'allpost', $2, $3)
+       ON CONFLICT (provider, provider_user_id) DO UPDATE SET
+         convox_user_id = EXCLUDED.convox_user_id,
+         provider_workspace_id = EXCLUDED.provider_workspace_id,
+         updated_at = NOW()`,
+      [row.id, identity.providerUserId, identity.workspaces[0]?.uuid ?? null],
+    );
+    return { userId: row.id, email: identity.email, accountId: row.account_id, created: false };
+  }
+
+  const client = await pg.connect();
+  try {
+    await client.query('BEGIN');
+    const accountName = identity.workspaces[0]?.name?.trim() || `${identity.displayName}'s workspace`;
+    const accountResult = await client.query<{ id: string }>(
+      `INSERT INTO accounts (name, plan, plan_status) VALUES ($1, 'starter', 'active') RETURNING id`,
+      [accountName.slice(0, 100)],
+    );
+    const accountId = accountResult.rows[0].id;
+    // Password logins stay disabled for SSO-provisioned users: unguessable
+    // bcrypt placeholder, must use AllPost (or a future password set flow).
+    const placeholder = `$2b$12$${crypto.randomBytes(32).toString('base64').replace(/\+/g, '.').slice(0, 53)}`;
+    const userResult = await client.query<{ id: string }>(
+      `INSERT INTO users (email, password_hash, display_name, role, account_id, verified)
+       VALUES ($1, $2, $3, 'workspace_admin', $4, true) RETURNING id`,
+      [identity.email, placeholder, identity.displayName.slice(0, 255), accountId],
+    );
+    const userId = userResult.rows[0].id;
+    await client.query(
+      `INSERT INTO sso_links (convox_user_id, provider, provider_user_id, provider_workspace_id)
+       VALUES ($1, 'allpost', $2, $3)
+       ON CONFLICT (provider, provider_user_id) DO UPDATE SET
+         convox_user_id = EXCLUDED.convox_user_id,
+         provider_workspace_id = EXCLUDED.provider_workspace_id,
+         updated_at = NOW()`,
+      [userId, identity.providerUserId, identity.workspaces[0]?.uuid ?? null],
+    );
+    await client.query('COMMIT');
+    return { userId, email: identity.email, accountId, created: true };
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}

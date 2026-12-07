@@ -116,7 +116,7 @@ export const api = {
   },
 
   /** SSO start contract (stub until the backend provider handshake lands). */
-  async ssoStart(provider: 'google' | 'microsoft' | 'oidc'): Promise<{
+  async ssoStart(provider: 'google' | 'microsoft' | 'oidc' | 'allpost'): Promise<{
     provider: string;
     configured: boolean;
     message: string;
