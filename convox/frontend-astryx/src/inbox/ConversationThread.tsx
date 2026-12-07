@@ -166,7 +166,15 @@ export function ConversationThread({ conversation, messages, loading, sending, o
                     sender={sender}
                     avatar={<Avatar name={senderInfo.name ?? (m.direction === 'outbound' ? 'You' : displayName)} size="md" />}
                   >
+                    {/* Mixpost MessageCard treatment (verified 2026-12-07):
+                        inbound = ghost row (avatar + name + text, no panel);
+                        outbound = square primary-50 wash panel, full column
+                        width. Keeps core components; styling via ccx classes
+                        so Astryx upgrades can't silently regress it. */}
                     <ChatMessageBubble
+                      variant={m.direction === 'outbound' ? 'filled' : 'ghost'}
+                      className={m.direction === 'outbound' ? 'ccx-msg-outbound' : 'ccx-msg-inbound'}
+                      width={m.direction === 'outbound' ? '100%' : undefined}
                       name={m.direction === 'outbound' ? 'You' : senderInfo.name ?? displayName}
                       metadata={
                         <ChatMessageMetadata

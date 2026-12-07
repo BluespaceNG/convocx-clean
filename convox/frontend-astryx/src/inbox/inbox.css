@@ -512,6 +512,26 @@
   text-decoration: underline;
 }
 
+/* ── Thread messages: Mixpost MessageCard treatment ─────────────────
+   Verified 2026-12-07 against vendor MessageCard.vue + live theme.
+   - Inbound: ghost row — avatar + name + text, NO panel, NO radius.
+     (Ghost keeps core alignment padding; zeroed here.)
+   - Outbound: square primary-50 wash panel (p-m = 18px), full column
+     width, NO radius. Mixpost: `rounded-default bg-primary-50 p-m`.
+   Doubled class for specificity: core atomic classes load later and
+   would otherwise win ties. Never reference core class names. */
+.ccx-msg-inbound.ccx-msg-inbound {
+  background: transparent;
+  border-radius: 0;
+  padding: 0;
+}
+
+.ccx-msg-outbound.ccx-msg-outbound {
+  border-radius: 0;
+  background: var(--color-primary-50, #f0fdf4);
+  padding: 18px;
+}
+
 /* ── AllPost input parity (Mixpost Input md, verified 2026-12-07) ──────
    h-9 (36px), px-s (12px), rounded-default (live: square), transition-all
    200ms. Container-scoped so Astryx core class names can evolve freely. */
