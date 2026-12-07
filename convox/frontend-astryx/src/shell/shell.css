@@ -8,8 +8,9 @@
 
 .ccx-page__title {
   font-family: var(--font-family-heading, Inter, sans-serif);
-  font-size: 24px;
-  font-weight: 700;
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 600;
   color: var(--color-text-primary, #0a0a14);
   margin: 0 0 4px;
 }
@@ -67,4 +68,58 @@
   .ccx-thread__back {
     display: inline-flex;
   }
+}
+
+/* ── AllPost sidebar parity (Mixpost MenuItem/MenuGroupHeader) ─────────
+   Verified 2026-12-07 against vendor sources + live Custom theme.
+   - Item: 8px padding, -8px horizontal margin, 12px icon gap, square,
+     14px/500 primary label, 20px secondary icon, 200ms bg transition.
+   - Hover: neutral wash; selected: neutral-strong wash (Mixpost uses
+     black-alpha neutrals, NOT the green tint). aria-current="page" is the
+     stable selected hook (core sets it; atomic classes are obfuscated).
+   - Group header: 12px/500/secondary, 12px below, 24px above non-first.
+   Stable hooks only: testid container, role=group, aria-current. No core
+   class names referenced, so Astryx upgrades can't silently break this. */
+[data-testid="shell-sidenav"] a,
+[data-testid="shell-sidenav"] button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px;
+  margin-left: -8px;
+  margin-right: -8px;
+  border-radius: 0;
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 500;
+  color: var(--color-text-primary, #0a0a14);
+  transition: background-color 200ms ease-in-out;
+}
+
+[data-testid="shell-sidenav"] a svg,
+[data-testid="shell-sidenav"] button svg {
+  color: var(--color-text-secondary, #3a3a4e);
+  flex-shrink: 0;
+}
+
+[data-testid="shell-sidenav"] a:hover,
+[data-testid="shell-sidenav"] button:hover {
+  background: var(--control-nav-hover, rgba(0, 0, 0, 0.025));
+}
+
+[data-testid="shell-sidenav"] a[aria-current="page"],
+[data-testid="shell-sidenav"] button[aria-current="page"] {
+  background: var(--control-nav-active, rgba(0, 0, 0, 0.05));
+}
+
+[data-testid="shell-sidenav"] div[role="group"] > span:first-child > span:first-child {
+  display: block;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-text-secondary, #3a3a4e);
+  margin: 0 0 12px;
+}
+
+[data-testid="shell-sidenav"] div[role="group"] + div[role="group"] {
+  margin-top: 24px;
 }
