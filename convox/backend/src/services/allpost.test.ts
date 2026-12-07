@@ -24,7 +24,7 @@ describe('allpost SSO service', () => {
     it('derives the known S256 challenge', () => {
       const verifier = 'dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk';
       const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
-      expect(challenge).toBe('E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-c');
+      expect(challenge).toBe('E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM');
     });
 
     it('creates a verifiable verifier/challenge pair', () => {
@@ -103,8 +103,8 @@ describe('allpost SSO service', () => {
     it('maps sub → email/name/workspaces', async () => {
       const query = vi
         .fn()
-        .mockResolvedValueOnce({ rows: [{ id: 7, name: 'Ada', email: 'Ada@Example.Co' }] })
-        .mockResolvedValueOnce({ rows: [{ uuid: 'ws-1', name: 'Acme', role: 'owner' }] });
+        .mockResolvedValueOnce([{ id: 7, name: 'Ada', email: 'Ada@Example.Co' }])
+        .mockResolvedValueOnce([{ uuid: 'ws-1', name: 'Acme', role: 'owner' }]);
       const id = await fetchAllpostIdentity('7', query);
       expect(id).toEqual({
         providerUserId: '7',
@@ -115,7 +115,7 @@ describe('allpost SSO service', () => {
     });
 
     it('throws when the user is unknown', async () => {
-      const query = vi.fn(async () => ({ rows: [] }));
+      const query = vi.fn(async () => []);
       await expect(fetchAllpostIdentity('9', query)).rejects.toThrow(/not found/);
     });
   });

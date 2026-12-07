@@ -487,7 +487,7 @@ authRouter.get('/sso/:provider/callback', async (req: Request, res: Response): P
     try {
       const { accessToken } = await exchangeAllpostCode(String(code), oauth.verifier);
       const sub = verifyAllpostAccessToken(accessToken);
-      const identity = await fetchAllpostIdentity(sub, createMixpostQueryFn());
+      const identity = await fetchAllpostIdentity(sub, await createMixpostQueryFn());
       const pg: Pool = req.app.locals.pg;
       const linked = await linkOrCreateConvoxUser(pg, identity);
       const token = generateToken(linked.userId, linked.email, linked.accountId);

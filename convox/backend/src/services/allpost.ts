@@ -153,11 +153,11 @@ export async function fetchAllpostIdentity(
 }
 
 /** Default query fn: lazy mysql2 pool against the read-only Mixpost login. */
-export function createMixpostQueryFn(): MixpostQueryFn {
-  // Lazy require so unit tests (and deploys without mysql2 configured) never
-  // pay import cost. mysql2 is a declared dependency.
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const mysql = require('mysql2/promise') as typeof import('mysql2/promise');
+export async function createMixpostQueryFn(): Promise<MixpostQueryFn> {
+  // Dynamic import keeps mysql2 out of the module graph for unit tests and
+  // for deploys without Mixpost DB configured (the factory is only called
+  // after allpostEnabled() passes).
+  const mysql = await import('mysql2/promise');
   const c = config.allpost.mixpostDb;
   const pool = mysql.createPool({
     host: c.host,
