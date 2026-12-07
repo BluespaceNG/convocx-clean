@@ -126,8 +126,8 @@ describe('ConvoCX Astryx app (CON-845)', () => {
         </AuthProvider>
       </Theme>,
     );
-    expect(screen.getByRole('button', { name: 'Continue with Google' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Continue with AllPost' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Continue with Google' })).toBeNull();
     expect(screen.getByLabelText(/Save login/)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Forgot password?' })).toBeTruthy();
 
