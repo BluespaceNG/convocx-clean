@@ -15,6 +15,8 @@ export interface ShellNavItem {
   icon: ReactNode;
   /** Item requires workspace-admin (or above) role. */
   adminOnly?: boolean;
+  /** External cross-app link (full navigation, never handled by the hash router). */
+  external?: boolean;
 }
 
 export interface ShellNavSection {
@@ -54,9 +56,17 @@ export const NAV_ICONS = {
   help: svg([<path key="a" d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />, <circle key="b" cx="12" cy="10" r="3" />]),
   settings: svg(<><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.09a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></>),
   billing: svg([<rect key="a" x="2" y="5" width="20" height="14" rx="2" />, <line key="b" x1="2" y1="10" x2="22" y2="10" />]),
+  allpost: svg([<circle key="a" cx="12" cy="12" r="10" />, <path key="b" d="M10 8l4 4-4 4" />, <line key="c" x1="14" y1="12" x2="6" y2="12" />]),
 } as const;
 
 const ADMIN_ROLES = ['workspace_admin', 'super_admin_s1', 'super_admin_s2'];
+
+/**
+ * AllPost (Mixpost) home for the bundle back-nav (PRD B-1.3, OQ-3).
+ * Static today so it works with zero backend changes; M2 SSO follow-up will
+ * derive this per workspace (subdomain + return-URL context).
+ */
+export const ALLPOST_URL = 'https://app.allpost.co';
 
 export function isAdminRole(role: AgentRole): boolean {
   return !!role && ADMIN_ROLES.includes(role);
@@ -70,6 +80,10 @@ export const NAV_SECTIONS: ShellNavSection[] = [
       { name: 'contacts', label: 'Contacts & CRM', href: '#/contacts', icon: NAV_ICONS.contacts },
       { name: 'reports', label: 'Reports', href: '#/reports', icon: NAV_ICONS.reports },
       { name: 'notifications', label: 'Notifications', href: '#/notifications', icon: NAV_ICONS.notifications },
+      // Bundle back-nav (Option A): cross-app link to AllPost. Absolute URL so
+      // the hash router never intercepts it; visible to every role (agents too)
+      // because every inbox user needs a way home. Never depends on Mixpost files.
+      { name: 'allpost', label: 'AllPost', href: ALLPOST_URL, icon: NAV_ICONS.allpost, external: true },
     ],
   },
   {
