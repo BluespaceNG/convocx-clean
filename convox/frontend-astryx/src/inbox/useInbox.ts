@@ -52,6 +52,23 @@ export function useInbox(token: string | null) {
         archived: false,
       });
       setConversations(res.data);
+      // After starting a new conversation from the compose dialog, auto-open it.
+      const openHint = (() => {
+        try {
+          return sessionStorage.getItem('convox_open_conversation');
+        } catch {
+          return null;
+        }
+      })();
+      if (openHint) {
+        try {
+          sessionStorage.removeItem('convox_open_conversation');
+        } catch { /* ignore */ }
+        if (res.data.some((c) => c.id === openHint)) setSelectedId(openHint);
+      }
+      // Fire-and-forget email pull so fresh inbound mail (Gmail/IMAP) shows up
+      // between the backend's 60s poller ticks.
+      void api.syncEmail().catch(() => {});
     } catch (err: any) {
       setError(err?.message ?? 'Failed to load conversations');
     } finally {

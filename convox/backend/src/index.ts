@@ -12,6 +12,7 @@ import { accountRouter } from './routes/account';
 import { plansRouter } from './routes/plans';
 import { teamRouter } from './routes/team';
 import { conversationsRouter } from './routes/conversations';
+import { conversationsCreateRouter } from './routes/conversationsCreate';
 import { channelsRouter } from './routes/channels';
 import { metaOAuthRouter } from './routes/metaOAuth';
 import { gmailOAuthRouter } from './routes/gmailOAuth';
@@ -27,6 +28,7 @@ import { internalRouter } from './routes/internal';
 import { rbacRouter } from './routes/rbac';
 import { createPostgresPool } from './db/postgres';
 import { createRedisClient } from './db/redis';
+import { pollAllEmailChannels } from './services/emailIngest';
 import { createWebSocketServer } from './ws/server';
 import { requestIdMiddleware } from './middleware/requestId';
 import { metricsMiddleware } from './middleware/metrics';
@@ -83,6 +85,7 @@ app.use('/api/billing', billingRouter);
 app.use('/api/account', accountRouter);
 app.use('/api/teams', teamRouter);
 app.use('/api/conversations', conversationsRouter);
+app.use('/api/conversations', conversationsCreateRouter);
 app.use('/api/channels', channelsRouter);
 app.use('/api/channels/oauth', metaOAuthRouter);
 app.use('/api/channels/oauth', gmailOAuthRouter);
@@ -131,12 +134,35 @@ async function start(): Promise<void> {
     const httpServer = http.createServer(app);
     createWebSocketServer(httpServer, redis);
 
+    // ── Email ingestion poller (Gmail OAuth + custom IMAP channels) ──────
+    // Nothing polled inbound mail before (frontend PRD FR-2.4 gap): the
+    // poller functions existed but no scheduler called them, so connected
+    // email channels never received mail. Poll every 60s, skipping overlaps.
+    let emailPollBusy = false;
+    const emailPollTimer = setInterval(() => {
+      if (emailPollBusy) return;
+      emailPollBusy = true;
+      void pollAllEmailChannels(pgPool)
+        .then((results) => {
+          const withMail = results.filter((r) => r.newMessages > 0);
+          if (withMail.length > 0) {
+            logger.info({ channels: withMail }, 'Email poll delivered new mail');
+          }
+        })
+        .catch((err: unknown) => logger.error({ err }, 'Email poll failed'))
+        .finally(() => {
+          emailPollBusy = false;
+        });
+    }, 60_000);
+    emailPollTimer.unref?.();
+
     const server = httpServer.listen(config.port, config.host, () => {
       logger.info({ port: config.port }, `ConvoCX API server running`);
     });
 
     const shutdown = async () => {
       logger.info('Shutting down...');
+      clearInterval(emailPollTimer);
       server.close();
       await redis.quit();
       await pgPool.end();

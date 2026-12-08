@@ -27,6 +27,7 @@ import { useHashRoute, routeByName, DEFAULT_ROUTE, type ShellRoute } from './rou
 import { usePageMeta } from './usePageMeta';
 import { visibleNavSections, isAdminRole } from './navigation';
 import { pageFor } from './pages';
+import { ComposeConversationDialog } from './pages/ComposeConversation';
 import './shell.css';
 import './pages/pages.css';
 
@@ -363,6 +364,7 @@ function useImpersonation(): { email: string | null; exit: () => void } {
 export function Shell({ mode, onToggleMode }: ShellProps) {
   const { user } = useAuth();
   const impersonation = useImpersonation();
+  const [composeOpen, setComposeOpen] = useState(false);
   const { path, navigate } = useHashRoute();
   const openConversations = useOpenConversationCount();
   const counts = useMemo(() => {
@@ -440,7 +442,7 @@ export function Shell({ mode, onToggleMode }: ShellProps) {
       sideNav={
         <SideNav
           data-testid="shell-sidenav"
-          topContent={<SideActions onNewConversation={() => navigate('#/inbox')} />}
+          topContent={<SideActions onNewConversation={() => setComposeOpen(true)} />}
         >
           <NavContent currentPath={path} counts={counts} />
         </SideNav>
@@ -462,7 +464,7 @@ export function Shell({ mode, onToggleMode }: ShellProps) {
             width={320}
             data-testid="shell-mobile-nav"
           >
-            <SideActions onNewConversation={() => navigate('#/inbox')} />
+            <SideActions onNewConversation={() => setComposeOpen(true)} />
             <NavContent currentPath={path} counts={counts} />
           </MobileNav>
         ),
@@ -470,6 +472,7 @@ export function Shell({ mode, onToggleMode }: ShellProps) {
     >
       <Page mode={mode} onToggleMode={onToggleMode} />
     </AppShell>
+    <ComposeConversationDialog open={composeOpen} onOpenChange={setComposeOpen} />
     </>
   );
 }

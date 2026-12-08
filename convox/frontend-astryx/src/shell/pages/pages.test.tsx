@@ -20,6 +20,7 @@ import { HelpPage } from './HelpPage';
 import { ApiPage } from './ApiPage';
 import { SuperAdminPage } from './SuperAdminPage';
 import { IntegrationsPage } from './IntegrationsPage';
+import { ComposeConversationDialog } from './ComposeConversation';
 
 let fetchMock: ReturnType<typeof vi.fn>;
 let patchedSettings: Record<string, unknown> | null = null;
@@ -343,6 +344,20 @@ function pageMockApi() {
     if (url.includes('/api/channels/oauth/whatsapp/') && url.includes('/templates/')) return json({ deleted: true });
     if (url.includes('/api/channels/oauth/whatsapp/') && url.includes('/templates')) return json({ templates: waTemplates });
     if (url.startsWith('/api/channels/oauth/whatsapp/embedded/config')) return json({ configured: true, appId: 'app-1', version: 'v21.0' });
+    if (url.startsWith('/api/channels/platforms/list')) {
+      return json({ platforms: [
+        { id: 'whatsapp', name: 'WhatsApp', description: 'WhatsApp Business messages', icon: 'chat', fields: [{ key: 'botToken', label: 'Bot Token', type: 'password', required: true }] },
+        { id: 'website', name: 'Web chat', description: 'Website live chat widget', icon: 'globe', fields: [{ key: 'domain', label: 'Domain', type: 'text', required: true, default: 'example.com' }] },
+      ] });
+    }
+    if (/^\/api\/channels\/[a-z0-9-]+$/.test(url) && method === 'PATCH') {
+      const body = JSON.parse(String(init?.body ?? '{}'));
+      return json({ channel: { id: url.split('/').pop(), name: body.name ?? 'Email', platform: 'email', isActive: true, connectionStatus: 'connected' } });
+    }
+    if (url.startsWith('/api/conversations') && method === 'POST') {
+      const body = JSON.parse(String(init?.body ?? '{}'));
+      return json({ conversation: { id: 'convo-new', channel_id: body.channelId, channel_name: 'Demo Email', channel_platform: 'email', status: 'open' }, messageId: 'm-1' }, 201);
+    }
     if (url.startsWith('/api/channels')) return json({ channels });
     if (url.startsWith('/api/labels')) return json({ labels: [{ id: 'lb-1', name: 'VIP', color: '#e1306c' }] });
     if (url.startsWith('/api/rbac/impersonate')) return json({ token: 'imp-token', user: { id: 'u2', email: 'tunde@x.co', role: 'agent' } });
@@ -600,5 +615,61 @@ describe('IntegrationsPage (e-commerce / payments / custom webhooks)', () => {
     fireEvent.click(screen.getByTestId('integrations-save'));
     await waitFor(() => expect(patchedSettings).not.toBeNull());
     expect(patchedSettings?.['integration.paystack']).toMatchObject({ configured: true, secretKey: 'sk_test_x' });
+  });
+});
+
+describe('+ New conversation compose', () => {
+  beforeEach(() => {
+    patchedSettings = null;
+    fetchMock = pageMockApi();
+    vi.stubGlobal('fetch', fetchMock);
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('lists connected channels and creates a conversation through the API', async () => {
+    render(<Harness><ComposeConversationDialog open initialChannelId="ch-1" onOpenChange={() => {}} /></Harness>);
+    const channelSelect = await screen.findByTestId('compose-channel', {}, { timeout: 3000 });
+    await waitFor(() => {
+      const sel = screen.getByTestId('compose-channel') as HTMLSelectElement;
+      expect(sel.options.length).toBeGreaterThan(1);
+    }, { timeout: 3000 });
+    fireEvent.change(screen.getByTestId('compose-channel'), { target: { value: 'ch-1' } });
+    fireEvent.change(screen.getByTestId('compose-recipient-phone'), { target: { value: '+2348031112233' } });
+    fireEvent.change(screen.getByTestId('compose-body'), { target: { value: 'Hello, about your order…' } });
+    fireEvent.click(screen.getByTestId('compose-submit'));
+    await waitFor(() => {
+      const posts = fetchMock.mock.calls.filter(([u, i]) => String(u).startsWith('/api/conversations') && (i?.method ?? 'GET') === 'POST');
+      expect(posts.length).toBe(1);
+      const sent = JSON.parse(String(posts[0][1]?.body));
+      expect(sent.channelId).toBe('ch-1');
+      expect(sent.recipient.phone).toBe('+2348031112233');
+      expect(sent.body).toContain('Hello, about your order');
+    });
+  });
+});
+
+describe('ChannelsPage Update dialog (credential fix flow)', () => {
+  beforeEach(() => {
+    patchedSettings = null;
+    fetchMock = pageMockApi();
+    vi.stubGlobal('fetch', fetchMock);
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('patches credentials with merge semantics for manual platforms', async () => {
+    render(<Harness><ChannelsPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('channels-grid')).toBeTruthy(), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('channels-card-menu-ch-1'));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Update' }));
+    // The Update dialog shows the platform's credential fields (empty = unchanged).
+    expect(await screen.findByTestId('channels-update-botToken')).toBeTruthy();
+    fireEvent.change(screen.getByTestId('channels-update-botToken'), { target: { value: 'new-bot-token' } });
+    fireEvent.click(screen.getByTestId('channels-update-save'));
+    await waitFor(() => {
+      const patches = fetchMock.mock.calls.filter(([u, i]) => /\/api\/channels\/ch-1$/.test(String(u)) && (i?.method ?? 'GET') === 'PATCH');
+      expect(patches.length).toBe(1);
+      const sent = JSON.parse(String(patches[0][1]?.body));
+      expect(sent.credentials).toMatchObject({ botToken: 'new-bot-token' });
+    });
   });
 });

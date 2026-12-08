@@ -282,6 +282,26 @@ export const api = {
     });
   },
 
+  /** Outbound-initiated conversation (inbox "+ New conversation"). The
+   *  backend delivers the first message through the channel's real send
+   *  path (Gmail, SMTP, WhatsApp Cloud API, Telegram Bot, local widget). */
+  createConversation(payload: {
+    channelId: string;
+    recipient?: { name?: string; email?: string; phone?: string; externalId?: string };
+    subject?: string;
+    body: string;
+  }): Promise<{ conversation: { id: string; channel_id: string; channel_name?: string; channel_platform?: string }; messageId: string }> {
+    return request('/api/conversations', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  /** Manual email pull for the signed-in workspace (Gmail + IMAP channels). */
+  syncEmail(): Promise<{ newConversations?: number; newMessages?: number }> {
+    return request('/api/channels/sync/email', { method: 'POST' });
+  },
+
   updateChannel(
     id: string,
     payload: { name?: string; credentials?: Record<string, unknown> },

@@ -54,6 +54,7 @@ interface OAuthState {
   note?: string;
 }
 import { useHashRoute } from '../router';
+import { ComposeConversationDialog } from './ComposeConversation';
 import './pages.css';
 
 const stroke = (children: React.ReactNode, size = 20) => (
@@ -116,6 +117,12 @@ export function ChannelsPage(_props: ChannelsPageProps) {
   const [embeddedBusy, setEmbeddedBusy] = useState(false);
   const [renaming, setRenaming] = useState<Channel | null>(null);
   const [renameValue, setRenameValue] = useState('');
+  /** Credential patch for the Update dialog (merge semantics on the API). */
+  const [renameCreds, setRenameCreds] = useState<Record<string, string>>({});
+  /** + New conversation compose dialog (shared component). composeChannel
+   *  carries the preselect from the card menu. */
+  const [composeOpen, setComposeOpen] = useState(false);
+  const [composeChannel, setComposeChannel] = useState('');
   const [deleting, setDeleting] = useState<Channel | null>(null);
 
   const load = useCallback(async () => {
@@ -192,7 +199,7 @@ export function ChannelsPage(_props: ChannelsPageProps) {
   const rename = async () => {
     if (!renaming || !renameValue.trim()) return;
     try {
-      await api.updateChannel(renaming.id, { name: renameValue.trim() });
+      await api.updateChannel(renaming.id, { name: renameValue.trim(), credentials: Object.keys(renameCreds).length ? renameCreds : undefined });
       toast({ body: 'Channel updated' });
       setRenaming(null);
       void load();
@@ -450,7 +457,10 @@ export function ChannelsPage(_props: ChannelsPageProps) {
                 <DropdownMenuItem
                   label="New conversation"
                   icon={<ChatIcon />}
-                  onClick={() => navigate('#/inbox')}
+                  onClick={() => {
+                    setComposeChannel(channel.id);
+                    setComposeOpen(true);
+                  }}
                 />
                 <DropdownMenuItem label="Analytics" icon={<ChartIcon />} onClick={() => navigate('#/reports')} />
                 <DropdownMenuDivider />
@@ -460,6 +470,7 @@ export function ChannelsPage(_props: ChannelsPageProps) {
                   onClick={() => {
                     setRenaming(channel);
                     setRenameValue(channel.name);
+                    setRenameCreds({});
                   }}
                 />
                 <DropdownMenuItem
@@ -638,6 +649,13 @@ export function ChannelsPage(_props: ChannelsPageProps) {
         />
       </Dialog>
 
+      <ComposeConversationDialog
+        open={composeOpen}
+        initialChannelId={composeChannel}
+        onOpenChange={setComposeOpen}
+      />
+
+
       {/* Rename */}
       <Dialog isOpen={renaming != null} onOpenChange={(o) => !o && setRenaming(null)}>
         <Layout
@@ -646,9 +664,25 @@ export function ChannelsPage(_props: ChannelsPageProps) {
             <LayoutContent>
               <div className="ccx-channels__dialog-body">
                 <TextInput label="Channel name" value={renameValue} onChange={setRenameValue} />
+                {renaming && (platforms.find((p) => p.id === renaming.platform)?.fields ?? []).length > 0 && (
+                  <div className="ccx-channels__cred-form" style={{ marginTop: 10 }}>
+                    <p className="ccx-channels__cred-desc">Leave a field empty to keep its stored value.</p>
+                    {(platforms.find((p) => p.id === renaming.platform)?.fields ?? []).map((f) => (
+                      <TextInput
+                        key={f.key}
+                        label={f.label + (f.required ? ' *' : '')}
+                        type={f.type === 'number' ? 'text' : (f.type as 'text' | 'email' | 'password')}
+                        placeholder={f.required ? 'unchanged' : ''}
+                        value={renameCreds[f.key] ?? ''}
+                        onChange={(v) => setRenameCreds((prev) => ({ ...prev, [f.key]: v }))}
+                        data-testid={`channels-update-${f.key}`}
+                      />
+                    ))}
+                  </div>
+                )}
                 <div className="ccx-channels__cred-actions">
                   <Button label="Cancel" variant="ghost" onClick={() => setRenaming(null)} />
-                  <Button label="Save" variant="primary" onClick={() => void rename()} />
+                  <Button label="Save" variant="primary" onClick={() => void rename()} data-testid="channels-update-save" />
                 </div>
               </div>
             </LayoutContent>
