@@ -6,6 +6,7 @@ import type { ComponentType } from 'react';
 import { InboxPage, type InboxPageProps } from '../../inbox/InboxPage';
 import { ChannelsPage, type ChannelsPageProps } from './ChannelsPage';
 import { ServicesPage, type ServicesPageProps } from './ServicesPage';
+import { LabelsPage, type LabelsPageProps } from './LabelsPage';
 import { StubPage } from './StubPage';
 
 export interface RoutedPageProps {
@@ -32,7 +33,7 @@ export const PAGES: PageMap = {
   reports: stubPage('Reports', 'First response, resolution, volume and CSAT analytics.'),
   templates: stubPage('Message Templates', 'Canned responses and message templates for consistent replies.'),
   canned: stubPage('Canned Responses', 'Saved replies your team can drop into any conversation.'),
-  labels: stubPage('Tags & Labels', 'Organise conversations with tags and labels.'),
+  labels: (props: RoutedPageProps) => <LabelsPage {...(props as LabelsPageProps)} />,
   knowledge: stubPage('Knowledge Base', 'Shared answers and help-centre content.'),
   csat: stubPage('CSAT', 'Customer satisfaction surveys and feedback.'),
   notifications: stubPage('Notifications', 'Activity across your workspace.'),

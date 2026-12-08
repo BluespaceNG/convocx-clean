@@ -217,6 +217,26 @@ export const api = {
     return request<{ labels: Label[] }>('/api/labels');
   },
 
+  createLabel(payload: { name: string; color: string }): Promise<{ label: Label }> {
+    return request<{ label: Label }>('/api/labels', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  updateLabel(id: string, payload: { name?: string; color?: string }): Promise<{ label: Label }> {
+    return request<{ label: Label }>(`/api/labels/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  deleteLabel(id: string): Promise<{ deleted: boolean }> {
+    return request<{ deleted: boolean }>(`/api/labels/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  },
+
   assignLabel(conversationId: string, labelId: string): Promise<{ assigned: boolean }> {
     return request<{ assigned: boolean }>(`/api/labels/assign/${encodeURIComponent(conversationId)}`, {
       method: 'POST',

@@ -465,3 +465,133 @@
     width: 180px;
   }
 }
+
+/* ── Tags & Labels manager ─────────────────────────────────────────────── */
+.ccx-labels {
+  padding: 20px 24px;
+  max-width: 900px;
+}
+
+.ccx-labels__toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.ccx-labels__toolbar-end {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ccx-labels__list {
+  background: var(--color-background-card);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.ccx-labels__row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.ccx-labels__row:last-child {
+  border-bottom: none;
+}
+
+.ccx-labels__row:hover {
+  background: var(--color-background-muted);
+}
+
+.ccx-labels__dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.ccx-labels__name {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--color-text-primary);
+  min-width: 140px;
+}
+
+.ccx-labels__swatch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--brand-white);
+  border-radius: var(--radius-pill);
+  padding: 2px 10px;
+}
+
+.ccx-labels__usage {
+  font-size: 12px;
+  color: var(--color-text-muted);
+  margin-left: auto;
+}
+
+.ccx-labels__row-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.ccx-labels__editor {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 340px;
+}
+
+.ccx-labels__field-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-text-primary);
+}
+
+.ccx-labels__palette {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ccx-labels__swatch-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  cursor: pointer;
+  padding: 0;
+}
+
+.ccx-labels__swatch-btn.is-selected {
+  border-color: var(--color-text-primary);
+  box-shadow: var(--shadow-xs);
+}
+
+.ccx-labels__preview {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--color-background-muted);
+  border-radius: var(--radius-md);
+}
+
+.ccx-labels__chip {
+  color: var(--brand-white);
+  font-size: 11px;
+  font-weight: 700;
+  border-radius: var(--radius-pill);
+  padding: 2px 10px;
+}
