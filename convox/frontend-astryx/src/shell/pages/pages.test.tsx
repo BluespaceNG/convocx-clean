@@ -469,7 +469,7 @@ describe('CampaignsPage (segment broadcasts)', () => {
     await waitFor(() => expect(screen.getAllByTestId('campaigns-row').length).toBe(1), { timeout: 3000 });
     fireEvent.click(screen.getByTestId('campaigns-send-cmp-1'));
     await waitFor(() => {
-      const sends = fetchMock.mock.calls.filter(([u, i]) => String(u).includes('/api/campaigns/cmp-1/send'));
+      const sends = fetchMock.mock.calls.filter(([u]) => String(u).includes('/api/campaigns/cmp-1/send'));
       expect(sends.length).toBe(1);
     });
     await waitFor(() => expect(screen.getByTestId('campaigns-status-cmp-1').textContent).toBe('sent'));
