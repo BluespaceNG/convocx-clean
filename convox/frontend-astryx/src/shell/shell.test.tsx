@@ -244,52 +244,65 @@ describe('ConvoCX app shell (CON-853)', () => {
     expect(screen.getByTestId('inbox-channel-filter')).toBeTruthy();
   });
 
-  it('keeps a single brand instance in the sidebar header', async () => {
+  it('keeps a single brand instance in the topbar-left workspace cell', async () => {
     render(<AuthenticatedHarness />);
     await waitFor(() => expect(screen.getByTestId('shell-sidenav')).toBeTruthy(), { timeout: 3000 });
-    const sideNav = document.querySelector('[data-testid="shell-sidenav"]');
-    // One logo mark in the sidebar brand header (deduped vs the old top-nav brand).
-    expect(sideNav?.querySelectorAll('svg[aria-label="ConvoCX"]').length).toBe(1);
-    // The route title drives the document title (and the top nav page heading).
+    const topnav = document.querySelector('[data-testid="shell-topnav"]');
+    // One logo mark in the workspace cell (the sidebar no longer duplicates it).
+    expect(topnav?.querySelectorAll('svg[aria-label="ConvoCX"]').length).toBe(1);
+    // The route title drives the document title.
     expect(document.title).toContain('Inbox');
   });
 
-  it('hosts the identity behind a profile dropdown and a workspace switcher', async () => {
-    render(<AuthenticatedHarness />);
-    await waitFor(() => expect(screen.getByTestId('shell-profile-menu')).toBeTruthy(), { timeout: 3000 });
-    expect(screen.getByTestId('shell-workspace-switcher')).toBeTruthy();
-  });
-
-  it('places Billing, Settings, Help Centre and workspaces in the topbar, left of the profile (AllPost order)', async () => {
-    // Admin session: all four quick links render.
-    loginRole = 'workspace_admin';
+  it('hosts the workspace menu top-left with Settings, Subscription, Help Centre and workspace list (AllPost structure)', async () => {
     render(<AuthenticatedHarness />);
     await waitFor(() => expect(screen.getByTestId('shell-topnav')).toBeTruthy(), { timeout: 3000 });
-    expect(screen.getByTestId('shell-top-billing')).toBeTruthy();
-    expect(screen.getByTestId('shell-top-settings')).toBeTruthy();
-    expect(screen.getByTestId('shell-top-help')).toBeTruthy();
-    expect(screen.getByTestId('shell-workspace-switcher')).toBeTruthy();
-    // AllPost order: the profile sits to the RIGHT of the quick-link cluster.
+    // The workspace cell sits at the bar's LEFT edge (heading slot), before
+    // the centre page title.
     const topnav = document.querySelector('[data-testid="shell-topnav"]');
-    const order = ['shell-top-billing', 'shell-top-settings', 'shell-top-help', 'shell-workspace-switcher', 'shell-profile-menu']
-      .map((id) => topnav?.querySelector(`[data-testid="${id}"]`))
-      .filter(Boolean) as Element[];
-    expect(order.length).toBe(5);
-    for (let i = 1; i < order.length; i++) {
-      expect(order[i - 1].compareDocumentPosition(order[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    }
-    // The quick links navigate: Help Centre -> #/help.
-    fireEvent.click(screen.getByTestId('shell-top-help'));
-    await waitFor(() => expect(window.location.hash).toBe('#/help'), { timeout: 3000 });
+    const leftCell = topnav?.querySelector('.ccx-shell__top-left');
+    expect(leftCell).toBeTruthy();
+    expect(screen.getByTestId('shell-workspace-switcher')).toBeTruthy();
+    // Open the workspace menu: Billing/Subscription, Settings, Help Centre
+    // live INSIDE the dropdown (Mixpost `sc`), not as standalone buttons.
+    fireEvent.click(screen.getByTestId('shell-workspace-switcher'));
+    expect(await screen.findByRole('menuitem', { name: 'Subscription' })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'Help Centre' })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'Settings' })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'Add new workspace' })).toBeTruthy();
   });
 
-  it('hides admin-only topbar links from non-admin roles', async () => {
-    loginRole = 'agent';
+  it('shows the current page name in the bar centre and the profile cluster at the right', async () => {
     render(<AuthenticatedHarness />);
     await waitFor(() => expect(screen.getByTestId('shell-topnav')).toBeTruthy(), { timeout: 3000 });
+    const topnav = document.querySelector('[data-testid="shell-topnav"]');
+    expect(topnav?.textContent).toContain('Inbox'); // page name (centre)
+    expect(screen.getByTestId('shell-profile-menu')).toBeTruthy(); // profile (right)
+    // No standalone quick-link buttons on the bar (they moved into the menus).
     expect(screen.queryByTestId('shell-top-billing')).toBeNull();
     expect(screen.queryByTestId('shell-top-settings')).toBeNull();
-    expect(screen.getByTestId('shell-top-help')).toBeTruthy();
+    expect(screen.queryByTestId('shell-top-help')).toBeNull();
+  });
+
+  it('hosts the profile dropdown with Integrations, My Settings, API, Sign Out (Admin Console for admins)', async () => {
+    loginRole = 'workspace_admin';
+    render(<AuthenticatedHarness />);
+    await waitFor(() => expect(screen.getByTestId('shell-profile-menu')).toBeTruthy(), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('shell-profile-menu'));
+    expect(await screen.findByRole('menuitem', { name: 'Integrations' })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'My Settings' })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'API' })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'Admin Console' })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'Sign Out' })).toBeTruthy();
+  });
+
+  it('omits Admin Console from the profile dropdown for non-admin roles', async () => {
+    loginRole = 'agent';
+    render(<AuthenticatedHarness />);
+    await waitFor(() => expect(screen.getByTestId('shell-profile-menu')).toBeTruthy(), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('shell-profile-menu'));
+    expect(await screen.findByRole('menuitem', { name: 'Integrations' })).toBeTruthy();
+    expect(screen.queryByRole('menuitem', { name: 'Admin Console' })).toBeNull();
   });
 
   it('creates a new workspace from the switcher', async () => {
