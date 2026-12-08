@@ -142,6 +142,34 @@ async function graphGet<T>(path: string, params: Record<string, string | undefin
   return json;
 }
 
+async function graphPost<T>(path: string, body: Record<string, unknown>): Promise<T> {
+  const url = buildWhatsAppGraphUrl(config.meta.apiVersion, path, {});
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const json = (await res.json().catch(() => ({}))) as T & { error?: { message?: string; code?: number } };
+  if (!res.ok || json.error?.message) {
+    const err = new Error(json.error?.message || `WhatsApp Graph API POST ${path} failed: ${res.status}`) as Error & { code?: number };
+    err.code = json.error?.code;
+    throw err;
+  }
+  return json;
+}
+
+async function graphDelete<T>(path: string, params: Record<string, string | undefined>): Promise<T> {
+  const url = buildWhatsAppGraphUrl(config.meta.apiVersion, path, params);
+  const res = await fetch(url, { method: 'DELETE' });
+  const json = (await res.json().catch(() => ({}))) as T & { error?: { message?: string; code?: number } };
+  if (!res.ok || json.error?.message) {
+    const err = new Error(json.error?.message || `WhatsApp Graph API DELETE ${path} failed: ${res.status}`) as Error & { code?: number };
+    err.code = json.error?.code;
+    throw err;
+  }
+  return json;
+}
+
 /**
  * Verify a pair of WhatsApp Business Management credentials (system-user token
  * from Embedded Signup, or a WABA access token) against the Graph API. Returns
@@ -292,6 +320,55 @@ export async function listWhatsAppTemplates(
     language: t.language ?? '',
     components: t.components ?? [],
   }));
+}
+
+/**
+ * Create a message template on the WABA (Meta reviews it; status becomes
+ * PENDING then APPROVED/REJECTED). Body supports {{1}} style placeholder
+ * tokens; optional footer and quick-reply buttons.
+ */
+export async function createWhatsAppTemplate(
+  wabaId: string,
+  accessToken: string,
+  input: { name: string; category: string; language: string; bodyText: string; headerText?: string; footerText?: string; exampleText?: string },
+): Promise<WhatsAppTemplate> {
+  const components: Array<Record<string, unknown>> = [
+    { type: 'BODY', text: input.bodyText },
+  ];
+  if (input.headerText) components.push({ type: 'HEADER', format: 'TEXT', text: input.headerText });
+  if (input.footerText) components.push({ type: 'FOOTER', text: input.footerText });
+  if (input.exampleText) {
+    const example = { body_text: input.exampleText.split('{{') };
+    components.push({ type: 'EXAMPLE', example });
+  }
+  const json = await graphPost<{ id?: string; status?: string; category?: string }>(`/${wabaId}/message_templates`, {
+    access_token: accessToken,
+    name: input.name,
+    category: input.category,
+    language: input.language,
+    components,
+  });
+  return {
+    id: json.id ?? '',
+    name: input.name,
+    status: json.status ?? 'PENDING',
+    category: json.category ?? input.category,
+    language: input.language,
+    components,
+  };
+}
+
+/** Delete a message template from the WABA. */
+export async function deleteWhatsAppTemplate(
+  wabaId: string,
+  accessToken: string,
+  name: string,
+): Promise<{ deleted: boolean }> {
+  await graphDelete<{ success?: boolean }>(`/${wabaId}/message_templates`, {
+    access_token: accessToken,
+    name,
+  });
+  return { deleted: true };
 }
 
 /**

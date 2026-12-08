@@ -10,6 +10,8 @@ import {
   validateWhatsAppPhoneNumber,
   listWhatsAppPhoneNumbers,
   listWhatsAppTemplates,
+  createWhatsAppTemplate,
+  deleteWhatsAppTemplate,
   isWhatsAppConfigured,
 } from '../services/whatsapp';
 import { encryptCredentials, decryptCredentials } from '../utils/crypto';
@@ -182,5 +184,78 @@ whatsappOAuthRouter.get('/whatsapp/:channelId/templates', authMiddleware(true), 
   } catch (err: any) {
     logger.error({ err }, 'Failed to list WhatsApp templates');
     res.status(502).json({ error: err.message || 'Failed to list WhatsApp templates' });
+  }
+});
+
+// POST /whatsapp/:channelId/templates — create a template on the connected
+// WABA. Meta reviews it; approval status shows up in GET templates (PENDING →
+// APPROVED/REJECTED), so the UI can show it without visiting Meta developers.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+whatsappOAuthRouter.post('/whatsapp/:channelId/templates', authMiddleware(true), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const auth = req.auth!;
+    const pg: Db = req.db ?? (req.app.locals.pg as Pool);
+    const channelResult = await pg.query<{ credentials: Record<string, unknown>; platform_metadata: Record<string, unknown> }>(
+      'SELECT credentials, platform_metadata FROM channels WHERE id = $1 AND account_id = $2 AND workspace_id = $3',
+      [req.params.channelId, auth.accountId, auth.workspaceId ?? null],
+    );
+    if (channelResult.rows.length === 0) {
+      res.status(404).json({ error: 'Channel not found' });
+      return;
+    }
+    const creds = decryptCredentials(channelResult.rows[0].credentials) as Record<string, string>;
+    const wabaId = creds.wabaId || creds.businessAccountId || (channelResult.rows[0].platform_metadata?.wabaId as string | undefined);
+    if (!wabaId || !creds.accessToken) {
+      res.status(400).json({ error: 'Channel is missing WABA credentials' });
+      return;
+    }
+    const { name, category = 'UTILITY', language = 'en_US', body, header, footer, example } = req.body as {
+      name?: string; category?: string; language?: string; body?: string; header?: string; footer?: string; example?: string;
+    };
+    if (!name || !body) {
+      res.status(422).json({ error: 'Template name and body are required' });
+      return;
+    }
+    const template = await createWhatsAppTemplate(wabaId, creds.accessToken, {
+      name: name.toLowerCase().replace(/[^a-z0-9_]/g, '_'),
+      category,
+      language,
+      bodyText: body,
+      headerText: header,
+      footerText: footer,
+      exampleText: example,
+    });
+    res.status(201).json({ template });
+  } catch (err: any) {
+    logger.error({ err }, 'Failed to create WhatsApp template');
+    res.status(502).json({ error: err.message || 'Failed to create WhatsApp template' });
+  }
+});
+
+// DELETE /whatsapp/:channelId/templates/:name — delete a template on the WABA.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+whatsappOAuthRouter.delete('/whatsapp/:channelId/templates/:name', authMiddleware(true), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const auth = req.auth!;
+    const pg: Db = req.db ?? (req.app.locals.pg as Pool);
+    const channelResult = await pg.query<{ credentials: Record<string, unknown>; platform_metadata: Record<string, unknown> }>(
+      'SELECT credentials, platform_metadata FROM channels WHERE id = $1 AND account_id = $2 AND workspace_id = $3',
+      [req.params.channelId, auth.accountId, auth.workspaceId ?? null],
+    );
+    if (channelResult.rows.length === 0) {
+      res.status(404).json({ error: 'Channel not found' });
+      return;
+    }
+    const creds = decryptCredentials(channelResult.rows[0].credentials) as Record<string, string>;
+    const wabaId = creds.wabaId || creds.businessAccountId || (channelResult.rows[0].platform_metadata?.wabaId as string | undefined);
+    if (!wabaId || !creds.accessToken) {
+      res.status(400).json({ error: 'Channel is missing WABA credentials' });
+      return;
+    }
+    const result = await deleteWhatsAppTemplate(wabaId, creds.accessToken, req.params.name);
+    res.json(result);
+  } catch (err: any) {
+    logger.error({ err }, 'Failed to delete WhatsApp template');
+    res.status(502).json({ error: err.message || 'Failed to delete WhatsApp template' });
   }
 });

@@ -21,6 +21,7 @@ import { webhooksRouter } from './routes/webhooks';
 import { widgetRouter } from './routes/widget';
 import { errorsRouter } from './routes/errors';
 import { adminRouter } from './routes/admin';
+import { templatesRouter, campaignsRouter, aiRouter } from './routes/campaigns';
 import { deployRouter } from './routes/deploy';
 import { internalRouter } from './routes/internal';
 import { rbacRouter } from './routes/rbac';
@@ -92,6 +93,9 @@ app.use('/api/widget', widgetRouter);
 app.use('/api/errors', errorsRouter);
 app.use('/api/internal', internalRouter);
 app.use('/api/admin', adminRouter);
+app.use('/api/templates', templatesRouter);
+app.use('/api/campaigns', campaignsRouter);
+app.use('/api/ai', aiRouter);
 app.use('/api/deploy', deployRouter);
 app.use('/api/rbac', rbacRouter);
 
