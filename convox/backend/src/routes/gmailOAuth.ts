@@ -4,6 +4,7 @@ import jwt from 'jsonwebtoken';
 import { authMiddleware } from '../middleware/auth';
 import { AuthenticatedRequest } from '../middleware/types';
 import { config } from '../config';
+import { resolveOAuthRedirectUri } from '../services/oauthHosts';
 import { logger } from '../config/logger';
 import {
   buildGmailAuthorizeUrl,
@@ -62,7 +63,11 @@ gmailOAuthRouter.post('/gmail/authorize', authMiddleware(true), validate(oauthAu
       platform: 'email',
     });
 
-    const url = buildGmailAuthorizeUrl(state);
+    // Per-host callback (see metaOAuth): finish where the flow started.
+    const redirectUri =
+      resolveOAuthRedirectUri(req.get('host'), config.gmail.allowedHosts ?? [], '/api/channels/oauth/gmail/callback') ??
+      config.gmail.redirectUri;
+    const url = buildGmailAuthorizeUrl(state, redirectUri);
     res.json({ url, state, platform: 'email' });
   } catch (err: any) {
     logger.error({ err }, 'Gmail OAuth authorize failed');
@@ -82,12 +87,27 @@ gmailOAuthRouter.get('/gmail/status', authMiddleware(true), (_req: Authenticated
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 gmailOAuthRouter.get('/gmail/callback', async (req: AuthenticatedRequest, res: Response) => {
+  const redirectUri =
+    resolveOAuthRedirectUri(req.get('host'), config.gmail.allowedHosts ?? [], '/api/channels/oauth/gmail/callback') ??
+    config.gmail.redirectUri;
+  let finishHost: string | null = null;
+  try {
+    finishHost = new URL(redirectUri).host;
+  } catch {
+    finishHost = null;
+  }
+  if (!finishHost) {
+    res.status(400).json({ error: 'Unknown host for Gmail OAuth callback' });
+    return;
+  }
+  const finish = (suffix: string) => res.redirect(`https://${finishHost}/#/channels?${suffix}`);
+
   try {
     const { code, state, error } = req.query;
 
     if (error) {
       logger.warn({ error }, 'Gmail OAuth callback error');
-      res.redirect(`${config.frontendUrl}/channels?email=denied&reason=${encodeURIComponent(String(error))}`);
+      finish(`email=denied&reason=${encodeURIComponent(String(error))}`);
       return;
     }
 
@@ -102,7 +122,7 @@ gmailOAuthRouter.get('/gmail/callback', async (req: AuthenticatedRequest, res: R
       return;
     }
 
-    const tokens = await exchangeGmailCodeForToken(String(code));
+    const tokens = await exchangeGmailCodeForToken(String(code), redirectUri);
     const accessToken = tokens.access_token ?? '';
     const refreshToken = tokens.refresh_token!;
 
@@ -145,9 +165,9 @@ gmailOAuthRouter.get('/gmail/callback', async (req: AuthenticatedRequest, res: R
     }
 
     logger.info({ accountId: oauth.accountId, platform: 'email' }, 'Gmail OAuth connect flow completed');
-    res.redirect(`${config.frontendUrl}/channels?email=connected&address=${encodeURIComponent(profile.emailAddress)}`);
+    finish(`email=connected&address=${encodeURIComponent(profile.emailAddress)}`);
   } catch (err: any) {
     logger.error({ err }, 'Gmail OAuth callback failed');
-    res.redirect(`${config.frontendUrl}/channels?email=error&reason=${encodeURIComponent(err.message || 'Gmail OAuth callback failed')}`);
+    finish(`email=error&reason=${encodeURIComponent(err.message || 'Gmail OAuth callback failed')}`);
   }
 });

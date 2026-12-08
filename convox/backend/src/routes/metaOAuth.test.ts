@@ -94,7 +94,11 @@ describe('metaOAuthRouter', () => {
       expect(res.status).toBe(200);
       expect(res.body.platform).toBe('instagram');
       expect(res.body.url).toContain('https://www.facebook.com/dialog/oauth');
-      expect(metaGraph.buildInstagramAuthorizeUrl).toHaveBeenCalledWith(expect.any(String));
+      // Per-host callback with legacy fallback (supertest host is not allowlisted).
+      expect(metaGraph.buildInstagramAuthorizeUrl).toHaveBeenCalledWith(
+        expect.any(String),
+        'https://staging.convocx.com/api/channels/oauth/callback',
+      );
     });
 
     it('returns 503 when Meta is not configured', async () => {

@@ -575,6 +575,30 @@
   margin-top: 8px;
 }
 
+/* Dialog chrome: title row with close affordance (always dismissible, even
+   mid-flow) + scrollable body so long credential forms never trap the
+   submit/cancel actions below the fold. */
+.ccx-dialog {
+  display: flex;
+  flex-direction: column;
+  max-height: 85vh;
+}
+
+.ccx-dialog__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-shrink: 0;
+  margin-bottom: 4px;
+}
+
+.ccx-dialog__body {
+  overflow-y: auto;
+  min-height: 0;
+  padding-right: 2px;
+}
+
 /* ── Login gate (CON-853 v2) ─────────────────────────────────── */
 .ccx-login__row {
   display: flex;

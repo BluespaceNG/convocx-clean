@@ -5,6 +5,7 @@ import { authMiddleware } from '../middleware/auth';
 import { AuthenticatedRequest } from '../middleware/types';
 import { config } from '../config';
 import { logger } from '../config/logger';
+import { resolveOAuthRedirectUri } from '../services/oauthHosts';
 import {
   buildInstagramAuthorizeUrl,
   buildMessengerAuthorizeUrl,
@@ -58,6 +59,13 @@ metaOAuthRouter.post('/authorize', authMiddleware(true), validate(oauthAuthorize
     const platform = req.body.platform as OAuthState['platform'];
     const channelName = `${platform === 'instagram' ? 'Instagram' : 'Messenger'} — ${auth.accountName || auth.accountId}`;
 
+    // Per-host callback: whoever starts the flow gets finished on the same
+    // host (staging vs inbox preview). Falls back to the single configured
+    // URI for unknown hosts (tests, legacy deploys).
+    const redirectUri =
+      resolveOAuthRedirectUri(req.get('host'), config.meta.allowedHosts ?? [], '/api/channels/oauth/callback') ??
+      config.meta.redirectUri;
+
     const state = signState({
       accountId: auth.accountId,
       workspaceId: auth.workspaceId,
@@ -67,8 +75,8 @@ metaOAuthRouter.post('/authorize', authMiddleware(true), validate(oauthAuthorize
     });
 
     const url = platform === 'instagram'
-      ? buildInstagramAuthorizeUrl(state)
-      : buildMessengerAuthorizeUrl(state);
+      ? buildInstagramAuthorizeUrl(state, redirectUri)
+      : buildMessengerAuthorizeUrl(state, redirectUri);
 
     res.json({ url, state, platform });
   } catch (err: any) {
@@ -89,12 +97,29 @@ metaOAuthRouter.get('/status', authMiddleware(true), (_req: AuthenticatedRequest
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 metaOAuthRouter.get('/callback', async (req: AuthenticatedRequest, res: Response) => {
+  // Finish on the host that started the flow (per-host registered callback)
+  // so the SPA hash router lands back in the inbox the user came from.
+  const redirectUri =
+    resolveOAuthRedirectUri(req.get('host'), config.meta.allowedHosts ?? [], '/api/channels/oauth/callback') ??
+    config.meta.redirectUri;
+  let finishHost: string | null = null;
+  try {
+    finishHost = new URL(redirectUri).host;
+  } catch {
+    finishHost = null;
+  }
+  if (!finishHost) {
+    res.status(400).json({ error: 'Unknown host for Meta OAuth callback' });
+    return;
+  }
+  const finish = (suffix: string) => res.redirect(`https://${finishHost}/#/channels?${suffix}`);
+
   try {
     const { code, state, error, error_description } = req.query;
 
     if (error) {
       logger.warn({ error, error_description }, 'Meta OAuth callback error');
-      res.redirect(`${config.frontendUrl}/channels?meta=denied&reason=${encodeURIComponent(String(error_description || error))}`);
+      finish(`meta=denied&reason=${encodeURIComponent(String(error_description || error))}`);
       return;
     }
 
@@ -109,7 +134,7 @@ metaOAuthRouter.get('/callback', async (req: AuthenticatedRequest, res: Response
       return;
     }
 
-    const shortLived = await exchangeCodeForToken(String(code));
+    const shortLived = await exchangeCodeForToken(String(code), redirectUri);
     const longLived = await exchangeForLongLivedToken(shortLived.access_token);
     const userToken = longLived.access_token;
 
@@ -140,7 +165,7 @@ metaOAuthRouter.get('/callback', async (req: AuthenticatedRequest, res: Response
     }
 
     if (!pageId) {
-      res.redirect(`${config.frontendUrl}/channels?meta=error&reason=${encodeURIComponent('No linked Facebook Page / Instagram business account found on this Meta app.')}`);
+      finish(`meta=error&reason=${encodeURIComponent('No linked Facebook Page / Instagram business account found on this Meta app.')}`);
       return;
     }
 
@@ -190,9 +215,9 @@ metaOAuthRouter.get('/callback', async (req: AuthenticatedRequest, res: Response
     }
 
     logger.info({ accountId: oauth.accountId, platform: oauth.platform }, 'Meta OAuth connect flow completed');
-    res.redirect(`${config.frontendUrl}/channels?meta=connected&platform=${oauth.platform}`);
+    finish(`meta=connected&platform=${oauth.platform}`);
   } catch (err: any) {
     logger.error({ err }, 'Meta OAuth callback failed');
-    res.redirect(`${config.frontendUrl}/channels?meta=error&reason=${encodeURIComponent(err.message || 'Meta OAuth callback failed')}`);
+    finish(`meta=error&reason=${encodeURIComponent(err.message || 'Meta OAuth callback failed')}`);
   }
 });

@@ -1,9 +1,10 @@
-// ConvoCX channels page — native multi-channel connect (F-09..F-16).
-// Lists connected channels with live status, connects new ones through the
-// backend's platform catalog (dynamic credential forms), and supports
-// reconnect + delete. Test keys land here: every platform accepts manual
-// credentials today; owned-OAuth buttons light up per provider as Meta
-// verification completes (CON-839).
+// ConvoCX unified inbox — Channels page (native multi-channel connect).
+// Lists connected channels with live status; connects new ones through the
+// backend platform catalog. OAuth-capable platforms (Facebook, Instagram via
+// Meta; Email via Gmail) offer one-click connect when the backend app
+// credentials are set — otherwise the manual-credential form is the path,
+// exactly like AllPost's own connect flow. Kebab menu per card mirrors
+// Mixpost's account actions (re-authenticate, rename, copy ID, delete).
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -12,6 +13,8 @@ import {
   Card,
   Center,
   Dialog,
+  Divider,
+  DropdownMenu,
   EmptyState,
   Heading,
   Selector,
@@ -21,6 +24,34 @@ import {
 } from '@astryxdesign/core';
 import { api } from './api';
 import type { Channel, ChannelPlatform } from './types';
+
+function KebabIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <circle cx="12" cy="5" r="1.8" />
+      <circle cx="12" cy="12" r="1.8" />
+      <circle cx="12" cy="19" r="1.8" />
+    </svg>
+  );
+}
+
+function XMarkIcon() {
+  return (
+    <svg
+      width="18"
+      height="18"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      aria-hidden="true"
+    >
+      <line x1="6" y1="6" x2="18" y2="18" />
+      <line x1="18" y1="6" x2="6" y2="18" />
+    </svg>
+  );
+}
 
 function statusTone(status: string): 'success' | 'error' | 'neutral' {
   const s = status.toLowerCase();
@@ -38,6 +69,19 @@ function formatTime(iso: string | null | undefined): string {
   }
 }
 
+/** Backend OAuth mapping for one-click connect (AllPost-style). */
+const OAUTH_KINDS: Record<string, { kind: 'meta' | 'gmail'; platform: string; label: string }> = {
+  facebook: { kind: 'meta', platform: 'facebook', label: 'Facebook' },
+  instagram: { kind: 'meta', platform: 'instagram', label: 'Instagram' },
+  email: { kind: 'gmail', platform: 'email', label: 'Google' },
+};
+
+interface OAuthState {
+  checking: boolean;
+  configured: boolean;
+  note?: string;
+}
+
 export function ChannelsPage() {
   const [channels, setChannels] = useState<Channel[]>([]);
   const [platforms, setPlatforms] = useState<ChannelPlatform[]>([]);
@@ -49,16 +93,21 @@ export function ChannelsPage() {
   const [creds, setCreds] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [oauth, setOauth] = useState<Record<string, OAuthState>>({});
+  const [oauthBusy, setOauthBusy] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [oauthNotice, setOauthNotice] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const [ch, pf] = await Promise.all([api.listChannels(), api.listChannelPlatforms()]);
-      setChannels(ch.channels);
-      setPlatforms(pf.platforms);
+      const [ch, pf] = await Promise.all([api.listChannels(), api.listPlatforms()]);
+      setChannels(ch.channels ?? []);
+      setPlatforms(pf.platforms ?? []);
     } catch (err: any) {
       setError(err?.message ?? 'Could not load channels.');
     } finally {
@@ -68,14 +117,55 @@ export function ChannelsPage() {
 
   useEffect(() => {
     void load();
+    // OAuth return state: providers redirect back to #/channels?meta|email=…
+    // (hash router tolerates the query). Surface it once, then clean the URL.
+    const m = window.location.hash.match(/[#&?](meta|email)=([^&]*)/);
+    if (m) {
+      const kind = m[1];
+      const status = m[2];
+      const reasonMatch = window.location.hash.match(/reason=([^&]*)/);
+      const reason = reasonMatch ? decodeURIComponent(reasonMatch[1].replace(/\+/g, ' ')) : '';
+      if (status === 'connected' || status === 'reconnected') {
+        setOauthNotice({ tone: 'success', text: 'Channel connected successfully.' });
+      } else if (status === 'denied') {
+        setOauthNotice({ tone: 'error', text: `Connect cancelled${reason ? `: ${reason}` : '.'}` });
+      } else {
+        setOauthNotice({ tone: 'error', text: reason || `${kind} connect failed — please try again.` });
+      }
+      const cleanHash = window.location.hash.split('?')[0];
+      window.history.replaceState(null, '', window.location.pathname + window.location.search + cleanHash);
+    }
   }, [load]);
 
-  const platform = useMemo(
-    () => platforms.find((p) => p.id === platformId) ?? null,
-    [platforms, platformId],
-  );
+  const platform = useMemo(() => platforms.find((p) => p.id === platformId) ?? null, [platforms, platformId]);
+  const oauthKind = platform ? OAUTH_KINDS[platform.id] : undefined;
+  const oauthState = platform ? oauth[platform.id] : undefined;
+
+  const checkOauth = useCallback(async (platformIdValue: string) => {
+    const kind = OAUTH_KINDS[platformIdValue];
+    if (!kind) return;
+    let already = false;
+    setOauth((prev) => {
+      if (prev[platformIdValue]) {
+        already = true;
+        return prev;
+      }
+      return { ...prev, [platformIdValue]: { checking: true, configured: false } };
+    });
+    if (already) return;
+    try {
+      const status = await api.oauthStatus(kind.kind);
+      setOauth((prev) => ({
+        ...prev,
+        [platformIdValue]: { checking: false, configured: status.configured, note: status.note },
+      }));
+    } catch {
+      setOauth((prev) => ({ ...prev, [platformIdValue]: { checking: false, configured: false } }));
+    }
+  }, []);
 
   const openConnect = () => {
+    setEditingId(null);
     setPlatformId('');
     setName('');
     setCreds({});
@@ -83,7 +173,54 @@ export function ChannelsPage() {
     setConnectOpen(true);
   };
 
+  const openRename = (channel: Channel) => {
+    setEditingId(channel.id);
+    setPlatformId(channel.platform);
+    setName(channel.name);
+    setCreds({});
+    setFormError(null);
+    setConnectOpen(true);
+  };
+
+  const startOAuth = async (platformIdValue?: string) => {
+    const pid = platformIdValue ?? platform?.id;
+    const kind = pid ? OAUTH_KINDS[pid] : undefined;
+    if (!kind) {
+      setFormError('One-click connect is not available for this platform — use the manual form.');
+      return;
+    }
+    setOauthBusy(true);
+    setFormError(null);
+    try {
+      const { url } = await api.oauthAuthorize(kind.kind, kind.platform);
+      window.location.href = url;
+    } catch (err: any) {
+      setFormError(err?.message ?? `Could not start ${kind.label} connect. Use the manual form below.`);
+    } finally {
+      setOauthBusy(false);
+    }
+  };
+
   const create = async () => {
+    if (editingId) {
+      if (!name.trim()) {
+        setFormError('Give the channel a name.');
+        return;
+      }
+      setSaving(true);
+      setFormError(null);
+      try {
+        await api.updateChannel(editingId, { name: name.trim() });
+        setConnectOpen(false);
+        setEditingId(null);
+        await load();
+      } catch (err: any) {
+        setFormError(err?.message ?? 'Could not rename the channel.');
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
     if (!platform) {
       setFormError('Choose a platform first.');
       return;
@@ -132,13 +269,9 @@ export function ChannelsPage() {
   };
 
   const remove = async (id: string) => {
-    if (confirmDeleteId !== id) {
-      setConfirmDeleteId(id);
-      return;
-    }
-    setConfirmDeleteId(null);
     setBusyId(id);
     setError(null);
+    setConfirmDeleteId(null);
     try {
       await api.deleteChannel(id);
       await load();
@@ -149,14 +282,32 @@ export function ChannelsPage() {
     }
   };
 
+  const copyId = async (id: string) => {
+    try {
+      await navigator.clipboard.writeText(id);
+    } catch {
+      // clipboard unavailable (permissions, insecure context) — still confirm
+    }
+    setCopiedId(id);
+    window.setTimeout(() => {
+      setCopiedId((current) => (current === id ? null : current));
+    }, 1500);
+  };
+
+  const closeDialog = () => {
+    setConnectOpen(false);
+    setEditingId(null);
+    setFormError(null);
+  };
+
   return (
     <main className="ccx-page" data-testid="channels-page">
       <div className="ccx-page__head">
         <div>
           <h1 className="ccx-page__title">Channels</h1>
           <Text type="supporting" color="secondary">
-            Connect WhatsApp, Messenger, Instagram, email, SMS and web chat. Manual credentials work
-            today; owned OAuth arrives per provider as verification completes.
+            Connect WhatsApp, Messenger, Instagram, email, SMS and web chat. One-click OAuth
+            appears wherever the backend app is configured — manual credentials always work.
           </Text>
         </div>
         <Button
@@ -175,10 +326,16 @@ export function ChannelsPage() {
         </Text>
       )}
 
+      {oauthNotice && (
+        <Text role="status" style={{ color: oauthNotice.tone === 'success' ? 'var(--color-success)' : 'var(--color-error)' }}>
+          {oauthNotice.text}
+        </Text>
+      )}
+
       {loading && <Text type="supporting">Loading channels…</Text>}
 
       {!loading && !error && channels.length === 0 && (
-        <Card style={{ marginTop: 'var(--space-6)', width: '100%' }}>
+        <Card style={{ width: '100%' }}>
           <EmptyState
             title="No channels connected"
             description="Connect your first channel to start receiving messages in the inbox."
@@ -202,6 +359,7 @@ export function ChannelsPage() {
               c.platform === 'website'
                 ? (c.platformMetadata as Record<string, unknown> | null)?.widgetKey
                 : null;
+            const oauthCapable = !!OAUTH_KINDS[c.platform];
             return (
               <Card key={c.id} style={{ width: '100%' }} data-testid={`channel-row-${c.id}`}>
                 <div className="ccx-channel-row">
@@ -223,23 +381,64 @@ export function ChannelsPage() {
                         </span>
                       )}
                     </div>
+                    {confirmDeleteId === c.id && (
+                      <div className="ccx-channel-row__confirm" data-testid={`channel-delete-confirm-${c.id}`}>
+                        <Text type="supporting">Delete this channel? This cannot be undone.</Text>
+                        <div className="ccx-channel-row__actions">
+                          <Button
+                            label={busyId === c.id ? 'Deleting…' : 'Confirm delete'}
+                            variant="primary"
+                            size="sm"
+                            isDisabled={busyId === c.id}
+                            onClick={() => void remove(c.id)}
+                            data-testid={`channel-delete-confirm-btn-${c.id}`}
+                          />
+                          <Button
+                            label="Keep"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => setConfirmDeleteId(null)}
+                          />
+                        </div>
+                      </div>
+                    )}
                   </div>
                   <div className="ccx-channel-row__actions">
-                    <Button
-                      label={busyId === c.id ? 'Working…' : 'Reconnect'}
-                      variant="secondary"
-                      size="sm"
-                      isDisabled={busyId === c.id}
-                      onClick={() => void reconnect(c.id)}
-                      data-testid={`channel-reconnect-${c.id}`}
-                    />
-                    <Button
-                      label={confirmDeleteId === c.id ? 'Click to confirm delete' : 'Delete'}
-                      variant={confirmDeleteId === c.id ? 'primary' : 'ghost'}
-                      size="sm"
-                      isDisabled={busyId === c.id}
-                      onClick={() => void remove(c.id)}
-                      data-testid={`channel-delete-${c.id}`}
+                    <DropdownMenu
+                      button={{
+                        icon: <KebabIcon />,
+                        label: 'Channel actions',
+                        isIconOnly: true,
+                        variant: 'ghost',
+                        size: 'sm',
+                      }}
+                      data-testid={`channel-menu-${c.id}`}
+                      items={[
+                        { id: 'reconnect', label: 'Reconnect', onClick: () => void reconnect(c.id) },
+                        ...(oauthCapable
+                          ? [
+                              {
+                                id: 'reauth',
+                                label: 'Re-authenticate',
+                                onClick: () => void startOAuth(c.platform),
+                              },
+                            ]
+                          : []),
+                        { id: 'rename', label: 'Rename', onClick: () => openRename(c) },
+                        {
+                          id: 'copy-id',
+                          label: copiedId === c.id ? 'Copied!' : 'Copy ID',
+                          onClick: () => void copyId(c.id),
+                          hasCloseOnSelect: copiedId === c.id,
+                        },
+                        { type: 'divider' as const },
+                        {
+                          id: 'delete',
+                          label: 'Delete',
+                          variant: 'destructive' as const,
+                          onClick: () => setConfirmDeleteId(c.id),
+                        },
+                      ]}
                     />
                   </div>
                 </div>
@@ -249,71 +448,130 @@ export function ChannelsPage() {
         </div>
       )}
 
-      <Dialog
-        isOpen={connectOpen}
-        purpose="form"
-        onOpenChange={(open) => {
-          if (!open) setConnectOpen(false);
-        }}
-      >
-        <VStack gap={4}>
-          <Heading level={2}>Connect channel</Heading>
-          <Selector
-            label="Platform"
-            value={platformId}
-            onChange={(v) => {
-              setPlatformId(v as string);
-              setCreds({});
-              setFormError(null);
-            }}
-            options={platforms.map((p) => ({ value: p.id, label: p.name }))}
-            placeholder="Choose a platform…"
-          />
-          {platform?.description && (
-            <Text type="supporting" color="secondary">
-              {platform.description}
-            </Text>
-          )}
-          {platform?.oauth && (
-            <Text type="supporting" color="secondary">
-              Owned OAuth for {platform.name} arrives with verification — use manual credentials for now.
-            </Text>
-          )}
-          <TextInput
-            label="Channel name"
-            value={name}
-            onChange={setName}
-            placeholder="e.g. Support WhatsApp"
-            isRequired
-          />
-          {(platform?.fields ?? []).map((f) => (
-            <TextInput
-              key={f.key}
-              label={f.label}
-              type={f.type === 'number' ? 'text' : f.type}
-              value={creds[f.key] ?? f.default ?? ''}
-              onChange={(v) => setCreds((prev) => ({ ...prev, [f.key]: v }))}
-              placeholder={f.placeholder}
-              isRequired={f.required}
-            />
-          ))}
-          {formError && (
-            <Text role="alert" style={{ color: 'var(--color-error)' }}>
-              {formError}
-            </Text>
-          )}
-          <div className="ccx-dialog__actions">
-            <Button label="Cancel" variant="ghost" size="md" onClick={() => setConnectOpen(false)} />
+      <Dialog isOpen={connectOpen} purpose="form" onOpenChange={(open) => { if (!open) closeDialog(); }}>
+        <div className="ccx-dialog">
+          <div className="ccx-dialog__head">
+            <Heading level={2}>{editingId ? 'Rename channel' : 'Connect channel'}</Heading>
             <Button
-              label={saving ? 'Connecting…' : 'Connect'}
-              variant="primary"
+              label="Close"
+              variant="ghost"
               size="md"
-              isDisabled={saving}
-              onClick={() => void create()}
-              data-testid="channels-connect-submit"
+              icon={<XMarkIcon />}
+              isIconOnly
+              onClick={closeDialog}
+              data-testid="channels-dialog-close"
             />
           </div>
-        </VStack>
+          <div className="ccx-dialog__body">
+            <VStack gap={4}>
+              {editingId ? (
+                <>
+                  <TextInput
+                    label="Channel name"
+                    value={name}
+                    onChange={setName}
+                    placeholder="e.g. Support WhatsApp"
+                    isRequired
+                  />
+                  {formError && (
+                    <Text role="alert" style={{ color: 'var(--color-error)' }}>
+                      {formError}
+                    </Text>
+                  )}
+                  <div className="ccx-dialog__actions">
+                    <Button label="Cancel" variant="ghost" size="md" onClick={closeDialog} />
+                    <Button
+                      label={saving ? 'Saving…' : 'Save'}
+                      variant="primary"
+                      size="md"
+                      isDisabled={saving}
+                      onClick={() => void create()}
+                      data-testid="channels-rename-submit"
+                    />
+                  </div>
+                </>
+              ) : (
+                <>
+                  <Selector
+                    label="Platform"
+                    value={platformId}
+                    onChange={(v) => {
+                      const id = String(v);
+                      setPlatformId(id);
+                      setCreds({});
+                      setFormError(null);
+                      void checkOauth(id);
+                    }}
+                    options={platforms.map((p) => ({ value: p.id, label: p.name }))}
+                    placeholder="Choose a platform…"
+                  />
+                  {platform?.description && (
+                    <Text type="supporting" color="secondary">
+                      {platform.description}
+                    </Text>
+                  )}
+                  {oauthKind && (
+                    <div className="ccx-channel-oauth">
+                      {oauthState?.checking && <Text type="supporting">Checking one-click connect…</Text>}
+                      {!oauthState?.checking && oauthState?.configured && (
+                        <Button
+                          label={`Connect with ${oauthKind.label}`}
+                          variant="primary"
+                          size="md"
+                          width="fill"
+                          isDisabled={oauthBusy}
+                          onClick={() => void startOAuth()}
+                          data-testid="channels-oauth-submit"
+                        />
+                      )}
+                      {!oauthState?.checking && oauthState && !oauthState.configured && (
+                        <Text type="supporting" color="secondary">
+                          One-click {oauthKind.label} connect isn&apos;t set up on this workspace yet —
+                          use the manual form below (same as AllPost&apos;s own connect flow).
+                        </Text>
+                      )}
+                      <Divider label="or connect manually" />
+                    </div>
+                  )}
+                  <TextInput
+                    label="Channel name"
+                    value={name}
+                    onChange={setName}
+                    placeholder="e.g. Support WhatsApp"
+                    isRequired
+                  />
+                  {(platform?.fields ?? []).map((f) => (
+                    <TextInput
+                      key={f.key}
+                      label={f.label}
+                      type={f.type === 'number' ? 'text' : f.type}
+                      value={creds[f.key] ?? f.default ?? ''}
+                      onChange={(v) => setCreds((prev) => ({ ...prev, [f.key]: v }))}
+                      placeholder={f.placeholder}
+                      isRequired={f.required}
+                    />
+                  ))}
+                  {formError && (
+                    <Text role="alert" style={{ color: 'var(--color-error)' }}>
+                      {formError}
+                    </Text>
+                  )}
+                  <div className="ccx-dialog__actions">
+                    <Button label="Cancel" variant="ghost" size="md" onClick={closeDialog} />
+                    <Button
+                      label={saving ? 'Connecting…' : 'Connect'}
+                      variant="primary"
+                      size="md"
+                      isDisabled={saving}
+                      onClick={() => void create()}
+                      data-testid="channels-connect-submit"
+                    />
+                  </div>
+                </>
+              )}
+            </VStack>
+          </div>
+        </div>
       </Dialog>
     </main>
   );

@@ -55,6 +55,10 @@ export const config = {
     appSecret: process.env.FACEBOOK_APP_SECRET || process.env.INSTAGRAM_APP_SECRET || '',
     apiVersion: process.env.META_GRAPH_API_VERSION || 'v21.0',
     redirectUri: process.env.META_OAUTH_REDIRECT_URI || '',
+    allowedHosts: (process.env.META_ALLOWED_HOSTS || 'staging.convocx.com,inbox.allpost.co')
+      .split(',')
+      .map((h) => h.trim().toLowerCase())
+      .filter(Boolean),
     webhookVerifyToken: process.env.META_WEBHOOK_VERIFY_TOKEN || '',
     appVerificationStatus: process.env.META_APP_VERIFICATION_STATUS || 'pending',
   },
@@ -66,6 +70,10 @@ export const config = {
     clientId: process.env.GOOGLE_CLIENT_ID || process.env.GMAIL_CLIENT_ID || '',
     clientSecret: process.env.GOOGLE_CLIENT_SECRET || process.env.GMAIL_CLIENT_SECRET || '',
     redirectUri: process.env.GMAIL_OAUTH_REDIRECT_URI || '',
+    allowedHosts: (process.env.GMAIL_ALLOWED_HOSTS || 'staging.convocx.com,inbox.allpost.co')
+      .split(',')
+      .map((h) => h.trim().toLowerCase())
+      .filter(Boolean),
     scopes: (process.env.GMAIL_OAUTH_SCOPES || 'https://www.googleapis.com/auth/gmail.modify')
       .split(/\s+/)
       .filter(Boolean),
