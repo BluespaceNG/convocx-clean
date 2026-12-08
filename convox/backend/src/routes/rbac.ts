@@ -151,6 +151,46 @@ rbacRouter.put(
 );
 
 // ── Impersonation (super admin stage 1 only) ─────────────────────
+rbacRouter.get(
+  '/users',
+  // @ts-expect-error TS2769 — Express v5 router overload incompatibility
+  superAdminMiddleware(),
+  async (_req: AuthenticatedRequest, res: Response): Promise<void> => {
+    const pg: Pool = _req.app.locals.pg;
+    try {
+      const { rows } = await pg.query<{
+        id: string;
+        email: string;
+        display_name: string;
+        role: string;
+        account_name: string | null;
+        created_at: string;
+        last_seen?: string | null;
+      }>(
+        `SELECT u.id, u.email, u.display_name, u.role, u.created_at,
+                a.name AS account_name
+         FROM users u
+         LEFT JOIN accounts a ON a.id = u.account_id
+         ORDER BY u.created_at DESC
+         LIMIT 500`,
+      );
+      res.json({
+        users: rows.map((r) => ({
+          id: r.id,
+          email: r.email,
+          displayName: r.display_name,
+          role: r.role,
+          accountName: r.account_name,
+          createdAt: r.created_at,
+        })),
+      });
+    } catch (err) {
+      logger.error({ err }, 'Failed to list users for impersonation');
+      res.status(500).json({ error: 'Failed to list users' });
+    }
+  },
+);
+
 rbacRouter.post(
   '/impersonate',
   // @ts-expect-error TS2769 — Express v5 router overload incompatibility

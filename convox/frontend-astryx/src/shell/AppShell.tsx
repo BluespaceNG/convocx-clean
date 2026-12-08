@@ -22,7 +22,7 @@ import {
 } from '@astryxdesign/core';
 import { ChatBubbleLogo, CONVOX_WORDMARK } from '../brand/Logo';
 import { useAuth } from '../inbox/auth';
-import { api } from '../inbox/api';
+import { api, tokenPayload, setToken } from '../inbox/api';
 import { useHashRoute, routeByName, DEFAULT_ROUTE, type ShellRoute } from './router';
 import { usePageMeta } from './usePageMeta';
 import { visibleNavSections, isAdminRole } from './navigation';
@@ -334,8 +334,35 @@ function ProfileMenu() {
   );
 }
 
+const IMPERSONATION_PREV_KEY = 'convox_prev_token';
+
+/** True when the current session token is an impersonation session
+ *  (issued by the super admin console; audited with impersonatedBy). */
+function useImpersonation(): { email: string | null; exit: () => void } {
+  const payload = tokenPayload();
+  const email = typeof payload?.email === 'string' ? payload.email : null;
+  const impersonating = payload != null && 'impersonatedBy' in payload;
+  const exit = () => {
+    try {
+      const prev = localStorage.getItem(IMPERSONATION_PREV_KEY);
+      if (prev) {
+        localStorage.removeItem(IMPERSONATION_PREV_KEY);
+        setToken(prev);
+      } else {
+        setToken(null);
+      }
+    } catch {
+      setToken(null);
+    }
+    window.location.hash = '#/inbox';
+    window.location.reload();
+  };
+  return { email: impersonating ? email : null, exit };
+}
+
 export function Shell({ mode, onToggleMode }: ShellProps) {
   const { user } = useAuth();
+  const impersonation = useImpersonation();
   const { path, navigate } = useHashRoute();
   const openConversations = useOpenConversationCount();
   const counts = useMemo(() => {
@@ -348,7 +375,7 @@ export function Shell({ mode, onToggleMode }: ShellProps) {
   let route: ShellRoute = routeByName(routeName);
   // Route-level role gating (least privilege): admin-only pages fall back to
   // the inbox for non-admin roles, matching the nav menu gating.
-  const adminOnly = ['teams', 'channels', 'templates', 'canned', 'labels', 'knowledge', 'csat', 'settings', 'billing', 'services'].includes(route.name);
+  const adminOnly = ['teams', 'channels', 'templates', 'canned', 'labels', 'knowledge', 'csat', 'settings', 'billing', 'services', 'integrations', 'super'].includes(route.name);
   const isAdmin = isAdminRole(user?.role);
   if (adminOnly && !isAdmin) {
     route = routeByName(DEFAULT_ROUTE);
@@ -374,6 +401,15 @@ export function Shell({ mode, onToggleMode }: ShellProps) {
   }
 
   return (
+    <>
+    {impersonation.email && (
+      <div className="ccx-impersonation-banner" data-testid="impersonation-banner">
+        <span>
+          Impersonating <strong>{impersonation.email}</strong> — actions are audited against your super admin account.
+        </span>
+        <Button label="Exit impersonation" variant="ghost" size="sm" onClick={impersonation.exit} data-testid="impersonation-exit" />
+      </div>
+    )}
     <AppShell
       height="fill"
       contentPadding={0}
@@ -434,5 +470,6 @@ export function Shell({ mode, onToggleMode }: ShellProps) {
     >
       <Page mode={mode} onToggleMode={onToggleMode} />
     </AppShell>
+    </>
   );
 }

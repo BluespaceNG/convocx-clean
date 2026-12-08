@@ -13,6 +13,7 @@ import type {
   Message,
   MessageTemplate,
   PaginatedResponse,
+  SuperAdminUser,
   TeamMember,
   PlanInfo,
   Campaign,
@@ -492,4 +493,46 @@ export const api = {
       body: JSON.stringify({ conversationId }),
     });
   },
+
+  // ── Super admin console (RBAC platform) ────────────────────────────────
+  superAdminUsers(): Promise<{ users: SuperAdminUser[] }> {
+    return request('/api/rbac/users');
+  },
+
+  impersonate(userId: string): Promise<{ token: string; user: { id: string; email: string; role: string } }> {
+    return request('/api/rbac/impersonate', {
+      method: 'POST',
+      body: JSON.stringify({ userId }),
+    });
+  },
+
+  listSuperAdmins(): Promise<{ superAdmins: { userId: string; email: string; displayName: string; stage: number }[] }> {
+    return request('/api/rbac/super-admins');
+  },
+
+  setSuperAdminStage(userId: string, stage: number | null): Promise<{ userId: string; stage: number | null }> {
+    return request(`/api/rbac/super-admins/${encodeURIComponent(userId)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ stage }),
+    });
+  },
+
+  // ── Integrations (webhook deliveries per provider) ─────────────────────
+  integrationEvents(provider: string): Promise<{ events: { id: string; provider: string; payload: string | null; created_at: string }[] }> {
+    return request(`/api/webhooks/integrations/${encodeURIComponent(provider)}/events`);
+  },
 };
+/** Decode the JWT payload of the stored session token (no verification —
+ *  the server verifies on every request; this is for UI hints like the
+ *  impersonation banner). */
+export function tokenPayload(): Record<string, unknown> | null {
+  const token = getToken();
+  if (!token) return null;
+  try {
+    const part = token.split('.')[1];
+    const json = atob(part.replace(/-/g, '+').replace(/_/g, '/'));
+    return JSON.parse(json) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}

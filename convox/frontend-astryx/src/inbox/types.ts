@@ -201,3 +201,13 @@ export interface Campaign {
   created_at: string;
   updated_at: string;
 }
+
+/** A platform user as seen by a super admin (impersonation target). */
+export interface SuperAdminUser {
+  id: string;
+  email: string;
+  displayName: string;
+  role: string;
+  accountName?: string | null;
+  createdAt: string;
+}
