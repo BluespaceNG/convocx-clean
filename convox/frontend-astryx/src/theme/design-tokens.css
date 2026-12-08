@@ -438,6 +438,12 @@
   background-color: var(--interactive-primary, var(--color-primary-500));
   color: var(--brand-white);
 }
+/* the core paints button icons with --color-icon-primary (ink); AllPost
+   renders the icon in the label colour — white on the green fill. The
+   !important beats the stylex :not(#\#) specificity boosters. */
+.astryx-button[data-variant="primary"] svg {
+  color: var(--brand-white) !important;
+}
 .astryx-button[data-variant="primary"]:hover {
   background-color: var(--control-primary-hover);
 }
