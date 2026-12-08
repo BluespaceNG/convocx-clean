@@ -7,6 +7,8 @@ import { InboxPage, type InboxPageProps } from '../../inbox/InboxPage';
 import { ChannelsPage, type ChannelsPageProps } from './ChannelsPage';
 import { ServicesPage, type ServicesPageProps } from './ServicesPage';
 import { LabelsPage, type LabelsPageProps } from './LabelsPage';
+import { TeamsPage, type TeamsPageProps } from './TeamsPage';
+import { ContactsPage, type ContactsPageProps } from './ContactsPage';
 import { StubPage } from './StubPage';
 
 export interface RoutedPageProps {
@@ -24,12 +26,8 @@ export const PAGES: PageMap = {
   inbox: (props: RoutedPageProps) => <InboxPage {...(props as InboxPageProps)} />,
   channels: (props: RoutedPageProps) => <ChannelsPage {...(props as ChannelsPageProps)} />,
   services: (props: RoutedPageProps) => <ServicesPage {...(props as ServicesPageProps)} />,
-  contacts: stubPage(
-    'Contacts & CRM',
-    'People, organisations and deal context across every channel.',
-    'Contact list and CRM pipeline are in a later phase.',
-  ),
-  teams: stubPage('Teams', 'Manage your support team, roles and routing.'),
+  contacts: (props: RoutedPageProps) => <ContactsPage {...(props as ContactsPageProps)} />,
+  teams: (props: RoutedPageProps) => <TeamsPage {...(props as TeamsPageProps)} />,
   reports: stubPage('Reports', 'First response, resolution, volume and CSAT analytics.'),
   templates: stubPage('Message Templates', 'Canned responses and message templates for consistent replies.'),
   canned: stubPage('Canned Responses', 'Saved replies your team can drop into any conversation.'),

@@ -313,6 +313,38 @@ export const api = {
     );
   },
 
+  // ── Team invites ──────────────────────────────────────────────────────
+  listInvites(): Promise<{ invites: { id: string; email: string; role: string; expiresAt: string; createdAt: string }[] }> {
+    return request('/api/team/invites');
+  },
+
+  inviteMember(payload: { email: string; role: 'admin' | 'agent' }): Promise<{ invite: { id: string; email: string; role: string } }> {
+    return request('/api/team/invite', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  // ── WhatsApp Embedded Signup (Meta) + voice capability ────────────────
+  whatsappEmbeddedConfig(): Promise<{ configured: boolean; appId?: string; version?: string }> {
+    return request('/api/channels/oauth/whatsapp/embedded/config');
+  },
+
+  whatsappEmbeddedConnect(payload: {
+    wabaId: string;
+    systemUserAccessToken: string;
+    phoneNumberId?: string;
+    phoneNumber?: string;
+    businessName?: string;
+    channelName?: string;
+    voice?: boolean;
+  }): Promise<{ channel: Channel }> {
+    return request('/api/channels/oauth/whatsapp/embedded/connect', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
   // ── Provider OAuth (one-click connect) ─────────────────────────────
   // Meta covers facebook + instagram, Gmail covers email. The backend
   // reports configured:false until its app credentials are set; the UI
