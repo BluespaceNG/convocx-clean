@@ -79,11 +79,11 @@ export function CampaignsPage(_props: CampaignsPageProps) {
         api.listLabels(),
         api.listTemplates(),
       ]);
-      setCampaigns(rows);
-      setChannels(chs.map((c) => ({ id: c.id, name: c.name, platform: c.platform })));
-      setLabels(lbs.map((l) => ({ id: l.id, name: l.name })));
-      setTemplates(tps.map((t) => ({ id: t.id, name: t.name })));
-      setDraftChannel((prev) => prev || chs[0]?.id || '');
+      setCampaigns(rows ?? []);
+      setChannels((chs ?? []).map((c) => ({ id: c.id, name: c.name, platform: c.platform })));
+      setLabels((lbs ?? []).map((l) => ({ id: l.id, name: l.name })));
+      setTemplates((tps ?? []).map((t) => ({ id: t.id, name: t.name })));
+      setDraftChannel((prev) => prev || (chs ?? [])[0]?.id || '');
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to load campaigns');
     } finally {
