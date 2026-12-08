@@ -240,7 +240,7 @@ export const api = {
     return request<{ channels: Channel[] }>('/api/channels');
   },
 
-  listChannelPlatforms(): Promise<{ platforms: ChannelPlatform[] }> {
+  listPlatforms(): Promise<{ platforms: ChannelPlatform[] }> {
     return request<{ platforms: ChannelPlatform[] }>('/api/channels/platforms/list');
   },
 
@@ -279,5 +279,28 @@ export const api = {
     return request<{ connected: boolean; status: string }>(
       `/api/channels/${encodeURIComponent(id)}/health`,
     );
+  },
+
+  // ── Provider OAuth (one-click connect) ─────────────────────────────
+  // Meta covers facebook + instagram, Gmail covers email. The backend
+  // reports configured:false until its app credentials are set; the UI
+  // always keeps the manual-credential path as fallback.
+  oauthStatus(
+    kind: 'meta' | 'gmail',
+  ): Promise<{ platform: string; configured: boolean; status?: string; note?: string }> {
+    const path = kind === 'meta' ? '/api/channels/oauth/status' : '/api/channels/oauth/gmail/status';
+    return request<{ platform: string; configured: boolean; status?: string; note?: string }>(path);
+  },
+
+  oauthAuthorize(
+    kind: 'meta' | 'gmail',
+    platform: string,
+  ): Promise<{ url: string; state?: string; platform?: string }> {
+    const path =
+      kind === 'meta' ? '/api/channels/oauth/authorize' : '/api/channels/oauth/gmail/authorize';
+    return request<{ url: string; state?: string; platform?: string }>(path, {
+      method: 'POST',
+      body: JSON.stringify({ platform }),
+    });
   },
 };
