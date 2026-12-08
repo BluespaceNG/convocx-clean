@@ -22,6 +22,7 @@ import {
   useToast,
 } from '@astryxdesign/core';
 import { api } from '../../inbox/api';
+import { CannedPage } from './CannedPage';
 import type { MessageTemplate, WhatsAppTemplate } from '../../inbox/types';
 import './pages.css';
 
@@ -94,6 +95,7 @@ export interface TemplatesPageProps {
 
 export function TemplatesPage(_props: TemplatesPageProps) {
   const toast = useToast();
+  const [tab, setTab] = useState<'templates' | 'canned' | 'whatsapp'>('templates');
   const [templates, setTemplates] = useState<MessageTemplate[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -320,7 +322,17 @@ export function TemplatesPage(_props: TemplatesPageProps) {
 
   return (
     <div className="ccx-templates">
-      <div className="ccx-channels__toolbar">
+      <div className="ccx-templates__tabs" data-testid="templates-tabs">
+        <button type="button" className={tab === 'templates' ? 'is-active' : ''} onClick={() => setTab('templates')} data-testid="templates-tab-templates">Message Templates</button>
+        <button type="button" className={tab === 'canned' ? 'is-active' : ''} onClick={() => setTab('canned')} data-testid="templates-tab-canned">Canned Responses</button>
+        <button type="button" className={tab === 'whatsapp' ? 'is-active' : ''} onClick={() => setTab('whatsapp')} data-testid="templates-tab-whatsapp">WhatsApp</button>
+      </div>
+
+      {tab === 'canned' && <CannedPage />}
+
+      {tab !== 'canned' && (
+      <>
+      <div className="ccx-channels__toolbar" style={{ display: tab === 'templates' ? 'flex' : 'none' }}>
         <Button label="New template" icon={<PlusIcon />} variant="primary" onClick={openCreate} data-testid="templates-new" />
       </div>
 
@@ -332,7 +344,7 @@ export function TemplatesPage(_props: TemplatesPageProps) {
           <Button label="Retry" variant="ghost" onClick={() => void load()} />
         </div>
       ) : (
-        <div className="ccx-templates__grid" data-testid="templates-groups">
+        <div className="ccx-templates__grid" data-testid="templates-groups" style={{ display: tab === 'templates' ? 'grid' : 'none' }}>
           {templates.map((t) => (
             <div className="ccx-templates__card" key={t.id} data-testid="templates-row">
               <div className="ccx-templates__card-head">
@@ -358,7 +370,7 @@ export function TemplatesPage(_props: TemplatesPageProps) {
       )}
 
       {/* ── WhatsApp templates (Meta Cloud API) ─────────────────────────── */}
-      <div className="ccx-templates__wa" data-testid="templates-wa-section">
+      <div className="ccx-templates__wa" data-testid="templates-wa-section" style={{ display: tab === 'whatsapp' ? 'block' : 'none' }}>
         <div className="ccx-templates__wa-head">
           <h2 className="ccx-templates__wa-title">WhatsApp templates (Meta)</h2>
           <p className="ccx-channels__cred-desc">
@@ -447,6 +459,9 @@ export function TemplatesPage(_props: TemplatesPageProps) {
           </>
         )}
       </div>
+
+      </>
+      )}
 
       {/* ── Message template editor ─────────────────────────────────────── */}
       <Dialog isOpen={editorOpen} onOpenChange={setEditorOpen} width={640}>

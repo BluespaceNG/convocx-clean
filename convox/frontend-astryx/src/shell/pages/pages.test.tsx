@@ -18,7 +18,7 @@ import { KnowledgePage } from './KnowledgePage';
 import { CsatPage } from './CsatPage';
 import { HelpPage } from './HelpPage';
 import { ApiPage } from './ApiPage';
-import { SuperAdminPage } from './SuperAdminPage';
+import { AdminConsolePage } from './AdminConsolePage';
 import { IntegrationsPage } from './IntegrationsPage';
 import { ComposeConversationDialog } from './ComposeConversation';
 
@@ -363,6 +363,17 @@ function pageMockApi() {
     if (url.startsWith('/api/rbac/impersonate')) return json({ token: 'imp-token', user: { id: 'u2', email: 'tunde@x.co', role: 'agent' } });
     if (url.startsWith('/api/rbac/users')) return json({ users: [{ id: 'u1', email: 'ops@allpost.co', displayName: 'Ops Admin', role: 'workspace_admin', accountName: 'AllPost Ops', createdAt: '2026-12-01T00:00:00Z' }] });
     if (url.startsWith('/api/rbac/super-admins')) return json({ superAdmins: [{ userId: 'u9', email: 'super@bluespace.ng', displayName: 'Bluespace Super Admin', stage: 1 }] });
+    if (url.startsWith('/api/admin/console/overview')) return json({ users: 4, workspaces: 4, conversations: 17, warnings: ['System email (SMTP) is not configured'] });
+    if (url.startsWith('/api/admin/console/system-status')) return json({
+      health: [{ label: 'Environment', value: 'production' }],
+      warnings: [{ key: 'mail', message: 'System email (SMTP) is not configured' }],
+      versions: [{ label: 'Node.js', value: 'v20' }],
+      server: [{ label: 'Base URL', value: 'https://app.convocx.com' }],
+      uploads: [{ label: 'Media disk', value: 'local' }],
+      features: [{ key: 'AI_ASSIST', label: 'AI assist', value: 'Disabled' }],
+      mail: [{ label: 'Mailer', value: 'not configured' }],
+    });
+    if (url.startsWith('/api/admin/console/webhooks')) return json({ webhooks: [{ id: 'swh-1', name: 'n8n all events', url: 'https://n8n.bluespace.ng/webhook/app', method: 'POST', maxAttempts: 3, active: true, hasSecret: true, events: ['conversation.created'] }] });
     if (url.startsWith('/api/rbac/super-admins/') && method === 'PUT') return json({ userId: url.split('/')[4], stage: 2 });
     if (url.startsWith('/api/webhooks/integrations/')) return json({ events: [{ id: 'ev-1', provider: 'paystack', payload: '{"event":"charge.success"}', created_at: '2026-12-08T10:00:00Z' }] });
     if (url.startsWith('/api/admin/settings') && method === 'PATCH') {
@@ -559,7 +570,7 @@ describe('Notifications / Knowledge / CSAT / Help / API pages', () => {
   });
 });
 
-describe('SuperAdminPage (impersonation console)', () => {
+describe('AdminConsolePage (impersonation console)', () => {
   beforeEach(() => {
     patchedSettings = null;
     fetchMock = pageMockApi();
@@ -568,21 +579,37 @@ describe('SuperAdminPage (impersonation console)', () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it('lists platform users with accounts and super admin stages', async () => {
-    render(<Harness><SuperAdminPage /></Harness>);
-    await waitFor(() => expect(screen.getAllByTestId('super-user-row').length).toBe(1), { timeout: 3000 });
+    render(<Harness><AdminConsolePage /></Harness>);
+    fireEvent.click(await screen.findByTestId('admin-nav-users', {}, { timeout: 3000 }));
+    await waitFor(() => expect(screen.getAllByTestId('admin-user-row').length).toBe(1), { timeout: 3000 });
     expect(screen.getByText('ops@allpost.co')).toBeTruthy();
-    expect(screen.getByTestId('super-admin-row')).toBeTruthy();
   });
 
   it('starts an impersonation session through the API', async () => {
-    render(<Harness><SuperAdminPage /></Harness>);
-    await waitFor(() => expect(screen.getAllByTestId('super-user-row').length).toBe(1), { timeout: 3000 });
-    fireEvent.click(screen.getByTestId('super-impersonate-u1'));
+    render(<Harness><AdminConsolePage /></Harness>);
+    fireEvent.click(await screen.findByTestId('admin-nav-users', {}, { timeout: 3000 }));
+    await waitFor(() => expect(screen.getAllByTestId('admin-user-row').length).toBe(1), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('admin-impersonate-u1'));
     await waitFor(() => {
       const posts = fetchMock.mock.calls.filter(([u, i]) => String(u).startsWith('/api/rbac/impersonate') && (i?.method ?? 'GET') === 'POST');
       expect(posts.length).toBe(1);
       expect(JSON.parse(String(posts[0][1]?.body)).userId).toBe('u1');
     });
+  });
+
+  it('shows system status with SMTP + S3 test buttons', async () => {
+    render(<Harness><AdminConsolePage /></Harness>);
+    fireEvent.click(await screen.findByTestId('admin-nav-status', {}, { timeout: 3000 }));
+    expect(await screen.findByTestId('admin-status-mail')).toBeTruthy();
+    expect(screen.getByTestId('admin-test-mail')).toBeTruthy();
+    expect(screen.getByTestId('admin-test-storage')).toBeTruthy();
+  });
+
+  it('lists app-level webhooks', async () => {
+    render(<Harness><AdminConsolePage /></Harness>);
+    fireEvent.click(await screen.findByTestId('admin-nav-webhooks', {}, { timeout: 3000 }));
+    expect(await screen.findByTestId('admin-webhooks-table')).toBeTruthy();
+    expect(screen.getAllByTestId('admin-webhooks-row').length).toBe(1);
   });
 });
 

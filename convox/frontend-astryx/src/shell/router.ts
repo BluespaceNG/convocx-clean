@@ -31,6 +31,8 @@ export const ROUTES: ShellRoute[] = [
   { name: 'help', path: '/help', title: 'Help Centre', description: 'Help Centre and support resources.' },
   { name: 'settings', path: '/settings', title: 'Settings', description: 'Workspace settings — profile, security, business hours and billing.' },
   { name: 'workspace', path: '/workspace', title: 'Workspace settings', description: 'Workspace details, team, subscription, usage, receipts and security.' },
+  { name: 'my-settings', path: '/my-settings', title: 'My Settings', description: 'Your personal profile and password — separate from workspace settings.' },
+  { name: 'enterprise', path: '/enterprise', title: 'Enterprise Console', description: 'Enterprise platform administration for super users.' },
   { name: 'billing', path: '/billing', title: 'Billing', description: 'Billing and plans.' },
   { name: 'api', path: '/api', title: 'API', description: 'Access tokens and developer API for your workspace.' },
   { name: 'services', path: '/services', title: 'Third Party Services', description: 'OAuth services configuration — connect provider apps and manage callbacks.' },

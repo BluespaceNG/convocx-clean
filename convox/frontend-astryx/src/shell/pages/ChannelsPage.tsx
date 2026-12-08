@@ -50,6 +50,7 @@ interface EmbeddedConfig {
 
 import { useHashRoute } from '../router';
 import { ComposeConversationDialog } from './ComposeConversation';
+import { platformIcon } from '../../brand/platformIcons';
 import './pages.css';
 
 const stroke = (children: React.ReactNode, size = 20) => (
@@ -571,8 +572,12 @@ export function ChannelsPage(_props: ChannelsPageProps) {
                   }}
                   data-testid={`channels-platform-${p.id}`}
                 >
-                  <span className="ccx-channels__platform-badge" style={{ background: platformVar(p.id) }}>
-                    {p.name.charAt(0).toUpperCase()}
+                  <span
+                    className="ccx-channels__platform-logo"
+                    style={{ color: platformIcon(p.id).color }}
+                    aria-hidden="true"
+                  >
+                    {platformIcon(p.id).icon}
                   </span>
                   <span className="ccx-channels__platform-name">{p.name}</span>
                 </button>

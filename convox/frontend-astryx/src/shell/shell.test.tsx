@@ -196,7 +196,7 @@ describe('ConvoCX app shell (CON-853)', () => {
       }),
     );
     render(<AuthenticatedHarness />);
-    await waitFor(() => expect(screen.getByTestId('shell-nav-teams')).toBeTruthy(), { timeout: 3000 });
+    await waitFor(() => expect(screen.getByTestId('shell-nav-channels')).toBeTruthy(), { timeout: 3000 });
     // Settings + Billing moved to the top-left workspace dropdown (AllPost
     // standard) — they are no longer sidebar items for any role.
     expect(screen.queryByTestId('shell-nav-settings')).toBeNull();
@@ -227,10 +227,9 @@ describe('ConvoCX app shell (CON-853)', () => {
     );
     render(<AuthenticatedHarness />);
     await waitFor(() => expect(screen.getByTestId('shell-nav-inbox')).toBeTruthy(), { timeout: 3000 });
-    await waitFor(() => expect(screen.getByTestId('shell-nav-teams')).toBeTruthy(), { timeout: 3000 });
+    await waitFor(() => expect(screen.getByTestId('shell-nav-channels')).toBeTruthy(), { timeout: 3000 });
     expect(screen.queryByTestId('shell-nav-settings')).toBeNull();
     expect(screen.queryByTestId('shell-nav-billing')).toBeNull();
-    expect(screen.getByTestId('shell-nav-canned')).toBeTruthy();
     expect(screen.getByTestId('shell-nav-notifications')).toBeTruthy();
   });
 
@@ -295,7 +294,8 @@ describe('ConvoCX app shell (CON-853)', () => {
     expect(await screen.findByRole('menuitem', { name: 'Integrations' })).toBeTruthy();
     expect(screen.getByRole('menuitem', { name: 'My Settings' })).toBeTruthy();
     expect(screen.getByRole('menuitem', { name: 'API' })).toBeTruthy();
-    expect(screen.getByRole('menuitem', { name: 'Admin Console' })).toBeTruthy();
+    // Admin Console is gated to platform super admins (not workspace admins)
+    expect(screen.queryByRole('menuitem', { name: 'Admin Console' })).toBeNull();
     expect(screen.getByRole('menuitem', { name: 'Sign Out' })).toBeTruthy();
   });
 

@@ -269,3 +269,33 @@
   justify-content: center;
   flex-shrink: 0;
 }
+
+/* Profile menu header: name over email (AllPost) */
+.ccx-shell__profile-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+}
+
+.ccx-shell__profile-header-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.ccx-shell__profile-header-text strong {
+  font-size: 13px;
+  color: var(--color-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ccx-shell__profile-header-text span {
+  font-size: 11.5px;
+  color: var(--color-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
