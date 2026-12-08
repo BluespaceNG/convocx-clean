@@ -51,9 +51,10 @@
   height: var(--spacing-nav);
   min-height: var(--spacing-nav);
   margin-block: 0;
-  padding: 0;
+  padding: 0 12px 0 0; /* end padding so the right cluster never touches the edge; the left cell stays flush at x=0 */
   border-bottom: 1px solid var(--color-border);
   background: var(--color-background-popover);
+  box-shadow: none; /* flat — no elevation, AllPost topbar is a plain bar */
 }
 
 [data-testid="shell-topnav"] .ccx-shell__top-left {
@@ -68,6 +69,47 @@
   border-inline-end: 1px solid var(--color-border);
   flex-shrink: 0;
   margin: 0;
+}
+
+/* The workspace name never stretches outside the 240px cell: Mixpost
+   truncates (`truncate font-semibold text-xs`) with the chevron-up-down
+   pinned after it. */
+[data-testid="shell-topnav"] .ccx-shell__top-left [data-testid="shell-workspace-switcher"] {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+[data-testid="shell-topnav"] .ccx-shell__top-left [data-testid="shell-workspace-switcher"] > *:first-child,
+[data-testid="shell-topnav"] .ccx-shell__top-left [data-testid="shell-workspace-switcher"] span {
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[data-testid="shell-topnav"] .ccx-shell__top-left [data-testid="shell-workspace-switcher"] {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* Page title: left-aligned after the workspace cell, regular weight,
+   body-size text (AllPost topnav is plain text, not a heading). */
+.ccx-shell__page-title {
+  display: inline-flex;
+  align-items: center;
+  margin-inline-start: 4px;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 400;
+  color: var(--color-text-primary);
+}
+
+/* Profile trigger: [chevron-up-down][avatar], no name text. */
+.ccx-shell__profile-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-text-secondary);
 }
 
 [data-testid="shell-sidenav"] {
