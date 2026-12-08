@@ -74,10 +74,6 @@ function PlusIcon() {
 
 
 
-function CheckIcon() {
-  return strokeIcon(<path d="M4.5 12.75l6 6 9-13.5" />);
-}
-
 /* Icons below are the EXACT paths from the AllPost vendor bundle. */
 function CreditCardIcon() {
   return strokeIcon(<path d="M2.5 4A1.5 1.5 0 0 0 1 5.5V6h18v-.5A1.5 1.5 0 0 0 17.5 4h-15ZM19 8.5H1v6A1.5 1.5 0 0 0 2.5 16h15a1.5 1.5 0 0 0 1.5-1.5v-6ZM3 13.25a.75.75 0 0 1 .75-.75h1.5a.75.75 0 0 1 0 1.5h-1.5a.75.75 0 0 1-.75-.75Zm4.75-.75a.75.75 0 0 0 0 1.5h3.5a.75.75 0 0 0 0-1.5h-3.5Z" />);
@@ -255,14 +251,17 @@ function WorkspaceMenu() {
         endContent: <ChevronDownMiniIcon />,
       }}
     >
-      {/* Current workspace header row (AllPost shows it selected) */}
-      <DropdownMenuItem label={wsName} icon={<CheckIcon />} isDisabled />
       <DropdownMenuDivider />
-      <DropdownMenuItem label="Settings" icon={<CogIcon />} onClick={() => navigate('/settings')} data-testid="shell-menu-settings" />
-      <DropdownMenuItem label="Subscription" icon={<CreditCardIcon />} onClick={() => navigate('/billing')} data-testid="shell-menu-billing" />
+      <DropdownMenuItem label="Settings" icon={<CogIcon />} onClick={() => navigate('/workspace')} data-testid="shell-menu-settings" />
+      <DropdownMenuItem label="Subscription" icon={<CreditCardIcon />} onClick={() => navigate('/workspace?section=subscription')} data-testid="shell-menu-billing" />
       <DropdownMenuDivider />
       <DropdownMenuItem label="Switch workspaces" isDisabled />
-      <DropdownMenuItem label={wsName} onClick={() => setOpen(false)} data-testid="shell-menu-current-workspace" />
+      <DropdownMenuItem
+        label={wsName}
+        icon={<span className="ccx-shell__ws-avatar" aria-hidden="true">{wsName.charAt(0).toUpperCase()}</span>}
+        onClick={() => setOpen(false)}
+        data-testid="shell-menu-current-workspace"
+      />
       {prompting ? (
         <div className="ccx-shell__workspace-form" data-testid="shell-workspace-create">
           <TextInput
@@ -377,7 +376,7 @@ export function Shell({ mode, onToggleMode }: ShellProps) {
   let route: ShellRoute = routeByName(routeName);
   // Route-level role gating (least privilege): admin-only pages fall back to
   // the inbox for non-admin roles, matching the nav menu gating.
-  const adminOnly = ['teams', 'channels', 'templates', 'canned', 'labels', 'knowledge', 'csat', 'settings', 'billing', 'services', 'integrations', 'super'].includes(route.name);
+  const adminOnly = ['teams', 'channels', 'templates', 'canned', 'labels', 'knowledge', 'csat', 'settings', 'billing', 'services', 'integrations', 'super', 'workspace'].includes(route.name);
   const isAdmin = isAdminRole(user?.role);
   if (adminOnly && !isAdmin) {
     route = routeByName(DEFAULT_ROUTE);

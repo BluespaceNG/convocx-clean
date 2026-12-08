@@ -11,7 +11,6 @@ import { TeamsPage, type TeamsPageProps } from './TeamsPage';
 import { ContactsPage, type ContactsPageProps } from './ContactsPage';
 import { ReportsPage, type ReportsPageProps } from './ReportsPage';
 import { BillingPage, type BillingPageProps } from './BillingPage';
-import { SettingsPage, type SettingsPageProps } from './SettingsPage';
 import { TemplatesPage, type TemplatesPageProps } from './TemplatesPage';
 import { CannedPage, type CannedPageProps } from './CannedPage';
 import { CampaignsPage, type CampaignsPageProps } from './CampaignsPage';
@@ -21,10 +20,10 @@ import { CsatPage, type CsatPageProps } from './CsatPage';
 import { HelpPage, type HelpPageProps } from './HelpPage';
 import { ApiPage, type ApiPageProps } from './ApiPage';
 import { SuperAdminPage, type SuperAdminPageProps } from './SuperAdminPage';
+import { WorkspaceSettingsPage, type WorkspaceSettingsPageProps } from './WorkspaceSettingsPage';
 import { IntegrationsPage, type IntegrationsPageProps } from './IntegrationsPage';
 import { BrandVoicePage, type BrandVoicePageProps } from './BrandVoicePage';
 import { WebhooksPage, type WebhooksPageProps } from './WebhooksPage';
-import { StubPage } from './StubPage';
 
 export interface RoutedPageProps {
   mode: 'dark' | 'light';
@@ -32,11 +31,6 @@ export interface RoutedPageProps {
 }
 
 type PageMap = Record<string, ComponentType<RoutedPageProps>>;
-
-function stubPage(title: string, description: string, note?: string): ComponentType<RoutedPageProps> {
-  return () => <StubPage title={title} description={description} note={note} />;
-}
-void stubPage;
 
 export const PAGES: PageMap = {
   inbox: (props: RoutedPageProps) => <InboxPage {...(props as InboxPageProps)} />,
@@ -53,11 +47,12 @@ export const PAGES: PageMap = {
   csat: (props: RoutedPageProps) => <CsatPage {...(props as CsatPageProps)} />,
   notifications: (props: RoutedPageProps) => <NotificationsPage {...(props as NotificationsPageProps)} />,
   help: (props: RoutedPageProps) => <HelpPage {...(props as HelpPageProps)} />,
-  settings: (props: RoutedPageProps) => <SettingsPage {...(props as SettingsPageProps)} />,
+  settings: (props: RoutedPageProps) => <WorkspaceSettingsPage {...(props as WorkspaceSettingsPageProps)} />,
   billing: (props: RoutedPageProps) => <BillingPage {...(props as BillingPageProps)} />,
   api: (props: RoutedPageProps) => <ApiPage {...(props as ApiPageProps)} />,
   integrations: (props: RoutedPageProps) => <IntegrationsPage {...(props as IntegrationsPageProps)} />,
   super: (props: RoutedPageProps) => <SuperAdminPage {...(props as SuperAdminPageProps)} />,
+  workspace: (props: RoutedPageProps) => <WorkspaceSettingsPage {...(props as WorkspaceSettingsPageProps)} />,
   brandvoice: (props: RoutedPageProps) => <BrandVoicePage {...(props as BrandVoicePageProps)} />,
   webhooks: (props: RoutedPageProps) => <WebhooksPage {...(props as WebhooksPageProps)} />,
 };

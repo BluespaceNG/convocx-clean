@@ -197,8 +197,10 @@ describe('ConvoCX app shell (CON-853)', () => {
     );
     render(<AuthenticatedHarness />);
     await waitFor(() => expect(screen.getByTestId('shell-nav-teams')).toBeTruthy(), { timeout: 3000 });
-    expect(screen.getByTestId('shell-nav-settings')).toBeTruthy();
-    expect(screen.getByTestId('shell-nav-billing')).toBeTruthy();
+    // Settings + Billing moved to the top-left workspace dropdown (AllPost
+    // standard) — they are no longer sidebar items for any role.
+    expect(screen.queryByTestId('shell-nav-settings')).toBeNull();
+    expect(screen.queryByTestId('shell-nav-billing')).toBeNull();
   });
 
   it('restores the role from /api/auth/me on reload so the full menu list returns', async () => {
@@ -226,8 +228,8 @@ describe('ConvoCX app shell (CON-853)', () => {
     render(<AuthenticatedHarness />);
     await waitFor(() => expect(screen.getByTestId('shell-nav-inbox')).toBeTruthy(), { timeout: 3000 });
     await waitFor(() => expect(screen.getByTestId('shell-nav-teams')).toBeTruthy(), { timeout: 3000 });
-    expect(screen.getByTestId('shell-nav-settings')).toBeTruthy();
-    expect(screen.getByTestId('shell-nav-billing')).toBeTruthy();
+    expect(screen.queryByTestId('shell-nav-settings')).toBeNull();
+    expect(screen.queryByTestId('shell-nav-billing')).toBeNull();
     expect(screen.getByTestId('shell-nav-canned')).toBeTruthy();
     expect(screen.getByTestId('shell-nav-notifications')).toBeTruthy();
   });

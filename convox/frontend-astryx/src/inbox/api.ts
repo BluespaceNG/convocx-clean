@@ -565,6 +565,22 @@ export const api = {
     });
   },
 
+  // ── Workspace management (rename / delete / switcher) ──────────────────
+  listWorkspaces(): Promise<{ workspaces: { id: string; name: string; role: string; current: boolean }[] }> {
+    return request('/api/auth/workspaces-managed');
+  },
+
+  renameWorkspace(name: string): Promise<{ workspace: { id: string; name: string }; token: string }> {
+    return request('/api/auth/workspaces-managed/current', {
+      method: 'PATCH',
+      body: JSON.stringify({ name }),
+    });
+  },
+
+  deleteWorkspace(): Promise<{ deleted: boolean }> {
+    return request('/api/auth/workspaces-managed/current', { method: 'DELETE' });
+  },
+
   // ── Outgoing webhooks (AllPost parity) ─────────────────────────────────
   listOutgoingWebhooks(): Promise<{
     webhooks: { id: string; name: string; url: string; method: string; contentType: string; maxAttempts: number; active: boolean; hasSecret: boolean; events: string[]; createdAt?: string | null }[];
