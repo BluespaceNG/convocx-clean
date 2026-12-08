@@ -1,0 +1,560 @@
+/**
+ * Message Templates (AllPost parity).
+ *
+ * Two sections:
+ *  1. Workspace message templates — email / SMS / canned / broadcast bodies
+ *     with {{token}} variables, grouped by category. Tokens are inserted
+ *     from a grouped token tray (Contact / Conversation / Team / Date).
+ *  2. WhatsApp templates — live from the Meta Cloud API via the connected
+ *     WhatsApp channel: create (submitted for Meta review), delete, and the
+ *     Meta approval status (PENDING / APPROVED / REJECTED / PAUSED) so the
+ *     team never has to visit Meta Business Manager to check it.
+ */
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Button,
+  Dialog,
+  DialogHeader,
+  Layout,
+  LayoutContent,
+  TextArea,
+  TextInput,
+  useToast,
+} from '@astryxdesign/core';
+import { api } from '../../inbox/api';
+import type { MessageTemplate, WhatsAppTemplate } from '../../inbox/types';
+import './pages.css';
+
+const stroke = (children: React.ReactNode, size = 20) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.5"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+    focusable="false"
+  >
+    {children}
+  </svg>
+);
+
+const PlusIcon = () => stroke(<path d="M12 4.5v15m7.5-7.5h-15" />);
+const PencilIcon = () => stroke(<path d="m16.862 4.487 1.687-1.688a1.875 1.875 0 1 1 2.652 2.652L10.582 16.07a4.5 4.5 0 0 1-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 0 1 1.13-1.897l8.932-8.931Zm0 0L19.5 7.125M18 14v4.75A2.25 2.25 0 0 1 15.75 21H5.25A2.25 2.25 0 0 1 3 18.75V8.25A2.25 2.25 0 0 1 5.25 6H10" />);
+const TrashIcon = () => stroke(<path d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0" />);
+
+/** Insertable tokens, grouped like AllPost's template variables. */
+const TOKEN_GROUPS: { group: string; tokens: string[] }[] = [
+  { group: 'Contact', tokens: ['first_name', 'last_name', 'email', 'phone'] },
+  { group: 'Conversation', tokens: ['conversation_subject', 'conversation_channel', 'last_message'] },
+  { group: 'Team', tokens: ['agent_name', 'workspace_name'] },
+  { group: 'Date', tokens: ['current_date', 'current_time'] },
+];
+
+const PLATFORMS: { value: string; label: string }[] = [
+  { value: 'inline', label: 'Any channel (inline)' },
+  { value: 'email', label: 'Email' },
+  { value: 'sms', label: 'SMS' },
+  { value: 'whatsapp', label: 'WhatsApp' },
+];
+
+const WA_CATEGORIES = ['MARKETING', 'UTILITY', 'AUTHENTICATION'];
+const WA_LANGUAGES = ['en_US', 'en_GB', 'en', 'fr', 'es', 'pt_BR', 'de', 'ar', 'hi', 'yo'];
+
+/** Meta approval status → badge tone. */
+const WA_STATUS_CLASS: Record<string, string> = {
+  APPROVED: 'approved',
+  PENDING: 'pending',
+  REJECTED: 'rejected',
+  PAUSED: 'pending',
+};
+
+export interface TemplatesPageProps {
+  mode?: 'dark' | 'light';
+  onToggleMode?: () => void;
+}
+
+export function TemplatesPage(_props: TemplatesPageProps) {
+  const toast = useToast();
+  const [templates, setTemplates] = useState<MessageTemplate[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  // editor state
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [draftName, setDraftName] = useState('');
+  const [draftCategory, setDraftCategory] = useState('General');
+  const [draftPlatform, setDraftPlatform] = useState('inline');
+  const [draftSubject, setDraftSubject] = useState('');
+  const [draftBody, setDraftBody] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState<MessageTemplate | null>(null);
+
+  // WhatsApp section
+  const [waChannels, setWaChannels] = useState<{ id: string; name: string }[]>([]);
+  const [waChannelId, setWaChannelId] = useState<string>('');
+  const [waTemplates, setWaTemplates] = useState<WhatsAppTemplate[]>([]);
+  const [waLoading, setWaLoading] = useState(false);
+  const [waError, setWaError] = useState<string | null>(null);
+  const [waEditorOpen, setWaEditorOpen] = useState(false);
+  const [waName, setWaName] = useState('');
+  const [waCategory, setWaCategory] = useState('UTILITY');
+  const [waLanguage, setWaLanguage] = useState('en_US');
+  const [waHeader, setWaHeader] = useState('');
+  const [waBody, setWaBody] = useState('');
+  const [waFooter, setWaFooter] = useState('');
+  const [waSaving, setWaSaving] = useState(false);
+  const [waDeleting, setWaDeleting] = useState<WhatsAppTemplate | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [{ templates: rows }, { channels }] = await Promise.all([
+        api.listTemplates(),
+        api.listChannels(),
+      ]);
+      setTemplates(rows);
+      const whatsapps = channels.filter((c) => c.platform === 'whatsapp');
+      setWaChannels(whatsapps.map((c) => ({ id: c.id, name: c.name })));
+      setWaChannelId((prev) => prev || (whatsapps[0]?.id ?? ''));
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Failed to load templates');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const loadWaTemplates = useCallback(async (channelId: string) => {
+    if (!channelId) return;
+    setWaLoading(true);
+    setWaError(null);
+    try {
+      const { templates: rows } = await api.listWhatsAppTemplates(channelId);
+      setWaTemplates(rows);
+    } catch (err: unknown) {
+      setWaError(err instanceof Error ? err.message : 'Failed to load WhatsApp templates');
+      setWaTemplates([]);
+    } finally {
+      setWaLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadWaTemplates(waChannelId);
+  }, [waChannelId, loadWaTemplates]);
+
+  const grouped = useMemo(() => {
+    const map = new Map<string, MessageTemplate[]>();
+    for (const t of templates) {
+      const key = t.category || 'General';
+      if (!map.has(key)) map.set(key, []);
+      map.get(key)!.push(t);
+    }
+    return [...map.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+  }, [templates]);
+
+  const openCreate = () => {
+    setEditingId(null);
+    setDraftName('');
+    setDraftCategory('General');
+    setDraftPlatform('inline');
+    setDraftSubject('');
+    setDraftBody('');
+    setEditorOpen(true);
+  };
+
+  const openEdit = (t: MessageTemplate) => {
+    setEditingId(t.id);
+    setDraftName(t.name);
+    setDraftCategory(t.category || 'General');
+    setDraftPlatform(t.platform || 'inline');
+    setDraftSubject(t.subject ?? '');
+    setDraftBody(t.body);
+    setEditorOpen(true);
+  };
+
+  const insertToken = (token: string) => {
+    setDraftBody((prev) => `${prev}${prev && !prev.endsWith(' ') ? ' ' : ''}{{${token}}}`);
+  };
+
+  const save = async () => {
+    const name = draftName.trim();
+    if (!name || !draftBody.trim()) {
+      toast({ body: 'Template needs a name and a body', type: 'error' });
+      return;
+    }
+    setSaving(true);
+    try {
+      if (editingId) {
+        await api.updateTemplate(editingId, {
+          name,
+          category: draftCategory.trim() || 'General',
+          platform: draftPlatform,
+          subject: draftPlatform === 'email' ? draftSubject || undefined : undefined,
+          body: draftBody,
+        });
+        toast({ body: 'Template updated' });
+      } else {
+        await api.createTemplate({
+          name,
+          category: draftCategory.trim() || 'General',
+          platform: draftPlatform as 'inline' | 'email' | 'sms' | 'whatsapp',
+          subject: draftPlatform === 'email' ? draftSubject || undefined : undefined,
+          body: draftBody,
+        });
+        toast({ body: 'Template created' });
+      }
+      setEditorOpen(false);
+      void load();
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Save failed', type: 'error' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const destroy = async () => {
+    if (!deleting) return;
+    try {
+      await api.deleteTemplate(deleting.id);
+      toast({ body: `${deleting.name} deleted` });
+      setDeleting(null);
+      void load();
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Delete failed', type: 'error' });
+      setDeleting(null);
+    }
+  };
+
+  const saveWa = async () => {
+    if (!waChannelId || !waName.trim() || !waBody.trim()) {
+      toast({ body: 'WhatsApp template needs a name and a body', type: 'error' });
+      return;
+    }
+    setWaSaving(true);
+    try {
+      await api.createWhatsAppTemplate(waChannelId, {
+        name: waName.trim(),
+        category: waCategory,
+        language: waLanguage,
+        body: waBody,
+        header: waHeader || undefined,
+        footer: waFooter || undefined,
+        example: undefined,
+      });
+      toast({ body: 'Submitted to Meta for approval — status will update here' });
+      setWaEditorOpen(false);
+      setWaName('');
+      setWaHeader('');
+      setWaBody('');
+      setWaFooter('');
+      void loadWaTemplates(waChannelId);
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Create failed', type: 'error' });
+    } finally {
+      setWaSaving(false);
+    }
+  };
+
+  const destroyWa = async () => {
+    if (!waDeleting || !waChannelId) return;
+    try {
+      await api.deleteWhatsAppTemplate(waChannelId, waDeleting.name);
+      toast({ body: `${waDeleting.name} deleted from Meta` });
+      setWaDeleting(null);
+      void loadWaTemplates(waChannelId);
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Delete failed', type: 'error' });
+      setWaDeleting(null);
+    }
+  };
+
+  const waBodyText = (t: WhatsAppTemplate): string => {
+    const body = t.components?.find((c) => c.type === 'BODY') as { text?: string } | undefined;
+    return body?.text ?? '—';
+  };
+
+  return (
+    <div className="ccx-templates">
+      <div className="ccx-channels__toolbar">
+        <Button label="New template" icon={<PlusIcon />} variant="primary" onClick={openCreate} data-testid="templates-new" />
+      </div>
+
+      {loading ? (
+        <div className="ccx-channels__state" data-testid="templates-loading">Loading templates…</div>
+      ) : error ? (
+        <div className="ccx-channels__state ccx-channels__state--error" data-testid="templates-error">
+          {error}
+          <Button label="Retry" variant="ghost" onClick={() => void load()} />
+        </div>
+      ) : (
+        <div data-testid="templates-groups">
+          {grouped.map(([category, items]) => (
+            <div className="ccx-templates__group" key={category} data-testid={`templates-group-${category}`}>
+              <div className="ccx-templates__group-head">
+                <span className="ccx-templates__group-name">{category}</span>
+                <span className="ccx-templates__group-count">{items.length}</span>
+              </div>
+              <div className="ccx-templates__list">
+                {items.map((t) => (
+                  <div className="ccx-templates__row" key={t.id} data-testid="templates-row">
+                    <div className="ccx-templates__row-main">
+                      <span className="ccx-templates__name">{t.name}</span>
+                      <span className={`ccx-templates__platform ccx-templates__platform--${t.platform}`}>{t.platform}</span>
+                      {t.subject && <span className="ccx-templates__subject">Subject: {t.subject}</span>}
+                      <span className="ccx-templates__body-preview">{t.body}</span>
+                    </div>
+                    <span className="ccx-labels__row-actions">
+                      <Button label={`Edit ${t.name}`} isIconOnly variant="ghost" icon={<PencilIcon />} onClick={() => openEdit(t)} data-testid={`templates-edit-${t.id}`} />
+                      <Button label={`Delete ${t.name}`} isIconOnly variant="ghost" icon={<TrashIcon />} onClick={() => setDeleting(t)} data-testid={`templates-delete-${t.id}`} />
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+          {templates.length === 0 && (
+            <div className="ccx-channels__state" data-testid="templates-empty">
+              No templates yet — create your first one for replies, broadcasts and canned responses.
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ── WhatsApp templates (Meta Cloud API) ─────────────────────────── */}
+      <div className="ccx-templates__wa" data-testid="templates-wa-section">
+        <div className="ccx-templates__wa-head">
+          <h2 className="ccx-templates__wa-title">WhatsApp templates (Meta)</h2>
+          <p className="ccx-channels__cred-desc">
+            Create template messages for conversations outside the 24-hour reply window. Submissions go to Meta for review — the approval status below updates straight from Meta, so you never need to visit Meta Business Manager.
+          </p>
+        </div>
+        {waChannels.length === 0 ? (
+          <div className="ccx-channels__state" data-testid="templates-wa-nochannel">
+            Connect a WhatsApp channel in Channels to manage its templates here.
+          </div>
+        ) : (
+          <>
+            <div className="ccx-templates__wa-toolbar">
+              <div className="ccx-channels__search">
+                <select
+                  className="ccx-templates__wa-select"
+                  value={waChannelId}
+                  onChange={(e) => setWaChannelId(e.target.value)}
+                  data-testid="templates-wa-channel"
+                >
+                  {waChannels.map((c) => (
+                    <option key={c.id} value={c.id}>{c.name}</option>
+                  ))}
+                </select>
+              </div>
+              <Button
+                label="New WhatsApp template"
+                icon={<PlusIcon />}
+                variant="primary"
+                onClick={() => setWaEditorOpen(true)}
+                data-testid="templates-wa-new"
+              />
+            </div>
+            {waLoading ? (
+              <div className="ccx-channels__state" data-testid="templates-wa-loading">Loading templates from Meta…</div>
+            ) : waError ? (
+              <div className="ccx-channels__state ccx-channels__state--error" data-testid="templates-wa-error">
+                {waError}
+                <Button label="Retry" variant="ghost" onClick={() => void loadWaTemplates(waChannelId)} />
+              </div>
+            ) : waTemplates.length === 0 ? (
+              <div className="ccx-channels__state" data-testid="templates-wa-empty">
+                No WhatsApp templates on this number yet — create one and Meta will review it.
+              </div>
+            ) : (
+              <div className="ccx-templates__list" data-testid="templates-wa-list">
+                {waTemplates.map((t) => (
+                  <div className="ccx-templates__row" key={t.id} data-testid="templates-wa-row">
+                    <div className="ccx-templates__row-main">
+                      <div className="ccx-templates__wa-rowhead">
+                        <span className="ccx-templates__name">{t.name}</span>
+                        <span className={`ccx-templates__wa-status ccx-templates__wa-status--${WA_STATUS_CLASS[t.status] ?? 'pending'}`} data-testid={`templates-wa-status-${t.name}`}>
+                          {t.status}
+                        </span>
+                      </div>
+                      <span className="ccx-templates__body-preview">{waBodyText(t)}</span>
+                      <span className="ccx-templates__wa-meta">
+                        {t.category || '—'} · {t.language || '—'}
+                      </span>
+                    </div>
+                    <span className="ccx-labels__row-actions">
+                      <Button
+                        label={`Delete ${t.name}`}
+                        isIconOnly
+                        variant="ghost"
+                        icon={<TrashIcon />}
+                        onClick={() => setWaDeleting(t)}
+                        data-testid={`templates-wa-delete-${t.name}`}
+                      />
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+
+      {/* ── Message template editor ─────────────────────────────────────── */}
+      <Dialog isOpen={editorOpen} onOpenChange={setEditorOpen} width={640}>
+        <Layout
+          header={<DialogHeader title={editingId ? 'Edit template' : 'New template'} onOpenChange={setEditorOpen} />}
+          content={
+            <LayoutContent>
+              <div className="ccx-templates__editor">
+                <div className="ccx-templates__editor-row">
+                  <TextInput label="Template name" value={draftName} onChange={setDraftName} data-testid="templates-name-input" />
+                  <TextInput label="Category" value={draftCategory} onChange={setDraftCategory} data-testid="templates-category-input" />
+                </div>
+                <div className="ccx-templates__editor-row">
+                  <label className="ccx-templates__field">
+                    <span className="ccx-templates__field-label">Platform</span>
+                    <select
+                      className="ccx-templates__wa-select"
+                      value={draftPlatform}
+                      onChange={(e) => setDraftPlatform(e.target.value)}
+                      data-testid="templates-platform-input"
+                    >
+                      {PLATFORMS.map((p) => (
+                        <option key={p.value} value={p.value}>{p.label}</option>
+                      ))}
+                    </select>
+                  </label>
+                  {draftPlatform === 'email' && (
+                    <TextInput label="Email subject" value={draftSubject} onChange={setDraftSubject} data-testid="templates-subject-input" />
+                  )}
+                </div>
+                <div className="ccx-templates__field">
+                  <span className="ccx-templates__field-label">Body — click a token to insert</span>
+                  <TextArea
+                    label=""
+                    value={draftBody}
+                    onChange={(v) => setDraftBody(v)}
+                    data-testid="templates-body-input"
+                  />
+                </div>
+                <div className="ccx-templates__tokens" data-testid="templates-token-tray">
+                  {TOKEN_GROUPS.map((g) => (
+                    <div className="ccx-templates__tokens-group" key={g.group}>
+                      <span className="ccx-templates__tokens-group-label">{g.group}</span>
+                      <span className="ccx-templates__tokens-chips">
+                        {g.tokens.map((tk) => (
+                          <button
+                            key={tk}
+                            type="button"
+                            className="ccx-templates__token-chip"
+                            onClick={() => insertToken(tk)}
+                            data-testid={`templates-token-${tk}`}
+                          >
+                            {`{{${tk}}}`}
+                          </button>
+                        ))}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                <div className="ccx-channels__cred-actions">
+                  <Button label="Cancel" variant="ghost" onClick={() => setEditorOpen(false)} />
+                  <Button label={editingId ? 'Save' : 'Create'} variant="primary" isDisabled={saving} onClick={() => void save()} data-testid="templates-save" />
+                </div>
+              </div>
+            </LayoutContent>
+          }
+        />
+      </Dialog>
+
+      <Dialog isOpen={deleting != null} onOpenChange={(o) => !o && setDeleting(null)}>
+        <Layout
+          header={<DialogHeader title={`Delete ${deleting?.name ?? 'template'}?`} onOpenChange={() => setDeleting(null)} />}
+          content={
+            <LayoutContent>
+              <div className="ccx-channels__dialog-body">
+                <p className="ccx-channels__cred-desc">
+                  This removes the template. Campaigns that already used it keep their sent content.
+                </p>
+                <div className="ccx-channels__cred-actions">
+                  <Button label="Cancel" variant="ghost" onClick={() => setDeleting(null)} />
+                  <Button label="Delete" variant="destructive" onClick={() => void destroy()} data-testid="templates-delete-confirm" />
+                </div>
+              </div>
+            </LayoutContent>
+          }
+        />
+      </Dialog>
+
+      {/* ── WhatsApp template editor ────────────────────────────────────── */}
+      <Dialog isOpen={waEditorOpen} onOpenChange={setWaEditorOpen} width={560}>
+        <Layout
+          header={<DialogHeader title="New WhatsApp template" onOpenChange={setWaEditorOpen} />}
+          content={
+            <LayoutContent>
+              <div className="ccx-templates__editor">
+                <p className="ccx-channels__cred-desc">Meta reviews every template. Use `{'{{1}}'}`-style placeholders for variables.</p>
+                <div className="ccx-templates__editor-row">
+                  <TextInput label="Template name" value={waName} onChange={setWaName} data-testid="templates-wa-name-input" />
+                  <label className="ccx-templates__field">
+                    <span className="ccx-templates__field-label">Category</span>
+                    <select className="ccx-templates__wa-select" value={waCategory} onChange={(e) => setWaCategory(e.target.value)} data-testid="templates-wa-category-input">
+                      {WA_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+                    </select>
+                  </label>
+                  <label className="ccx-templates__field">
+                    <span className="ccx-templates__field-label">Language</span>
+                    <select className="ccx-templates__wa-select" value={waLanguage} onChange={(e) => setWaLanguage(e.target.value)} data-testid="templates-wa-language-input">
+                      {WA_LANGUAGES.map((l) => <option key={l} value={l}>{l}</option>)}
+                    </select>
+                  </label>
+                </div>
+                <TextInput label="Header (optional)" value={waHeader} onChange={setWaHeader} data-testid="templates-wa-header-input" />
+                <div className="ccx-templates__field">
+                  <span className="ccx-templates__field-label">Body</span>
+                  <TextArea label="" value={waBody} onChange={(v) => setWaBody(v)} data-testid="templates-wa-body-input" />
+                </div>
+                <TextInput label="Footer (optional)" value={waFooter} onChange={setWaFooter} data-testid="templates-wa-footer-input" />
+                <div className="ccx-channels__cred-actions">
+                  <Button label="Cancel" variant="ghost" onClick={() => setWaEditorOpen(false)} />
+                  <Button label="Submit to Meta" variant="primary" isDisabled={waSaving} onClick={() => void saveWa()} data-testid="templates-wa-save" />
+                </div>
+              </div>
+            </LayoutContent>
+          }
+        />
+      </Dialog>
+
+      <Dialog isOpen={waDeleting != null} onOpenChange={(o) => !o && setWaDeleting(null)}>
+        <Layout
+          header={<DialogHeader title={`Delete ${waDeleting?.name ?? 'template'}?`} onOpenChange={() => setWaDeleting(null)} />}
+          content={
+            <LayoutContent>
+              <div className="ccx-channels__dialog-body">
+                <p className="ccx-channels__cred-desc">
+                  This removes the template from Meta. It can no longer be used to start new conversations.
+                </p>
+                <div className="ccx-channels__cred-actions">
+                  <Button label="Cancel" variant="ghost" onClick={() => setWaDeleting(null)} />
+                  <Button label="Delete" variant="destructive" onClick={() => void destroyWa()} data-testid="templates-wa-delete-confirm" />
+                </div>
+              </div>
+            </LayoutContent>
+          }
+        />
+      </Dialog>
+    </div>
+  );
+}

@@ -2,7 +2,7 @@
 // Same-origin contract: the app talks to /api + /ws which the dev proxy and
 // the staging nginx both forward to the backend.
 
-import type { 
+import type {
   Channel,
   ChannelPlatform,
   Conversation,
@@ -11,9 +11,12 @@ import type {
   LoginResponse,
   MeResponse,
   Message,
+  MessageTemplate,
   PaginatedResponse,
   TeamMember,
   PlanInfo,
+  Campaign,
+  WhatsAppTemplate,
 } from './types';
 
 export const TOKEN_STORAGE_KEY = 'convox_token';
@@ -394,6 +397,99 @@ export const api = {
     return request<{ url: string; state?: string; platform?: string }>(path, {
       method: 'POST',
       body: JSON.stringify({ platform }),
+    });
+  },
+
+  // ── Message templates (email / SMS / canned / broadcast) ────────────────
+  listTemplates(params?: { category?: string; platform?: string }): Promise<{
+    templates: MessageTemplate[];
+  }> {
+    const qs = new URLSearchParams();
+    if (params?.category) qs.set('category', params.category);
+    if (params?.platform) qs.set('platform', params.platform);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request(`/api/templates${suffix}`);
+  },
+
+  createTemplate(payload: {
+    platform?: 'inline' | 'email' | 'sms' | 'whatsapp';
+    category?: string;
+    name: string;
+    subject?: string;
+    body: string;
+  }): Promise<{ template: MessageTemplate }> {
+    return request('/api/templates', { method: 'POST', body: JSON.stringify(payload) });
+  },
+
+  updateTemplate(
+    id: string,
+    payload: { platform?: string; category?: string; name?: string; subject?: string; body?: string },
+  ): Promise<{ template: MessageTemplate }> {
+    return request(`/api/templates/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  deleteTemplate(id: string): Promise<{ deleted: boolean }> {
+    return request(`/api/templates/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+
+  // ── WhatsApp templates (Meta Cloud API, with Meta approval status) ─────
+  listWhatsAppTemplates(channelId: string): Promise<{
+    templates: WhatsAppTemplate[];
+  }> {
+    return request(`/api/channels/oauth/whatsapp/${encodeURIComponent(channelId)}/templates`);
+  },
+
+  createWhatsAppTemplate(
+    channelId: string,
+    payload: { name: string; category?: string; language?: string; body: string; header?: string; footer?: string; example?: string },
+  ): Promise<{ template: WhatsAppTemplate }> {
+    return request(`/api/channels/oauth/whatsapp/${encodeURIComponent(channelId)}/templates`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  deleteWhatsAppTemplate(channelId: string, name: string): Promise<{ deleted: boolean }> {
+    return request(
+      `/api/channels/oauth/whatsapp/${encodeURIComponent(channelId)}/templates/${encodeURIComponent(name)}`,
+      { method: 'DELETE' },
+    );
+  },
+
+  // ── Campaigns (broadcast to a segment) ─────────────────────────────────
+  listCampaigns(): Promise<{ campaigns: Campaign[] }> {
+    return request('/api/campaigns');
+  },
+
+  createCampaign(payload: {
+    name: string;
+    channelId: string;
+    templateId?: string;
+    segmentLabelId?: string | null;
+    body?: string;
+  }): Promise<{ campaign: Campaign }> {
+    return request('/api/campaigns', { method: 'POST', body: JSON.stringify(payload) });
+  },
+
+  sendCampaign(id: string): Promise<{ campaign: Campaign; errors?: string[] }> {
+    return request(`/api/campaigns/${encodeURIComponent(id)}/send`, { method: 'POST', body: '{}' });
+  },
+
+  // ── AI assistance (suggest replies, summarise) ─────────────────────────
+  aiSuggest(conversationId: string): Promise<{ suggestions: string[]; source: 'ai' | 'rules' }> {
+    return request('/api/ai/suggest', {
+      method: 'POST',
+      body: JSON.stringify({ conversationId }),
+    });
+  },
+
+  aiSummarise(conversationId: string): Promise<{ summary: string }> {
+    return request('/api/ai/summarise', {
+      method: 'POST',
+      body: JSON.stringify({ conversationId }),
     });
   },
 };

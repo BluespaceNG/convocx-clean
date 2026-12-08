@@ -161,3 +161,43 @@ export interface MeResponse {
     planStatus?: string;
   };
 }
+/** Workspace message template (email / SMS / canned reply / broadcast body). */
+export interface MessageTemplate {
+  id: string;
+  platform: 'inline' | 'email' | 'sms' | 'whatsapp' | string;
+  category: string;
+  name: string;
+  subject?: string | null;
+  body: string;
+  created_at: string;
+  updated_at: string;
+}
+
+/** WhatsApp template as returned by Meta's Cloud API (with approval status). */
+export interface WhatsAppTemplate {
+  id: string;
+  name: string;
+  status: string; // PENDING | APPROVED | REJECTED | PAUSED
+  category: string;
+  language: string;
+  components: Array<Record<string, unknown>>;
+}
+
+/** Broadcast campaign to a segment (label) over a channel. */
+export interface Campaign {
+  id: string;
+  name: string;
+  channel_id: string | null;
+  template_id: string | null;
+  segment_label_id: string | null;
+  body: string;
+  status: 'draft' | 'sent' | 'failed' | string;
+  total: number;
+  sent: number;
+  failed: number;
+  template_name?: string | null;
+  segment_name?: string | null;
+  channel_name?: string | null;
+  created_at: string;
+  updated_at: string;
+}

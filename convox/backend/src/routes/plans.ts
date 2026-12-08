@@ -40,5 +40,7 @@ plansRouter.get('/', (_req: Request, res: Response) => {
     },
   };
 
-  res.json({ plans });
+  // Return as an array (tier embedded) — the documented contract the
+  // frontend (BillingPage) consumes; an object map breaks plans.map().
+  res.json({ plans: Object.values(plans) });
 });

@@ -1,7 +1,7 @@
 // ConvoCX unified inbox — conversation thread + reply composer (CON-845).
 // Middle pane: message list with read receipts, plus the reply composer.
 
-import { Fragment, useEffect, useRef } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import {
   Avatar,
   Button,
@@ -13,6 +13,7 @@ import {
   Divider,
   EmptyState,
 } from '@astryxdesign/core';
+import { api } from './api';
 import type { Conversation, Message } from './types';
 
 function senderOf(m: Message): 'user' | 'assistant' {
@@ -62,6 +63,15 @@ function ArchiveIcon() {
   );
 }
 
+function SparkIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z" />
+      <path d="M19 15l.9 2.4L22 18.3l-2.1.9L19 21l-.9-1.8-2.1-.9 2.1-.9L19 15z" />
+    </svg>
+  );
+}
+
 interface ThreadProps {
   conversation: Conversation | null;
   messages: Message[];
@@ -76,12 +86,63 @@ interface ThreadProps {
 
 export function ConversationThread({ conversation, messages, loading, sending, onSend, onBack, canSend, onToggleStar, onToggleArchive }: ThreadProps) {
   const listRef = useRef<HTMLDivElement>(null);
+  const [draft, setDraft] = useState('');
+  const [suggesting, setSuggesting] = useState(false);
+  const [suggestError, setSuggestError] = useState<string | null>(null);
+  const [summary, setSummary] = useState<string | null>(null);
+  const [summarising, setSummarising] = useState(false);
+  const [summaryError, setSummaryError] = useState<string | null>(null);
+  const [summaryOpen, setSummaryOpen] = useState(false);
 
   useEffect(() => {
     if (listRef.current) {
       listRef.current.scrollTop = listRef.current.scrollHeight;
     }
   }, [messages.length, conversation?.id]);
+
+  // Reset composer + AI state when the conversation changes.
+  useEffect(() => {
+    setDraft('');
+    setSuggestError(null);
+    setSummary(null);
+    setSummaryError(null);
+    setSummaryOpen(false);
+  }, [conversation?.id]);
+
+  const suggestReply = async () => {
+    if (!conversation) return;
+    setSuggesting(true);
+    setSuggestError(null);
+    try {
+      const { suggestions, source } = await api.aiSuggest(conversation.id);
+      if (suggestions.length > 0) {
+        setDraft(suggestions[0]);
+        if (source === 'rules') setSuggestError('AI service not configured — suggestion from your saved templates.');
+      } else {
+        setSuggestError('No suggestion available for this conversation yet.');
+      }
+    } catch (err: unknown) {
+      setSuggestError(err instanceof Error ? err.message : 'Suggestion failed');
+    } finally {
+      setSuggesting(false);
+    }
+  };
+
+  const summarise = async () => {
+    if (!conversation) return;
+    setSummarising(true);
+    setSummaryError(null);
+    setSummaryOpen(true);
+    try {
+      const { summary: text } = await api.aiSummarise(conversation.id);
+      setSummary(text);
+    } catch (err: unknown) {
+      setSummaryError(err instanceof Error ? err.message : 'Summarisation failed');
+      setSummary(null);
+    } finally {
+      setSummarising(false);
+    }
+  };
 
   if (!conversation) {
     return (
@@ -114,6 +175,15 @@ export function ConversationThread({ conversation, messages, loading, sending, o
           </div>
         </div>
         <div className="ccx-thread__actions">
+          <Button
+            label={summarising ? 'Summarising…' : 'Summarise conversation'}
+            isIconOnly
+            variant={summary ? 'primary' : 'ghost'}
+            size="sm"
+            icon={<SparkIcon />}
+            onClick={() => void summarise()}
+            data-testid="thread-summarise"
+          />
           {onToggleStar && (
             <Button
               label={conversation.is_starred ? 'Unstar conversation' : 'Star conversation'}
@@ -140,6 +210,29 @@ export function ConversationThread({ conversation, messages, loading, sending, o
           )}
         </div>
       </div>
+
+      {summaryOpen && (
+        <div className="ccx-thread__summary" data-testid="thread-summary-panel">
+          <div className="ccx-thread__summary-head">
+            <span className="ccx-thread__summary-title">AI summary</span>
+            <button
+              type="button"
+              className="ccx-thread__summary-close"
+              onClick={() => setSummaryOpen(false)}
+              aria-label="Close summary"
+            >
+              ×
+            </button>
+          </div>
+          {summarising ? (
+            <p className="ccx-thread__summary-text">Summarising conversation…</p>
+          ) : summaryError ? (
+            <p className="ccx-thread__summary-text ccx-thread__summary-text--error">{summaryError}</p>
+          ) : (
+            <p className="ccx-thread__summary-text">{summary}</p>
+          )}
+        </div>
+      )}
 
       <div className="ccx-thread__body" ref={listRef} data-testid="inbox-thread-messages">
         {loading && messages.length === 0 && (
@@ -194,8 +287,25 @@ export function ConversationThread({ conversation, messages, loading, sending, o
       </div>
 
       <div className="ccx-thread__composer" data-testid="inbox-composer">
+        <div className="ccx-thread__composer-tools">
+          <Button
+            label={suggesting ? 'Thinking…' : 'AI suggest reply'}
+            icon={<SparkIcon />}
+            variant="ghost"
+            size="sm"
+            isDisabled={!canSend || suggesting || sending}
+            onClick={() => void suggestReply()}
+            data-testid="thread-ai-suggest"
+          />
+          {suggestError && <span className="ccx-thread__composer-note">{suggestError}</span>}
+        </div>
         <ChatComposer
-          onSubmit={onSend}
+          value={draft}
+          onChange={setDraft}
+          onSubmit={(value: string) => {
+            onSend(value);
+            setDraft('');
+          }}
           isDisabled={!canSend || sending}
           placeholder={canSend ? 'Type your reply…' : 'Reconnecting…'}
           density="compact"
