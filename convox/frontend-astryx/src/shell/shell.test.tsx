@@ -144,7 +144,7 @@ describe('ConvoCX app shell (CON-853)', () => {
     render(<AuthenticatedHarness />);
     await waitFor(() => expect(screen.getByTestId('shell-nav-contacts')).toBeTruthy(), { timeout: 3000 });
     fireEvent.click(screen.getByTestId('shell-nav-contacts'));
-    await waitFor(() => expect(screen.getByRole('heading', { name: /Contacts & CRM/ })).toBeTruthy(), { timeout: 3000 });
+    await waitFor(() => expect(screen.getByTestId('contacts-list')).toBeTruthy(), { timeout: 3000 });
     expect(document.title).toContain('Contacts & CRM');
 
     fireEvent.click(screen.getByTestId('shell-nav-inbox'));

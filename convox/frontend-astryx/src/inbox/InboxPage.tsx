@@ -61,10 +61,15 @@ export function InboxPage({ mode }: InboxPageProps) {
     focusSearch,
   };
 
+  // Column collapse (LibreDesk-style): collapse the queue or the details
+  // column to give the thread the full width. State is per-session.
+  const [queueCollapsed, setQueueCollapsed] = useState(false);
+  const [detailsCollapsed, setDetailsCollapsed] = useState(false);
+
   return (
     <>
       <div
-        className={`ccx-inbox${selectedId ? ' has-thread' : ''}`}
+        className={`ccx-inbox${selectedId ? ' has-thread' : ''}${queueCollapsed ? ' queue-collapsed' : ''}${detailsCollapsed ? ' details-collapsed' : ''}`}
         data-theme-test={mode}
         data-testid="ccx-inbox"
       >
@@ -79,6 +84,18 @@ export function InboxPage({ mode }: InboxPageProps) {
           onRetry={inbox.fetchConversations}
         />
 
+        <button
+          type="button"
+          className="ccx-inbox__collapse ccx-inbox__collapse--left"
+          onClick={() => setQueueCollapsed((v) => !v)}
+          aria-label={queueCollapsed ? 'Show conversation list' : 'Hide conversation list'}
+          aria-expanded={!queueCollapsed}
+          title={queueCollapsed ? 'Show conversation list' : 'Hide conversation list'}
+          data-testid="inbox-collapse-left"
+        >
+          {queueCollapsed ? '»' : '«'}
+        </button>
+
         <ConversationThread
           conversation={selectedConversation}
           messages={inbox.messages}
@@ -90,6 +107,18 @@ export function InboxPage({ mode }: InboxPageProps) {
           onToggleStar={() => selectedId && inbox.toggleStar(selectedId)}
           onToggleArchive={() => selectedId && inbox.toggleArchive(selectedId)}
         />
+
+        <button
+          type="button"
+          className="ccx-inbox__collapse ccx-inbox__collapse--right"
+          onClick={() => setDetailsCollapsed((v) => !v)}
+          aria-label={detailsCollapsed ? 'Show details' : 'Hide details'}
+          aria-expanded={!detailsCollapsed}
+          title={detailsCollapsed ? 'Show details' : 'Hide details'}
+          data-testid="inbox-collapse-right"
+        >
+          {detailsCollapsed ? '«' : '»'}
+        </button>
 
         <ConversationDetails
           conversation={selectedConversation}

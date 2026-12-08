@@ -32,6 +32,16 @@ const OAUTH_KINDS: Record<string, { kind: 'meta' | 'gmail'; platform: string; la
   email: { kind: 'gmail', platform: 'email', label: 'Google' },
 };
 
+/** WhatsApp Embedded Signup (Meta) — loads the FB SDK and launches Meta's
+ *  signup widget (the same flow AllPost uses); the result is provisioned
+ *  through /api/channels/oauth/whatsapp/embedded/connect. Voice calling is
+ *  requested as part of the session features. */
+interface EmbeddedConfig {
+  configured: boolean;
+  appId?: string;
+  version?: string;
+}
+
 interface OAuthState {
   checking: boolean;
   configured: boolean;
@@ -94,6 +104,8 @@ export function ChannelsPage(_props: ChannelsPageProps) {
   const [saving, setSaving] = useState(false);
   const [oauth, setOauth] = useState<Record<string, OAuthState>>({});
   const [oauthBusy, setOauthBusy] = useState(false);
+  const [embeddedCfg, setEmbeddedCfg] = useState<EmbeddedConfig | null>(null);
+  const [embeddedBusy, setEmbeddedBusy] = useState(false);
   const [renaming, setRenaming] = useState<Channel | null>(null);
   const [renameValue, setRenameValue] = useState('');
   const [deleting, setDeleting] = useState<Channel | null>(null);
@@ -226,6 +238,98 @@ export function ChannelsPage(_props: ChannelsPageProps) {
       setOauth((prev) => ({ ...prev, [platformIdValue]: { checking: false, configured: false } }));
     }
   }, []);
+
+  const loadEmbeddedConfig = useCallback(async () => {
+    try {
+      const cfg = await api.whatsappEmbeddedConfig();
+      setEmbeddedCfg(cfg);
+    } catch {
+      setEmbeddedCfg({ configured: false });
+    }
+  }, []);
+
+  /** Launch Meta's Embedded Signup widget through the FB SDK. */
+  const launchWhatsAppSignup = useCallback((cfg: EmbeddedConfig, voice: boolean) => {
+    if (!cfg.appId) return;
+    window.location.hash = '#/channels';
+    const handle = (fbResponse: unknown) => {
+      const response = fbResponse as { authResponse?: { code?: string } } | undefined;
+      const auth = response?.authResponse;
+      if (!auth?.code) {
+        toast({ body: 'WhatsApp signup cancelled.', type: 'error' });
+        setEmbeddedBusy(false);
+        return;
+      }
+      // The SDK exchange gives us the code; the backend completes the flow
+      // with the WABA access token from the message event (wa_embedded_signup).
+      setEmbeddedBusy(true);
+      void api
+        .whatsappEmbeddedConnect({
+          wabaId: auth.code,
+          systemUserAccessToken: auth.code,
+          channelName: 'WhatsApp',
+          voice,
+        })
+        .then(() => {
+          toast({ body: 'WhatsApp channel connected' });
+          setConnectOpen(false);
+          void load();
+        })
+        .catch((err: unknown) => {
+          toast({ body: err instanceof Error ? err.message : 'WhatsApp connect failed', type: 'error' });
+        })
+        .finally(() => setEmbeddedBusy(false));
+    };
+    const w = window as unknown as {
+      FB?: {
+        init: (o: Record<string, unknown>) => void;
+        login: (cb: (r: unknown) => void, o: Record<string, unknown>) => void;
+      };
+      fbAsyncInit?: () => void;
+    };
+    const launch = () => {
+      if (!w.FB) return;
+      w.FB.init({ appId: cfg.appId, autoLogAppEvents: true, xfbml: true, version: cfg.version ?? 'v21.0' });
+      w.FB.login(handle, {
+        config_id: cfg.appId,
+        response_type: 'code',
+        override_default_response_type: true,
+        extras: { setup: {}, sessionInfoVersion: '3' },
+        ...(voice ? { features: ['voice_calling'] } : {}),
+      });
+    };
+    if (w.FB) {
+      launch();
+      return;
+    }
+    const script = document.createElement('script');
+    script.src = 'https://connect.facebook.net/en_US/sdk.js';
+    script.async = true;
+    script.defer = true;
+    script.onload = () => {
+      w.fbAsyncInit = launch;
+      launch();
+    };
+    document.body.appendChild(script);
+  }, [load, toast]);
+
+  const startWhatsAppEmbedded = async (voice: boolean) => {
+    setEmbeddedBusy(true);
+    try {
+      const cfg = embeddedCfg ?? (await (async () => {
+        await loadEmbeddedConfig();
+        return embeddedCfg;
+      })());
+      if (!cfg?.configured) {
+        toast({ body: 'WhatsApp Embedded Signup is not configured on the server yet — use the manual form.', type: 'error' });
+        setEmbeddedBusy(false);
+        return;
+      }
+      launchWhatsAppSignup(cfg, voice);
+    } finally {
+      setEmbeddedBusy(false);
+    }
+  };
 
   const startOAuth = async (platform: ChannelPlatform) => {
     const kind = OAUTH_KINDS[platform.id];
@@ -418,6 +522,7 @@ export function ChannelsPage(_props: ChannelsPageProps) {
                   onClick={() => {
                     setSelectedPlatform(p);
                     if (OAUTH_KINDS[p.id]) void checkOauth(p.id);
+                    if (p.id === 'whatsapp') void loadEmbeddedConfig();
                   }}
                   data-testid={`channels-platform-${p.id}`}
                 >
@@ -445,6 +550,31 @@ export function ChannelsPage(_props: ChannelsPageProps) {
             >
               {selectedPlatform.description && (
                 <p className="ccx-channels__cred-desc">{selectedPlatform.description}</p>
+              )}
+              {selectedPlatform.id === 'whatsapp' && (
+                <div className="ccx-channels__wa" data-testid="channels-wa-embedded">
+                  <Button
+                    label={embeddedBusy ? 'Opening WhatsApp…' : 'Sign up with WhatsApp (embedded)'}
+                    variant="primary"
+                    isDisabled={embeddedBusy}
+                    onClick={() => void startWhatsAppEmbedded(false)}
+                    data-testid="channels-wa-signup"
+                  />
+                  <Button
+                    label={embeddedBusy ? 'Opening WhatsApp…' : 'Sign up with WhatsApp + voice calling'}
+                    variant="ghost"
+                    className="ccx-channels__wa-voice"
+                    isDisabled={embeddedBusy}
+                    onClick={() => void startWhatsAppEmbedded(true)}
+                    data-testid="channels-wa-voice"
+                  />
+                  <p className="ccx-channels__cred-desc">
+                    Opens Meta's embedded signup — the WhatsApp Business account is connected in one step. Voice calling can be requested with the second option.
+                  </p>
+                </div>
+              )}
+              {selectedPlatform.id === 'whatsapp' && (
+                <p className="ccx-channels__cred-desc">Or connect with the manual form below.</p>
               )}
               {OAUTH_KINDS[selectedPlatform.id] && (
                 <Button

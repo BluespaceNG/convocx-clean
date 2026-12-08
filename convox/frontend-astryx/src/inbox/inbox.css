@@ -662,3 +662,48 @@
     box-shadow var(--control-transition) ease-in-out,
     background-color var(--control-transition) ease-in-out;
 }
+/* ── Column collapse (LibreDesk-style) ────────────────────────────────── */
+.ccx-inbox__collapse {
+  width: 18px;
+  align-self: stretch;
+  flex-shrink: 0;
+  border: none;
+  border-inline-start: 1px solid var(--color-border);
+  background: var(--color-background-card);
+  color: var(--color-text-muted);
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+.ccx-inbox__collapse:hover {
+  background: var(--control-nav-hover);
+  color: var(--color-text-primary);
+}
+
+.ccx-inbox.queue-collapsed .ccx-inbox__queue {
+  display: none;
+}
+
+.ccx-inbox.queue-collapsed .ccx-inbox__collapse--left {
+  border-inline-start: none;
+}
+
+.ccx-inbox.details-collapsed .ccx-inbox__details {
+  display: none;
+}
+
+.ccx-inbox.details-collapsed .ccx-inbox__collapse--right {
+  border-inline-start: 1px solid var(--color-border);
+}
+
+/* Touch targets: the rails are thin, keep a generous hit area vertically */
+@media (pointer: coarse) {
+  .ccx-inbox__collapse {
+    width: 22px;
+  }
+}

@@ -595,3 +595,399 @@
   border-radius: var(--radius-pill);
   padding: 2px 10px;
 }
+
+/* ── Teams ─────────────────────────────────────────────────────────────── */
+.ccx-teams {
+  padding: 20px 24px;
+  max-width: 900px;
+}
+
+.ccx-teams__row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.ccx-teams__row:last-child {
+  border-bottom: none;
+}
+
+.ccx-teams__avatar {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--brand-white);
+}
+
+.ccx-teams__avatar--pending {
+  background: var(--color-neutral-300);
+  color: var(--color-text-primary);
+}
+
+.ccx-teams__name {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--color-text-primary);
+  min-width: 160px;
+}
+
+.ccx-teams__email {
+  font-size: 13px;
+  color: var(--color-text-secondary);
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ccx-teams__role {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+  border-radius: var(--radius-pill);
+  padding: 3px 10px;
+  flex-shrink: 0;
+}
+
+.ccx-teams__role--success {
+  background: var(--status-success-bg);
+  color: var(--status-success-fg);
+}
+
+.ccx-teams__role--error {
+  background: var(--status-danger-bg);
+  color: var(--status-danger-fg);
+}
+
+.ccx-teams__role--neutral {
+  background: var(--color-background-muted);
+  color: var(--color-text-secondary);
+}
+
+.ccx-teams__expires {
+  font-size: 12px;
+  color: var(--color-text-muted);
+  flex-shrink: 0;
+}
+
+.ccx-teams__invites {
+  margin-top: 20px;
+}
+
+.ccx-teams__invites-title {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+
+/* Invite modal (lightweight overlay, core Dialog not required) */
+.ccx-teams__invite-modal {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: var(--z-modal, 1000);
+}
+
+.ccx-teams__invite-modal.is-open {
+  pointer-events: auto;
+}
+
+.ccx-teams__invite-backdrop {
+  position: absolute;
+  inset: 0;
+  background: var(--bg-overlay, rgba(0, 0, 0, 0.45));
+  border: none;
+  cursor: default;
+}
+
+.ccx-teams__invite-panel {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  background: var(--color-background-card);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  padding: 20px 22px;
+  width: 380px;
+  max-width: calc(100vw - 32px);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.ccx-teams__invite-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.ccx-teams__invite-role {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.ccx-teams__invite-role .ccx-services__label {
+  min-width: 60px;
+}
+
+/* ── Contacts & CRM (collapsible two-pane) ─────────────────────────────── */
+.ccx-contacts {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  background: var(--color-background-body);
+}
+
+.ccx-contacts__list {
+  width: 340px;
+  flex-shrink: 0;
+  border-inline-end: 1px solid var(--color-border);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--color-background-card);
+}
+
+.ccx-contacts.list-collapsed .ccx-contacts__list {
+  display: none;
+}
+
+.ccx-contacts__list-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.ccx-contacts__count {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--color-text-secondary);
+  background: var(--color-background-muted);
+  border-radius: var(--radius-pill);
+  padding: 2px 8px;
+}
+
+.ccx-contacts__rows {
+  flex: 1;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.ccx-contacts__row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border: none;
+  border-bottom: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--color-text-primary);
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+}
+
+.ccx-contacts__row:hover {
+  background: var(--control-nav-hover);
+}
+
+.ccx-contacts__row.is-active {
+  background: var(--control-nav-active);
+}
+
+.ccx-contacts__avatar {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--brand-white);
+  background: var(--color-channel-web, var(--color-primary-500));
+}
+
+.ccx-contacts__avatar--lg {
+  width: 44px;
+  height: 44px;
+  font-size: 18px;
+}
+
+.ccx-contacts__row-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.ccx-contacts__row-name {
+  font-size: 14px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ccx-contacts__row-sub {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ccx-contacts__row-count {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  background: var(--color-background-muted);
+  border-radius: var(--radius-pill);
+  padding: 2px 8px;
+  flex-shrink: 0;
+}
+
+.ccx-contacts__detail {
+  flex: 1;
+  min-width: 0;
+  padding: 20px 24px;
+  overflow-y: auto;
+}
+
+.ccx-contacts.detail-collapsed .ccx-contacts__detail {
+  padding: 0;
+}
+
+.ccx-contacts.detail-collapsed .ccx-contacts__detail-head,
+.ccx-contacts.detail-collapsed .ccx-contacts__detail > .ccx-services__card,
+.ccx-contacts.detail-collapsed .ccx-contacts__history {
+  display: none;
+}
+
+.ccx-contacts__detail-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.ccx-contacts__detail-name {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.ccx-contacts__detail-sub {
+  display: flex;
+  gap: 12px;
+  font-size: 13px;
+  color: var(--color-text-secondary);
+}
+
+.ccx-contacts__channels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ccx-contacts__channel-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-text-primary);
+  background: var(--color-background-muted);
+  border-radius: var(--radius-pill);
+  padding: 3px 10px;
+}
+
+.ccx-contacts__channel-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.ccx-contacts__history .ccx-contacts__conv {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-background-card);
+  color: var(--color-text-primary);
+  cursor: pointer;
+  font: inherit;
+  margin-bottom: 8px;
+  text-align: left;
+}
+
+.ccx-contacts__conv:hover {
+  background: var(--color-background-muted);
+}
+
+.ccx-contacts__conv-subject {
+  font-size: 14px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ccx-contacts__conv-meta {
+  font-size: 12px;
+  color: var(--color-text-muted);
+  flex-shrink: 0;
+  text-transform: capitalize;
+}
+
+.ccx-contacts__detail-empty {
+  padding: 40px;
+  color: var(--color-text-secondary);
+  font-size: 14px;
+}
+
+@media (max-width: 768px) {
+  .ccx-contacts__list {
+    width: 100%;
+  }
+}
+
+/* ── WhatsApp embedded signup + voice ─────────────────────────────────── */
+.ccx-channels__wa {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  background: var(--color-background-muted);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.ccx-channels__wa-voice {
+  color: var(--color-primary-700);
+}
