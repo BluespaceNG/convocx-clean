@@ -28,6 +28,7 @@ import { usePageMeta } from './usePageMeta';
 import { visibleNavSections, isAdminRole } from './navigation';
 import { pageFor } from './pages';
 import './shell.css';
+import './pages/pages.css';
 
 export interface ShellProps {
   mode: 'dark' | 'light';
@@ -347,7 +348,7 @@ export function Shell({ mode, onToggleMode }: ShellProps) {
   let route: ShellRoute = routeByName(routeName);
   // Route-level role gating (least privilege): admin-only pages fall back to
   // the inbox for non-admin roles, matching the nav menu gating.
-  const adminOnly = ['teams', 'channels', 'templates', 'canned', 'labels', 'knowledge', 'csat', 'settings', 'billing'].includes(route.name);
+  const adminOnly = ['teams', 'channels', 'templates', 'canned', 'labels', 'knowledge', 'csat', 'settings', 'billing', 'services'].includes(route.name);
   const isAdmin = isAdminRole(user?.role);
   if (adminOnly && !isAdmin) {
     route = routeByName(DEFAULT_ROUTE);
@@ -357,12 +358,20 @@ export function Shell({ mode, onToggleMode }: ShellProps) {
   // A role-gated nav item may be hidden for the current role; fall back to the
   // inbox route when the hash points at a hidden/unknown page.
   useEffect(() => {
+    if (!user) return; // hold the redirect until the profile restores
     if (route.name === routeName) return;
     navigate(`#/${route.name}`);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [routeName, route.name]);
+  }, [routeName, route.name, user]);
 
   const Page = pageFor(route.name);
+
+  // Deep-link gate: the profile restores asynchronously after boot. Gating
+  // admin routes before it resolves would bounce every direct admin load to
+  // the inbox. Placed AFTER every hook so the render order stays stable.
+  if (!user) {
+    return <div className="ccx-shell__loading" data-testid="shell-loading" aria-busy="true" />;
+  }
 
   return (
     <AppShell

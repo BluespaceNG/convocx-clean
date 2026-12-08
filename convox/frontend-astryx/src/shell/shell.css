@@ -241,3 +241,16 @@
 [data-testid="shell-sidenav"] div[role="group"] + div[role="group"] {
   margin-top: 24px;
 }
+/* Shell splash while the profile restores (deep-link admin gating). */
+.ccx-shell__loading {
+  position: fixed;
+  inset: 0;
+  background: var(--color-background-body);
+}
+
+/* Shell splash while the profile restores (deep-link admin gating). */
+.ccx-shell__loading {
+  position: fixed;
+  inset: 0;
+  background: var(--color-background-body);
+}

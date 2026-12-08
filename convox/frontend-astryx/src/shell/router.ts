@@ -31,6 +31,7 @@ export const ROUTES: ShellRoute[] = [
   { name: 'settings', path: '/settings', title: 'Settings', description: 'Workspace settings — profile, security, business hours and billing.' },
   { name: 'billing', path: '/billing', title: 'Billing', description: 'Billing and plans.' },
   { name: 'api', path: '/api', title: 'API', description: 'Access tokens and developer API for your workspace.' },
+  { name: 'services', path: '/services', title: 'Third Party Services', description: 'OAuth services configuration — connect provider apps and manage callbacks.' },
 ];
 
 export function routeByName(name: string): ShellRoute {
