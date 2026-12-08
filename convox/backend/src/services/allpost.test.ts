@@ -53,6 +53,24 @@ describe('allpost SSO service', () => {
     });
   });
 
+  describe('per-host callback resolution', () => {
+    it('resolves registered hosts and rejects the rest', async () => {
+      const { resolveAllpostRedirectUri } = await import('./allpost');
+      expect(resolveAllpostRedirectUri('inbox.allpost.co')).toBe(
+        'https://inbox.allpost.co/api/auth/sso/allpost/callback',
+      );
+      expect(resolveAllpostRedirectUri('STAGING.CONVOCX.COM')).toBe(
+        'https://staging.convocx.com/api/auth/sso/allpost/callback',
+      );
+      expect(resolveAllpostRedirectUri('staging.convocx.com:443')).toBe(
+        'https://staging.convocx.com/api/auth/sso/allpost/callback',
+      );
+      expect(resolveAllpostRedirectUri('evil.example.com')).toBeNull();
+      expect(resolveAllpostRedirectUri(undefined)).toBeNull();
+      expect(resolveAllpostRedirectUri('')).toBeNull();
+    });
+  });
+
   describe('state round-trip', () => {
     it('signs and verifies, rejects tampering', () => {
       const token = signAllpostState({ nonce: 'n-1', verifier: 'v-1' });
@@ -96,16 +114,17 @@ describe('allpost SSO service', () => {
       const fetchFn = vi.fn(async () =>
         new Response(JSON.stringify({ access_token: 'at-1', token_type: 'Bearer' }), { status: 200 }),
       ) as unknown as typeof fetch;
-      const out = await exchangeAllpostCode('code-1', 'ver-1', { fetchFn });
+      const out = await exchangeAllpostCode('code-1', 'ver-1', 'https://x/cb', { fetchFn });
       expect(out.accessToken).toBe('at-1');
       expect(fetchFn).toHaveBeenCalledOnce();
       const [, init] = (fetchFn as ReturnType<typeof vi.fn>).mock.calls[0] as [string, RequestInit];
       expect(String(init?.body)).toContain('code_verifier=ver-1');
+      expect(String(init?.body)).toContain(encodeURIComponent('https://x/cb'));
     });
 
     it('throws on provider errors', async () => {
       const fetchFn = vi.fn(async () => new Response('bad', { status: 400 })) as unknown as typeof fetch;
-      await expect(exchangeAllpostCode('code-1', 'ver-1', { fetchFn })).rejects.toThrow(/HTTP 400/);
+      await expect(exchangeAllpostCode('code-1', 'ver-1', 'https://x/cb', { fetchFn })).rejects.toThrow(/HTTP 400/);
     });
   });
 

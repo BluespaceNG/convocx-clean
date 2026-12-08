@@ -26,6 +26,7 @@ export interface AllpostWorkspaceRef {
   role: string;
 }
 
+/** Mixpost user identity resolved for SSO (email/name + workspace list). */
 export interface AllpostIdentity {
   providerUserId: string;
   email: string;
@@ -33,11 +34,22 @@ export interface AllpostIdentity {
   workspaces: AllpostWorkspaceRef[];
 }
 
+/** Per-host callback resolution (multi-host SSO).
+ * localStorage is per-origin: a login that lands on host A links host A
+ * only. So each public hostname gets its own registered callback and the
+ * flow starts and finishes on the same host (Host header, allowlisted).
+ * Returns null for unknown hosts — callers must 400, never redirect. */
+export function resolveAllpostRedirectUri(host: string | undefined): string | null {
+  const clean = (host ?? '').split(',')[0].trim().toLowerCase().split(':')[0];
+  if (!clean || !config.allpost.allowedHosts.includes(clean)) return null;
+  return `https://${clean}/api/auth/sso/allpost/callback`;
+}
+
 const STATE_TTL_SECONDS = 600;
 
 export function allpostEnabled(): boolean {
   const c = config.allpost;
-  return c.enabled && !!c.clientId && !!c.clientSecret && !!c.redirectUri && !!c.jwtPublicKey;
+  return c.enabled && !!c.clientId && !!c.clientSecret && !!c.jwtPublicKey;
 }
 
 /** PKCE S256 pair (RFC 7636). Verifier lives in the signed state JWT. */
@@ -87,15 +99,19 @@ export interface TokenExchangeDeps {
 export async function exchangeAllpostCode(
   code: string,
   verifier: string,
+  redirectUri?: string,
   deps: TokenExchangeDeps = {},
 ): Promise<{ accessToken: string; tokenType: string }> {
   const c = config.allpost;
   const fetchFn = deps.fetchFn ?? fetch;
+  // redirect_uri must byte-match the authorize call or Mixpost rejects the
+  // exchange; the route passes the per-host URI it started with.
+  const uri = redirectUri ?? c.redirectUri;
   const body = new URLSearchParams({
     grant_type: 'authorization_code',
     client_id: c.clientId,
     client_secret: c.clientSecret,
-    redirect_uri: c.redirectUri,
+    redirect_uri: uri,
     code,
     code_verifier: verifier,
   });
