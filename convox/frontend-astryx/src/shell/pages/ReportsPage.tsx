@@ -11,6 +11,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button } from '@astryxdesign/core';
 import { api } from '../../inbox/api';
 import type { Conversation } from '../../inbox/types';
+import { CsatPage } from './CsatPage';
 import './pages.css';
 
 export interface ReportsPageProps {
@@ -157,6 +158,9 @@ export function ReportsPage(_props: ReportsPageProps) {
           </div>
         </>
       )}
+      <div className="ccx-reports__csat" data-testid="reports-csat">
+        <CsatPage />
+      </div>
     </div>
   );
 }

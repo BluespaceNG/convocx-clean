@@ -1,0 +1,443 @@
+/**
+ * Admin Console (platform super admins) — AllPost parity.
+ *
+ * Mini-nav: Home (counts + warnings) · Status (system status with SMTP/S3
+ * test buttons) · Webhooks (app-level, distinct from workspace webhooks) ·
+ * Super Admins (stage management) · Users (impersonation targets).
+ */
+import { useCallback, useEffect, useState } from 'react';
+import { Button, Dialog, DialogHeader, Layout, LayoutContent, TextInput, useToast } from '@astryxdesign/core';
+import { api, setToken, getToken } from '../../inbox/api';
+import type { SuperAdminUser } from '../../inbox/types';
+import './pages.css';
+
+const PREV_TOKEN_KEY = 'convox_prev_token';
+
+const SECTIONS = [
+  { group: null, items: [
+    { key: 'home', label: 'Home' },
+    { key: 'status', label: 'Status' },
+  ] },
+  { group: 'System', items: [
+    { key: 'webhooks', label: 'Webhooks' },
+  ] },
+  { group: 'Access', items: [
+    { key: 'superadmins', label: 'Super Admins' },
+    { key: 'users', label: 'Users' },
+  ] },
+];
+
+export interface AdminConsolePageProps {
+  mode?: 'dark' | 'light';
+  onToggleMode?: () => void;
+}
+
+export function AdminConsolePage(_props: AdminConsolePageProps) {
+  const [section, setSection] = useState<string>('home');
+  const go = (key: string) => setSection(key);
+
+  return (
+    <div className="ccx-adminconsole" data-testid="admin-console">
+      <aside className="ccx-wssettings__nav">
+        {SECTIONS.map((g, gi) => (
+          <div className="ccx-wssettings__group" key={g.group ?? gi}>
+            {g.group && <span className="ccx-wssettings__group-label">{g.group}</span>}
+            {g.items.map((item) => (
+              <button
+                key={item.key}
+                type="button"
+                className={`ccx-wssettings__item${section === item.key ? ' is-active' : ''}`}
+                onClick={() => go(item.key)}
+                data-testid={`admin-nav-${item.key}`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        ))}
+      </aside>
+      <div className="ccx-wssettings__content">
+        {section === 'home' && <HomeSection onGo={go} />}
+        {section === 'status' && <StatusSection />}
+        {section === 'webhooks' && <SystemWebhooksSection />}
+        {section === 'superadmins' && <SuperAdminsSection />}
+        {section === 'users' && <UsersSection />}
+      </div>
+    </div>
+  );
+}
+
+/* ── Home: counts + create shortcuts + warnings ───────────────────────── */
+function HomeSection({ onGo }: { onGo: (key: string) => void }) {
+  const [overview, setOverview] = useState<{ users: number; workspaces: number; conversations: number; warnings: string[] } | null>(null);
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        setOverview(await api.adminOverview());
+      } catch { /* section shows zeros */ }
+    })();
+  }, []);
+
+  return (
+    <>
+      <div className="ccx-adminconsole__cards" data-testid="admin-overview">
+        <div className="ccx-csat__card">
+          <span className="ccx-csat__label">Users</span>
+          <span className="ccx-csat__value">{overview?.users ?? '—'}</span>
+        </div>
+        <div className="ccx-csat__card">
+          <span className="ccx-csat__label">Workspaces</span>
+          <span className="ccx-csat__value">{overview?.workspaces ?? '—'}</span>
+        </div>
+        <div className="ccx-csat__card">
+          <span className="ccx-csat__label">Conversations</span>
+          <span className="ccx-csat__value">{overview?.conversations ?? '—'}</span>
+        </div>
+      </div>
+      {(overview?.warnings?.length ?? 0) > 0 && (
+        <section className="ccx-wssettings__card" data-testid="admin-warnings">
+          <h2 className="ccx-templates__wa-title">System</h2>
+          {overview!.warnings.map((w) => (
+            <div className="ccx-adminconsole__warning" key={w}>
+              <span>⚠️ {w}</span>
+              <Button label="Open system status" variant="ghost" size="sm" onClick={() => onGo('status')} />
+            </div>
+          ))}
+        </section>
+      )}
+    </>
+  );
+}
+
+/* ── Status: system status sections with SMTP/S3 test buttons ─────────── */
+function StatusSection() {
+  const toast = useToast();
+  const [status, setStatus] = useState<Awaited<ReturnType<typeof api.adminSystemStatus>> | null>(null);
+  const [mailTo, setMailTo] = useState('');
+  const [mailBusy, setMailBusy] = useState(false);
+  const [storageBusy, setStorageBusy] = useState(false);
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        setStatus(await api.adminSystemStatus());
+      } catch { /* header shows errors */ }
+    })();
+  }, []);
+
+  const testMail = async () => {
+    setMailBusy(true);
+    try {
+      const r = await api.adminTestMail(mailTo.trim());
+      toast({ body: r.message ?? 'Test email sent' });
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Test failed', type: 'error' });
+    } finally {
+      setMailBusy(false);
+    }
+  };
+
+  const testStorage = async () => {
+    setStorageBusy(true);
+    try {
+      const r = await api.adminTestStorage();
+      toast({ body: r.message ?? 'Storage reachable' });
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Test failed', type: 'error' });
+    } finally {
+      setStorageBusy(false);
+    }
+  };
+
+  const renderRows = (title: string, rows: { label: string; value: string }[], testId: string, extra?: React.ReactNode) => (
+    <section className="ccx-wssettings__card" data-testid={testId}>
+      <h2 className="ccx-templates__wa-title">{title}</h2>
+      {rows.map((r) => (
+        <div className="ccx-adminconsole__row" key={r.label}>
+          <span className="ccx-adminconsole__row-label">{r.label}</span>
+          <span className="ccx-adminconsole__row-value">{r.value}</span>
+        </div>
+      ))}
+      {extra}
+    </section>
+  );
+
+  return (
+    <div className="ccx-adminconsole__sections">
+      {status ? (
+        <>
+          {renderRows('Health', status.health, 'admin-status-health')}
+          {status.warnings.length > 0 && (
+            <section className="ccx-wssettings__card" data-testid="admin-status-warnings">
+              <h2 className="ccx-templates__wa-title">Warnings <span className="ccx-templates__group-count">{status.warnings.length}</span></h2>
+              {status.warnings.map((w) => (
+                <div className="ccx-adminconsole__warning" key={w.key}>
+                  <span>⚠️ {w.message}</span>
+                </div>
+              ))}
+            </section>
+          )}
+          {renderRows('Versions', status.versions, 'admin-status-versions')}
+          {renderRows('Server & Drivers', status.server, 'admin-status-server')}
+          {renderRows('Uploads & Media', status.uploads, 'admin-status-uploads', (
+            <Button label={storageBusy ? 'Testing…' : 'Test storage connectivity'} variant="ghost" isDisabled={storageBusy} onClick={() => void testStorage()} data-testid="admin-test-storage" />
+          ))}
+          {renderRows('Features', status.features.map((f) => ({ label: `${f.label} (${f.key})`, value: f.value })), 'admin-status-features')}
+          {renderRows('Mail', status.mail, 'admin-status-mail', (
+            <div className="ccx-brandvoice__test-row" data-testid="admin-mail-test">
+              <input
+                className="ccx-api__name-input"
+                placeholder="Recipient email"
+                value={mailTo}
+                onChange={(e) => setMailTo(e.target.value)}
+                data-testid="admin-mail-recipient"
+              />
+              <Button label={mailBusy ? 'Sending…' : 'Send test email'} variant="primary" isDisabled={mailBusy || !mailTo.trim()} onClick={() => void testMail()} data-testid="admin-test-mail" />
+            </div>
+          ))}
+        </>
+      ) : (
+        <div className="ccx-channels__state">Loading system status…</div>
+      )}
+    </div>
+  );
+}
+
+/* ── System webhooks (app-level, distinct from workspace webhooks) ────── */
+function SystemWebhooksSection() {
+  const toast = useToast();
+  const [webhooks, setWebhooks] = useState<{ id: string; name: string; url: string; active: boolean; events: string[] }[]>([]);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [draftName, setDraftName] = useState('');
+  const [draftUrl, setDraftUrl] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      const { webhooks: rows } = await api.listSystemWebhooks();
+      setWebhooks(rows ?? []);
+    } catch { /* empty */ }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const create = async () => {
+    if (!draftName.trim() || !draftUrl.trim()) return;
+    setSaving(true);
+    try {
+      await api.createSystemWebhook({ name: draftName.trim(), url: draftUrl.trim() });
+      toast({ body: 'System webhook created' });
+      setCreateOpen(false);
+      setDraftName('');
+      setDraftUrl('');
+      void load();
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Create failed', type: 'error' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const destroy = async (id: string, name: string) => {
+    try {
+      await api.deleteSystemWebhook(id);
+      toast({ body: `${name} deleted` });
+      void load();
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Delete failed', type: 'error' });
+    }
+  };
+
+  return (
+    <section className="ccx-wssettings__card" data-testid="admin-webhooks">
+      <div className="ccx-wssettings__card-head">
+        <div>
+          <h2 className="ccx-templates__wa-title">Webhooks</h2>
+          <p className="ccx-channels__cred-desc">App-level webhooks — notify external services about events across every workspace. Distinct from the per-workspace webhooks.</p>
+        </div>
+        <Button label="Create webhook" variant="primary" onClick={() => setCreateOpen(true)} data-testid="admin-webhooks-create" />
+      </div>
+      {webhooks.length === 0 ? (
+        <div className="ccx-channels__state">No app-level webhooks yet.</div>
+      ) : (
+        <table className="ccx-webhooks__table" data-testid="admin-webhooks-table">
+          <thead><tr><th>Name</th><th>Callback URL</th><th>Status</th><th /></tr></thead>
+          <tbody>
+            {webhooks.map((w) => (
+              <tr key={w.id} data-testid="admin-webhooks-row">
+                <td>{w.name}</td>
+                <td className="ccx-webhooks__url">{w.url}</td>
+                <td><span className={`ccx-webhooks__status${w.active ? ' ccx-webhooks__status--on' : ''}`}>{w.active ? 'Active' : 'Paused'}</span></td>
+                <td className="ccx-webhooks__actions">
+                  <Button label={`Delete ${w.name}`} variant="ghost" size="sm" onClick={() => void destroy(w.id, w.name)} data-testid={`admin-webhooks-delete-${w.id}`} />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+
+      <Dialog isOpen={createOpen} onOpenChange={setCreateOpen} width={480}>
+        <Layout
+          header={<DialogHeader title="Create webhook" onOpenChange={() => setCreateOpen(false)} />}
+          content={
+            <LayoutContent>
+              <div className="ccx-templates__editor">
+                <TextInput label="Name" value={draftName} onChange={setDraftName} data-testid="admin-webhooks-name" />
+                <TextInput label="Callback URL" placeholder="https://example.com/webhook" value={draftUrl} onChange={setDraftUrl} data-testid="admin-webhooks-url" />
+                <div className="ccx-channels__cred-actions">
+                  <Button label="Cancel" variant="ghost" onClick={() => setCreateOpen(false)} />
+                  <Button label="Create" variant="primary" isDisabled={saving} onClick={() => void create()} data-testid="admin-webhooks-save" />
+                </div>
+              </div>
+            </LayoutContent>
+          }
+        />
+      </Dialog>
+    </section>
+  );
+}
+
+/* ── Super Admins (stage management) ──────────────────────────────────── */
+function SuperAdminsSection() {
+  const toast = useToast();
+  const [superAdmins, setSuperAdmins] = useState<{ userId: string; email: string; displayName: string; stage: number }[]>([]);
+  const [stageBusyId, setStageBusyId] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const { superAdmins: rows } = await api.listSuperAdmins();
+      setSuperAdmins(rows ?? []);
+    } catch { /* empty */ }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const setStage = async (userId: string, stage: number | null) => {
+    setStageBusyId(userId);
+    try {
+      await api.setSuperAdminStage(userId, stage);
+      toast({ body: stage === null ? 'Super admin access revoked' : `Stage set to ${stage}` });
+      void load();
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Update failed', type: 'error' });
+    } finally {
+      setStageBusyId(null);
+    }
+  };
+
+  return (
+    <section className="ccx-wssettings__card" data-testid="admin-superadmins">
+      <h2 className="ccx-templates__wa-title">Super admin stages</h2>
+      <p className="ccx-channels__cred-desc">Stage 1 may impersonate; stage 2 has platform control without impersonation. You cannot change your own stage or revoke the last super admin.</p>
+      {superAdmins.length === 0 ? (
+        <div className="ccx-channels__state">No super admins yet.</div>
+      ) : (
+        <div data-testid="admin-superadmins-list">
+          {superAdmins.map((s) => (
+            <div className="ccx-notifications__row" key={s.userId} data-testid="admin-superadmin-row">
+              <span className="ccx-notifications__text"><strong>{s.displayName}</strong> · {s.email}</span>
+              <span className="ccx-templates__row-actions">
+                <select
+                  className="ccx-templates__wa-select"
+                  value={String(s.stage)}
+                  disabled={stageBusyId === s.userId}
+                  onChange={(e) => void setStage(s.userId, e.target.value === 'none' ? null : Number(e.target.value))}
+                  data-testid={`admin-stage-${s.userId}`}
+                >
+                  <option value="1">Stage 1 (impersonate)</option>
+                  <option value="2">Stage 2</option>
+                  <option value="none">Revoke</option>
+                </select>
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/* ── Users (impersonation) ────────────────────────────────────────────── */
+function UsersSection() {
+  const toast = useToast();
+  const [users, setUsers] = useState<SuperAdminUser[]>([]);
+  const [search, setSearch] = useState('');
+  const [impersonatingId, setImpersonatingId] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const { users: rows } = await api.superAdminUsers();
+      setUsers(rows ?? []);
+    } catch { /* empty */ }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const impersonate = async (user: SuperAdminUser) => {
+    setImpersonatingId(user.id);
+    try {
+      const { token } = await api.impersonate(user.id);
+      try {
+        const prev = getToken();
+        if (prev) localStorage.setItem(PREV_TOKEN_KEY, prev);
+      } catch { /* storage unavailable */ }
+      setToken(token);
+      toast({ body: `Signing in as ${user.email}…` });
+      setTimeout(() => window.location.reload(), 600);
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Impersonation failed', type: 'error' });
+      setImpersonatingId(null);
+    }
+  };
+
+  const q = search.trim().toLowerCase();
+  const visible = q ? users.filter((u) => u.email.toLowerCase().includes(q) || (u.accountName ?? '').toLowerCase().includes(q)) : users;
+
+  return (
+    <section className="ccx-wssettings__card" data-testid="admin-users">
+      <h2 className="ccx-templates__wa-title">Platform users</h2>
+      <p className="ccx-channels__cred-desc">Impersonation signs you in as the user for 1 hour; every action is audited against your super admin id.</p>
+      <input
+        className="ccx-api__name-input"
+        placeholder="Search by email or account…"
+        value={search}
+        onChange={(e) => setSearch(e.target.value)}
+        data-testid="admin-user-search"
+        style={{ marginBottom: 10, maxWidth: 380 }}
+      />
+      {visible.length === 0 ? (
+        <div className="ccx-channels__state">No users match.</div>
+      ) : (
+        <div className="ccx-templates__list" data-testid="admin-users-list">
+          {visible.map((u) => (
+            <div className="ccx-templates__row" key={u.id} data-testid="admin-user-row">
+              <div className="ccx-templates__row-main">
+                <span className="ccx-templates__name">{u.displayName}</span>
+                <span className="ccx-templates__body-preview">{u.email}</span>
+                <span className="ccx-templates__wa-meta">{u.accountName ?? 'No account'} · {u.role}</span>
+              </div>
+              <span className="ccx-templates__row-actions">
+                <Button
+                  label={`Sign in as ${u.email}`}
+                  variant="ghost"
+                  size="sm"
+                  isDisabled={impersonatingId === u.id}
+                  onClick={() => void impersonate(u)}
+                  data-testid={`admin-impersonate-${u.id}`}
+                />
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}

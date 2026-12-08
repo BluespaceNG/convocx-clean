@@ -523,6 +523,48 @@ export const api = {
     });
   },
 
+  // ── Admin console (system status, overview, app webhooks) ──────────────
+  adminOverview(): Promise<{ users: number; workspaces: number; conversations: number; warnings: string[] }> {
+    return request('/api/admin/console/overview');
+  },
+
+  adminSystemStatus(): Promise<{
+    health: { label: string; value: string }[];
+    warnings: { key: string; message: string }[];
+    versions: { label: string; value: string }[];
+    server: { label: string; value: string }[];
+    uploads: { label: string; value: string }[];
+    features: { key: string; label: string; value: string }[];
+    mail: { label: string; value: string }[];
+  }> {
+    return request('/api/admin/console/system-status');
+  },
+
+  adminTestMail(to: string): Promise<{ ok: boolean; message?: string }> {
+    return request('/api/admin/console/system-status/test-mail', {
+      method: 'POST',
+      body: JSON.stringify({ to }),
+    });
+  },
+
+  adminTestStorage(): Promise<{ ok: boolean; message?: string }> {
+    return request('/api/admin/console/system-status/test-storage', { method: 'POST' });
+  },
+
+  listSystemWebhooks(): Promise<{
+    webhooks: { id: string; name: string; url: string; method: string; maxAttempts: number; active: boolean; hasSecret: boolean; events: string[]; createdAt?: string | null }[];
+  }> {
+    return request('/api/admin/console/webhooks');
+  },
+
+  createSystemWebhook(payload: { name: string; url: string; events?: string[]; active?: boolean; secret?: string }): Promise<{ webhook: { id: string } }> {
+    return request('/api/admin/console/webhooks', { method: 'POST', body: JSON.stringify(payload) });
+  },
+
+  deleteSystemWebhook(id: string): Promise<{ deleted: boolean }> {
+    return request(`/api/admin/console/webhooks/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+
   // ── Super admin console (RBAC platform) ────────────────────────────────
   superAdminUsers(): Promise<{ users: SuperAdminUser[] }> {
     return request('/api/rbac/users');
@@ -563,6 +605,13 @@ export const api = {
     });
   },
 
+  brandVoiceTest(payload: { prompt: string }): Promise<{ text: string }> {
+    return request('/api/ai/brandvoice/test', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
   brandVoiceAutocomplete(payload: { businessName?: string; industry?: string; mission?: string }): Promise<{
     mission?: string;
     personality?: string;
@@ -572,6 +621,15 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     });
+  },
+
+  // ── User settings (My Settings) ────────────────────────────────────────
+  updateMe(payload: { displayName?: string; avatar?: string | null }): Promise<{ user: { id: string; display_name: string; avatar_url: string | null } }> {
+    return request('/api/auth/me', { method: 'PATCH', body: JSON.stringify(payload) });
+  },
+
+  changePassword(payload: { currentPassword: string; newPassword: string }): Promise<{ changed: boolean }> {
+    return request('/api/auth/change-password', { method: 'POST', body: JSON.stringify(payload) });
   },
 
   // ── Workspace management (rename / delete / switcher) ──────────────────

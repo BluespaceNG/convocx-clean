@@ -218,10 +218,18 @@ function ThemeToggle({ mode, onToggleMode }: { mode: 'dark' | 'light'; onToggleM
 /** Workspace menu — AllPost topbar-left (sequence + icons from the live
  *  screenshots): [workspace header] Settings, Subscription, then
  *  "Switch workspaces" + the workspace list, then "Create workspace". */
-function WorkspaceMenu() {
+/** Top-left label: the workspace name normally, the console name while a
+ *  console page is open (AllPost: 'Admin Console' in the top-left). */
+function consoleLabel(routeName: string, wsName: string): string {
+  if (routeName === 'super' || routeName.startsWith('admin')) return 'Admin Console';
+  if (routeName === 'enterprise') return 'Enterprise';
+  return wsName;
+}
+
+function WorkspaceMenu({ routeName }: { routeName: string }) {
   const { user, createWorkspace } = useAuth();
   const { navigate } = useHashRoute();
-  const wsName = user?.accountName || 'Workspace';
+  const wsName = consoleLabel(routeName, user?.accountName || 'Workspace');
   const [open, setOpen] = useState(false);
   const [prompting, setPrompting] = useState(false);
   const [name, setName] = useState('');
@@ -251,6 +259,9 @@ function WorkspaceMenu() {
         endContent: <ChevronDownMiniIcon />,
       }}
     >
+      {(routeName === 'super' || routeName === 'enterprise') && (
+        <DropdownMenuItem label="Back to workspace" onClick={() => navigate('/inbox')} data-testid="shell-menu-back" />
+      )}
       <DropdownMenuDivider />
       <DropdownMenuItem label="Settings" icon={<CogIcon />} onClick={() => navigate('/workspace')} data-testid="shell-menu-settings" />
       <DropdownMenuItem label="Subscription" icon={<CreditCardIcon />} onClick={() => navigate('/workspace?section=subscription')} data-testid="shell-menu-billing" />
@@ -301,12 +312,12 @@ function ProfileMenu() {
   const { navigate } = useHashRoute();
   const name = user?.displayName || user?.email || 'Agent';
   const email = user?.email ?? '';
-  const isAdmin = isAdminRole(user?.role);
+  const isSuperAdmin = isSuperAdminRole(user?.role);
 
   return (
     <DropdownMenu
       data-testid="shell-profile-menu"
-      menuWidth={240}
+      menuWidth={250}
       button={{
         // icon-only: the chevron sits left of the avatar, no name text
         label: name,
@@ -320,14 +331,25 @@ function ProfileMenu() {
         ),
       }}
     >
-      <DropdownMenuItem label={`${name} · ${email}`} isDisabled data-testid="shell-menu-profile-header" />
+      {/* AllPost header: name, then email underneath */}
+      <div className="ccx-shell__profile-header" data-testid="shell-menu-profile-header">
+        <Avatar name={name} size="md" />
+        <span className="ccx-shell__profile-header-text">
+          <strong>{name}</strong>
+          <span>{email}</span>
+        </span>
+      </div>
       <DropdownMenuDivider />
-      {isAdmin && (
-        <DropdownMenuItem label="Admin Console" icon={<AdminConsoleIcon />} onClick={() => navigate('/reports')} data-testid="shell-menu-admin" />
+      {isSuperAdmin && (
+        <DropdownMenuItem label="Admin Console" icon={<AdminConsoleIcon />} onClick={() => navigate('/super')} data-testid="shell-menu-admin" />
       )}
-      <DropdownMenuItem label="My Settings" icon={<CogIcon />} onClick={() => navigate('/settings')} data-testid="shell-menu-my-settings" />
+      {isSuperAdmin && (
+        <DropdownMenuItem label="Enterprise Console" icon={<PuzzleIcon />} onClick={() => navigate('/enterprise')} data-testid="shell-menu-enterprise" />
+      )}
+      {/* My Settings = USER settings (profile + password), not workspace */}
+      <DropdownMenuItem label="My Settings" icon={<CogIcon />} onClick={() => navigate('/my-settings')} data-testid="shell-menu-my-settings" />
       <DropdownMenuItem label="API" icon={<DocSearchIcon />} onClick={() => navigate('/api')} data-testid="shell-menu-api" />
-      <DropdownMenuItem label="Integrations" icon={<PuzzleIcon />} onClick={() => navigate('/channels')} data-testid="shell-menu-integrations" />
+      <DropdownMenuItem label="Integrations" icon={<PuzzleIcon />} onClick={() => navigate('/integrations')} data-testid="shell-menu-integrations" />
       <DropdownMenuDivider />
       <DropdownMenuItem label="Sign Out" variant="destructive" icon={<SignOutIcon />} onClick={logout} />
     </DropdownMenu>
@@ -431,7 +453,7 @@ export function Shell({ mode, onToggleMode }: ShellProps) {
             <div className="ccx-shell__top-left">
               <ChatBubbleLogo size={20} />
               <SlashSeparatorIcon />
-              <WorkspaceMenu />
+              <WorkspaceMenu routeName={path.replace(/^\//, '')} />
             </div>
           }
           startContent={<span className="ccx-shell__page-title">{route.title}</span>}

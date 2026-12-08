@@ -443,6 +443,19 @@
   gap: 8px;
 }
 
+/* Full-line callback URL + copy icon (AllPost parity) */
+.ccx-services__callback-row .ccx-input,
+.ccx-services__callback-row input {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  font-family: var(--font-mono, monospace);
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: clip;
+}
+
 .ccx-services__state {
   padding: 40px;
   color: var(--color-text-secondary);
@@ -2418,11 +2431,8 @@
 /* Channels connect: square platform tiles (AllPost box layout) */
 .ccx-channels__platform-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
-  gap: 12px;
-  max-height: 360px;
-  overflow-y: auto;
-  padding: 2px;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
 }
 
 .ccx-channels__platform-tile {
@@ -2432,32 +2442,30 @@
   justify-content: center;
   gap: 10px;
   aspect-ratio: 1;
-  border: 1px solid var(--color-border);
+  border: 0;
   border-radius: var(--radius-md);
-  background: var(--color-background-card);
+  background: transparent;
   cursor: pointer;
   padding: 12px;
 }
 
 .ccx-channels__platform-tile:hover {
-  border-color: var(--border-focus);
   background: var(--color-background-muted);
 }
 
-.ccx-channels__platform-tile .ccx-channels__platform-badge {
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
+.ccx-channels__platform-tile .ccx-channels__platform-logo {
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--brand-white);
-  font-size: 18px;
-  font-weight: 700;
+}
+
+.ccx-channels__platform-tile .ccx-channels__platform-logo svg {
+  width: 30px;
+  height: 30px;
 }
 
 .ccx-channels__platform-tile .ccx-channels__platform-name {
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--color-text-primary);
   text-align: center;
@@ -2488,4 +2496,145 @@
   color: var(--color-text-primary);
   font-weight: 600;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+/* Brand Voice extras */
+.ccx-brandvoice__example {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ccx-brandvoice__example-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.ccx-brandvoice__example-head button {
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  font-size: 14px;
+  color: var(--color-text-muted);
+}
+
+.ccx-brandvoice__test-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.ccx-brandvoice__test-output {
+  padding: 12px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-background-muted);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--color-text-primary);
+  white-space: pre-wrap;
+}
+
+/* CSAT section embedded inside Reports */
+.ccx-reports__csat {
+  margin-top: 26px;
+  border-top: 1px solid var(--color-border);
+  padding-top: 18px;
+}
+
+/* Templates page tabs (Message Templates / Canned / WhatsApp) */
+.ccx-templates__tabs {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 16px;
+  padding: 3px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-background-muted);
+  width: fit-content;
+}
+
+.ccx-templates__tabs button {
+  border: 0;
+  background: transparent;
+  padding: 6px 16px;
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+
+.ccx-templates__tabs button.is-active {
+  background: var(--color-background-card);
+  color: var(--color-text-primary);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+/* Admin console layout */
+.ccx-adminconsole {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 26px;
+  padding: 20px 24px;
+  align-items: start;
+  max-width: 1100px;
+}
+
+.ccx-adminconsole__sections {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.ccx-adminconsole__cards {
+  display: flex;
+  gap: 12px;
+}
+
+.ccx-adminconsole__cards .ccx-csat__card {
+  min-width: 160px;
+}
+
+.ccx-adminconsole__warning {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  font-size: 13px;
+  color: var(--color-text-secondary);
+}
+
+.ccx-adminconsole__row {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.ccx-adminconsole__row:last-child {
+  border-bottom: 0;
+}
+
+.ccx-adminconsole__row-label {
+  width: 180px;
+  flex-shrink: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.ccx-adminconsole__row-value {
+  font-size: 13px;
+  color: var(--color-text-secondary);
+  word-break: break-all;
+}
+
+@media (max-width: 900px) {
+  .ccx-adminconsole {
+    grid-template-columns: 1fr;
+  }
 }

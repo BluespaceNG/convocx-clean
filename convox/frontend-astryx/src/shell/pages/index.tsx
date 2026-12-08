@@ -19,8 +19,10 @@ import { KnowledgePage, type KnowledgePageProps } from './KnowledgePage';
 import { CsatPage, type CsatPageProps } from './CsatPage';
 import { HelpPage, type HelpPageProps } from './HelpPage';
 import { ApiPage, type ApiPageProps } from './ApiPage';
-import { SuperAdminPage, type SuperAdminPageProps } from './SuperAdminPage';
+import { AdminConsolePage, type AdminConsolePageProps } from './AdminConsolePage';
 import { WorkspaceSettingsPage, type WorkspaceSettingsPageProps } from './WorkspaceSettingsPage';
+import { MySettingsPage, type MySettingsPageProps } from './MySettingsPage';
+import { EnterprisePage, type EnterprisePageProps } from './EnterprisePage';
 import { IntegrationsPage, type IntegrationsPageProps } from './IntegrationsPage';
 import { BrandVoicePage, type BrandVoicePageProps } from './BrandVoicePage';
 import { WebhooksPage, type WebhooksPageProps } from './WebhooksPage';
@@ -51,8 +53,10 @@ export const PAGES: PageMap = {
   billing: (props: RoutedPageProps) => <BillingPage {...(props as BillingPageProps)} />,
   api: (props: RoutedPageProps) => <ApiPage {...(props as ApiPageProps)} />,
   integrations: (props: RoutedPageProps) => <IntegrationsPage {...(props as IntegrationsPageProps)} />,
-  super: (props: RoutedPageProps) => <SuperAdminPage {...(props as SuperAdminPageProps)} />,
+  super: (props: RoutedPageProps) => <AdminConsolePage {...(props as AdminConsolePageProps)} />,
   workspace: (props: RoutedPageProps) => <WorkspaceSettingsPage {...(props as WorkspaceSettingsPageProps)} />,
+  'my-settings': (props: RoutedPageProps) => <MySettingsPage {...(props as MySettingsPageProps)} />,
+  enterprise: (props: RoutedPageProps) => <EnterprisePage {...(props as EnterprisePageProps)} />,
   brandvoice: (props: RoutedPageProps) => <BrandVoicePage {...(props as BrandVoicePageProps)} />,
   webhooks: (props: RoutedPageProps) => <WebhooksPage {...(props as WebhooksPageProps)} />,
 };
