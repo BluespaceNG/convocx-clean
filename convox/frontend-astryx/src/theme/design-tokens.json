@@ -32,11 +32,11 @@
         "950": "#0b3d20"
       },
       "accent": {
-        "base": "#84e9f5",
+        "base": "#1db954",
         "fgLight": "color-mix(in srgb, var(--color-accent) 45%, black)",
         "fgDark": "color-mix(in srgb, var(--color-accent) 80%, white)",
         "muted": "color-mix(in srgb, var(--color-accent) 20%, transparent)",
-        "on": "#06222a"
+        "on": "#ffffff"
       },
       "status": {
         "success": {
@@ -107,7 +107,7 @@
           "muted": "rgba(0, 0, 0, 0.55)",
           "disabled": "rgba(0, 0, 0, 0.30)",
           "onPrimary": "var(--brand-white)",
-          "onAccent": "#06222a",
+          "onAccent": "#ffffff",
           "link": "#1a6ac9"
         },
         "border": {

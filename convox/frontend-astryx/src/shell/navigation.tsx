@@ -15,6 +15,8 @@ export interface ShellNavItem {
   icon: ReactNode;
   /** Item requires workspace-admin (or above) role. */
   adminOnly?: boolean;
+  /** Item requires the platform super-admin role (Services, Super Admin console). */
+  superAdminOnly?: boolean;
   /** External cross-app link (full navigation, never handled by the hash router). */
   external?: boolean;
 }
@@ -80,6 +82,12 @@ export function isAdminRole(role: AgentRole): boolean {
   return !!role && ADMIN_ROLES.includes(role);
 }
 
+const SUPER_ADMIN_ROLES = ['super_admin_s1', 'super_admin_s2'];
+
+export function isSuperAdminRole(role: AgentRole): boolean {
+  return !!role && SUPER_ADMIN_ROLES.includes(role);
+}
+
 export const NAV_SECTIONS: ShellNavSection[] = [
   {
     title: 'Workspace',
@@ -108,13 +116,13 @@ export const NAV_SECTIONS: ShellNavSection[] = [
       { name: 'integrations', label: 'Integrations', href: '#/integrations', icon: NAV_ICONS.integrations, adminOnly: true },
       { name: 'brandvoice', label: 'Brand Voice', href: '#/brandvoice', icon: NAV_ICONS.brandvoice, adminOnly: true },
       { name: 'webhooks', label: 'Webhooks', href: '#/webhooks', icon: NAV_ICONS.webhooks, adminOnly: true },
-      { name: 'services', label: 'OAuth Services', href: '#/services', icon: NAV_ICONS.services, adminOnly: true },
+      { name: 'services', label: 'OAuth Services', href: '#/services', icon: NAV_ICONS.services, adminOnly: true, superAdminOnly: true },
     ],
   },
   {
     title: 'Platform',
     items: [
-      { name: 'super', label: 'Super Admin', href: '#/super', icon: NAV_ICONS.shield, adminOnly: true },
+      { name: 'super', label: 'Super Admin', href: '#/super', icon: NAV_ICONS.shield, adminOnly: true, superAdminOnly: true },
     ],
   },
   {
@@ -127,11 +135,15 @@ export const NAV_SECTIONS: ShellNavSection[] = [
   },
 ];
 
-/** Nav sections filtered by role (least-privilege). */
+/** Nav sections filtered by role (least-privilege). Super-admin-only pages
+ *  (OAuth Services, the Super Admin console) stay hidden from workspace
+ *  admins — those APIs would 403 with 'Super admin access required'. */
 export function visibleNavSections(role: AgentRole): ShellNavSection[] {
   const admin = isAdminRole(role);
+  const superAdmin = isSuperAdminRole(role);
   return NAV_SECTIONS.map((section) => ({
     ...section,
-    items: section.items.filter((item) => !item.adminOnly || admin),
+    items: section.items.filter((item) =>
+      (item.superAdminOnly ? superAdmin : true) && (!item.adminOnly || admin)),
   })).filter((section) => section.items.length > 0);
 }

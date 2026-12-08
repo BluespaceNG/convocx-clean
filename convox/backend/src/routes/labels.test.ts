@@ -51,7 +51,7 @@ describe('labels routes', () => {
       const res = await request(app).get('/api/labels');
       expect(res.status).toBe(200);
       expect(res.body.labels).toHaveLength(1);
-      expect(labelsSvc.listLabels).toHaveBeenCalledWith(expect.anything(), 'ws-1');
+      expect(labelsSvc.listLabels).toHaveBeenCalledWith(expect.anything(), 'ws-1', undefined);
     });
   });
 

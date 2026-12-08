@@ -48,11 +48,6 @@ interface EmbeddedConfig {
   version?: string;
 }
 
-interface OAuthState {
-  checking: boolean;
-  configured: boolean;
-  note?: string;
-}
 import { useHashRoute } from '../router';
 import { ComposeConversationDialog } from './ComposeConversation';
 import './pages.css';
@@ -108,16 +103,12 @@ export function ChannelsPage(_props: ChannelsPageProps) {
   const [filterGroup, setFilterGroup] = useState<string>('all'); // all | none | <group name>
   const [needsReauthOnly, setNeedsReauthOnly] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const [groupsOpen, setGroupsOpen] = useState(false);
-  const [groupDrafts, setGroupDrafts] = useState<Record<string, string>>({});
-  const [groupsSaving, setGroupsSaving] = useState(false);
   const [connectOpen, setConnectOpen] = useState(false);
   const [selectedPlatform, setSelectedPlatform] = useState<ChannelPlatform | null>(null);
   const [credentials, setCredentials] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   /** Custom email (IMAP/SMTP) is opt-in — OAuth (Gmail) is the default path. */
   const [customEmail, setCustomEmail] = useState(false);
-  const [oauth, setOauth] = useState<Record<string, OAuthState>>({});
   const [oauthBusy, setOauthBusy] = useState(false);
   const [embeddedCfg, setEmbeddedCfg] = useState<EmbeddedConfig | null>(null);
   const [embeddedBusy, setEmbeddedBusy] = useState(false);
@@ -259,28 +250,6 @@ export function ChannelsPage(_props: ChannelsPageProps) {
     }
   };
 
-  const checkOauth = useCallback(async (platformIdValue: string) => {
-    const kind = OAUTH_KINDS[platformIdValue];
-    if (!kind) return;
-    let already = false;
-    setOauth((prev) => {
-      if (prev[platformIdValue]) {
-        already = true;
-        return prev;
-      }
-      return { ...prev, [platformIdValue]: { checking: true, configured: false } };
-    });
-    if (already) return;
-    try {
-      const status = await api.oauthStatus(kind.kind);
-      setOauth((prev) => ({
-        ...prev,
-        [platformIdValue]: { checking: false, configured: status.configured, note: status.note },
-      }));
-    } catch {
-      setOauth((prev) => ({ ...prev, [platformIdValue]: { checking: false, configured: false } }));
-    }
-  }, []);
 
   const loadEmbeddedConfig = useCallback(async () => {
     try {
@@ -410,13 +379,6 @@ export function ChannelsPage(_props: ChannelsPageProps) {
             setCredentials({});
           }}
           data-testid="channels-connect"
-        />
-        <Button
-          label="Manage groups"
-          variant="ghost"
-          className="ccx-channels__groups-btn"
-          onClick={() => setGroupsOpen(true)}
-          data-testid="channels-groups"
         />
         <div className="ccx-channels__toolbar-end">
           <div className="ccx-channels__search">
@@ -596,16 +558,15 @@ export function ChannelsPage(_props: ChannelsPageProps) {
           content={
             <LayoutContent><div className="ccx-channels__dialog-body">
           {!selectedPlatform ? (
-            <div className="ccx-channels__platform-list">
+            <div className="ccx-channels__platform-grid" data-testid="channels-platform-grid">
               {platforms.map((p) => (
                 <button
                   key={p.id}
                   type="button"
-                  className="ccx-channels__platform"
+                  className="ccx-channels__platform-tile"
                   onClick={() => {
                     setSelectedPlatform(p);
                     setCustomEmail(false);
-                    if (OAUTH_KINDS[p.id]) void checkOauth(p.id);
                     if (p.id === 'whatsapp') void loadEmbeddedConfig();
                   }}
                   data-testid={`channels-platform-${p.id}`}
@@ -614,17 +575,6 @@ export function ChannelsPage(_props: ChannelsPageProps) {
                     {p.name.charAt(0).toUpperCase()}
                   </span>
                   <span className="ccx-channels__platform-name">{p.name}</span>
-                  <span className="ccx-channels__platform-desc">
-                    {OAUTH_KINDS[p.id] && oauth[p.id]?.checking
-                      ? 'Checking one-click connect…'
-                      : OAUTH_KINDS[p.id] && oauth[p.id]?.configured
-                        ? 'One-click connect available'
-                        : p.id === 'whatsapp'
-                          ? 'Meta embedded signup — one step, nothing to paste'
-                          : OAUTH_ONLY_PLATFORMS.has(p.id)
-                            ? 'Connects via OAuth — nothing to paste'
-                            : p.description}
-                  </span>
                 </button>
               ))}
             </div>
@@ -636,9 +586,6 @@ export function ChannelsPage(_props: ChannelsPageProps) {
                 void connect();
               }}
             >
-              {selectedPlatform.description && (
-                <p className="ccx-channels__cred-desc">{selectedPlatform.description}</p>
-              )}
               {selectedPlatform.id === 'whatsapp' && (
                 <div className="ccx-channels__wa" data-testid="channels-wa-embedded">
                   <Button
@@ -656,9 +603,6 @@ export function ChannelsPage(_props: ChannelsPageProps) {
                     onClick={() => void startWhatsAppEmbedded(true)}
                     data-testid="channels-wa-voice"
                   />
-                  <p className="ccx-channels__cred-desc">
-                    Opens Meta's embedded signup — the WhatsApp Business account is connected in one step. Voice calling can be requested with the second option. Access tokens are managed by OAuth Services; there is nothing to paste.
-                  </p>
                 </div>
               )}
               {selectedPlatform.id !== 'whatsapp' && OAUTH_KINDS[selectedPlatform.id] && (
@@ -669,9 +613,6 @@ export function ChannelsPage(_props: ChannelsPageProps) {
                   onClick={() => void startOAuth(selectedPlatform)}
                   data-testid={`channels-oauth-${selectedPlatform.id}`}
                 />
-              )}
-              {selectedPlatform.id !== 'whatsapp' && OAUTH_ONLY_PLATFORMS.has(selectedPlatform.id) && (
-                <p className="ccx-channels__cred-desc">Access tokens are managed by OAuth Services — the provider's secure sign-in window opens; there are no credentials to paste.</p>
               )}
               {selectedPlatform.id === 'email' && (
                 <div className="ccx-channels__cred-actions ccx-channels__cred-actions--start">
@@ -720,59 +661,6 @@ export function ChannelsPage(_props: ChannelsPageProps) {
       />
 
 
-      {/* Manage groups (AllPost parity): assign each account to a group used
-          by the Filters panel. Stored in channel platform_metadata. */}
-      <Dialog isOpen={groupsOpen} onOpenChange={setGroupsOpen}>
-        <Layout
-          header={<DialogHeader title="Manage groups" onOpenChange={() => setGroupsOpen(false)} />}
-          content={
-            <LayoutContent>
-              <div className="ccx-channels__dialog-body">
-                <p className="ccx-channels__cred-desc">
-                  Group accounts (e.g. by brand, region or team). The Filters panel filters by group; leave empty for "No group".
-                </p>
-                <div className="ccx-channels__cred-form" data-testid="channels-groups-list">
-                  {channels.map((c) => (
-                    <TextInput
-                      key={c.id}
-                      label={c.name}
-                      placeholder={(c.platformMetadata?.group as string) || 'No group'}
-                      value={groupDrafts[c.id] ?? ''}
-                      onChange={(v) => setGroupDrafts((prev) => ({ ...prev, [c.id]: v }))}
-                      data-testid={`channels-group-input-${c.id}`}
-                    />
-                  ))}
-                </div>
-                <div className="ccx-channels__cred-actions">
-                  <Button label="Cancel" variant="ghost" onClick={() => setGroupsOpen(false)} />
-                  <Button
-                    label="Save groups"
-                    variant="primary"
-                    isDisabled={groupsSaving}
-                    onClick={() => void (async () => {
-                      setGroupsSaving(true);
-                      try {
-                        for (const [id, group] of Object.entries(groupDrafts)) {
-                          await api.updateChannel(id, { group: group.trim() || null });
-                        }
-                        toast({ body: 'Groups updated' });
-                        setGroupsOpen(false);
-                        setGroupDrafts({});
-                        void load();
-                      } catch (err: unknown) {
-                        toast({ body: err instanceof Error ? err.message : 'Update failed', type: 'error' });
-                      } finally {
-                        setGroupsSaving(false);
-                      }
-                    })()}
-                    data-testid="channels-groups-save"
-                  />
-                </div>
-              </div>
-            </LayoutContent>
-          }
-        />
-      </Dialog>
 
       {/* Rename */}
       <Dialog isOpen={renaming != null} onOpenChange={(o) => !o && setRenaming(null)}>

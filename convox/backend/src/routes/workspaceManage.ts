@@ -57,7 +57,20 @@ workspaceManageRouter.get('/', async (req: AuthenticatedRequest, res: Response) 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 workspaceManageRouter.patch('/current', async (req: AuthenticatedRequest, res: Response) => {
   const pg: Pool = req.app.locals.pg;
-  const { name } = req.body as { name?: string };
+  const { name, avatar } = req.body as { name?: string; avatar?: string | null };
+  // Avatar (optional): a resized data URL from the client, stored on the
+  // account row. Null removes it.
+  let avatarUrl: string | null | undefined;
+  if (avatar !== undefined) {
+    if (avatar === null || avatar === '') {
+      avatarUrl = null;
+    } else if (typeof avatar === 'string' && avatar.startsWith('data:image/') && avatar.length <= 1_500_000) {
+      avatarUrl = avatar;
+    } else {
+      res.status(422).json({ error: 'Avatar must be an image data URL up to ~1.5MB (the client resizes to 256px)' });
+      return;
+    }
+  }
   const trimmed = (name ?? '').trim();
   if (!trimmed || trimmed.length > 160) {
     res.status(422).json({ error: 'Workspace name is required (max 160 chars)' });
@@ -70,18 +83,22 @@ workspaceManageRouter.patch('/current', async (req: AuthenticatedRequest, res: R
     return;
   }
   try {
-    const { rows } = await pg.query<{ id: string; name: string }>(
-      'UPDATE accounts SET name = $2, updated_at = NOW() WHERE id = $1 RETURNING id, name',
-      [req.auth!.accountId, trimmed],
+    const { rows } = await pg.query<{ id: string; name: string; avatar_url: string | null }>(
+      avatarUrl === undefined
+        ? 'UPDATE accounts SET name = $2, updated_at = NOW() WHERE id = $1 RETURNING id, name, avatar_url'
+        : 'UPDATE accounts SET name = $2, avatar_url = $3, updated_at = NOW() WHERE id = $1 RETURNING id, name, avatar_url',
+      avatarUrl === undefined
+        ? [req.auth!.accountId, trimmed]
+        : [req.auth!.accountId, trimmed, avatarUrl],
     );
     if (rows.length === 0) {
       res.status(404).json({ error: 'Workspace not found' });
       return;
     }
-    logger.info({ workspaceId: rows[0].id, name: trimmed }, 'Workspace renamed');
+    logger.info({ workspaceId: rows[0].id, name: trimmed, avatar: avatarUrl !== undefined }, 'Workspace updated');
     // Fresh token so the JWT accountName claim reflects the rename.
     const token = generateToken(req.auth!.userId, req.auth!.userEmail || '', req.auth!.accountId);
-    res.json({ workspace: rows[0], token });
+    res.json({ workspace: { id: rows[0].id, name: rows[0].name, avatarUrl: rows[0].avatar_url }, token });
   } catch (err: unknown) {
     logger.error({ err }, 'Failed to rename workspace');
     res.status(500).json({ error: 'Failed to rename workspace' });
