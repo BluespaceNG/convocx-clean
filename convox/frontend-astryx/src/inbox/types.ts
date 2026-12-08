@@ -64,6 +64,17 @@ export interface Message {
   created_at: string;
 }
 
+export type PlanTier = 'starter' | 'growth' | 'business';
+
+export interface PlanInfo {
+  tier: PlanTier;
+  name: string;
+  monthly: number;
+  annual: number;
+  currency: string;
+  limits: { users?: number; channels?: number; conversations?: number; [k: string]: unknown };
+}
+
 export interface Label {
   id: string;
   name: string;
