@@ -9,6 +9,9 @@ import { ServicesPage, type ServicesPageProps } from './ServicesPage';
 import { LabelsPage, type LabelsPageProps } from './LabelsPage';
 import { TeamsPage, type TeamsPageProps } from './TeamsPage';
 import { ContactsPage, type ContactsPageProps } from './ContactsPage';
+import { ReportsPage, type ReportsPageProps } from './ReportsPage';
+import { BillingPage, type BillingPageProps } from './BillingPage';
+import { SettingsPage, type SettingsPageProps } from './SettingsPage';
 import { StubPage } from './StubPage';
 
 export interface RoutedPageProps {
@@ -28,7 +31,7 @@ export const PAGES: PageMap = {
   services: (props: RoutedPageProps) => <ServicesPage {...(props as ServicesPageProps)} />,
   contacts: (props: RoutedPageProps) => <ContactsPage {...(props as ContactsPageProps)} />,
   teams: (props: RoutedPageProps) => <TeamsPage {...(props as TeamsPageProps)} />,
-  reports: stubPage('Reports', 'First response, resolution, volume and CSAT analytics.'),
+  reports: (props: RoutedPageProps) => <ReportsPage {...(props as ReportsPageProps)} />,
   templates: stubPage('Message Templates', 'Canned responses and message templates for consistent replies.'),
   canned: stubPage('Canned Responses', 'Saved replies your team can drop into any conversation.'),
   labels: (props: RoutedPageProps) => <LabelsPage {...(props as LabelsPageProps)} />,
@@ -36,8 +39,8 @@ export const PAGES: PageMap = {
   csat: stubPage('CSAT', 'Customer satisfaction surveys and feedback.'),
   notifications: stubPage('Notifications', 'Activity across your workspace.'),
   help: stubPage('Help Centre', 'Guides and support resources.'),
-  settings: stubPage('Settings', 'Profile, security, business hours, SLA and AI preferences.'),
-  billing: stubPage('Billing', 'Plans, currency and payment methods.'),
+  settings: (props: RoutedPageProps) => <SettingsPage {...(props as SettingsPageProps)} />,
+  billing: (props: RoutedPageProps) => <BillingPage {...(props as BillingPageProps)} />,
   api: stubPage('API', 'Access tokens and developer API for your workspace.'),
 };
 

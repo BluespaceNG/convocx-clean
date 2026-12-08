@@ -2,7 +2,7 @@
 // Same-origin contract: the app talks to /api + /ws which the dev proxy and
 // the staging nginx both forward to the backend.
 
-import type {
+import type { 
   Channel,
   ChannelPlatform,
   Conversation,
@@ -13,6 +13,7 @@ import type {
   Message,
   PaginatedResponse,
   TeamMember,
+  PlanInfo,
 } from './types';
 
 export const TOKEN_STORAGE_KEY = 'convox_token';
@@ -149,6 +150,8 @@ export const api = {
     inbox_id?: number;
     starred?: boolean;
     archived?: boolean;
+    limit?: number;
+    offset?: number;
   }): Promise<PaginatedResponse<Conversation>> {
     const qs = new URLSearchParams();
     if (params?.search) qs.set('search', params.search);
@@ -162,6 +165,8 @@ export const api = {
     if (params?.inbox_id != null) qs.set('inbox_id', String(params.inbox_id));
     if (params?.starred !== undefined) qs.set('starred', String(params.starred));
     if (params?.archived !== undefined) qs.set('archived', String(params.archived));
+    if (params?.limit != null) qs.set('limit', String(params.limit));
+    if (params?.offset != null) qs.set('offset', String(params.offset));
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return request<PaginatedResponse<Conversation>>(`/api/conversations${suffix}`);
   },
@@ -287,6 +292,30 @@ export const api = {
     return request<{ deleted?: boolean }>(`/api/channels/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     });
+  },
+
+  // ── Plans, billing, account ────────────────────────────────────────────
+  listPlans(): Promise<{ plans: PlanInfo[] }> {
+    return request<{ plans: PlanInfo[] }>('/api/plans');
+  },
+
+  startCheckout(payload: { plan: string; cycle: 'monthly' | 'annual' }): Promise<{ checkout_url?: string; authorization_url?: string; subscription_code?: string; [k: string]: unknown }> {
+    return request('/api/billing/checkout', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  cancelSubscription(): Promise<{ cancelled: boolean }> {
+    return request('/api/billing/cancel', { method: 'POST' });
+  },
+
+  getAccount(): Promise<{ account: { id: string; name?: string; plan?: string; planTier?: string; trialDaysLeft?: number; users?: number; [k: string]: unknown } }> {
+    return request('/api/account');
+  },
+
+  getAccountLimits(): Promise<Record<string, unknown>> {
+    return request('/api/account/limits');
   },
 
   // ── Admin platform settings (OAuth services config) ────────────────────
