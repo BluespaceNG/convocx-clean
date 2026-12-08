@@ -211,10 +211,12 @@
     "easeDeceleration": "cubic-bezier(0.0, 0.0, 0.2, 1.0)"
   },
   "layout": {
-    "sidebarWidth": "260px",
+    "$doc": "Allpost chrome metrics. navHeight = Mixpost --spacing-nav (3.25rem / 52px, the h-nav bar). sidebarWidth = Mixpost .aside (240px).",
+    "sidebarWidth": "240px",
     "sidebarCollapsed": "72px",
     "conversationListWidth": "360px",
     "appMaxWidth": "1440px",
+    "navHeight": "52px",
     "space": [
       "0",
       "4px",

@@ -231,9 +231,10 @@ for (const [name, value] of entries(brand.layout.spaceExtra)) {
   stat.push(`--space-${name}: ${value};`);
 }
 stat.push('');
-stat.push('/* Layout */');
+stat.push('/* Layout (Allpost chrome: sidebar 240px = .aside, bars 52px = h-nav) */');
 stat.push(`--sidebar-width: ${brand.layout.sidebarWidth};`);
 stat.push(`--sidebar-collapsed: ${brand.layout.sidebarCollapsed};`);
+stat.push(`--spacing-nav: ${brand.layout.navHeight};`);
 stat.push(`--conversation-list-width: ${brand.layout.conversationListWidth};`);
 stat.push(`--app-max-width: ${brand.layout.appMaxWidth};`);
 stat.push('--content-padding: var(--space-6);');
@@ -385,15 +386,12 @@ darkRun.push('/* Accent runtime extras */');
 darkRun.push('--color-accent-strong: var(--color-primary-400);');
 rule('[data-theme="dark"]', darkRun);
 
-/* ── a11y + AllPost control parity (structural, token-driven) ─────────── */
-w('/* ---- Accessibility override (CON-853) ---------------------------------');
-w('   White text on the brand primary #1db954 is 4.38:1 — WCAG AA-large only.');
-w('   Primary (solid) buttons use the AA-safe primary-600 fill so normal-size');
-w('   label text meets WCAG 2.1 AA (FR-12.4). */');
-w('.astryx-button[data-variant="primary"] {');
-w('  background-color: var(--interactive-primary-aa, var(--color-primary-600));');
-w('}');
-w('');
+/* ── AllPost control parity (structural, token-driven) ────────────────── */
+w('/* ---- Buttons: AllPost convention (Mixpost ButtonCore) ------------------');
+w('   Solid buttons use the BRAND primary-500 fill with white text and');
+w('   color-mix hover/active toward black — exactly the live AllPost theme.');
+w('   (White on #1db954 is 4.38:1, AA-large; that is AllPost\'s own pairing,');
+w('   so we inherit it rather than darkening buttons to primary-600.) */');
 w('/* ---- AllPost control parity (Mixpost live theme) ----------------------');
 w('   Values come from brand.control / brand.radius — change them there. */');
 const ctrl = [];

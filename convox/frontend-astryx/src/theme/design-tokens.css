@@ -248,9 +248,10 @@
   --space-1p5: 6px;
   --space-2p5: 10px;
   
-  /* Layout */
-  --sidebar-width: 260px;
+  /* Layout (Allpost chrome: sidebar 240px = .aside, bars 52px = h-nav) */
+  --sidebar-width: 240px;
   --sidebar-collapsed: 72px;
+  --spacing-nav: 52px;
   --conversation-list-width: 360px;
   --app-max-width: 1440px;
   --content-padding: var(--space-6);
@@ -428,14 +429,11 @@
   --color-accent-strong: var(--color-primary-400);
 }
 
-/* ---- Accessibility override (CON-853) ---------------------------------
-   White text on the brand primary #1db954 is 4.38:1 — WCAG AA-large only.
-   Primary (solid) buttons use the AA-safe primary-600 fill so normal-size
-   label text meets WCAG 2.1 AA (FR-12.4). */
-.astryx-button[data-variant="primary"] {
-  background-color: var(--interactive-primary-aa, var(--color-primary-600));
-}
-
+/* ---- Buttons: AllPost convention (Mixpost ButtonCore) ------------------
+   Solid buttons use the BRAND primary-500 fill with white text and
+   color-mix hover/active toward black — exactly the live AllPost theme.
+   (White on #1db954 is 4.38:1, AA-large; that is AllPost's own pairing,
+   so we inherit it rather than darkening buttons to primary-600.) */
 /* ---- AllPost control parity (Mixpost live theme) ----------------------
    Values come from brand.control / brand.radius — change them there. */
 :root {

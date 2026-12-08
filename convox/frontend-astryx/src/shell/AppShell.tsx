@@ -84,6 +84,18 @@ function CheckIcon() {
   return strokeIcon(<path d="M20 6L9 17l-5-5" />);
 }
 
+function CreditCardIcon() {
+  return strokeIcon(<><rect x="2" y="5" width="20" height="14" rx="2" /><line x1="2" y1="10" x2="22" y2="10" /></>);
+}
+
+function SettingsIcon() {
+  return strokeIcon(<><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1 1.51H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></>);
+}
+
+function HelpCircleIcon() {
+  return strokeIcon(<><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /><circle cx="12" cy="10" r="3" /></>);
+}
+
 /** Open-conversation count for the Inbox nav badge (LibreDesk-style queue
  * counts). Best-effort: a failed fetch simply renders no badge. */
 function useOpenConversationCount(): number | null {
@@ -192,6 +204,48 @@ function ProfileMenu() {
   );
 }
 
+/** Topbar quick links, AllPost topbar order (Mixpost feature cluster):
+ *  Billing (Subscription), Settings, Help Centre, then workspaces — all to
+ *  the left of the user profile. Admin-only items render only for admins. */
+function TopBarActions({ onNavigate }: { onNavigate: (to: string) => void }) {
+  const { user } = useAuth();
+  const isAdmin = isAdminRole(user?.role);
+
+  return (
+    <div className="ccx-shell__top-actions">
+      {isAdmin && (
+        <Button
+          label="Billing (Subscription)"
+          icon={<CreditCardIcon />}
+          variant="ghost"
+          isIconOnly
+          onClick={() => onNavigate('/billing')}
+          data-testid="shell-top-billing"
+        />
+      )}
+      {isAdmin && (
+        <Button
+          label="Settings"
+          icon={<SettingsIcon />}
+          variant="ghost"
+          isIconOnly
+          onClick={() => onNavigate('/settings')}
+          data-testid="shell-top-settings"
+        />
+      )}
+      <Button
+        label="Help Centre"
+        icon={<HelpCircleIcon />}
+        variant="ghost"
+        isIconOnly
+        onClick={() => onNavigate('/help')}
+        data-testid="shell-top-help"
+      />
+      <WorkspaceSwitcher />
+    </div>
+  );
+}
+
 function WorkspaceSwitcher() {
   const { user, createWorkspace } = useAuth();
   const wsName = user?.accountName || 'Workspace';
@@ -285,12 +339,22 @@ export function Shell({ mode, onToggleMode }: ShellProps) {
     <AppShell
       height="fill"
       contentPadding={0}
+      // variant="section": nav areas get the surface background and the
+      // 1px --color-border dividers (sidebar | body, bar | content) — the
+      // classic AllPost chrome instead of the seamless default.
+      variant="section"
       topNav={
         <TopNav
           label="Top navigation"
-          heading={<TopNavHeading heading={route.title} />}
+          data-testid="shell-topnav"
+          heading={
+            <div className="ccx-shell__top-heading">
+              <TopNavHeading heading={route.title} />
+            </div>
+          }
           endContent={
             <>
+              <TopBarActions onNavigate={(to) => navigate(to)} />
               <ThemeToggle mode={mode} onToggleMode={onToggleMode} />
               <ProfileMenu />
             </>
@@ -306,7 +370,6 @@ export function Shell({ mode, onToggleMode }: ShellProps) {
                 heading="ConvoCX"
                 headingHref="#/inbox"
               />
-              <WorkspaceSwitcher />
             </div>
           }
           topContent={<SideActions onNewConversation={() => navigate('#/inbox')} />}

@@ -115,7 +115,7 @@
 }
 
 .ccx-queue__row.is-active {
-  background: var(--color-accent-muted));
+  background: var(--color-accent-muted);
 }
 
 .ccx-queue__row.is-active::before {
@@ -265,7 +265,7 @@
 }
 
 .ccx-thread__actions .astryx-button[data-variant="ghost"]:hover {
-  background: var(--control-nav-hover));
+  background: var(--control-nav-hover);
 }
 
 .ccx-thread__body {
@@ -411,17 +411,17 @@
 }
 
 .ccx-status--open {
-  background: var(--color-warning-muted));
+  background: var(--color-warning-muted);
   color: var(--color-warning);
 }
 
 .ccx-status--pending {
-  background: var(--color-accent-muted));
+  background: var(--color-accent-muted);
   color: var(--color-accent);
 }
 
 .ccx-status--resolved {
-  background: var(--color-success-muted));
+  background: var(--color-success-muted);
   color: var(--color-success);
 }
 
