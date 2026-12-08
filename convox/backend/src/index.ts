@@ -13,6 +13,8 @@ import { plansRouter } from './routes/plans';
 import { teamRouter } from './routes/team';
 import { conversationsRouter } from './routes/conversations';
 import { conversationsCreateRouter } from './routes/conversationsCreate';
+import { workspaceSettingsRouter } from './routes/workspaceSettings';
+import { outgoingWebhooksRouter, dispatchWebhook } from './routes/outgoingWebhooks';
 import { channelsRouter } from './routes/channels';
 import { metaOAuthRouter } from './routes/metaOAuth';
 import { gmailOAuthRouter } from './routes/gmailOAuth';
@@ -86,6 +88,8 @@ app.use('/api/account', accountRouter);
 app.use('/api/teams', teamRouter);
 app.use('/api/conversations', conversationsRouter);
 app.use('/api/conversations', conversationsCreateRouter);
+app.use('/api/settings/workspace', workspaceSettingsRouter);
+app.use('/api/webhooks-out', outgoingWebhooksRouter);
 app.use('/api/channels', channelsRouter);
 app.use('/api/channels/oauth', metaOAuthRouter);
 app.use('/api/channels/oauth', gmailOAuthRouter);
@@ -128,7 +132,9 @@ async function start(): Promise<void> {
     await redis.ping();
     logger.info('Redis connected');
 
+    (globalThis as { __convoxPgPool?: typeof pgPool }).__convoxPgPool = pgPool;
     app.locals.pg = pgPool;
+    app.locals.dispatchWebhook = dispatchWebhook;
     app.locals.redis = redis;
 
     const httpServer = http.createServer(app);

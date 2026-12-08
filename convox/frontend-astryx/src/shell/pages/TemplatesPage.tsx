@@ -10,7 +10,7 @@
  *     Meta approval status (PENDING / APPROVED / REJECTED / PAUSED) so the
  *     team never has to visit Meta Business Manager to check it.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   Button,
   Dialog,
@@ -153,15 +153,6 @@ export function TemplatesPage(_props: TemplatesPageProps) {
     void loadWaTemplates(waChannelId);
   }, [waChannelId, loadWaTemplates]);
 
-  const grouped = useMemo(() => {
-    const map = new Map<string, MessageTemplate[]>();
-    for (const t of templates ?? []) {
-      const key = t.category || 'General';
-      if (!map.has(key)) map.set(key, []);
-      map.get(key)!.push(t);
-    }
-    return [...map.entries()].sort((a, b) => a[0].localeCompare(b[0]));
-  }, [templates]);
 
   const openCreate = () => {
     setEditingId(null);
@@ -181,6 +172,15 @@ export function TemplatesPage(_props: TemplatesPageProps) {
     setDraftSubject(t.subject ?? '');
     setDraftBody(t.body);
     setEditorOpen(true);
+  };
+
+  const useTemplate = async (t: MessageTemplate) => {
+    try {
+      await navigator.clipboard.writeText(t.body);
+      toast({ body: 'Template copied — paste it into any conversation or broadcast' });
+    } catch {
+      toast({ body: 'Clipboard unavailable — open the template to copy manually', type: 'error' });
+    }
   };
 
   const insertToken = (token: string) => {
@@ -298,28 +298,20 @@ export function TemplatesPage(_props: TemplatesPageProps) {
           <Button label="Retry" variant="ghost" onClick={() => void load()} />
         </div>
       ) : (
-        <div data-testid="templates-groups">
-          {grouped.map(([category, items]) => (
-            <div className="ccx-templates__group" key={category} data-testid={`templates-group-${category}`}>
-              <div className="ccx-templates__group-head">
-                <span className="ccx-templates__group-name">{category}</span>
-                <span className="ccx-templates__group-count">{items.length}</span>
+        <div className="ccx-templates__grid" data-testid="templates-groups">
+          {templates.map((t) => (
+            <div className="ccx-templates__card" key={t.id} data-testid="templates-row">
+              <div className="ccx-templates__card-head">
+                <span className="ccx-templates__name">{t.name}</span>
+                <span className="ccx-templates__row-actions">
+                  <Button label={`Edit ${t.name}`} isIconOnly variant="ghost" icon={<PencilIcon />} onClick={() => openEdit(t)} data-testid={`templates-edit-${t.id}`} />
+                  <Button label={`Delete ${t.name}`} isIconOnly variant="ghost" icon={<TrashIcon />} onClick={() => setDeleting(t)} data-testid={`templates-delete-${t.id}`} />
+                </span>
               </div>
-              <div className="ccx-templates__list">
-                {items.map((t) => (
-                  <div className="ccx-templates__row" key={t.id} data-testid="templates-row">
-                    <div className="ccx-templates__row-main">
-                      <span className="ccx-templates__name">{t.name}</span>
-                      <span className={`ccx-templates__platform ccx-templates__platform--${t.platform}`}>{t.platform}</span>
-                      {t.subject && <span className="ccx-templates__subject">Subject: {t.subject}</span>}
-                      <span className="ccx-templates__body-preview">{t.body}</span>
-                    </div>
-                    <span className="ccx-labels__row-actions">
-                      <Button label={`Edit ${t.name}`} isIconOnly variant="ghost" icon={<PencilIcon />} onClick={() => openEdit(t)} data-testid={`templates-edit-${t.id}`} />
-                      <Button label={`Delete ${t.name}`} isIconOnly variant="ghost" icon={<TrashIcon />} onClick={() => setDeleting(t)} data-testid={`templates-delete-${t.id}`} />
-                    </span>
-                  </div>
-                ))}
+              <div className="ccx-templates__card-body">{t.body}</div>
+              <div className="ccx-templates__card-actions">
+                <span className={`ccx-templates__platform ccx-templates__platform--${t.platform}`}>{t.category || 'General'}</span>
+                <Button label={`Use ${t.name}`} variant="primary" size="sm" onClick={() => void useTemplate(t)} data-testid={`templates-use-${t.id}`} />
               </div>
             </div>
           ))}

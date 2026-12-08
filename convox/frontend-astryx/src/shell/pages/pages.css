@@ -1865,3 +1865,293 @@
   font-size: 11px;
   color: var(--text-link);
 }
+
+/* ── Channels Filters panel (AllPost parity) ───────────────────────────── */
+.ccx-channels__filter-count {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: var(--radius-pill);
+  background: var(--color-primary-500);
+  color: var(--brand-white);
+  font-size: 10px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ccx-channels__filters-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 40;
+  width: 250px;
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-background-card);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
+  max-height: 70vh;
+  overflow-y: auto;
+}
+
+.ccx-channels__filters-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--color-text-primary);
+  margin-bottom: 8px;
+}
+
+.ccx-channels__filters-head button {
+  border: 0;
+  background: transparent;
+  color: var(--text-link);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.ccx-channels__filters-section {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 0;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.ccx-channels__filters-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+  padding: 4px 0;
+}
+
+.ccx-channels__filters-section button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  color: var(--color-text-primary);
+  cursor: pointer;
+}
+
+.ccx-channels__filters-section button:hover {
+  background: var(--color-background-muted);
+}
+
+.ccx-channels__filters-section button.is-active {
+  background: var(--control-nav-active);
+  font-weight: 600;
+}
+
+.ccx-channels__filters-section button span {
+  color: var(--color-text-muted);
+  font-size: 12px;
+}
+
+.ccx-channels__filters-reauth {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 0 2px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 13px;
+  color: var(--color-text-primary);
+  cursor: pointer;
+}
+
+.ccx-channels__filters-reauth input {
+  accent-color: var(--color-primary-500);
+}
+
+/* ── Brand Voice page ──────────────────────────────────────────────────── */
+.ccx-brandvoice__section {
+  padding: 16px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-background-card);
+  margin-bottom: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-width: 560px;
+}
+
+.ccx-brandvoice__field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ccx-brandvoice__tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ccx-brandvoice__slider {
+  width: 100%;
+  accent-color: var(--color-primary-500);
+}
+
+.ccx-brandvoice__slider-value {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+
+.ccx-brandvoice__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  position: sticky;
+  bottom: 0;
+  padding: 12px 0;
+  background: var(--color-background-card);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.ccx-brandvoice__footer-left {
+  display: flex;
+  gap: 10px;
+}
+
+.ccx-brandvoice__autocomplete {
+  color: var(--text-link);
+}
+
+/* ── Webhooks page ─────────────────────────────────────────────────────── */
+.ccx-webhooks__table {
+  width: 100%;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  border-collapse: separate;
+  border-spacing: 0;
+  background: var(--color-background-card);
+  overflow: hidden;
+}
+
+.ccx-webhooks__table th {
+  text-align: left;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.ccx-webhooks__table td {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 13px;
+  color: var(--color-text-primary);
+}
+
+.ccx-webhooks__table tr:last-child td {
+  border-bottom: 0;
+}
+
+.ccx-webhooks__name {
+  font-weight: 600;
+}
+
+.ccx-webhooks__url {
+  color: var(--color-text-secondary);
+  max-width: 420px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ccx-webhooks__status {
+  border: 0;
+  padding: 2px 10px;
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--color-background-muted);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+
+.ccx-webhooks__status--on {
+  background: var(--status-success-bg);
+  color: var(--status-success-fg);
+}
+
+.ccx-webhooks__actions {
+  text-align: right;
+}
+
+.ccx-webhooks__section-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--color-text-primary);
+  margin: 4px 0 0;
+}
+
+.ccx-webhooks__events {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* ── Templates card grid (AllPost parity) ──────────────────────────────── */
+.ccx-templates__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 14px;
+}
+
+.ccx-templates__card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-background-card);
+}
+
+.ccx-templates__card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ccx-templates__card-body {
+  padding: 10px;
+  border-radius: var(--radius-sm);
+  background: var(--color-background-muted);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--color-text-secondary);
+  min-height: 64px;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+}
+
+.ccx-templates__card-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}

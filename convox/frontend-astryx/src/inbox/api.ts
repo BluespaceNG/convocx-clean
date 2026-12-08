@@ -304,7 +304,7 @@ export const api = {
 
   updateChannel(
     id: string,
-    payload: { name?: string; credentials?: Record<string, unknown> },
+    payload: { name?: string; credentials?: Record<string, unknown>; group?: string | null },
   ): Promise<{ channel: Channel }> {
     return request<{ channel: Channel }>(`/api/channels/${encodeURIComponent(id)}`, {
       method: 'PATCH',
@@ -540,6 +540,66 @@ export const api = {
   // ── Integrations (webhook deliveries per provider) ─────────────────────
   integrationEvents(provider: string): Promise<{ events: { id: string; provider: string; payload: string | null; created_at: string }[] }> {
     return request(`/api/webhooks/integrations/${encodeURIComponent(provider)}/events`);
+  },
+
+  // ── Workspace settings (Brand Voice, AI behaviour) ──────────────────────
+  workspaceSettings(): Promise<Record<string, unknown>> {
+    return request('/api/settings/workspace');
+  },
+
+  updateWorkspaceSettings(updates: Record<string, unknown>): Promise<{ updated: boolean }> {
+    return request('/api/settings/workspace', {
+      method: 'PATCH',
+      body: JSON.stringify(updates),
+    });
+  },
+
+  brandVoiceAutocomplete(payload: { businessName?: string; industry?: string; mission?: string }): Promise<{
+    mission?: string;
+    personality?: string;
+    targetAudience?: string;
+  }> {
+    return request('/api/ai/brandvoice/autocomplete', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  // ── Outgoing webhooks (AllPost parity) ─────────────────────────────────
+  listOutgoingWebhooks(): Promise<{
+    webhooks: { id: string; name: string; url: string; method: string; contentType: string; maxAttempts: number; active: boolean; hasSecret: boolean; events: string[]; createdAt?: string | null }[];
+  }> {
+    return request('/api/webhooks-out');
+  },
+
+  createOutgoingWebhook(payload: {
+    name: string;
+    url: string;
+    method?: string;
+    contentType?: string;
+    maxAttempts?: number;
+    active?: boolean;
+    secret?: string;
+    events?: string[];
+  }): Promise<{ webhook: { id: string; name: string } }> {
+    return request('/api/webhooks-out', { method: 'POST', body: JSON.stringify(payload) });
+  },
+
+  updateOutgoingWebhook(id: string, patch: { name?: string; url?: string; active?: boolean; secret?: string; events?: string[]; maxAttempts?: number }): Promise<{ webhook: { id: string } }> {
+    return request(`/api/webhooks-out/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
+  },
+
+  deleteOutgoingWebhook(id: string): Promise<{ deleted: boolean }> {
+    return request(`/api/webhooks-out/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+
+  outgoingWebhookDeliveries(id: string): Promise<{
+    deliveries: { id: string; event: string; status: string; response_code: number | null; error: string | null; attempt: number; created_at: string }[];
+  }> {
+    return request(`/api/webhooks-out/${encodeURIComponent(id)}/deliveries`);
   },
 };
 /** Decode the JWT payload of the stored session token (no verification —

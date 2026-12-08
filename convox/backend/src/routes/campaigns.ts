@@ -10,6 +10,8 @@ import { sendMessage as localSendMessage } from '../services/conversations';
 import { sendWhatsAppReply } from '../services/whatsappIngest';
 import { sendEmailReply } from '../services/emailIngest';
 import { decryptCredentials } from '../utils/crypto';
+import { dispatchWebhook } from './outgoingWebhooks';
+import { getWorkspaceSetting } from './workspaceSettings';
 
 const templatesRouter = Router();
 const campaignsRouter = Router();
@@ -257,6 +259,11 @@ campaignsRouter.post('/:id/send', validate(campaignSendSchema), async (req: Auth
   if (redis) {
     await redis.publish('convox:events', JSON.stringify({ type: 'campaign.sent', campaignId: campaign.id, sent, failed })).catch(() => {});
   }
+  // Fire-and-forget webhook (campaign.sent).
+  const campaignPg = req.app.locals.pg as Pool;
+  void dispatchWebhook(campaignPg, auth.accountId, auth.workspaceId, 'campaign.sent', {
+    campaignId: campaign.id, name: campaign.name, total: recipients.rows.length, sent, failed,
+  }).catch(() => {});
   logger.info({ campaignId: campaign.id, sent, failed }, 'Campaign sent');
   res.json({ campaign: result.rows[0], errors: errors.slice(0, 5) });
 });
@@ -283,13 +290,29 @@ aiRouter.post('/suggest', async (req: AuthenticatedRequest, res) => {
 
     const apiKey = process.env.OPENAI_API_KEY;
     if (apiKey) {
+      // Brand Voice (workspace setting) shapes the assistant's system prompt.
+      const bv = await getWorkspaceSetting<Record<string, unknown> | null>(pg, req.auth!.workspaceId, 'brandvoice', null);
+      const voiceBits: string[] = [];
+      if (bv) {
+        if (bv.businessName) voiceBits.push(`You are replying on behalf of ${bv.businessName}.`);
+        if (bv.mission) voiceBits.push(`Business mission: ${bv.mission}`);
+        if (bv.industry) voiceBits.push(`Industry: ${bv.industry}`);
+        if (bv.personality) voiceBits.push(`Brand personality: ${bv.personality}`);
+        if (bv.targetAudience) voiceBits.push(`Audience: ${bv.targetAudience}`);
+        if (bv.toneFormality) voiceBits.push(`Formality (0-10): ${bv.toneFormality}`);
+        if (bv.tonePlayfulness) voiceBits.push(`Playfulness (0-10): ${bv.tonePlayfulness}`);
+        if (bv.toneDepth) voiceBits.push(`Technical depth (0-10): ${bv.toneDepth}`);
+      }
+      const systemPrompt = voiceBits.length > 0
+        ? `You are a customer-support assistant. Suggest a short, helpful reply to the latest inbound message. Reply with the reply text only. ${voiceBits.join(' ')}`
+        : 'You are a customer-support assistant. Suggest a short, helpful reply to the latest inbound message. Reply with the reply text only.';
       const aiRes = await fetch('https://api.openai.com/v1/chat/completions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
         body: JSON.stringify({
           model: process.env.OPENAI_MODEL ?? 'gpt-4o-mini',
           messages: [
-            { role: 'system', content: 'You are a customer-support assistant. Suggest a short, helpful reply to the latest inbound message. Reply with the reply text only.' },
+            { role: 'system', content: systemPrompt },
             { role: 'user', content: lastText || 'Suggest a greeting for a new conversation.' },
           ],
           max_tokens: 120,
@@ -355,6 +378,44 @@ aiRouter.post('/summarise', async (req: AuthenticatedRequest, res) => {
   } catch (err: unknown) {
     logger.error({ err }, 'AI summarise failed');
     res.status(500).json({ error: 'Summarisation failed' });
+  }
+});
+
+// Brand Voice autocomplete (AllPost parity) — fills mission/personality from
+// the business name + industry via OpenAI. 501 when OPENAI_API_KEY is unset
+// so the UI can show the honest 'requires the AI key' state.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+aiRouter.post('/brandvoice/autocomplete', async (req: AuthenticatedRequest, res) => {
+  const { businessName, industry, mission } = req.body as { businessName?: string; industry?: string; mission?: string };
+  const apiKey = process.env.OPENAI_API_KEY;
+  if (!apiKey) {
+    res.status(501).json({ error: 'AI autocomplete requires OPENAI_API_KEY on the server', code: 'AI_NOT_CONFIGURED' });
+    return;
+  }
+  try {
+    const aiRes = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+      body: JSON.stringify({
+        model: process.env.OPENAI_MODEL ?? 'gpt-4o-mini',
+        messages: [
+          { role: 'system', content: 'Fill in a customer-support brand voice profile. Reply with ONLY a JSON object: {"mission": "...", "personality": "...", "targetAudience": "..."}. Keep each value under 40 words.' },
+          { role: 'user', content: `Business: ${businessName ?? ''}. Industry: ${industry ?? ''}. Existing mission (may be empty): ${mission ?? ''}` },
+        ],
+        max_tokens: 220,
+      }),
+    });
+    const json = (await aiRes.json()) as { choices?: Array<{ message?: { content?: string } }> };
+    const text = json.choices?.[0]?.message?.content?.trim() ?? '';
+    const match = text.match(/\{[\s\S]*\}/);
+    if (!match) {
+      res.status(502).json({ error: 'AI autocomplete failed' });
+      return;
+    }
+    res.json(JSON.parse(match[0]));
+  } catch (err: unknown) {
+    logger.error({ err }, 'Brand voice autocomplete failed');
+    res.status(500).json({ error: 'AI autocomplete failed' });
   }
 });
 

@@ -22,6 +22,8 @@ import { HelpPage, type HelpPageProps } from './HelpPage';
 import { ApiPage, type ApiPageProps } from './ApiPage';
 import { SuperAdminPage, type SuperAdminPageProps } from './SuperAdminPage';
 import { IntegrationsPage, type IntegrationsPageProps } from './IntegrationsPage';
+import { BrandVoicePage, type BrandVoicePageProps } from './BrandVoicePage';
+import { WebhooksPage, type WebhooksPageProps } from './WebhooksPage';
 import { StubPage } from './StubPage';
 
 export interface RoutedPageProps {
@@ -56,6 +58,8 @@ export const PAGES: PageMap = {
   api: (props: RoutedPageProps) => <ApiPage {...(props as ApiPageProps)} />,
   integrations: (props: RoutedPageProps) => <IntegrationsPage {...(props as IntegrationsPageProps)} />,
   super: (props: RoutedPageProps) => <SuperAdminPage {...(props as SuperAdminPageProps)} />,
+  brandvoice: (props: RoutedPageProps) => <BrandVoicePage {...(props as BrandVoicePageProps)} />,
+  webhooks: (props: RoutedPageProps) => <WebhooksPage {...(props as WebhooksPageProps)} />,
 };
 
 export function pageFor(name: string): ComponentType<RoutedPageProps> {

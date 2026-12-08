@@ -14,6 +14,7 @@ import {
   EmptyState,
 } from '@astryxdesign/core';
 import { api } from './api';
+import { AiSettingsDialog } from './AiSettingsDialog';
 import type { Conversation, Message } from './types';
 
 function senderOf(m: Message): 'user' | 'assistant' {
@@ -63,6 +64,15 @@ function ArchiveIcon() {
   );
 }
 
+function CogIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="3" />
+      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+    </svg>
+  );
+}
+
 function SparkIcon() {
   return (
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -93,6 +103,7 @@ export function ConversationThread({ conversation, messages, loading, sending, o
   const [summarising, setSummarising] = useState(false);
   const [summaryError, setSummaryError] = useState<string | null>(null);
   const [summaryOpen, setSummaryOpen] = useState(false);
+  const [aiSettingsOpen, setAiSettingsOpen] = useState(false);
 
   useEffect(() => {
     if (listRef.current) {
@@ -183,6 +194,15 @@ export function ConversationThread({ conversation, messages, loading, sending, o
             icon={<SparkIcon />}
             onClick={() => void summarise()}
             data-testid="thread-summarise"
+          />
+          <Button
+            label="AI settings"
+            isIconOnly
+            variant="ghost"
+            size="sm"
+            icon={<CogIcon />}
+            onClick={() => setAiSettingsOpen(true)}
+            data-testid="thread-ai-settings"
           />
           {onToggleStar && (
             <Button
@@ -299,6 +319,7 @@ export function ConversationThread({ conversation, messages, loading, sending, o
           />
           {suggestError && <span className="ccx-thread__composer-note">{suggestError}</span>}
         </div>
+        <AiSettingsDialog open={aiSettingsOpen} onOpenChange={setAiSettingsOpen} />
         <ChatComposer
           value={draft}
           onChange={setDraft}
