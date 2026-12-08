@@ -24,6 +24,7 @@ export const ROUTES: ShellRoute[] = [
   { name: 'canned', path: '/canned', title: 'Canned Responses', description: 'Canned responses — saved replies your team can drop into any conversation.' },
   { name: 'channels', path: '/channels', title: 'Channels', description: 'Channels and inboxes — connect WhatsApp, Messenger, Instagram, email, SMS and web chat.' },
   { name: 'labels', path: '/labels', title: 'Tags & Labels', description: 'Tags, labels and conversation organisation.' },
+  { name: 'campaigns', path: '/campaigns', title: 'Campaigns', description: 'Broadcast a template message to a segment of conversations.' },
   { name: 'knowledge', path: '/knowledge', title: 'Knowledge Base', description: 'Knowledge base — shared answers and help-centre content.' },
   { name: 'csat', path: '/csat', title: 'CSAT', description: 'Customer satisfaction surveys and feedback.' },
   { name: 'notifications', path: '/notifications', title: 'Notifications', description: 'Notifications and activity across your workspace.' },

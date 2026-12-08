@@ -12,6 +12,14 @@ import { ContactsPage, type ContactsPageProps } from './ContactsPage';
 import { ReportsPage, type ReportsPageProps } from './ReportsPage';
 import { BillingPage, type BillingPageProps } from './BillingPage';
 import { SettingsPage, type SettingsPageProps } from './SettingsPage';
+import { TemplatesPage, type TemplatesPageProps } from './TemplatesPage';
+import { CannedPage, type CannedPageProps } from './CannedPage';
+import { CampaignsPage, type CampaignsPageProps } from './CampaignsPage';
+import { NotificationsPage, type NotificationsPageProps } from './NotificationsPage';
+import { KnowledgePage, type KnowledgePageProps } from './KnowledgePage';
+import { CsatPage, type CsatPageProps } from './CsatPage';
+import { HelpPage, type HelpPageProps } from './HelpPage';
+import { ApiPage, type ApiPageProps } from './ApiPage';
 import { StubPage } from './StubPage';
 
 export interface RoutedPageProps {
@@ -24,6 +32,7 @@ type PageMap = Record<string, ComponentType<RoutedPageProps>>;
 function stubPage(title: string, description: string, note?: string): ComponentType<RoutedPageProps> {
   return () => <StubPage title={title} description={description} note={note} />;
 }
+void stubPage;
 
 export const PAGES: PageMap = {
   inbox: (props: RoutedPageProps) => <InboxPage {...(props as InboxPageProps)} />,
@@ -32,16 +41,17 @@ export const PAGES: PageMap = {
   contacts: (props: RoutedPageProps) => <ContactsPage {...(props as ContactsPageProps)} />,
   teams: (props: RoutedPageProps) => <TeamsPage {...(props as TeamsPageProps)} />,
   reports: (props: RoutedPageProps) => <ReportsPage {...(props as ReportsPageProps)} />,
-  templates: stubPage('Message Templates', 'Canned responses and message templates for consistent replies.'),
-  canned: stubPage('Canned Responses', 'Saved replies your team can drop into any conversation.'),
+  templates: (props: RoutedPageProps) => <TemplatesPage {...(props as TemplatesPageProps)} />,
+  canned: (props: RoutedPageProps) => <CannedPage {...(props as CannedPageProps)} />,
+  campaigns: (props: RoutedPageProps) => <CampaignsPage {...(props as CampaignsPageProps)} />,
   labels: (props: RoutedPageProps) => <LabelsPage {...(props as LabelsPageProps)} />,
-  knowledge: stubPage('Knowledge Base', 'Shared answers and help-centre content.'),
-  csat: stubPage('CSAT', 'Customer satisfaction surveys and feedback.'),
-  notifications: stubPage('Notifications', 'Activity across your workspace.'),
-  help: stubPage('Help Centre', 'Guides and support resources.'),
+  knowledge: (props: RoutedPageProps) => <KnowledgePage {...(props as KnowledgePageProps)} />,
+  csat: (props: RoutedPageProps) => <CsatPage {...(props as CsatPageProps)} />,
+  notifications: (props: RoutedPageProps) => <NotificationsPage {...(props as NotificationsPageProps)} />,
+  help: (props: RoutedPageProps) => <HelpPage {...(props as HelpPageProps)} />,
   settings: (props: RoutedPageProps) => <SettingsPage {...(props as SettingsPageProps)} />,
   billing: (props: RoutedPageProps) => <BillingPage {...(props as BillingPageProps)} />,
-  api: stubPage('API', 'Access tokens and developer API for your workspace.'),
+  api: (props: RoutedPageProps) => <ApiPage {...(props as ApiPageProps)} />,
 };
 
 export function pageFor(name: string): ComponentType<RoutedPageProps> {

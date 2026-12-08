@@ -10,6 +10,14 @@ import { convocx } from '../../theme/convocx';
 import { ChannelsPage } from './ChannelsPage';
 import { ServicesPage } from './ServicesPage';
 import { LabelsPage } from './LabelsPage';
+import { TemplatesPage } from './TemplatesPage';
+import { CannedPage } from './CannedPage';
+import { CampaignsPage } from './CampaignsPage';
+import { NotificationsPage } from './NotificationsPage';
+import { KnowledgePage } from './KnowledgePage';
+import { CsatPage } from './CsatPage';
+import { HelpPage } from './HelpPage';
+import { ApiPage } from './ApiPage';
 
 let fetchMock: ReturnType<typeof vi.fn>;
 let patchedSettings: Record<string, unknown> | null = null;
@@ -47,6 +55,12 @@ function mockApi() {
     }
     if (url.startsWith('/api/admin/settings')) {
       return new Response(JSON.stringify({ 'oauth.whatsapp': { appId: '123', appSecret: 's3cret', active: true } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (url.startsWith('/api/channels/oauth/whatsapp/embedded/config')) {
+      return new Response(JSON.stringify({ configured: true, appId: 'app-1', version: 'v21.0' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (url.includes('/templates') && url.includes('/api/channels/oauth/whatsapp/')) {
+      return new Response(JSON.stringify({ templates: [{ id: 'wt-1', name: 'order_update', status: 'APPROVED', category: 'UTILITY', language: 'en_US', components: [{ type: 'BODY', text: 'Your order {{1}} is ready' }] }] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
     return new Response(JSON.stringify({ error: 'Not found' }), { status: 404 });
   });
@@ -90,19 +104,31 @@ describe('ChannelsPage (AllPost Social Accounts parity)', () => {
     expect(screen.getByRole('menuitem', { name: 'Delete' })).toBeTruthy();
   });
 
-  it('connect flow lists platforms then renders the dynamic credential form', async () => {
+  it('connect flow lists platforms; OAuth-only platforms show no credential fields', async () => {
     render(<Harness><ChannelsPage /></Harness>);
     await waitFor(() => expect(screen.getByTestId('channels-grid')).toBeTruthy(), { timeout: 3000 });
     fireEvent.click(screen.getByTestId('channels-connect'));
     expect(await screen.findByTestId('channels-platform-whatsapp')).toBeTruthy();
     fireEvent.click(screen.getByTestId('channels-platform-whatsapp'));
-    expect(await screen.findByTestId('channels-field-botToken')).toBeTruthy();
+    // WhatsApp is embedded-signup only: Meta's widget opens, no token fields,
+    // no manual Connect button — tokens are managed by OAuth Services.
+    expect(await screen.findByTestId('channels-wa-signup')).toBeTruthy();
+    expect(screen.queryByTestId('channels-field-botToken')).toBeNull();
+    expect(screen.queryByTestId('channels-connect-submit')).toBeNull();
+  });
+
+  it('manual platforms keep the credential form and submit through the API', async () => {
+    render(<Harness><ChannelsPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('channels-grid')).toBeTruthy(), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('channels-connect'));
+    fireEvent.click(await screen.findByTestId('channels-platform-website'));
+    expect(await screen.findByTestId('channels-field-domain')).toBeTruthy();
     fireEvent.click(screen.getByTestId('channels-connect-submit'));
     await waitFor(() => {
       const posts = fetchMock.mock.calls.filter(([u, i]) => String(u).startsWith('/api/channels') && (i?.method ?? 'GET') === 'POST');
-      expect(posts.length).toBe(0); // required botToken missing — no submit
+      expect(posts.length).toBe(0); // required domain missing — no submit
     });
-    fireEvent.change(screen.getByTestId('channels-field-botToken'), { target: { value: 'tok' } });
+    fireEvent.change(screen.getByTestId('channels-field-domain'), { target: { value: 'example.com' } });
     fireEvent.click(screen.getByTestId('channels-connect-submit'));
     await waitFor(() => {
       const posts = fetchMock.mock.calls.filter(([u, i]) => String(u).startsWith('/api/channels') && (i?.method ?? 'GET') === 'POST');
@@ -253,5 +279,255 @@ describe('LabelsPage (Tags & Labels manager)', () => {
       const deletes = fetchMock.mock.calls.filter(([u, i]) => String(u).startsWith('/api/labels/lb-3') && (i?.method ?? 'GET') === 'DELETE');
       expect(deletes.length).toBe(1);
     });
+  });
+});
+
+// ── Templates / Canned / Campaigns / Notifications / misc pages ─────────
+
+const waTemplates = [
+  { id: 'wt-1', name: 'order_update', status: 'APPROVED', category: 'UTILITY', language: 'en_US', components: [{ type: 'BODY', text: 'Your order {{1}} is ready' }] },
+  { id: 'wt-2', name: 'promo_march', status: 'PENDING', category: 'MARKETING', language: 'en_US', components: [{ type: 'BODY', text: 'Sale is live!' }] },
+];
+
+const templateRows = [
+  { id: 't-1', platform: 'email', category: 'Billing', name: 'Invoice ready', subject: 'Your invoice', body: 'Hi {{first_name}}, invoice attached.' },
+  { id: 't-2', platform: 'inline', category: 'Billing', name: 'Pay link', body: 'Pay here: {{conversation_subject}}' },
+  { id: 't-3', platform: 'inline', category: 'Support', name: 'Greeting', body: 'Hello {{first_name}}!' },
+];
+
+/** Mutable campaigns list so a send persists across reloads in tests. */
+const campaignRows = [
+  { id: 'cmp-1', name: 'March promo', channel_id: 'ch-1', template_id: null, segment_label_id: 'lb-1', body: 'March sale!', status: 'draft', total: 0, sent: 0, failed: 0, channel_name: 'Support WhatsApp', segment_name: 'VIP', template_name: null, created_at: 'now', updated_at: 'now' },
+];
+
+function pageMockApi() {
+  return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = (init?.method ?? 'GET').toUpperCase();
+    const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
+    if (url.startsWith('/api/templates/') && method === 'DELETE') return json({ deleted: true });
+    if (url.startsWith('/api/templates') && method === 'POST') {
+      const body = JSON.parse(String(init?.body ?? '{}'));
+      return json({ template: { id: 't-new', updated_at: 'now', created_at: 'now', subject: null, ...body } }, 201);
+    }
+    if (url.startsWith('/api/templates') && method === 'PATCH') {
+      const body = JSON.parse(String(init?.body ?? '{}'));
+      return json({ template: { id: url.split('/')[3], ...body } });
+    }
+    if (url.startsWith('/api/templates?platform=inline')) return json({ templates: templateRows.filter((t) => t.platform === 'inline') });
+    if (url.startsWith('/api/templates')) return json({ templates: templateRows });
+    if (url.startsWith('/api/campaigns/') && method === 'POST') {
+      const row = campaignRows.find((c) => c.id === url.split('/')[3]);
+      if (row) {
+        row.status = 'sent';
+        row.total = 3;
+        row.sent = 3;
+        row.failed = 0;
+        return json({ campaign: { ...row }, errors: [] });
+      }
+      return json({ campaign: { id: url.split('/')[3], status: 'sent', total: 3, sent: 3, failed: 0 } });
+    }
+    if (url.startsWith('/api/campaigns') && method === 'POST') {
+      const body = JSON.parse(String(init?.body ?? '{}'));
+      return json({ campaign: { id: 'cmp-new', status: 'draft', total: 0, sent: 0, failed: 0, body: body.body ?? 'from template', ...body } }, 201);
+    }
+    if (url.startsWith('/api/campaigns')) {
+      return json({ campaigns: campaignRows });
+    }
+    if (url.startsWith('/api/channels/oauth/whatsapp/ch-1/templates') && method === 'POST') {
+      const body = JSON.parse(String(init?.body ?? '{}'));
+      return json({ template: { id: 'wt-new', status: 'PENDING', category: 'UTILITY', language: 'en_US', components: [], name: body.name } }, 201);
+    }
+    if (url.includes('/api/channels/oauth/whatsapp/') && url.includes('/templates/')) return json({ deleted: true });
+    if (url.includes('/api/channels/oauth/whatsapp/') && url.includes('/templates')) return json({ templates: waTemplates });
+    if (url.startsWith('/api/channels/oauth/whatsapp/embedded/config')) return json({ configured: true, appId: 'app-1', version: 'v21.0' });
+    if (url.startsWith('/api/channels')) return json({ channels });
+    if (url.startsWith('/api/labels')) return json({ labels: [{ id: 'lb-1', name: 'VIP', color: '#e1306c' }] });
+    if (url.startsWith('/api/conversations')) {
+      return json({ data: [{ id: 'c1', status: 'open', subject: 'Order help', channel_name: 'Support WhatsApp', participant_data: { name: 'Ada' }, created_at: '2026-12-07T10:00:00Z', updated_at: '2026-12-07T11:00:00Z', unread_count: 0 }], total: 1, limit: 30, offset: 0 });
+    }
+    return json({ error: 'nf' }, 404);
+  });
+}
+
+describe('TemplatesPage (message templates + WhatsApp approval status)', () => {
+  beforeEach(() => {
+    fetchMock = pageMockApi();
+    vi.stubGlobal('fetch', fetchMock);
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('renders templates grouped by category', async () => {
+    render(<Harness><TemplatesPage /></Harness>);
+    await waitFor(() => expect(screen.getAllByTestId('templates-row').length).toBe(3), { timeout: 3000 });
+    expect(screen.getByText('Billing')).toBeTruthy();
+    expect(screen.getByText('Invoice ready')).toBeTruthy();
+  });
+
+  it('creates a template through the API with the chosen platform', async () => {
+    render(<Harness><TemplatesPage /></Harness>);
+    await waitFor(() => expect(screen.getAllByTestId('templates-row').length).toBe(3), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('templates-new'));
+    fireEvent.change(screen.getByTestId('templates-name-input'), { target: { value: 'Refund note' } });
+    fireEvent.click(screen.getByTestId('templates-token-first_name'));
+    fireEvent.click(screen.getByTestId('templates-save'));
+    await waitFor(() => {
+      const posts = fetchMock.mock.calls.filter(([u, i]) => String(u).startsWith('/api/templates') && (i?.method ?? 'GET') === 'POST');
+      expect(posts.length).toBe(1);
+      const sent = JSON.parse(String(posts[0][1]?.body));
+      expect(sent.name).toBe('Refund note');
+      expect(sent.body).toContain('{{first_name}}');
+    });
+  });
+
+  it('shows WhatsApp templates with their Meta approval status', async () => {
+    render(<Harness><TemplatesPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('templates-wa-section')).toBeTruthy(), { timeout: 3000 });
+    await waitFor(() => expect(screen.getAllByTestId('templates-wa-row').length).toBe(2), { timeout: 3000 });
+    expect((screen.getByTestId('templates-wa-status-order_update')).textContent).toBe('APPROVED');
+    expect((screen.getByTestId('templates-wa-status-promo_march')).textContent).toBe('PENDING');
+  });
+
+  it('submits a new WhatsApp template to Meta', async () => {
+    render(<Harness><TemplatesPage /></Harness>);
+    await waitFor(() => expect(screen.getAllByTestId('templates-wa-row').length).toBe(2), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('templates-wa-new'));
+    fireEvent.change(screen.getByTestId('templates-wa-name-input'), { target: { value: 'Delivery update' } });
+    fireEvent.change(screen.getByTestId('templates-wa-body-input'), { target: { value: 'Your parcel {{1}} arrives {{2}}.' } });
+    fireEvent.click(screen.getByTestId('templates-wa-save'));
+    await waitFor(() => {
+      const posts = fetchMock.mock.calls.filter(([u, i]) => String(u).includes('/api/channels/oauth/whatsapp/ch-1/templates') && (i?.method ?? 'GET') === 'POST');
+      expect(posts.length).toBe(1);
+      expect(JSON.parse(String(posts[0][1]?.body)).name).toBe('Delivery update');
+    });
+  });
+});
+
+describe('CannedPage (saved replies)', () => {
+  beforeEach(() => {
+    fetchMock = pageMockApi();
+    vi.stubGlobal('fetch', fetchMock);
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('renders inline saved replies grouped by category', async () => {
+    render(<Harness><CannedPage /></Harness>);
+    await waitFor(() => expect(screen.getAllByTestId('canned-row').length).toBe(2), { timeout: 3000 });
+    expect(screen.getByText('Pay link')).toBeTruthy();
+    expect(screen.queryByText('Invoice ready')).toBeNull();
+  });
+
+  it('creates a canned response pinned to the inline platform', async () => {
+    render(<Harness><CannedPage /></Harness>);
+    await waitFor(() => expect(screen.getAllByTestId('canned-row').length).toBe(2), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('canned-new'));
+    fireEvent.change(screen.getByTestId('canned-name-input'), { target: { value: 'Welcome' } });
+    fireEvent.change(screen.getByTestId('canned-body-input'), { target: { value: 'Hi {{first_name}}, welcome!' } });
+    fireEvent.click(screen.getByTestId('canned-save'));
+    await waitFor(() => {
+      const posts = fetchMock.mock.calls.filter(([u, i]) => String(u).startsWith('/api/templates') && (i?.method ?? 'GET') === 'POST');
+      expect(posts.length).toBe(1);
+      const sent = JSON.parse(String(posts[0][1]?.body));
+      expect(sent.platform).toBe('inline');
+      expect(sent.name).toBe('Welcome');
+    });
+  });
+});
+
+describe('CampaignsPage (segment broadcasts)', () => {
+  beforeEach(() => {
+    fetchMock = pageMockApi();
+    vi.stubGlobal('fetch', fetchMock);
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('renders campaigns with channel, segment and status', async () => {
+    render(<Harness><CampaignsPage /></Harness>);
+    await waitFor(() => expect(screen.getAllByTestId('campaigns-row').length).toBe(1), { timeout: 3000 });
+    expect(screen.getByText('March promo')).toBeTruthy();
+    expect(screen.getByTestId('campaigns-status-cmp-1').textContent).toBe('draft');
+  });
+
+  it('creates a campaign against a channel and segment', async () => {
+    render(<Harness><CampaignsPage /></Harness>);
+    await waitFor(() => expect(screen.getAllByTestId('campaigns-row').length).toBe(1), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('campaigns-new'));
+    fireEvent.change(screen.getByTestId('campaigns-name-input'), { target: { value: 'April promo' } });
+    fireEvent.change(screen.getByTestId('campaigns-body-input'), { target: { value: 'April deals are here' } });
+    fireEvent.click(screen.getByTestId('campaigns-save'));
+    await waitFor(() => {
+      const posts = fetchMock.mock.calls.filter(([u, i]) => String(u).startsWith('/api/campaigns') && (i?.method ?? 'GET') === 'POST');
+      expect(posts.length).toBe(1);
+      const sent = JSON.parse(String(posts[0][1]?.body));
+      expect(sent.name).toBe('April promo');
+      expect(sent.channelId).toBe('ch-1');
+    });
+  });
+
+  it('sends a campaign and reports the tally', async () => {
+    render(<Harness><CampaignsPage /></Harness>);
+    await waitFor(() => expect(screen.getAllByTestId('campaigns-row').length).toBe(1), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('campaigns-send-cmp-1'));
+    await waitFor(() => {
+      const sends = fetchMock.mock.calls.filter(([u, i]) => String(u).includes('/api/campaigns/cmp-1/send'));
+      expect(sends.length).toBe(1);
+    });
+    await waitFor(() => expect(screen.getByTestId('campaigns-status-cmp-1').textContent).toBe('sent'));
+  });
+});
+
+describe('Notifications / Knowledge / CSAT / Help / API pages', () => {
+  beforeEach(() => {
+    fetchMock = pageMockApi();
+    vi.stubGlobal('fetch', fetchMock);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
+
+  it('NotificationsPage shows the activity feed and toggles preferences', async () => {
+    render(<Harness><NotificationsPage /></Harness>);
+    await waitFor(() => expect(screen.getAllByTestId('notifications-row').length).toBe(1), { timeout: 3000 });
+    expect(screen.getByText(/Order help updated/)).toBeTruthy();
+    const toggle = screen.getByTestId('notifications-pref-newConversation').querySelector('input') as HTMLInputElement;
+    expect(toggle.checked).toBe(true);
+    fireEvent.click(toggle);
+    expect(toggle.checked).toBe(false);
+  });
+
+  it('KnowledgePage lists seeded articles and creates a new one', async () => {
+    render(<Harness><KnowledgePage /></Harness>);
+    await waitFor(() => expect(screen.getAllByTestId('knowledge-row').length).toBeGreaterThanOrEqual(2), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('knowledge-new'));
+    fireEvent.change(screen.getByTestId('knowledge-title-input'), { target: { value: 'SLA policy' } });
+    fireEvent.change(screen.getByTestId('knowledge-body-input'), { target: { value: 'We reply within 4 hours.' } });
+    fireEvent.click(screen.getByTestId('knowledge-save'));
+    await waitFor(() => expect(screen.getByText('SLA policy')).toBeTruthy());
+  });
+
+  it('CsatPage shows the snapshot cards and saves settings', async () => {
+    render(<Harness><CsatPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('csat-stats')).toBeTruthy(), { timeout: 3000 });
+    expect(screen.getByTestId('csat-avg').textContent).toBe('—');
+    const messageInput = screen.getByTestId('csat-message-input') as HTMLTextAreaElement;
+    fireEvent.change(messageInput, { target: { value: 'Rate us!' } });
+    expect((screen.getByTestId('csat-message-input') as HTMLTextAreaElement).value).toBe('Rate us!');
+  });
+
+  it('HelpPage renders guides with links', () => {
+    render(<Harness><HelpPage /></Harness>);
+    expect(screen.getAllByTestId('help-card').length).toBe(5);
+    expect(screen.getByTestId('help-contact')).toBeTruthy();
+  });
+
+  it('ApiPage generates and revokes tokens', () => {
+    render(<Harness><ApiPage /></Harness>);
+    fireEvent.change(screen.getByTestId('api-token-name'), { target: { value: 'Reporting' } });
+    fireEvent.click(screen.getByTestId('api-token-generate'));
+    expect(screen.getByTestId('api-token-reveal')).toBeTruthy();
+    expect(screen.getAllByTestId('api-token-row').length).toBe(1);
+    fireEvent.click(screen.getByTestId(/api-token-revoke-tok-/));
+    expect(screen.queryByTestId('api-token-row')).toBeNull();
   });
 });

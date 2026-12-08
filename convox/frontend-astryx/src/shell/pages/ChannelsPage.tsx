@@ -32,6 +32,12 @@ const OAUTH_KINDS: Record<string, { kind: 'meta' | 'gmail'; platform: string; la
   email: { kind: 'gmail', platform: 'email', label: 'Google' },
 };
 
+/** Platforms whose access tokens are managed by OAuth Services (Services
+ *  page / backend env) — users never paste token secrets for these. The
+ *  connect modal opens the provider's OAuth flow directly. Telegram, custom
+ *  email (IMAP/SMTP) and per-channel credentials (Twilio etc.) stay manual. */
+const OAUTH_ONLY_PLATFORMS = new Set(['facebook', 'instagram', 'whatsapp']);
+
 /** WhatsApp Embedded Signup (Meta) — loads the FB SDK and launches Meta's
  *  signup widget (the same flow AllPost uses); the result is provisioned
  *  through /api/channels/oauth/whatsapp/embedded/connect. Voice calling is
@@ -102,6 +108,8 @@ export function ChannelsPage(_props: ChannelsPageProps) {
   const [selectedPlatform, setSelectedPlatform] = useState<ChannelPlatform | null>(null);
   const [credentials, setCredentials] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
+  /** Custom email (IMAP/SMTP) is opt-in — OAuth (Gmail) is the default path. */
+  const [customEmail, setCustomEmail] = useState(false);
   const [oauth, setOauth] = useState<Record<string, OAuthState>>({});
   const [oauthBusy, setOauthBusy] = useState(false);
   const [embeddedCfg, setEmbeddedCfg] = useState<EmbeddedConfig | null>(null);
@@ -521,6 +529,7 @@ export function ChannelsPage(_props: ChannelsPageProps) {
                   className="ccx-channels__platform"
                   onClick={() => {
                     setSelectedPlatform(p);
+                    setCustomEmail(false);
                     if (OAUTH_KINDS[p.id]) void checkOauth(p.id);
                     if (p.id === 'whatsapp') void loadEmbeddedConfig();
                   }}
@@ -535,7 +544,11 @@ export function ChannelsPage(_props: ChannelsPageProps) {
                       ? 'Checking one-click connect…'
                       : OAUTH_KINDS[p.id] && oauth[p.id]?.configured
                         ? 'One-click connect available'
-                        : p.description}
+                        : p.id === 'whatsapp'
+                          ? 'Meta embedded signup — one step, nothing to paste'
+                          : OAUTH_ONLY_PLATFORMS.has(p.id)
+                            ? 'Connects via OAuth — nothing to paste'
+                            : p.description}
                   </span>
                 </button>
               ))}
@@ -569,14 +582,11 @@ export function ChannelsPage(_props: ChannelsPageProps) {
                     data-testid="channels-wa-voice"
                   />
                   <p className="ccx-channels__cred-desc">
-                    Opens Meta's embedded signup — the WhatsApp Business account is connected in one step. Voice calling can be requested with the second option.
+                    Opens Meta's embedded signup — the WhatsApp Business account is connected in one step. Voice calling can be requested with the second option. Access tokens are managed by OAuth Services; there is nothing to paste.
                   </p>
                 </div>
               )}
-              {selectedPlatform.id === 'whatsapp' && (
-                <p className="ccx-channels__cred-desc">Or connect with the manual form below.</p>
-              )}
-              {OAUTH_KINDS[selectedPlatform.id] && (
+              {selectedPlatform.id !== 'whatsapp' && OAUTH_KINDS[selectedPlatform.id] && (
                 <Button
                   label={oauthBusy ? 'Opening provider…' : `Connect with ${OAUTH_KINDS[selectedPlatform.id].label}`}
                   variant="primary"
@@ -585,24 +595,42 @@ export function ChannelsPage(_props: ChannelsPageProps) {
                   data-testid={`channels-oauth-${selectedPlatform.id}`}
                 />
               )}
-              {OAUTH_KINDS[selectedPlatform.id] && (
-                <p className="ccx-channels__cred-desc">Or connect with the manual form below.</p>
+              {selectedPlatform.id !== 'whatsapp' && OAUTH_ONLY_PLATFORMS.has(selectedPlatform.id) && (
+                <p className="ccx-channels__cred-desc">Access tokens are managed by OAuth Services — the provider's secure sign-in window opens; there are no credentials to paste.</p>
               )}
-              {(selectedPlatform.fields ?? []).map((field) => (
-                <TextInput
-                  key={field.key}
-                  label={field.label + (field.required ? ' *' : '')}
-                  type={field.type === 'number' ? 'text' : (field.type as 'text' | 'email' | 'password')}
-                  placeholder={field.placeholder}
-                  value={credentials[field.key] ?? ''}
-                  onChange={(v) => setCredentials((prev) => ({ ...prev, [field.key]: v }))}
-                  data-testid={`channels-field-${field.key}`}
-                />
-              ))}
-              <div className="ccx-channels__cred-actions">
-                <Button label="Back" variant="ghost" onClick={() => setSelectedPlatform(null)} />
-                <Button label="Connect" variant="primary" isDisabled={saving} onClick={() => void connect()} data-testid="channels-connect-submit" />
-              </div>
+              {selectedPlatform.id === 'email' && (
+                <div className="ccx-channels__cred-actions ccx-channels__cred-actions--start">
+                  <Button
+                    label={customEmail ? 'Use Google (OAuth) instead' : 'Use a custom email server (IMAP/SMTP) instead'}
+                    variant="ghost"
+                    onClick={() => setCustomEmail((v) => !v)}
+                    data-testid="channels-custom-email-toggle"
+                  />
+                </div>
+              )}
+              {selectedPlatform.id !== 'whatsapp' && (!OAUTH_ONLY_PLATFORMS.has(selectedPlatform.id) || (selectedPlatform.id === 'email' && customEmail)) &&
+                (selectedPlatform.fields ?? []).map((field) => (
+                  <TextInput
+                    key={field.key}
+                    label={field.label + (field.required ? ' *' : '')}
+                    type={field.type === 'number' ? 'text' : (field.type as 'text' | 'email' | 'password')}
+                    placeholder={field.placeholder}
+                    value={credentials[field.key] ?? ''}
+                    onChange={(v) => setCredentials((prev) => ({ ...prev, [field.key]: v }))}
+                    data-testid={`channels-field-${field.key}`}
+                  />
+                ))}
+              {(!OAUTH_ONLY_PLATFORMS.has(selectedPlatform.id) || (selectedPlatform.id === 'email' && customEmail)) && (
+                <div className="ccx-channels__cred-actions">
+                  <Button label="Back" variant="ghost" onClick={() => setSelectedPlatform(null)} />
+                  <Button label="Connect" variant="primary" isDisabled={saving} onClick={() => void connect()} data-testid="channels-connect-submit" />
+                </div>
+              )}
+              {(selectedPlatform.id === 'whatsapp' || (OAUTH_ONLY_PLATFORMS.has(selectedPlatform.id) && selectedPlatform.id !== 'email')) && (
+                <div className="ccx-channels__cred-actions">
+                  <Button label="Back" variant="ghost" onClick={() => setSelectedPlatform(null)} />
+                </div>
+              )}
             </form>
           )}
             </div></LayoutContent>
