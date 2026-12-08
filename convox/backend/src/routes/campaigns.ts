@@ -413,6 +413,59 @@ aiRouter.post('/brandvoice/autocomplete', async (req: AuthenticatedRequest, res)
   }
 });
 
+// Brand Voice test — generate a sample message using the workspace's saved
+// brand voice (AllPost 'Test Your Brand Voice'). 501 when no OPENAI_API_KEY.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+aiRouter.post('/brandvoice/test', async (req: AuthenticatedRequest, res) => {
+  const pg: Pool = (req.db ?? (req.app.locals.pg as Pool)) as Pool;
+  const { prompt } = req.body as { prompt?: string };
+  const apiKey = process.env.OPENAI_API_KEY;
+  if (!apiKey) {
+    res.status(501).json({ error: 'AI generation requires OPENAI_API_KEY on the server', code: 'AI_NOT_CONFIGURED' });
+    return;
+  }
+  try {
+    const bv = await getWorkspaceSetting<Record<string, unknown> | null>(pg, req.auth!.workspaceId, 'brandvoice', null);
+    const bits: string[] = [];
+    if (bv) {
+      if (bv.businessName) bits.push(`Business: ${bv.businessName}`);
+      if (bv.mission) bits.push(`Mission: ${bv.mission}`);
+      if (bv.industry) bits.push(`Industry: ${bv.industry}`);
+      if (bv.personality) bits.push(`Personality: ${bv.personality}`);
+      if (bv.toneFormality != null) bits.push(`Formality (0-10): ${bv.toneFormality}`);
+      if (bv.tonePlayfulness != null) bits.push(`Playfulness (0-10): ${bv.tonePlayfulness}`);
+      if (bv.toneDepth != null) bits.push(`Technical depth (0-10): ${bv.toneDepth}`);
+      if (bv.emojiUsage) bits.push(`Emoji usage: ${bv.emojiUsage}`);
+      if (bv.hashtagStrategy) bits.push(`Hashtag strategy: ${bv.hashtagStrategy}`);
+      if (Array.isArray(bv.wordsToAvoid) && bv.wordsToAvoid.length) bits.push(`Words to avoid: ${(bv.wordsToAvoid as string[]).join(', ')}`);
+      if (Array.isArray(bv.preferredCtas) && bv.preferredCtas.length) bits.push(`Preferred CTAs: ${(bv.preferredCtas as string[]).join(', ')}`);
+      if (Array.isArray(bv.examplePosts) && bv.examplePosts.length) bits.push(`Example posts for voice reference:\n${(bv.examplePosts as string[]).slice(0, 3).join('\n---\n')}`);
+    }
+    const aiRes = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+      body: JSON.stringify({
+        model: process.env.OPENAI_MODEL ?? 'gpt-4o-mini',
+        messages: [
+          { role: 'system', content: `Write a customer message in this brand's voice. Reply with the message text only. ${bits.join(' ')}` },
+          { role: 'user', content: prompt || 'Write a friendly check-in message to a customer.' },
+        ],
+        max_tokens: 200,
+      }),
+    });
+    const json = (await aiRes.json()) as { choices?: Array<{ message?: { content?: string } }> };
+    const text = json.choices?.[0]?.message?.content?.trim();
+    if (!text) {
+      res.status(502).json({ error: 'AI generation failed' });
+      return;
+    }
+    res.json({ text });
+  } catch (err: unknown) {
+    logger.error({ err }, 'Brand voice test failed');
+    res.status(500).json({ error: 'AI generation failed' });
+  }
+});
+
 export { templatesRouter, campaignsRouter, aiRouter };
 
 // ── AI ───────────────────────────────────────────────────────────────────

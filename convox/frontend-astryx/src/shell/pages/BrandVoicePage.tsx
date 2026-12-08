@@ -20,9 +20,14 @@ interface BrandVoice {
   targetAudience: string[];
   preferredTopics: string[];
   topicsToAvoid: string[];
+  wordsToAvoid: string[];
+  preferredCtas: string[];
+  examplePosts: string[];
   toneFormality: number;
   tonePlayfulness: number;
   toneDepth: number;
+  emojiUsage: string;
+  hashtagStrategy: string;
 }
 
 const DEFAULTS: BrandVoice = {
@@ -33,9 +38,14 @@ const DEFAULTS: BrandVoice = {
   targetAudience: [],
   preferredTopics: [],
   topicsToAvoid: [],
+  wordsToAvoid: [],
+  preferredCtas: [],
+  examplePosts: [''],
   toneFormality: 5,
   tonePlayfulness: 5,
   toneDepth: 5,
+  emojiUsage: 'Rare',
+  hashtagStrategy: 'Generic',
 };
 
 const SLIDERS: { key: 'toneFormality' | 'tonePlayfulness' | 'toneDepth'; label: string; hint: string }[] = [
@@ -106,13 +116,24 @@ export function BrandVoicePage(_props: BrandVoicePageProps) {
   const [saving, setSaving] = useState(false);
   const [autocompleting, setAutocompleting] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const [testPrompt, setTestPrompt] = useState('');
+  const [testOutput, setTestOutput] = useState('');
+  const [testing, setTesting] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
       const settings = await api.workspaceSettings();
       const bv = (settings.brandvoice ?? {}) as Partial<BrandVoice>;
-      setVoice({ ...DEFAULTS, ...bv, targetAudience: bv.targetAudience ?? [], preferredTopics: bv.preferredTopics ?? [], topicsToAvoid: bv.topicsToAvoid ?? [] });
+      setVoice({
+        ...DEFAULTS, ...bv,
+        targetAudience: bv.targetAudience ?? [],
+        preferredTopics: bv.preferredTopics ?? [],
+        topicsToAvoid: bv.topicsToAvoid ?? [],
+        wordsToAvoid: bv.wordsToAvoid ?? [],
+        preferredCtas: bv.preferredCtas ?? [],
+        examplePosts: bv.examplePosts?.length ? bv.examplePosts : [''],
+      });
       setDirty(false);
     } catch (err: unknown) {
       toast({ body: err instanceof Error ? err.message : 'Failed to load brand voice', type: 'error' });
@@ -141,6 +162,20 @@ export function BrandVoicePage(_props: BrandVoicePageProps) {
       toast({ body: err instanceof Error ? err.message : 'Save failed', type: 'error' });
     } finally {
       setSaving(false);
+    }
+  };
+
+  const runTest = async () => {
+    setTesting(true);
+    setTestOutput('');
+    try {
+      const { text } = await api.brandVoiceTest({ prompt: testPrompt.trim() || 'Write a friendly check-in message to a customer.' });
+      setTestOutput(text);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Generation failed';
+      toast({ body: /OPENAI_API_KEY|AI_NOT_CONFIGURED/i.test(msg) ? 'AI generation needs OPENAI_API_KEY on the server' : msg, type: 'error' });
+    } finally {
+      setTesting(false);
     }
   };
 
@@ -217,6 +252,73 @@ export function BrandVoicePage(_props: BrandVoicePageProps) {
                 <span className="ccx-brandvoice__slider-value">{toneLabel(voice[s.key])}</span>
               </div>
             ))}
+          </section>
+
+          <section className="ccx-brandvoice__section" data-testid="brandvoice-style2">
+            <label className="ccx-brandvoice__field" data-testid="brandvoice-emoji">
+              <span className="ccx-templates__field-label">Emoji Usage</span>
+              <select className="ccx-templates__wa-select" value={voice.emojiUsage} onChange={(e) => patch({ emojiUsage: e.target.value })}>
+                {['Rare', 'Occasional', 'Frequent'].map((v) => <option key={v} value={v}>{v}</option>)}
+              </select>
+            </label>
+            <label className="ccx-brandvoice__field" data-testid="brandvoice-hashtag">
+              <span className="ccx-templates__field-label">Hashtag Strategy</span>
+              <select className="ccx-templates__wa-select" value={voice.hashtagStrategy} onChange={(e) => patch({ hashtagStrategy: e.target.value })}>
+                {['Generic', 'Branded', 'Trending', 'None'].map((v) => <option key={v} value={v}>{v}</option>)}
+              </select>
+            </label>
+            <TagInput label="Words to Avoid" placeholder="Add word and press Enter" tags={voice.wordsToAvoid} onChange={(tags) => patch({ wordsToAvoid: tags })} testId="brandvoice-avoidwords" />
+            <TagInput label="Preferred CTAs" placeholder="Add CTA and press Enter" tags={voice.preferredCtas} onChange={(tags) => patch({ preferredCtas: tags })} testId="brandvoice-ctas" />
+          </section>
+
+          <section className="ccx-brandvoice__section" data-testid="brandvoice-examples">
+            <h2 className="ccx-templates__wa-title">Example Posts</h2>
+            <p className="ccx-channels__cred-desc">Paste real posts that represent your ideal voice.</p>
+            {voice.examplePosts.map((post, i) => (
+              <div className="ccx-brandvoice__example" key={i} data-testid={`brandvoice-example-${i}`}>
+                <div className="ccx-brandvoice__example-head">
+                  <span className="ccx-templates__field-label">Example Post {i + 1}</span>
+                  <button
+                    type="button"
+                    aria-label={`Delete example ${i + 1}`}
+                    onClick={() => patch({ examplePosts: voice.examplePosts.filter((_, j) => j !== i) })}
+                    data-testid={`brandvoice-example-delete-${i}`}
+                  >
+                    🗑
+                  </button>
+                </div>
+                <TextArea
+                  label=""
+                  value={post}
+                  onChange={(v) => patch({ examplePosts: voice.examplePosts.map((p, j) => (j === i ? v : p)) })}
+                />
+              </div>
+            ))}
+            <Button
+              label="Add Example Post"
+              variant="ghost"
+              onClick={() => patch({ examplePosts: [...voice.examplePosts, ''] })}
+              data-testid="brandvoice-example-add"
+            />
+          </section>
+
+          <section className="ccx-brandvoice__section" data-testid="brandvoice-test">
+            <h2 className="ccx-templates__wa-title">Test Your Brand Voice</h2>
+            <p className="ccx-channels__cred-desc">Try generating content to see how your brand voice settings affect the output. Make sure you have saved your settings before testing.</p>
+            <div className="ccx-brandvoice__test-row">
+              <input
+                className="ccx-api__name-input"
+                placeholder="Ask AI to write a sample message…"
+                value={testPrompt}
+                onChange={(e) => setTestPrompt(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void runTest(); } }}
+                data-testid="brandvoice-test-prompt"
+              />
+              <Button label={testing ? 'Writing…' : 'Write'} variant="primary" isDisabled={testing} onClick={() => void runTest()} data-testid="brandvoice-test-run" />
+            </div>
+            {testOutput && (
+              <div className="ccx-brandvoice__test-output" data-testid="brandvoice-test-output">{testOutput}</div>
+            )}
           </section>
 
           <div className="ccx-brandvoice__footer">

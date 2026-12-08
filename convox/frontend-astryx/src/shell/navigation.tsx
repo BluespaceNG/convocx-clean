@@ -103,31 +103,23 @@ export const NAV_SECTIONS: ShellNavSection[] = [
     ],
   },
   {
+    // Consolidated manage section (menu-count minimisation without losing
+    // features): Canned Responses live as a tab in Message Templates, CSAT
+    // is a section inside Reports, and OAuth Services + the Super Admin
+    // console moved into the top-right Admin Console.
     title: 'Manage',
     items: [
-      { name: 'teams', label: 'Teams', href: '#/teams', icon: NAV_ICONS.teams, adminOnly: true },
       { name: 'channels', label: 'Channels', href: '#/channels', icon: NAV_ICONS.channels, adminOnly: true },
       { name: 'templates', label: 'Message Templates', href: '#/templates', icon: NAV_ICONS.templates, adminOnly: true },
-      { name: 'canned', label: 'Canned Responses', href: '#/canned', icon: NAV_ICONS.canned, adminOnly: true },
       { name: 'labels', label: 'Tags & Labels', href: '#/labels', icon: NAV_ICONS.labels, adminOnly: true },
       { name: 'campaigns', label: 'Campaigns', href: '#/campaigns', icon: NAV_ICONS.campaigns, adminOnly: true },
       { name: 'knowledge', label: 'Knowledge Base', href: '#/knowledge', icon: NAV_ICONS.knowledge, adminOnly: true },
-      { name: 'csat', label: 'CSAT', href: '#/csat', icon: NAV_ICONS.csat, adminOnly: true },
-      { name: 'integrations', label: 'Integrations', href: '#/integrations', icon: NAV_ICONS.integrations, adminOnly: true },
       { name: 'brandvoice', label: 'Brand Voice', href: '#/brandvoice', icon: NAV_ICONS.brandvoice, adminOnly: true },
       { name: 'webhooks', label: 'Webhooks', href: '#/webhooks', icon: NAV_ICONS.webhooks, adminOnly: true },
-      { name: 'services', label: 'OAuth Services', href: '#/services', icon: NAV_ICONS.services, adminOnly: true, superAdminOnly: true },
+      { name: 'integrations', label: 'Integrations', href: '#/integrations', icon: NAV_ICONS.integrations, adminOnly: true },
     ],
   },
   {
-    title: 'Platform',
-    items: [
-      { name: 'super', label: 'Super Admin', href: '#/super', icon: NAV_ICONS.shield, adminOnly: true, superAdminOnly: true },
-    ],
-  },
-  {
-    // Settings and Billing moved to the top-left workspace dropdown
-    // (AllPost standard): the sidebar keeps only Help Centre here.
     title: 'Support',
     items: [
       { name: 'help', label: 'Help Centre', href: '#/help', icon: NAV_ICONS.help },

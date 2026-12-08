@@ -247,6 +247,88 @@ authRouter.get('/verify', async (req: Request, res: Response): Promise<void> => 
   }
 });
 
+// PATCH /api/auth/me — user settings (display name; avatar optional data URL).
+authRouter.patch(
+  '/me',
+  // @ts-expect-error TS2769 — Express v5 router overload incompatibility
+  authMiddleware(true),
+  async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+    const pg: Pool = req.app.locals.pg;
+    const { displayName, avatar } = req.body as { displayName?: string; avatar?: string | null };
+    try {
+      const sets: string[] = ['updated_at = NOW()'];
+      const values: unknown[] = [];
+      let i = 1;
+      if (displayName !== undefined) {
+        const trimmed = String(displayName).trim();
+        if (!trimmed || trimmed.length > 120) {
+          res.status(422).json({ error: 'Display name is required (max 120 chars)' });
+          return;
+        }
+        sets.push(`display_name = $${i++}`);
+        values.push(trimmed);
+      }
+      if (avatar !== undefined) {
+        if (avatar === null || avatar === '') {
+          sets.push(`avatar_url = NULL`);
+        } else if (typeof avatar === 'string' && avatar.startsWith('data:image/') && avatar.length <= 1_500_000) {
+          sets.push(`avatar_url = $${i++}`);
+          values.push(avatar);
+        } else {
+          res.status(422).json({ error: 'Avatar must be an image data URL up to ~1.5MB' });
+          return;
+        }
+      }
+      values.push(req.auth!.userId);
+      const { rows } = await pg.query<{ id: string; email: string; display_name: string; avatar_url: string | null }>(
+        `UPDATE users SET ${sets.join(', ')} WHERE id = $${i++} RETURNING id, email, display_name, avatar_url`,
+        values,
+      );
+      if (rows.length === 0) {
+        res.status(404).json({ error: 'User not found' });
+        return;
+      }
+      res.json({ user: rows[0] });
+    } catch (err: unknown) {
+      logger.error({ err }, 'Failed to update user settings');
+      res.status(500).json({ error: 'Failed to update profile' });
+    }
+  },
+);
+
+// POST /api/auth/change-password — user settings (requires the current one).
+authRouter.post(
+  '/change-password',
+  // @ts-expect-error TS2769 — Express v5 router overload incompatibility
+  authMiddleware(true),
+  async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+    const pg: Pool = req.app.locals.pg;
+    const { currentPassword, newPassword } = req.body as { currentPassword?: string; newPassword?: string };
+    if (!newPassword || String(newPassword).length < 8) {
+      res.status(422).json({ error: 'New password must be at least 8 characters' });
+      return;
+    }
+    try {
+      const row = await pg.query<{ password_hash: string }>(
+        'SELECT password_hash FROM users WHERE id = $1',
+        [req.auth!.userId],
+      );
+      const valid = row.rows[0] ? await bcrypt.compare(String(currentPassword ?? ''), row.rows[0].password_hash) : false;
+      if (!valid) {
+        res.status(401).json({ error: 'Current password is incorrect' });
+        return;
+      }
+      const hash = await bcrypt.hash(String(newPassword), 12);
+      await pg.query('UPDATE users SET password_hash = $2, updated_at = NOW() WHERE id = $1', [req.auth!.userId, hash]);
+      logger.info({ userId: req.auth!.userId }, 'Password changed');
+      res.json({ changed: true });
+    } catch (err: unknown) {
+      logger.error({ err }, 'Failed to change password');
+      res.status(500).json({ error: 'Failed to change password' });
+    }
+  },
+);
+
 authRouter.get(
   '/me',
   // @ts-expect-error TS2769 — Express v5 router overload incompatibility

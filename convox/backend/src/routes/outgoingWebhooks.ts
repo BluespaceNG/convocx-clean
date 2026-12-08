@@ -25,7 +25,9 @@ export type WebhookEvent =
   | 'conversation.resolved'
   | 'campaign.sent'
   | 'channel.connected'
-  | 'channel.deleted';
+  | 'channel.deleted'
+  | 'user.created'
+  | 'workspace.created';
 
 export const WEBHOOK_EVENTS: WebhookEvent[] = [
   'conversation.created',
@@ -35,6 +37,8 @@ export const WEBHOOK_EVENTS: WebhookEvent[] = [
   'campaign.sent',
   'channel.connected',
   'channel.deleted',
+  'user.created',
+  'workspace.created',
 ];
 
 interface OutgoingWebhookRow {
@@ -208,8 +212,11 @@ export async function dispatchWebhook(
 ): Promise<DeliveryResult[]> {
   let webhooks: OutgoingWebhookRow[] = [];
   try {
+    // Workspace webhooks for the account + APP-LEVEL (system) webhooks
+    // (account_id IS NULL) subscribed to the same event.
     const { rows } = await pool.query<OutgoingWebhookRow>(
-      'SELECT * FROM outgoing_webhooks WHERE account_id = $1 AND active = TRUE',
+      `SELECT * FROM outgoing_webhooks
+       WHERE active = TRUE AND (account_id = $1 OR account_id IS NULL)`,
       [accountId],
     );
     webhooks = rows.filter((w) => (w.events ?? []).includes(event));
