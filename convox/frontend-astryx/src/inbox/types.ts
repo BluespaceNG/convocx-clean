@@ -70,6 +70,39 @@ export interface Label {
   color: string;
 }
 
+export interface Channel {
+  id: string;
+  name: string;
+  platform: string;
+  platformMetadata?: Record<string, unknown> | null;
+  isActive: boolean;
+  connectionStatus: string;
+  portalInboxId: number | null;
+  connectionError?: string | null;
+  lastConnectedAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ChannelPlatformField {
+  key: string;
+  label: string;
+  type: 'text' | 'email' | 'number' | 'password';
+  required?: boolean;
+  placeholder?: string;
+  default?: string;
+}
+
+export interface ChannelPlatform {
+  id: string;
+  name: string;
+  description?: string;
+  icon?: string;
+  oauth?: boolean;
+  oauthPlatform?: string;
+  fields?: ChannelPlatformField[];
+}
+
 export interface TeamMember {
   id: string;
   email: string;
