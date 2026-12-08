@@ -2,9 +2,9 @@ import { test, expect } from '@playwright/test';
 
 const API_BASE = process.env.API_BASE || 'http://localhost:3001';
 
-test.const byTier = (plans: Array<{ tier: string }>, tier: string) => plans.find((p) => p.tier === tier) as Record<string, { monthly?: number; annual?: number; currency?: string; limits?: Record<string, unknown> }>;
+const byTier = (plans: Array<{ tier: string }>, tier: string) => plans.find((p) => p.tier === tier) as Record<string, { monthly?: number; annual?: number; currency?: string; limits?: Record<string, unknown> }>;
 
-describe('Billing E2E', () => {
+test.describe('Billing E2E', () => {
   test.describe('Pricing page', () => {
     test('pricing page shows three plan tiers', async ({ page }) => {
       await page.goto('/pricing');
