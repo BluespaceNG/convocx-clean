@@ -25,7 +25,7 @@ import { useAuth } from '../inbox/auth';
 import { api, tokenPayload, setToken } from '../inbox/api';
 import { useHashRoute, routeByName, DEFAULT_ROUTE, type ShellRoute } from './router';
 import { usePageMeta } from './usePageMeta';
-import { visibleNavSections, isAdminRole } from './navigation';
+import { visibleNavSections, isAdminRole, isSuperAdminRole } from './navigation';
 import { pageFor } from './pages';
 import { ComposeConversationDialog } from './pages/ComposeConversation';
 import './shell.css';
@@ -380,6 +380,11 @@ export function Shell({ mode, onToggleMode }: ShellProps) {
   const isAdmin = isAdminRole(user?.role);
   if (adminOnly && !isAdmin) {
     route = routeByName(DEFAULT_ROUTE);
+  }
+  // Super-admin-only pages bounce non-super-admins with a clear notice
+  // instead of an API 403 (Services / Super Admin console).
+  if (['services', 'super'].includes(route.name) && !isSuperAdminRole(user?.role)) {
+    route = { ...routeByName(DEFAULT_ROUTE) };
   }
   usePageMeta(route.title, route.description);
 

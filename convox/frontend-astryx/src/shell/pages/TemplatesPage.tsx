@@ -54,6 +54,21 @@ const TOKEN_GROUPS: { group: string; tokens: string[] }[] = [
   { group: 'Date', tokens: ['current_date', 'current_time'] },
 ];
 
+/** Sample values for token previews (AllPost-style dummy fill). */
+const TOKEN_SAMPLES: Record<string, string> = {
+  first_name: 'Ade', last_name: 'Okafor', email: 'ade@example.com', phone: '+234 801 234 5678',
+  conversation_subject: 'Order #1043', conversation_channel: 'WhatsApp', last_message: 'Where is my order?',
+  agent_name: 'Tunde', workspace_name: 'Acme Support',
+  current_date: new Date().toLocaleDateString(), current_time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+};
+
+/** Replace {{tokens}} with sample values; numbered {{1}} slots get Slot 1, 2… */
+function previewText(body: string): string {
+  return body
+    .replace(/\{\{(\d+)\}\}/g, (_, n) => `Sample ${n}`)
+    .replace(/\{\{([a-z_]+)\}\}/gi, (_, key) => TOKEN_SAMPLES[key.toLowerCase()] ?? `Sample ${key}`);
+}
+
 const PLATFORMS: { value: string; label: string }[] = [
   { value: 'inline', label: 'Any channel (inline)' },
   { value: 'email', label: 'Email' },
@@ -109,6 +124,7 @@ export function TemplatesPage(_props: TemplatesPageProps) {
   const [waFooter, setWaFooter] = useState('');
   const [waSaving, setWaSaving] = useState(false);
   const [waDeleting, setWaDeleting] = useState<WhatsAppTemplate | null>(null);
+  const [waSyncing, setWaSyncing] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -133,6 +149,24 @@ export function TemplatesPage(_props: TemplatesPageProps) {
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  /** Re-pull the channel's templates straight from Meta Cloud API — picks up
+   *  approvals/rejections that happened since the last look (created via
+   *  webhook on Meta's side or manually in Meta Business Manager). */
+  const syncWa = async () => {
+    if (!waChannelId) return;
+    setWaSyncing(true);
+    try {
+      const { templates: rows } = await api.listWhatsAppTemplates(waChannelId);
+      setWaTemplates(rows ?? []);
+      const approved = (rows ?? []).filter((x) => x.status === 'APPROVED').length;
+      toast({ body: `Synced from Meta — ${rows?.length ?? 0} templates (${approved} approved)` });
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Sync failed', type: 'error' });
+    } finally {
+      setWaSyncing(false);
+    }
+  };
 
   const loadWaTemplates = useCallback(async (channelId: string) => {
     if (!channelId) return;
@@ -308,7 +342,7 @@ export function TemplatesPage(_props: TemplatesPageProps) {
                   <Button label={`Delete ${t.name}`} isIconOnly variant="ghost" icon={<TrashIcon />} onClick={() => setDeleting(t)} data-testid={`templates-delete-${t.id}`} />
                 </span>
               </div>
-              <div className="ccx-templates__card-body">{t.body}</div>
+              <div className="ccx-templates__card-body">{previewText(t.body)}</div>
               <div className="ccx-templates__card-actions">
                 <span className={`ccx-templates__platform ccx-templates__platform--${t.platform}`}>{t.category || 'General'}</span>
                 <Button label={`Use ${t.name}`} variant="primary" size="sm" onClick={() => void useTemplate(t)} data-testid={`templates-use-${t.id}`} />
@@ -350,13 +384,22 @@ export function TemplatesPage(_props: TemplatesPageProps) {
                   ))}
                 </select>
               </div>
-              <Button
-                label="New WhatsApp template"
-                icon={<PlusIcon />}
-                variant="primary"
-                onClick={() => setWaEditorOpen(true)}
-                data-testid="templates-wa-new"
-              />
+              <div className="ccx-templates__row-actions">
+                <Button
+                  label={waSyncing ? 'Syncing…' : 'Sync from Meta'}
+                  variant="ghost"
+                  isDisabled={waSyncing || !waChannelId}
+                  onClick={() => void syncWa()}
+                  data-testid="templates-wa-sync"
+                />
+                <Button
+                  label="New WhatsApp template"
+                  icon={<PlusIcon />}
+                  variant="primary"
+                  onClick={() => setWaEditorOpen(true)}
+                  data-testid="templates-wa-new"
+                />
+              </div>
             </div>
             {waLoading ? (
               <div className="ccx-channels__state" data-testid="templates-wa-loading">Loading templates from Meta…</div>
@@ -380,7 +423,9 @@ export function TemplatesPage(_props: TemplatesPageProps) {
                           {t.status}
                         </span>
                       </div>
-                      <span className="ccx-templates__body-preview">{waBodyText(t)}</span>
+                      <span className="ccx-templates__body-preview" data-testid={`templates-wa-preview-${t.name}`}>
+                        {previewText(waBodyText(t))}
+                      </span>
                       <span className="ccx-templates__wa-meta">
                         {t.category || '—'} · {t.language || '—'}
                       </span>

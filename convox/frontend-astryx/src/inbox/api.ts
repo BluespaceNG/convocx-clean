@@ -222,18 +222,19 @@ export const api = {
   },
 
   // ── Labels ───────────────────────────────────────────────────────────
-  listLabels(): Promise<{ labels: Label[] }> {
-    return request<{ labels: Label[] }>('/api/labels');
+  listLabels(params?: { kind?: 'label' | 'tag' }): Promise<{ labels: Label[] }> {
+    const suffix = params?.kind ? `?kind=${params.kind}` : '';
+    return request<{ labels: Label[] }>(`/api/labels${suffix}`);
   },
 
-  createLabel(payload: { name: string; color: string }): Promise<{ label: Label }> {
+  createLabel(payload: { name: string; color: string; kind?: 'label' | 'tag' }): Promise<{ label: Label }> {
     return request<{ label: Label }>('/api/labels', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
   },
 
-  updateLabel(id: string, payload: { name?: string; color?: string }): Promise<{ label: Label }> {
+  updateLabel(id: string, payload: { name?: string; color?: string; kind?: 'label' | 'tag' }): Promise<{ label: Label }> {
     return request<{ label: Label }>(`/api/labels/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: JSON.stringify(payload),
@@ -376,11 +377,11 @@ export const api = {
 
   // ── Team invites ──────────────────────────────────────────────────────
   listInvites(): Promise<{ invites: { id: string; email: string; role: string; expiresAt: string; createdAt: string }[] }> {
-    return request('/api/team/invites');
+    return request('/api/teams/invites');
   },
 
   inviteMember(payload: { email: string; role: 'admin' | 'agent' }): Promise<{ invite: { id: string; email: string; role: string } }> {
-    return request('/api/team/invite', {
+    return request('/api/teams/invite', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
@@ -578,10 +579,25 @@ export const api = {
     return request('/api/auth/workspaces-managed');
   },
 
-  renameWorkspace(name: string): Promise<{ workspace: { id: string; name: string }; token: string }> {
+  renameWorkspace(name: string, avatar?: string | null): Promise<{ workspace: { id: string; name: string; avatarUrl?: string | null }; token: string }> {
     return request('/api/auth/workspaces-managed/current', {
       method: 'PATCH',
-      body: JSON.stringify({ name }),
+      body: JSON.stringify(avatar === undefined ? { name } : { name, avatar }),
+    });
+  },
+
+  /** Upload a workspace avatar (client resizes to 256px, sends a data URL). */
+  uploadWorkspaceAvatar(dataUrl: string): Promise<{ workspace: { avatarUrl?: string | null } }> {
+    return request('/api/auth/workspaces-managed/current', {
+      method: 'PATCH',
+      body: JSON.stringify({ name: ' ', avatar: dataUrl }),
+    });
+  },
+
+  removeWorkspaceAvatar(): Promise<{ workspace: { avatarUrl?: string | null } }> {
+    return request('/api/auth/workspaces-managed/current', {
+      method: 'PATCH',
+      body: JSON.stringify({ name: ' ', avatar: null }),
     });
   },
 

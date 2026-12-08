@@ -31,16 +31,16 @@
       "activeFormula": "color-mix(in srgb, var(--color-primary-500) 72%, black)"
     },
     "accent": {
-      "$doc": "Allpost --color-accent #84e9f5 (single value on the live theme). fg values pair text with accent surfaces exactly as Mixpost does (fg-accent).",
-      "base": "#84e9f5",
+      "$doc": "Brand green (the logo colour) — used by checkbox fills and accent UI. Was Allpost #84e9f5; unified to the ConvoCX green so controls match the brand.",
+      "base": "#1db954",
       "fgLight": "color-mix(in srgb, var(--color-accent) 45%, black)",
-      "fgLightFallback": "#3b696e",
+      "fgLightFallback": "#14682f",
       "fgDark": "color-mix(in srgb, var(--color-accent) 80%, white)",
-      "fgDarkFallback": "#9dedf7",
+      "fgDarkFallback": "#7fe6a1",
       "muted": "color-mix(in srgb, var(--color-accent) 20%, transparent)",
-      "mutedFallback": "#84e9f533",
-      "on": "#06222a",
-      "$docOn": "Text ON an accent surface — near-black cyan ink, readable on #84e9f5 in both modes."
+      "mutedFallback": "#1db95433",
+      "on": "#ffffff",
+      "$docOn": "Text ON an accent surface — white ink, readable on the brand green in both modes."
     },
     "status": {
       "$doc": "fg values are Mixpost's own (light theme). Dark fg values are Mixpost's [data-appearance=dark] set. muted = Mixpost '25% over surface' formula.",

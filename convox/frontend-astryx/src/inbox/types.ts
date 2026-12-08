@@ -79,6 +79,8 @@ export interface Label {
   id: string;
   name: string;
   color: string;
+  /** 'label' = coloured conversation group; 'tag' = plain keyword chip. */
+  kind?: 'label' | 'tag';
 }
 
 export interface Channel {

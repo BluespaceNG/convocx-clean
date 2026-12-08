@@ -27,7 +27,8 @@ labelsRouter.use(authMiddleware(true));
 labelsRouter.get('/', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const pg: Db = req.db ?? (req.app.locals.pg as Pool);
-    const labels = await listLabels(pg, req.auth!.workspaceId ?? null);
+    const kind = req.query.kind === 'tag' ? 'tag' : req.query.kind === 'label' ? 'label' : undefined;
+    const labels = await listLabels(pg, req.auth!.workspaceId ?? null, kind);
     res.json({ labels });
   } catch (err: any) {
     logger.error({ err }, 'Failed to list labels');
@@ -40,8 +41,8 @@ labelsRouter.get('/', async (req: AuthenticatedRequest, res: Response) => {
 labelsRouter.post('/', validate(createLabelSchema), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const pg: Db = req.db ?? (req.app.locals.pg as Pool);
-    const { name, color } = req.body;
-    const label = await createLabel(pg, req.auth!.workspaceId ?? null, name, color ?? '#6366f1', req.auth!.userId);
+    const { name, color, kind } = req.body;
+    const label = await createLabel(pg, req.auth!.workspaceId ?? null, name, color ?? '#6366f1', req.auth!.userId, kind === 'tag' ? 'tag' : 'label');
     res.status(201).json({ label });
   } catch (err: any) {
     logger.error({ err }, 'Failed to create label');

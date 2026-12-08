@@ -11,7 +11,7 @@
  * team members/invites, workspace rename/delete. Receipts render an honest
  * empty state until payment history lands in the backend.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Button,
   Dialog,
@@ -100,15 +100,19 @@ export function WorkspaceSettingsPage(_props: WorkspaceSettingsPageProps) {
 /* ── Settings: details (avatar placeholder, name, save) + Usage in API ── */
 function SettingsSection() {
   const toast = useToast();
-  const [account, setAccount] = useState<{ accountId?: string; accountName?: string; userEmail?: string } | Record<string, unknown> | null>(null);
+  const [account, setAccount] = useState<Record<string, unknown> | null>(null);
   const [name, setName] = useState('');
+  const [avatar, setAvatar] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
 
   const load = useCallback(async () => {
     try {
       const acc = await api.getAccount();
       setAccount(acc.account);
-      setName(String(acc.account.accountName ?? ''));
+      setName(String((acc.account as { accountName?: string }).accountName ?? ''));
+      setAvatar(((acc.account as { avatarUrl?: string }).avatarUrl) ?? null);
     } catch (err: unknown) {
       toast({ body: err instanceof Error ? err.message : 'Failed to load workspace', type: 'error' });
     }
@@ -119,12 +123,38 @@ function SettingsSection() {
     void load();
   }, [load]);
 
+  /** Resize the chosen image to 256px (square) and return a data URL. */
+  const pickAvatar = async (file: File) => {
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(new Error('Could not read the file'));
+        reader.readAsDataURL(file);
+      });
+      const img = new Image();
+      img.src = dataUrl;
+      await img.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = 256;
+      canvas.height = 256;
+      const ctx2d = canvas.getContext('2d');
+      if (!ctx2d) throw new Error('Canvas unavailable');
+      const side = Math.min(img.width, img.height);
+      ctx2d.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, 256, 256);
+      setAvatar(canvas.toDataURL('image/png'));
+      setDirty(true);
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Avatar failed', type: 'error' });
+    }
+  };
+
   const save = async () => {
-    const trimmed = name.trim();
+    const trimmed = name.trim() || String((account as { accountName?: string })?.accountName ?? '');
     if (!trimmed) return;
     setSaving(true);
     try {
-      const { token } = await api.renameWorkspace(trimmed);
+      const { token } = await api.renameWorkspace(trimmed, avatar);
       setToken(token);
       toast({ body: 'Workspace updated' });
       setTimeout(() => window.location.reload(), 500);
@@ -151,8 +181,30 @@ function SettingsSection() {
       <p className="ccx-channels__cred-desc">You can change basic information.</p>
       <div className="ccx-wssettings__detail-row">
         <span className="ccx-wssettings__detail-label">Avatar</span>
-        <span className="ccx-wssettings__avatar">{(name || 'W').charAt(0).toUpperCase()}</span>
-        <span className="ccx-channels__cred-desc">A square image works best — up to 5 MB. Avatar upload arrives with the media library.</span>
+        {avatar ? (
+          <img className="ccx-wssettings__avatar" src={avatar} alt="Workspace avatar" data-testid="ws-settings-avatar" />
+        ) : (
+          <span className="ccx-wssettings__avatar">{(name || 'W').charAt(0).toUpperCase()}</span>
+        )}
+        <span className="ccx-wssettings__avatar-actions">
+          <Button label="Replace" variant="ghost" size="sm" onClick={() => fileRef.current?.click()} data-testid="ws-avatar-replace" />
+          {avatar && (
+            <Button label="Remove" variant="ghost" size="sm" onClick={() => { setAvatar(null); setDirty(true); }} data-testid="ws-avatar-remove" />
+          )}
+        </span>
+        <span className="ccx-channels__cred-desc">A square image works best. JPG, PNG, GIF or WebP, up to 5 MB.</span>
+        <input
+          ref={fileRef}
+          type="file"
+          accept="image/*"
+          hidden
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f) void pickAvatar(f);
+            e.target.value = '';
+          }}
+          data-testid="ws-avatar-input"
+        />
       </div>
       <div className="ccx-wssettings__detail-row">
         <span className="ccx-wssettings__detail-label">Name</span>
@@ -160,7 +212,7 @@ function SettingsSection() {
           <TextInput label="" value={name} onChange={setName} data-testid="ws-settings-name" />
         </div>
       </div>
-      <Button label="Save" variant="primary" isDisabled={saving || !name.trim()} onClick={() => void save()} data-testid="ws-settings-save" />
+      <Button label="Save" variant="primary" isDisabled={saving || (!name.trim() && !dirty)} onClick={() => void save()} data-testid="ws-settings-save" />
       </section>
 
       <section className="ccx-wssettings__card" data-testid="ws-settings-api">

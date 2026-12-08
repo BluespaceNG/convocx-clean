@@ -9,6 +9,7 @@ export interface Label {
   workspace_id: string | null;
   name: string;
   color: string;
+  kind: 'label' | 'tag';
   created_by: string | null;
   created_at: string;
   updated_at: string;
@@ -19,6 +20,7 @@ interface LabelRow {
   workspace_id: string | null;
   name: string;
   color: string;
+  kind: 'label' | 'tag';
   created_by: string | null;
   created_at: string;
   updated_at: string;
@@ -30,17 +32,25 @@ function mapLabel(row: LabelRow): Label {
     workspace_id: row.workspace_id,
     name: row.name,
     color: row.color,
+    kind: row.kind ?? 'label',
     created_by: row.created_by,
     created_at: row.created_at,
     updated_at: row.updated_at,
   };
 }
 
-export async function listLabels(pg: Db, workspaceId: string | null): Promise<Label[]> {
-  const result = await pg.query<LabelRow>(
-    'SELECT * FROM labels WHERE workspace_id = $1 ORDER BY name ASC',
-    [workspaceId],
-  );
+export async function listLabels(pg: Db, workspaceId: string | null, kind?: 'label' | 'tag'): Promise<Label[]> {
+  // kind filter: 'label' = coloured conversation groups, 'tag' = plain
+  // keyword chips. Undefined returns everything (back-compat).
+  const result = kind
+    ? await pg.query<LabelRow>(
+        'SELECT * FROM labels WHERE workspace_id = $1 AND kind = $2 ORDER BY name ASC',
+        [workspaceId, kind],
+      )
+    : await pg.query<LabelRow>(
+        'SELECT * FROM labels WHERE workspace_id = $1 ORDER BY name ASC',
+        [workspaceId],
+      );
   return result.rows.map(mapLabel);
 }
 
@@ -58,12 +68,15 @@ export async function createLabel(
   name: string,
   color: string,
   userId: string,
+  kind: 'label' | 'tag' = 'label',
 ): Promise<Label> {
+  // Tags are plain keyword chips — force the neutral channel grey.
+  const safeColor = kind === 'tag' ? '#6b6b80' : (color || '#6366f1');
   const result = await pg.query<LabelRow>(
-    `INSERT INTO labels (workspace_id, name, color, created_by)
-     VALUES ($1, $2, $3, $4)
+    `INSERT INTO labels (workspace_id, name, color, created_by, kind)
+     VALUES ($1, $2, $3, $4, $5)
      RETURNING *`,
-    [workspaceId, name, color || '#6366f1', userId],
+    [workspaceId, name, safeColor, userId, kind],
   );
   return mapLabel(result.rows[0]);
 }
@@ -158,7 +171,7 @@ export async function getConversationLabelIds(pg: Db, conversationIds: string[])
   const map = new Map<string, Label[]>();
   for (const row of result.rows) {
     const list = map.get(row.conversation_id) ?? [];
-    list.push({ id: row.id, workspace_id: null, name: row.name, color: row.color, created_by: null, created_at: '', updated_at: '' });
+    list.push({ id: row.id, workspace_id: null, name: row.name, color: row.color, kind: ((row as { kind?: 'label' | 'tag' }).kind ?? 'label'), created_by: null, created_at: '', updated_at: '' });
     map.set(row.conversation_id, list);
   }
   return map;

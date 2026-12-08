@@ -50,6 +50,9 @@ export function LabelsPage(_props: LabelsPageProps) {
   const toast = useToast();
   const [labels, setLabels] = useState<Label[]>([]);
   const [loading, setLoading] = useState(true);
+  /** AllPost splits the manager: Labels = coloured conversation groups,
+   *  Tags = plain keyword chips. One backend table, two tabs. */
+  const [tab, setTab] = useState<'label' | 'tag'>('label');
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [editorOpen, setEditorOpen] = useState(false);
@@ -66,8 +69,8 @@ export function LabelsPage(_props: LabelsPageProps) {
     setLoading(true);
     setError(null);
     try {
-      const { labels: rows } = await api.listLabels();
-      setLabels(rows);
+      const { labels: rows } = await api.listLabels({ kind: tab });
+      setLabels(rows ?? []);
       // Best-effort usage counts from conversations (labels embedded there).
       try {
         const page = await api.listConversations({});
@@ -87,12 +90,12 @@ export function LabelsPage(_props: LabelsPageProps) {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [tab]);
 
   useEffect(() => {
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [load]);
 
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -103,7 +106,7 @@ export function LabelsPage(_props: LabelsPageProps) {
   const openCreate = () => {
     setEditingId(null);
     setDraftName('');
-    setDraftColor(PALETTE[Math.floor(Math.random() * PALETTE.length)]);
+    setDraftColor(tab === 'tag' ? '#6b6b80' : PALETTE[Math.floor(Math.random() * PALETTE.length)]);
     setEditorOpen(true);
   };
 
@@ -123,10 +126,10 @@ export function LabelsPage(_props: LabelsPageProps) {
     setSaving(true);
     try {
       if (editingId) {
-        await api.updateLabel(editingId, { name, color: draftColor });
+        await api.updateLabel(editingId, { name, color: draftColor, kind: tab });
         toast({ body: 'Label updated' });
       } else {
-        await api.createLabel({ name, color: draftColor });
+        await api.createLabel({ name, color: draftColor, kind: tab });
         toast({ body: 'Label created' });
       }
       setEditorOpen(false);
@@ -154,8 +157,12 @@ export function LabelsPage(_props: LabelsPageProps) {
   return (
     <div className="ccx-labels">
       <div className="ccx-labels__toolbar">
+        <div className="ccx-labels__tabs" data-testid="labels-tabs">
+          <button type="button" className={tab === 'label' ? 'is-active' : ''} onClick={() => setTab('label')} data-testid="labels-tab-label">Labels</button>
+          <button type="button" className={tab === 'tag' ? 'is-active' : ''} onClick={() => setTab('tag')} data-testid="labels-tab-tag">Tags</button>
+        </div>
         <Button
-          label="New label"
+          label={tab === 'tag' ? 'New tag' : 'New label'}
           icon={<PlusIcon />}
           variant="primary"
           onClick={openCreate}
@@ -208,11 +215,15 @@ export function LabelsPage(_props: LabelsPageProps) {
 
       <Dialog isOpen={editorOpen} onOpenChange={setEditorOpen} width={420}>
         <Layout
-          header={<DialogHeader title={editingId ? 'Edit label' : 'New label'} onOpenChange={setEditorOpen} />}
+          header={<DialogHeader title={editingId ? (tab === 'tag' ? 'Edit tag' : 'Edit label') : tab === 'tag' ? 'New tag' : 'New label'} onOpenChange={setEditorOpen} />}
           content={
             <LayoutContent>
               <div className="ccx-labels__editor">
                 <TextInput label="Label name" value={draftName} onChange={setDraftName} data-testid="labels-name-input" />
+                {tab === 'tag' ? (
+                  <span className="ccx-channels__cred-desc">Tags are plain keyword chips — no colour, searchable from the queue.</span>
+                ) : (
+                <>
                 <div className="ccx-labels__field-label">Colour</div>
                 <div className="ccx-labels__palette" data-testid="labels-palette">
                   {PALETTE.map((color, index) => (
@@ -227,6 +238,8 @@ export function LabelsPage(_props: LabelsPageProps) {
                     />
                   ))}
                 </div>
+                </>
+                )}
                 <div className="ccx-labels__preview">
                   <span className="ccx-labels__dot" style={{ background: draftColor }} />
                   <span className="ccx-labels__chip" style={{ background: draftColor }}>

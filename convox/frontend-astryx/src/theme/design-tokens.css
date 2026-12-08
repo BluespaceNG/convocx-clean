@@ -25,12 +25,12 @@
   --color-primary-active: color-mix(in srgb, var(--color-primary-500) 72%, black);
   
   /* Allpost accent (#84e9f5) — fg pairs text with accent surfaces (Mixpost fg-accent) */
-  --color-accent: #84e9f5;
-  --color-accent-fg: #3b696e;
+  --color-accent: #1db954;
+  --color-accent-fg: #14682f;
   --color-accent-fg: color-mix(in srgb, var(--color-accent) 45%, black);
-  --color-accent-muted: #84e9f533;
+  --color-accent-muted: #1db95433;
   --color-accent-muted: color-mix(in srgb, var(--color-accent) 20%, transparent);
-  --color-on-accent: #06222a;
+  --color-on-accent: #ffffff;
   
   --color-success: #00714a;
   --color-success-hover: #005a3b;
@@ -103,7 +103,7 @@
   --text-muted: rgba(0, 0, 0, 0.55);
   --text-disabled: rgba(0, 0, 0, 0.30);
   --text-on-primary: var(--brand-white);
-  --text-on-accent: #06222a;
+  --text-on-accent: #ffffff;
   --text-link: #1a6ac9;
   --text-link-hover: #1555a1;
   --text-link-hover: color-mix(in srgb, var(--color-link) 80%, black);
@@ -172,9 +172,9 @@
   --color-icon-primary: rgba(0, 0, 0, 0.90);
   --color-icon-secondary: rgba(0, 0, 0, 0.55);
   --color-icon-disabled: rgba(0, 0, 0, 0.30);
-  --color-text-accent: #3b696e;
+  --color-text-accent: #14682f;
   --color-text-accent: color-mix(in srgb, var(--color-accent) 45%, black);
-  --color-icon-accent: #3b696e;
+  --color-icon-accent: #14682f;
   --color-icon-accent: color-mix(in srgb, var(--color-accent) 45%, black);
   
   /* Borders, tracks, overlays */
@@ -317,7 +317,7 @@
   --text-muted: rgba(255, 255, 255, 0.55);
   --text-disabled: rgba(255, 255, 255, 0.28);
   --text-on-primary: var(--brand-white);
-  --text-on-accent: #06222a;
+  --text-on-accent: #ffffff;
   --text-link: #6ea8f2;
   --text-link-hover: #4888d4;
   --text-link-hover: color-mix(in srgb, var(--color-link) 80%, white);
@@ -399,9 +399,9 @@
   --color-icon-primary: rgba(255, 255, 255, 0.90);
   --color-icon-secondary: rgba(255, 255, 255, 0.55);
   --color-icon-disabled: rgba(255, 255, 255, 0.28);
-  --color-text-accent: #9dedf7;
+  --color-text-accent: #7fe6a1;
   --color-text-accent: color-mix(in srgb, var(--color-accent) 80%, white);
-  --color-icon-accent: #9dedf7;
+  --color-icon-accent: #7fe6a1;
   --color-icon-accent: color-mix(in srgb, var(--color-accent) 80%, white);
   
   /* Borders, tracks, overlays */
