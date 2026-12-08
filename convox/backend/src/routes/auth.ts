@@ -17,6 +17,7 @@ import {
   exchangeAllpostCode,
   fetchAllpostIdentity,
   linkOrCreateConvoxUser,
+  resolveAllpostRedirectUri,
   signAllpostState,
   verifyAllpostAccessToken,
   verifyAllpostState,
@@ -411,9 +412,18 @@ authRouter.get('/sso/:provider/start', async (req: Request, res: Response): Prom
         message: 'AllPost SSO is not configured yet — set ALLPOST_* env.',
         authUrl: `${config.allpost.issuer}/oauth/authorize`,
         clientId: null,
-        redirectUri: config.allpost.redirectUri || null,
+        redirectUri: null,
         state: null,
       });
+      return;
+    }
+    // Per-host callback: the Host header decides the redirect URI (allowlisted,
+    // must match a URI registered on the Mixpost client exactly). This keeps
+    // the token + linked mark on the origin the user started from — a static
+    // single-host URI would strand inbox.allpost.co users on staging.
+    const redirectUri = resolveAllpostRedirectUri(req.get('host'));
+    if (!redirectUri) {
+      res.status(400).json({ provider, error: 'Unknown host for AllPost SSO' });
       return;
     }
     const { verifier, challenge } = createPkcePair();
@@ -421,7 +431,7 @@ authRouter.get('/sso/:provider/start', async (req: Request, res: Response): Prom
     const authUrl = buildAllpostAuthorizeUrl({
       issuer: config.allpost.issuer,
       clientId: config.allpost.clientId,
-      redirectUri: config.allpost.redirectUri,
+      redirectUri,
       state,
       challenge,
     });
@@ -431,7 +441,7 @@ authRouter.get('/sso/:provider/start', async (req: Request, res: Response): Prom
       message: 'Redirect to AllPost to sign in.',
       authUrl,
       clientId: config.allpost.clientId,
-      redirectUri: config.allpost.redirectUri,
+      redirectUri,
       state,
     });
     return;
@@ -461,16 +471,25 @@ authRouter.get('/sso/:provider/callback', async (req: Request, res: Response): P
 
   // AllPost live callback: code + PKCE verifier → Mixpost token → verify →
   // read-only identity lookup → find-or-create ConvoCX user → redirect to the
-  // SPA with the session token in the hash (never in server logs). Slice 1
-  // always lands on config.frontendUrl; per-workspace return hosts ride the
-  // M2-b SSO follow-up (state carries the workspace by then).
+  // SPA with the session token in the hash (never in server logs). Start and
+  // finish stay on the same host (per-host registered callbacks) so the token
+  // and linked mark land on the origin the user is actually browsing.
   if (provider === 'allpost') {
     if (!allpostEnabled()) {
       res.status(501).json({ provider, message: 'AllPost SSO is not configured yet — set ALLPOST_* env.' });
       return;
     }
+    const redirectUri = resolveAllpostRedirectUri(req.get('host'));
+    const finishHost = redirectUri ? new URL(redirectUri).host : null;
+    const finish = (hash: string) =>
+      finishHost
+        ? res.redirect(`https://${finishHost}/#${hash}`)
+        : res.status(400).json({ provider, error: 'Unknown host for AllPost SSO' });
+    if (!redirectUri) {
+      res.status(400).json({ provider, error: 'Unknown host for AllPost SSO' });
+      return;
+    }
     const { code, state, error, error_description } = req.query;
-    const finish = (hash: string) => res.redirect(`${config.frontendUrl}/#${hash}`);
     if (error) {
       finish(`sso=error&reason=${encodeURIComponent(String(error_description || error))}`);
       return;
@@ -485,7 +504,7 @@ authRouter.get('/sso/:provider/callback', async (req: Request, res: Response): P
       return;
     }
     try {
-      const { accessToken } = await exchangeAllpostCode(String(code), oauth.verifier);
+      const { accessToken } = await exchangeAllpostCode(String(code), oauth.verifier, redirectUri);
       const sub = verifyAllpostAccessToken(accessToken);
       const identity = await fetchAllpostIdentity(sub, await createMixpostQueryFn());
       const pg: Pool = req.app.locals.pg;

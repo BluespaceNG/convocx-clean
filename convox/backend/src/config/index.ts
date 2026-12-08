@@ -90,6 +90,15 @@ export const config = {
     clientSecret: process.env.ALLPOST_CLIENT_SECRET || '',
     redirectUri: process.env.ALLPOST_REDIRECT_URI || '',
     jwtPublicKey: (process.env.ALLPOST_JWT_PUBLIC_KEY || '').replace(/\\n/g, '\n'),
+    // Hosts allowed to initiate/complete SSO. The redirect URI must match a
+    // URI registered on the Mixpost OAuth client EXACTLY, so each public
+    // hostname gets its own callback (staging + inbox preview today; prod
+    // hosts ride the same env at cutover). Unknown hosts get a 400, never a
+    // redirect — the start endpoint must not become an open redirector.
+    allowedHosts: (process.env.ALLPOST_ALLOWED_HOSTS || 'staging.convocx.com,inbox.allpost.co')
+      .split(',')
+      .map((h) => h.trim().toLowerCase())
+      .filter(Boolean),
     mixpostDb: {
       host: process.env.MIXPOST_DB_HOST || '',
       port: parseInt(process.env.MIXPOST_DB_PORT || '3306', 10),
