@@ -508,7 +508,7 @@
   display: flex;
   flex-direction: column;
   margin-top: 16px;
-  border-top: 1px solid var(--color-border, #e4e4ee);
+  border-top: 1px solid var(--color-border);
 }
 
 .ccx-channel-list > * {
@@ -540,7 +540,7 @@
 .ccx-channel-row__name {
   font-size: 14px;
   font-weight: 600;
-  color: var(--color-text-primary, #0a0a14);
+  color: var(--color-text-primary);
 }
 
 .ccx-channel-row__meta {
@@ -549,11 +549,11 @@
   gap: 8px;
   flex-wrap: wrap;
   font-size: 12px;
-  color: var(--color-text-secondary, #3a3a4e);
+  color: var(--color-text-secondary);
 }
 
 .ccx-channel-row__error {
-  color: var(--color-danger, #a33131);
+  color: var(--color-danger);
 }
 
 .ccx-channel-row__widget code {
