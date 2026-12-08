@@ -11,6 +11,8 @@ import { convocx } from '../theme/convocx';
 import { AuthProvider, useAuth } from '../inbox/auth';
 import { App, type ThemeMode } from '../App';
 
+let loginRole = 'agent';
+
 function mockApi() {
   const empty = (data: unknown) => ({ data, total: 0, limit: 50, offset: 0 });
   const conversation = {
@@ -34,18 +36,10 @@ function mockApi() {
     updated_at: new Date().toISOString(),
   };
   const responses: Record<string, unknown> = {
-    '/api/auth/login': {
-      token: 'test-token',
-      user: { id: 'u1', email: 'a@b.co', displayName: 'Agent', role: 'agent', accountId: 'acc-1', accountName: 'Acme', plan: 'starter' },
-    },
     '/api/auth/workspaces': {
       token: 'new-token',
       workspace: { id: 'acc-2', name: 'New Workspace' },
       user: { id: 'u1', email: 'a@b.co', displayName: 'Agent', role: 'workspace_admin' },
-    },
-    '/api/auth/me': {
-      user: { id: 'u1', email: 'a@b.co', displayName: 'Agent', role: 'agent' },
-      account: { id: 'acc-1', name: 'Acme', plan: 'starter' },
     },
     '/api/conversations': empty([conversation]),
     '/api/labels': { labels: [] },
@@ -55,6 +49,20 @@ function mockApi() {
   };
   return vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
+    // Auth endpoints read loginRole lazily so tests can set the role right
+    // before rendering (beforeEach creates the mock).
+    if (url.startsWith('/api/auth/login')) {
+      return new Response(JSON.stringify({
+        token: 'test-token',
+        user: { id: 'u1', email: 'a@b.co', displayName: 'Agent', role: loginRole, accountId: 'acc-1', accountName: 'Acme', plan: 'starter' },
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (url.startsWith('/api/auth/me')) {
+      return new Response(JSON.stringify({
+        user: { id: 'u1', email: 'a@b.co', displayName: 'Agent', role: loginRole, accountId: 'acc-1', accountName: 'Acme', plan: 'starter' },
+        account: { id: 'acc-1', name: 'Acme', plan: 'starter' },
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
     for (const [path, body] of Object.entries(responses)) {
       if (url.startsWith(path)) {
         return new Response(JSON.stringify(body), {
@@ -250,6 +258,38 @@ describe('ConvoCX app shell (CON-853)', () => {
     render(<AuthenticatedHarness />);
     await waitFor(() => expect(screen.getByTestId('shell-profile-menu')).toBeTruthy(), { timeout: 3000 });
     expect(screen.getByTestId('shell-workspace-switcher')).toBeTruthy();
+  });
+
+  it('places Billing, Settings, Help Centre and workspaces in the topbar, left of the profile (AllPost order)', async () => {
+    // Admin session: all four quick links render.
+    loginRole = 'workspace_admin';
+    render(<AuthenticatedHarness />);
+    await waitFor(() => expect(screen.getByTestId('shell-topnav')).toBeTruthy(), { timeout: 3000 });
+    expect(screen.getByTestId('shell-top-billing')).toBeTruthy();
+    expect(screen.getByTestId('shell-top-settings')).toBeTruthy();
+    expect(screen.getByTestId('shell-top-help')).toBeTruthy();
+    expect(screen.getByTestId('shell-workspace-switcher')).toBeTruthy();
+    // AllPost order: the profile sits to the RIGHT of the quick-link cluster.
+    const topnav = document.querySelector('[data-testid="shell-topnav"]');
+    const order = ['shell-top-billing', 'shell-top-settings', 'shell-top-help', 'shell-workspace-switcher', 'shell-profile-menu']
+      .map((id) => topnav?.querySelector(`[data-testid="${id}"]`))
+      .filter(Boolean) as Element[];
+    expect(order.length).toBe(5);
+    for (let i = 1; i < order.length; i++) {
+      expect(order[i - 1].compareDocumentPosition(order[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+    // The quick links navigate: Help Centre -> #/help.
+    fireEvent.click(screen.getByTestId('shell-top-help'));
+    await waitFor(() => expect(window.location.hash).toBe('#/help'), { timeout: 3000 });
+  });
+
+  it('hides admin-only topbar links from non-admin roles', async () => {
+    loginRole = 'agent';
+    render(<AuthenticatedHarness />);
+    await waitFor(() => expect(screen.getByTestId('shell-topnav')).toBeTruthy(), { timeout: 3000 });
+    expect(screen.queryByTestId('shell-top-billing')).toBeNull();
+    expect(screen.queryByTestId('shell-top-settings')).toBeNull();
+    expect(screen.getByTestId('shell-top-help')).toBeTruthy();
   });
 
   it('creates a new workspace from the switcher', async () => {

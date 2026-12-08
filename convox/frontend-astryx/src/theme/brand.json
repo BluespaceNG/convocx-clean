@@ -254,10 +254,12 @@
   },
 
   "layout": {
-    "sidebarWidth": "260px",
+    "$doc": "Allpost chrome metrics. navHeight = Mixpost --spacing-nav (3.25rem / 52px, the h-nav bar). sidebarWidth = Mixpost .aside (240px).",
+    "sidebarWidth": "240px",
     "sidebarCollapsed": "72px",
     "conversationListWidth": "360px",
     "appMaxWidth": "1440px",
+    "navHeight": "52px",
     "space": ["0", "4px", "8px", "12px", "16px", "20px", "24px", "32px", "40px", "48px", "64px", "80px", "96px"],
     "spaceExtra": { "14": "56px", "0p5": "2px", "1p5": "6px", "2p5": "10px" },
     "controlHeight": { "sm": "28px", "md": "36px", "lg": "44px" },

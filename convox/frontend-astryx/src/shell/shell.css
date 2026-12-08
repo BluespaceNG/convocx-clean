@@ -38,6 +38,60 @@
   padding: 4px 4px 10px;
 }
 
+/* ── AllPost chrome parity (Mixpost Default layout, verified 2026-12-08) ──
+   Mixpost structure: aside 240px (`.aside`) with `border-r border-border`
+   dividing it from the body; its own header row is `h-nav` (52px,
+   --spacing-nav) with `border-b border-border`; the top bar is also `h-nav`
+   with `border-b border-border`, and its first segment is 240px wide with
+   `border-e border-border` — so the sidebar's divider line continues
+   through the bar and the two 52px lines meet at the corner. Navigation
+   surface = `surface-navigation` (--theme-navigation; see brand.json surface.raised).
+   AppShell variant="section" supplies the panel divider + bar divider;
+   the rules below pin the metrics and the exact surface colour. */
+[data-testid="shell-sidenav"] {
+  width: var(--sidebar-width);
+  background: var(--color-background-popover);
+}
+
+[data-testid="shell-sidenav"] .ccx-shell__side-head {
+  min-height: var(--spacing-nav);
+  border-bottom: 1px solid var(--color-border);
+  padding: 0 12px;
+  margin-bottom: 0;
+}
+
+[data-testid="shell-topnav"] {
+  height: var(--spacing-nav);
+  min-height: var(--spacing-nav);
+  margin-block: 0;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-background-popover);
+}
+
+/* The bar's left cell mirrors the sidebar column: 240px wide, divider on
+   its inline end, reaching the bar's left edge. */
+.ccx-shell__top-heading {
+  width: var(--sidebar-width);
+  min-width: var(--sidebar-width);
+  height: var(--spacing-nav);
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  border-inline-end: 1px solid var(--color-border);
+  margin-inline: -12px 0;
+  padding-inline: 12px;
+  flex-shrink: 0;
+}
+
+/* Topbar quick links (Billing, Settings, Help Centre, workspaces): Mixpost
+   topbar segments — 32px ghost icon buttons on the nav surface. */
+.ccx-shell__top-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
 .ccx-shell__workspace-form {
   display: flex;
   flex-direction: column;
@@ -104,12 +158,12 @@
 
 [data-testid="shell-sidenav"] a:hover,
 [data-testid="shell-sidenav"] button:hover {
-  background: var(--control-nav-hover));
+  background: var(--control-nav-hover);
 }
 
 [data-testid="shell-sidenav"] a[aria-current="page"],
 [data-testid="shell-sidenav"] button[aria-current="page"] {
-  background: var(--control-nav-active));
+  background: var(--control-nav-active);
 }
 
 [data-testid="shell-sidenav"] div[role="group"] > span:first-child > span:first-child {
