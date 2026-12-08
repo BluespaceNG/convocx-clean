@@ -1,0 +1,467 @@
+/* ── Channels (Social Accounts) + Third Party Services pages ─────────────
+   AllPost parity. Colours exclusively from brand.json tokens: channel
+   identity (--color-channel-*), neutrals, paper/ink. No raw values. */
+
+/* ── Channels toolbar + grid ─────────────────────────────────────────── */
+.ccx-channels {
+  padding: 20px 24px;
+  max-width: 1200px;
+}
+
+.ccx-channels__toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.ccx-channels__toolbar-end {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ccx-channels__groups-btn {
+  color: var(--text-link);
+}
+
+.ccx-channels__search {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.ccx-channels__search svg {
+  position: absolute;
+  left: 10px;
+  color: var(--color-text-muted);
+  pointer-events: none;
+}
+
+.ccx-channels__search input {
+  min-height: var(--control-min-height);
+  padding: 0 12px 0 34px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--control-radius);
+  background: var(--color-background-card);
+  color: var(--color-text-primary);
+  font-size: var(--control-font-size);
+  width: 240px;
+}
+
+.ccx-channels__search input:focus {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 0;
+  border-color: var(--border-focus);
+}
+
+.ccx-channels__filter-btn {
+  color: var(--text-link);
+}
+
+.ccx-channels__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 16px;
+}
+
+.ccx-channels__card {
+  position: relative;
+  background: var(--color-background-card);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: 20px 12px 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  min-height: 148px;
+}
+
+.ccx-channels__card > [data-testid^='channels-card-menu'] {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+}
+
+.ccx-channels__avatar-wrap {
+  position: relative;
+  width: 56px;
+  height: 56px;
+  margin-bottom: 10px;
+}
+
+.ccx-channels__avatar {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--brand-white);
+  user-select: none;
+}
+
+.ccx-channels__badge {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--brand-white);
+  border: 2px solid var(--color-background-card);
+  box-sizing: content-box;
+}
+
+.ccx-channels__name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ccx-channels__chip {
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--color-text-secondary);
+  background: var(--color-background-muted);
+  border-radius: var(--radius-pill);
+  padding: 2px 8px;
+}
+
+.ccx-channels__status {
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--status-danger-fg);
+}
+
+.ccx-channels__state {
+  padding: 40px;
+  color: var(--color-text-secondary);
+  font-size: 14px;
+  text-align: center;
+}
+
+.ccx-channels__state--error {
+  color: var(--status-danger-fg);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: center;
+}
+
+.ccx-channels__dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 320px;
+}
+
+.ccx-channels__platform-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.ccx-channels__platform {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-background-card);
+  color: var(--color-text-primary);
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+}
+
+.ccx-channels__platform:hover {
+  background: var(--color-background-muted);
+}
+
+.ccx-channels__platform-badge {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--brand-white);
+}
+
+.ccx-channels__platform-name {
+  font-weight: 600;
+  font-size: 14px;
+  flex-shrink: 0;
+}
+
+.ccx-channels__platform-desc {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ccx-channels__cred-desc {
+  margin: 0;
+  font-size: 13px;
+  color: var(--color-text-secondary);
+}
+
+.ccx-channels__cred-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* ── Third Party Services (admin) ─────────────────────────────────────── */
+.ccx-services {
+  display: flex;
+  min-height: 0;
+  height: 100%;
+}
+
+.ccx-services__nav {
+  width: 220px;
+  flex-shrink: 0;
+  border-inline-end: 1px solid var(--color-border);
+  padding: 14px 10px;
+  overflow-y: auto;
+  background: var(--color-background-card);
+}
+
+.ccx-services__group + .ccx-services__group {
+  margin-top: 18px;
+}
+
+.ccx-services__group-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  margin: 0 0 6px 8px;
+}
+
+.ccx-services__item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 10px;
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-text-primary);
+  font-size: 14px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.ccx-services__item:hover {
+  background: var(--control-nav-hover);
+}
+
+.ccx-services__item.is-active {
+  background: var(--control-nav-active);
+  font-weight: 600;
+}
+
+.ccx-services__item-badge {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--brand-white);
+}
+
+.ccx-services__panel {
+  flex: 1;
+  min-width: 0;
+  padding: 20px 24px;
+  overflow-y: auto;
+}
+
+.ccx-services__provider-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.ccx-services__provider-badge {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--brand-white);
+}
+
+.ccx-services__provider-name {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.ccx-services__card {
+  background: var(--color-background-card);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: 18px 20px;
+  margin-bottom: 16px;
+  max-width: 720px;
+}
+
+.ccx-services__card-title {
+  margin: 0 0 12px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.ccx-services__guide {
+  margin: 0 0 16px;
+  font-size: 13px;
+  color: var(--color-text-secondary);
+}
+
+.ccx-services__guide a {
+  color: var(--text-link);
+}
+
+.ccx-services__fields {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+.ccx-services__field-row {
+  display: grid;
+  grid-template-columns: 140px 1fr;
+  align-items: center;
+  gap: 12px;
+}
+
+.ccx-services__label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-text-primary);
+}
+
+.ccx-services__req {
+  color: var(--status-danger-fg);
+}
+
+.ccx-services__field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ccx-services__field--secret input {
+  flex: 1;
+}
+
+.ccx-services__field .ccx-input {
+  width: 100%;
+  min-height: var(--control-min-height);
+  padding: 0 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--control-radius);
+  background: var(--color-background-card);
+  color: var(--color-text-primary);
+  font-size: var(--control-font-size);
+}
+
+.ccx-services__field .ccx-input:focus {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 0;
+}
+
+.ccx-services__eye {
+  border: none;
+  background: none;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  padding: 4px;
+}
+
+.ccx-services__check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--color-text-primary);
+  cursor: pointer;
+}
+
+.ccx-services__callback {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ccx-services__callback-label {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+
+.ccx-services__callback-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ccx-services__state {
+  padding: 40px;
+  color: var(--color-text-secondary);
+  font-size: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: flex-start;
+}
+
+.ccx-services__state--error {
+  color: var(--status-danger-fg);
+}
+
+@media (max-width: 768px) {
+  .ccx-services__field-row {
+    grid-template-columns: 1fr;
+  }
+  .ccx-services__nav {
+    width: 180px;
+  }
+}

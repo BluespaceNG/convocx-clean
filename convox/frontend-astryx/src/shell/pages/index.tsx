@@ -4,7 +4,8 @@
 
 import type { ComponentType } from 'react';
 import { InboxPage, type InboxPageProps } from '../../inbox/InboxPage';
-import { ChannelsPage } from '../../inbox/ChannelsPage';
+import { ChannelsPage, type ChannelsPageProps } from './ChannelsPage';
+import { ServicesPage, type ServicesPageProps } from './ServicesPage';
 import { StubPage } from './StubPage';
 
 export interface RoutedPageProps {
@@ -20,7 +21,8 @@ function stubPage(title: string, description: string, note?: string): ComponentT
 
 export const PAGES: PageMap = {
   inbox: (props: RoutedPageProps) => <InboxPage {...(props as InboxPageProps)} />,
-  channels: () => <ChannelsPage />,
+  channels: (props: RoutedPageProps) => <ChannelsPage {...(props as ChannelsPageProps)} />,
+  services: (props: RoutedPageProps) => <ServicesPage {...(props as ServicesPageProps)} />,
   contacts: stubPage(
     'Contacts & CRM',
     'People, organisations and deal context across every channel.',

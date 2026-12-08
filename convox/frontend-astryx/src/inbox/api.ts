@@ -269,6 +269,18 @@ export const api = {
     });
   },
 
+  // ── Admin platform settings (OAuth services config) ────────────────────
+  adminSettings(): Promise<Record<string, unknown>> {
+    return request<Record<string, unknown>>('/api/admin/settings');
+  },
+
+  updateAdminSettings(updates: Record<string, unknown>): Promise<{ updated: boolean }> {
+    return request<{ updated: boolean }>('/api/admin/settings', {
+      method: 'PATCH',
+      body: JSON.stringify(updates),
+    });
+  },
+
   reconnectChannel(id: string): Promise<{ channel: Channel }> {
     return request<{ channel: Channel }>(`/api/channels/${encodeURIComponent(id)}/reconnect`, {
       method: 'POST',
