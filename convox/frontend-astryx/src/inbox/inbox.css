@@ -502,6 +502,79 @@
     min-height: 44px;
   }
 }
+/* ── Channels page (native multi-channel connect, F-09..F-16) ─────────
+   Flat rows with hairlines (queue-row language); square controls. */
+.ccx-channel-list {
+  display: flex;
+  flex-direction: column;
+  margin-top: 16px;
+  border-top: 1px solid var(--color-border);
+}
+
+.ccx-channel-list > * {
+  border-radius: 0;
+}
+
+.ccx-channel-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 16px;
+}
+
+.ccx-channel-row__main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ccx-channel-row__title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ccx-channel-row__name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.ccx-channel-row__meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+
+.ccx-channel-row__error {
+  color: var(--color-danger);
+}
+
+.ccx-channel-row__widget code {
+  font-family: ui-monospace, monospace;
+  font-size: 11px;
+}
+
+.ccx-channel-row__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.ccx-dialog__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+
 /* ── Login gate (CON-853 v2) ─────────────────────────────────── */
 .ccx-login__row {
   display: flex;

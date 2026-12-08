@@ -3,6 +3,8 @@
 // the staging nginx both forward to the backend.
 
 import type {
+  Channel,
+  ChannelPlatform,
   Conversation,
   ConversationStatus,
   Label,
@@ -231,5 +233,51 @@ export const api = {
   // ── Team (assignment) ────────────────────────────────────────────────
   listTeamMembers(): Promise<{ members: TeamMember[] }> {
     return request<{ members: TeamMember[] }>('/api/teams/members');
+  },
+
+  // ── Channels (native multi-channel connect, F-09..F-16) ──────────────
+  listChannels(): Promise<{ channels: Channel[] }> {
+    return request<{ channels: Channel[] }>('/api/channels');
+  },
+
+  listChannelPlatforms(): Promise<{ platforms: ChannelPlatform[] }> {
+    return request<{ platforms: ChannelPlatform[] }>('/api/channels/platforms/list');
+  },
+
+  createChannel(payload: { name: string; platform: string; credentials?: Record<string, unknown> }): Promise<{
+    channel: Channel;
+  }> {
+    return request<{ channel: Channel }>('/api/channels', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  updateChannel(
+    id: string,
+    payload: { name?: string; credentials?: Record<string, unknown> },
+  ): Promise<{ channel: Channel }> {
+    return request<{ channel: Channel }>(`/api/channels/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  deleteChannel(id: string): Promise<{ deleted?: boolean }> {
+    return request<{ deleted?: boolean }>(`/api/channels/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  reconnectChannel(id: string): Promise<{ channel: Channel }> {
+    return request<{ channel: Channel }>(`/api/channels/${encodeURIComponent(id)}/reconnect`, {
+      method: 'POST',
+    });
+  },
+
+  channelHealth(id: string): Promise<{ connected: boolean; status: string }> {
+    return request<{ connected: boolean; status: string }>(
+      `/api/channels/${encodeURIComponent(id)}/health`,
+    );
   },
 };
