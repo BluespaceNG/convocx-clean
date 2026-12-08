@@ -115,7 +115,7 @@ export function ConversationThread({ conversation, messages, loading, sending, o
     setSuggestError(null);
     try {
       const { suggestions, source } = await api.aiSuggest(conversation.id);
-      if (suggestions.length > 0) {
+      if ((suggestions ?? []).length > 0) {
         setDraft(suggestions[0]);
         if (source === 'rules') setSuggestError('AI service not configured — suggestion from your saved templates.');
       } else {
@@ -135,7 +135,7 @@ export function ConversationThread({ conversation, messages, loading, sending, o
     setSummaryOpen(true);
     try {
       const { summary: text } = await api.aiSummarise(conversation.id);
-      setSummary(text);
+      setSummary(text ?? '');
     } catch (err: unknown) {
       setSummaryError(err instanceof Error ? err.message : 'Summarisation failed');
       setSummary(null);

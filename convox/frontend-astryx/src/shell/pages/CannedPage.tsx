@@ -54,7 +54,7 @@ export function CannedPage(_props: CannedPageProps) {
     setError(null);
     try {
       const { templates } = await api.listTemplates({ platform: 'inline' });
-      setCanned(templates);
+      setCanned(templates ?? []);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to load canned responses');
     } finally {
@@ -75,7 +75,7 @@ export function CannedPage(_props: CannedPageProps) {
 
   const grouped = useMemo(() => {
     const map = new Map<string, MessageTemplate[]>();
-    for (const t of visible) {
+    for (const t of visible ?? []) {
       const key = t.category || 'General';
       if (!map.has(key)) map.set(key, []);
       map.get(key)!.push(t);

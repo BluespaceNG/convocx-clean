@@ -51,7 +51,7 @@ export function CsatPage(_props: CsatPageProps) {
     setError(null);
     try {
       const page = await api.listConversations({ status: 'resolved', limit: 50 });
-      setConversations(page.data);
+      setConversations(page.data ?? []);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to load ratings');
     } finally {

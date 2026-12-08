@@ -118,8 +118,8 @@ export function TemplatesPage(_props: TemplatesPageProps) {
         api.listTemplates(),
         api.listChannels(),
       ]);
-      setTemplates(rows);
-      const whatsapps = channels.filter((c) => c.platform === 'whatsapp');
+      setTemplates(rows ?? []);
+      const whatsapps = (channels ?? []).filter((c) => c.platform === 'whatsapp');
       setWaChannels(whatsapps.map((c) => ({ id: c.id, name: c.name })));
       setWaChannelId((prev) => prev || (whatsapps[0]?.id ?? ''));
     } catch (err: unknown) {
@@ -140,7 +140,7 @@ export function TemplatesPage(_props: TemplatesPageProps) {
     setWaError(null);
     try {
       const { templates: rows } = await api.listWhatsAppTemplates(channelId);
-      setWaTemplates(rows);
+      setWaTemplates(rows ?? []);
     } catch (err: unknown) {
       setWaError(err instanceof Error ? err.message : 'Failed to load WhatsApp templates');
       setWaTemplates([]);
@@ -155,7 +155,7 @@ export function TemplatesPage(_props: TemplatesPageProps) {
 
   const grouped = useMemo(() => {
     const map = new Map<string, MessageTemplate[]>();
-    for (const t of templates) {
+    for (const t of templates ?? []) {
       const key = t.category || 'General';
       if (!map.has(key)) map.set(key, []);
       map.get(key)!.push(t);

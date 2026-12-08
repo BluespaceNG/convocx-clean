@@ -61,7 +61,7 @@ export function NotificationsPage(_props: NotificationsPageProps) {
     setError(null);
     try {
       const page = await api.listConversations({ limit: 30 });
-      setConversations(page.data);
+      setConversations(page.data ?? []);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to load activity');
     } finally {
