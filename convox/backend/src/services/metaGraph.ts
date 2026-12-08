@@ -53,7 +53,7 @@ export function metaGraphUrl(version: string, path: string, query: Record<string
   return `${GRAPH_BASE}/${version}${path}?${qs.toString()}`;
 }
 
-export function buildInstagramAuthorizeUrl(state: string): string {
+export function buildInstagramAuthorizeUrl(state: string, redirectUri: string = config.meta.redirectUri): string {
   const scope = [
     'instagram_basic',
     'instagram_manage_messages',
@@ -64,7 +64,7 @@ export function buildInstagramAuthorizeUrl(state: string): string {
   ].join(',');
   const qs = new URLSearchParams({
     client_id: config.meta.appId,
-    redirect_uri: config.meta.redirectUri,
+    redirect_uri: redirectUri,
     scope,
     state,
     response_type: 'code',
@@ -72,7 +72,7 @@ export function buildInstagramAuthorizeUrl(state: string): string {
   return `https://www.facebook.com/${config.meta.apiVersion}/dialog/oauth?${qs.toString()}`;
 }
 
-export function buildMessengerAuthorizeUrl(state: string): string {
+export function buildMessengerAuthorizeUrl(state: string, redirectUri: string = config.meta.redirectUri): string {
   const scope = [
     'pages_messaging',
     'pages_show_list',
@@ -81,7 +81,7 @@ export function buildMessengerAuthorizeUrl(state: string): string {
   ].join(',');
   const qs = new URLSearchParams({
     client_id: config.meta.appId,
-    redirect_uri: config.meta.redirectUri,
+    redirect_uri: redirectUri,
     scope,
     state,
     response_type: 'code',
@@ -89,11 +89,11 @@ export function buildMessengerAuthorizeUrl(state: string): string {
   return `https://www.facebook.com/${config.meta.apiVersion}/dialog/oauth?${qs.toString()}`;
 }
 
-export async function exchangeCodeForToken(code: string): Promise<MetaTokenResponse> {
+export async function exchangeCodeForToken(code: string, redirectUri: string = config.meta.redirectUri): Promise<MetaTokenResponse> {
   const url = metaGraphUrl(config.meta.apiVersion, '/oauth/access_token', {
     client_id: config.meta.appId,
     client_secret: config.meta.appSecret,
-    redirect_uri: config.meta.redirectUri,
+    redirect_uri: redirectUri,
     code,
   });
 

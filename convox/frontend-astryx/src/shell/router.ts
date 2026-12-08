@@ -40,7 +40,10 @@ export function routeByName(name: string): ShellRoute {
 function readPath(): string {
   const hash = window.location.hash.replace(/^#/, '');
   if (!hash || hash === '/') return `/${DEFAULT_ROUTE}`;
-  return hash.startsWith('/') ? hash : `/${hash}`;
+  // Strip query strings so OAuth return states (#/channels?meta=connected)
+  // resolve to their page; pages that care read the raw hash themselves.
+  const clean = hash.split('?')[0];
+  return clean.startsWith('/') ? clean : `/${clean}`;
 }
 
 /** Current hash path + imperative navigation. */

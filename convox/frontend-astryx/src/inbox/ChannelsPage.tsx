@@ -99,6 +99,7 @@ export function ChannelsPage() {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [oauthNotice, setOauthNotice] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -116,6 +117,24 @@ export function ChannelsPage() {
 
   useEffect(() => {
     void load();
+    // OAuth return state: providers redirect back to #/channels?meta|email=…
+    // (hash router tolerates the query). Surface it once, then clean the URL.
+    const m = window.location.hash.match(/[#&?](meta|email)=([^&]*)/);
+    if (m) {
+      const kind = m[1];
+      const status = m[2];
+      const reasonMatch = window.location.hash.match(/reason=([^&]*)/);
+      const reason = reasonMatch ? decodeURIComponent(reasonMatch[1].replace(/\+/g, ' ')) : '';
+      if (status === 'connected' || status === 'reconnected') {
+        setOauthNotice({ tone: 'success', text: 'Channel connected successfully.' });
+      } else if (status === 'denied') {
+        setOauthNotice({ tone: 'error', text: `Connect cancelled${reason ? `: ${reason}` : '.'}` });
+      } else {
+        setOauthNotice({ tone: 'error', text: reason || `${kind} connect failed — please try again.` });
+      }
+      const cleanHash = window.location.hash.split('?')[0];
+      window.history.replaceState(null, '', window.location.pathname + window.location.search + cleanHash);
+    }
   }, [load]);
 
   const platform = useMemo(() => platforms.find((p) => p.id === platformId) ?? null, [platforms, platformId]);
@@ -304,6 +323,12 @@ export function ChannelsPage() {
         <Text role="alert" style={{ color: 'var(--color-error)' }}>
           {error}{' '}
           <Button label="Retry" variant="ghost" size="sm" onClick={() => void load()} />
+        </Text>
+      )}
+
+      {oauthNotice && (
+        <Text role="status" style={{ color: oauthNotice.tone === 'success' ? 'var(--color-success)' : 'var(--color-error)' }}>
+          {oauthNotice.text}
         </Text>
       )}
 
