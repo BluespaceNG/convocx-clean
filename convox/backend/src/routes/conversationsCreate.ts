@@ -17,6 +17,7 @@ import { z } from 'zod';
 import type { AuthenticatedRequest } from '../middleware/types';
 import type { Db } from '../services/conversations';
 import { logger } from '../config/logger';
+import { dispatchWebhook } from './outgoingWebhooks';
 import { validate } from '../validation';
 import { decryptCredentials } from '../utils/crypto';
 import { sendGmailMessage } from '../services/gmail';
@@ -178,6 +179,14 @@ conversationsCreateRouter.post('/', validate(createSchema), async (req: Authenti
     );
 
     logger.info({ conversationId, platform, channelId: channel.id }, 'Outbound conversation created');
+    // Fire-and-forget webhook (conversation.created).
+    void dispatchWebhook(
+      (req.app.locals.pg as Pool),
+      auth.accountId,
+      auth.workspaceId,
+      'conversation.created',
+      { conversationId, channelId: channel.id, platform, recipient: participant, subject: subject ?? null },
+    ).catch(() => {});
 
     res.status(201).json({
       conversation: {

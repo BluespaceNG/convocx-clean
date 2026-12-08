@@ -4,6 +4,8 @@ import type { RedisClientType } from 'redis';
 import { authMiddleware } from '../middleware/auth';
 import { AuthenticatedRequest } from '../middleware/types';
 import { logger } from '../config/logger';
+import { dispatchWebhook } from './outgoingWebhooks';
+import type { Pool as PgPool } from 'pg';
 // LEGAL: native inbox only - external provider removed.
 import { listConversations as localListConversations, getConversation as localGetConversation, updateConversation as localUpdateConversation, markConversationRead as localMarkConversationRead, sendMessage as localSendMessage, getMessages as localGetMessages } from '../services/conversations';
 import { sendEmailReply } from '../services/emailIngest';
@@ -291,12 +293,29 @@ conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (re
         redis.publish(`account:${accountId}:updates`, event).catch((e) => logger.error({ err: e }, 'Redis account publish failed'));
         redis.publish(`conversation:${localConvo.id}:updates`, convoUpdate).catch((e) => logger.error({ err: e }, 'Redis convo update publish failed'));
 
+        // Fire-and-forget webhook (message.sent).
+        void dispatchWebhook(
+          (req.app.locals.pg as PgPool),
+          accountId,
+          workspaceId,
+          'message.sent',
+          { conversationId: localConvo.id, messageId: message.id, channelPlatform: channel.rows[0].platform, body: messageBody },
+        ).catch(() => {});
+
         res.status(201).json(message);
         return;
       }
 
       // Non-email local channel: persist the outbound message locally.
       const message = await localSendMessage(pg, localConvo.id, accountId, workspaceId, { body: messageBody }, req.auth!.userId);
+      // Fire-and-forget webhook (message.sent).
+      void dispatchWebhook(
+        (req.app.locals.pg as PgPool),
+        accountId,
+        workspaceId,
+        'message.sent',
+        { conversationId: localConvo.id, messageId: message.id, channelPlatform: channel.rows[0].platform, body: messageBody },
+      ).catch(() => {});
       const redis: RedisClientType = req.app.locals.redis;
       const event = JSON.stringify({ type: 'new_message', message });
       redis.publish(`conversation:${localConvo.id}:messages`, event).catch((e) => logger.error({ err: e }, 'Redis publish failed'));
@@ -327,6 +346,17 @@ conversationsRouter.post('/:id/toggle-status', async (req: AuthenticatedRequest,
     }
     const nextStatus = current.status === 'resolved' ? 'open' : 'resolved';
     await localUpdateConversation(pg, req.params.id, accountId, workspaceId, { status: nextStatus });
+
+    if (nextStatus === 'resolved') {
+      // Fire-and-forget webhook (conversation.resolved).
+      void dispatchWebhook(
+        (req.app.locals.pg as PgPool),
+        accountId,
+        workspaceId,
+        'conversation.resolved',
+        { conversationId: String(req.params.id) },
+      ).catch(() => {});
+    }
 
     const redis: RedisClientType = req.app.locals.redis;
     const event = JSON.stringify({ type: 'conversation_updated', conversation: { id: String(req.params.id), status: nextStatus } });

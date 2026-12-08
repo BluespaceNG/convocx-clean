@@ -1,0 +1,240 @@
+/**
+ * Brand Voice (AllPost parity).
+ *
+ * Identity (business name / mission / industry / personality), Audience &
+ * Topics (tag inputs), Tone & Style (formality / playfulness / technical
+ * depth sliders). Persisted per workspace; the AI reply assistant uses it
+ * as its system prompt, and "Autocomplete with AI" fills the profile when
+ * the server has OPENAI_API_KEY configured.
+ */
+import { useCallback, useEffect, useState } from 'react';
+import { Button, TextArea, TextInput, useToast } from '@astryxdesign/core';
+import { api } from '../../inbox/api';
+import './pages.css';
+
+interface BrandVoice {
+  businessName?: string;
+  mission?: string;
+  industry?: string;
+  personality?: string;
+  targetAudience: string[];
+  preferredTopics: string[];
+  topicsToAvoid: string[];
+  toneFormality: number;
+  tonePlayfulness: number;
+  toneDepth: number;
+}
+
+const DEFAULTS: BrandVoice = {
+  businessName: '',
+  mission: '',
+  industry: '',
+  personality: '',
+  targetAudience: [],
+  preferredTopics: [],
+  topicsToAvoid: [],
+  toneFormality: 5,
+  tonePlayfulness: 5,
+  toneDepth: 5,
+};
+
+const SLIDERS: { key: 'toneFormality' | 'tonePlayfulness' | 'toneDepth'; label: string; hint: string }[] = [
+  { key: 'toneFormality', label: 'Formality', hint: 'How professional and structured should your tone be?' },
+  { key: 'tonePlayfulness', label: 'Playfulness', hint: 'How fun, witty, or lighthearted should content feel?' },
+  { key: 'toneDepth', label: 'Technical Depth', hint: 'How much jargon and detail should replies include?' },
+];
+
+const toneLabel = (v: number): string => (v <= 3 ? 'Low' : v <= 7 ? 'Moderate' : 'High');
+
+function TagInput({ label, placeholder, tags, onChange, testId }: {
+  label: string;
+  placeholder: string;
+  tags: string[];
+  onChange: (tags: string[]) => void;
+  testId: string;
+}) {
+  const [draft, setDraft] = useState('');
+  const add = () => {
+    const v = draft.trim();
+    if (v && !tags.includes(v)) onChange([...tags, v]);
+    setDraft('');
+  };
+  return (
+    <div className="ccx-brandvoice__field">
+      <span className="ccx-templates__field-label">{label}</span>
+      <input
+        className="ccx-api__name-input"
+        placeholder={placeholder}
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            add();
+          }
+        }}
+        data-testid={testId}
+      />
+      {tags.length > 0 && (
+        <span className="ccx-brandvoice__tags" data-testid={`${testId}-chips`}>
+          {tags.map((t) => (
+            <button
+              key={t}
+              type="button"
+              className="ccx-templates__token-chip"
+              onClick={() => onChange(tags.filter((x) => x !== t))}
+              aria-label={`Remove ${t}`}
+            >
+              {t} ×
+            </button>
+          ))}
+        </span>
+      )}
+    </div>
+  );
+}
+
+export interface BrandVoicePageProps {
+  mode?: 'dark' | 'light';
+  onToggleMode?: () => void;
+}
+
+export function BrandVoicePage(_props: BrandVoicePageProps) {
+  const toast = useToast();
+  const [voice, setVoice] = useState<BrandVoice>(DEFAULTS);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [autocompleting, setAutocompleting] = useState(false);
+  const [dirty, setDirty] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const settings = await api.workspaceSettings();
+      const bv = (settings.brandvoice ?? {}) as Partial<BrandVoice>;
+      setVoice({ ...DEFAULTS, ...bv, targetAudience: bv.targetAudience ?? [], preferredTopics: bv.preferredTopics ?? [], topicsToAvoid: bv.topicsToAvoid ?? [] });
+      setDirty(false);
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Failed to load brand voice', type: 'error' });
+    } finally {
+      setLoading(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const patch = (p: Partial<BrandVoice>) => {
+    setVoice((prev) => ({ ...prev, ...p }));
+    setDirty(true);
+  };
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      await api.updateWorkspaceSettings({ brandvoice: voice });
+      toast({ body: 'Brand voice saved — AI replies now use it' });
+      setDirty(false);
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Save failed', type: 'error' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const autocomplete = async () => {
+    setAutocompleting(true);
+    try {
+      const fill = await api.brandVoiceAutocomplete({
+        businessName: voice.businessName,
+        industry: voice.industry,
+        mission: voice.mission,
+      });
+      patch({
+        mission: fill.mission || voice.mission,
+        personality: fill.personality || voice.personality,
+        targetAudience: fill.targetAudience && !voice.targetAudience.length ? [fill.targetAudience] : voice.targetAudience,
+      });
+      toast({ body: 'Profile drafted by AI — review and save' });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Autocomplete failed';
+      toast({ body: /OPENAI_API_KEY|AI_NOT_CONFIGURED/i.test(msg) ? 'AI autocomplete needs OPENAI_API_KEY on the server' : msg, type: 'error' });
+    } finally {
+      setAutocompleting(false);
+    }
+  };
+
+  return (
+    <div className="ccx-templates">
+      {loading ? (
+        <div className="ccx-channels__state" data-testid="brandvoice-loading">Loading brand voice…</div>
+      ) : (
+        <>
+          <section className="ccx-brandvoice__section" data-testid="brandvoice-identity">
+            <h2 className="ccx-templates__wa-title">Identity</h2>
+            <div className="ccx-brandvoice__field">
+              <span className="ccx-templates__field-label">Business Name</span>
+              <TextInput label="" placeholder="e.g. Acme Corp" value={voice.businessName ?? ''} onChange={(v) => patch({ businessName: v })} data-testid="brandvoice-name" />
+            </div>
+            <div className="ccx-brandvoice__field">
+              <span className="ccx-templates__field-label">Mission</span>
+              <TextArea label="" placeholder="What does your business do and why?" value={voice.mission ?? ''} onChange={(v) => patch({ mission: v })} data-testid="brandvoice-mission" />
+            </div>
+            <div className="ccx-brandvoice__field">
+              <span className="ccx-templates__field-label">Industry</span>
+              <TextInput label="" placeholder="e.g. SaaS, Fashion, Healthcare" value={voice.industry ?? ''} onChange={(v) => patch({ industry: v })} data-testid="brandvoice-industry" />
+            </div>
+            <div className="ccx-brandvoice__field">
+              <span className="ccx-templates__field-label">Personality</span>
+              <TextArea label="" placeholder="Describe your brand as if it were a person" value={voice.personality ?? ''} onChange={(v) => patch({ personality: v })} data-testid="brandvoice-personality" />
+            </div>
+          </section>
+
+          <section className="ccx-brandvoice__section" data-testid="brandvoice-audience">
+            <h2 className="ccx-templates__wa-title">Audience &amp; Topics</h2>
+            <TagInput label="Target Audience" placeholder="Add audience segment and press Enter" tags={voice.targetAudience} onChange={(tags) => patch({ targetAudience: tags })} testId="brandvoice-audience" />
+            <TagInput label="Preferred Topics" placeholder="Add topic and press Enter" tags={voice.preferredTopics} onChange={(tags) => patch({ preferredTopics: tags })} testId="brandvoice-topics" />
+            <TagInput label="Topics to Avoid" placeholder="Add topic to avoid and press Enter" tags={voice.topicsToAvoid} onChange={(tags) => patch({ topicsToAvoid: tags })} testId="brandvoice-avoid" />
+          </section>
+
+          <section className="ccx-brandvoice__section" data-testid="brandvoice-tone">
+            <h2 className="ccx-templates__wa-title">Tone &amp; Style</h2>
+            {SLIDERS.map((s) => (
+              <div className="ccx-brandvoice__field" key={s.key}>
+                <span className="ccx-templates__field-label">{s.label}</span>
+                <span className="ccx-channels__cred-desc">{s.hint}</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={10}
+                  value={voice[s.key]}
+                  onChange={(e) => patch({ [s.key]: Number(e.target.value) } as Partial<BrandVoice>)}
+                  className="ccx-brandvoice__slider"
+                  data-testid={`brandvoice-${s.key}`}
+                />
+                <span className="ccx-brandvoice__slider-value">{toneLabel(voice[s.key])}</span>
+              </div>
+            ))}
+          </section>
+
+          <div className="ccx-brandvoice__footer">
+            <div className="ccx-brandvoice__footer-left">
+              <Button label="Save" variant="primary" isDisabled={saving || !dirty} onClick={() => void save()} data-testid="brandvoice-save" />
+              <Button label="Reset" variant="ghost" onClick={() => void load()} data-testid="brandvoice-reset" />
+            </div>
+            <Button
+              label={autocompleting ? 'Drafting…' : 'Autocomplete with AI'}
+              variant="ghost"
+              className="ccx-brandvoice__autocomplete"
+              isDisabled={autocompleting || !voice.businessName}
+              onClick={() => void autocomplete()}
+              data-testid="brandvoice-autocomplete"
+            />
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

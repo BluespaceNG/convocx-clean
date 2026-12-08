@@ -7,6 +7,7 @@ import type { Db } from '../services/conversations';
 import { logger } from '../config/logger';
 // Native channels only - external inbox provider removed for legal clean-room.
 import { encryptCredentials, decryptCredentials } from '../utils/crypto';
+import { dispatchWebhook } from './outgoingWebhooks';
 import { validate } from '../validation';
 import { createChannelSchema, updateChannelSchema } from '../validation/channels';
 import { validatePageAccessToken } from '../services/metaGraph';
@@ -195,6 +196,15 @@ channelsRouter.post('/', validate(createChannelSchema), async (req: Authenticate
 
     logger.info({ channelId: result.rows[0].id, platform }, 'Channel created (native)');
 
+    // Fire-and-forget webhook (channel.connected).
+    void dispatchWebhook(
+      (req.app.locals.pg as Pool),
+      auth.accountId,
+      auth.workspaceId ?? null,
+      'channel.connected',
+      { channelId: result.rows[0].id, name, platform },
+    ).catch(() => {});
+
     res.status(201).json({ channel: mapChannel(result.rows[0]) });
   } catch (err) {
     logger.error({ err }, 'Failed to create channel');
@@ -218,7 +228,7 @@ channelsRouter.patch('/:id', validate(updateChannelSchema), async (req: Authenti
       return;
     }
 
-    const { name, credentials } = req.body;
+    const { name, credentials, group } = req.body;
     const sets: string[] = ['updated_at = NOW()'];
     const values: unknown[] = [req.params.id, auth.accountId, auth.workspaceId ?? null];
     let paramIndex = 4;
@@ -226,6 +236,13 @@ channelsRouter.patch('/:id', validate(updateChannelSchema), async (req: Authenti
     if (name !== undefined) {
       sets.push(`name = $${paramIndex++}`);
       values.push(name);
+    }
+
+    if (group !== undefined) {
+      const groupName = group === null || group === '' ? null : String(group).slice(0, 60);
+      const meta = { ...(existing.rows[0].platform_metadata ?? {}), group: groupName };
+      sets.push(`platform_metadata = $${paramIndex++}`);
+      values.push(JSON.stringify(meta));
     }
 
     if (credentials !== undefined) {
@@ -282,6 +299,15 @@ channelsRouter.delete('/:id', async (req: AuthenticatedRequest, res: Response) =
       'UPDATE channels SET is_active = false, connection_status = $1, connection_error = $2, updated_at = NOW() WHERE id = $3 AND account_id = $4 AND workspace_id = $5',
       ['disconnected', 'Channel removed by user', req.params.id, auth.accountId, auth.workspaceId ?? null],
     );
+
+    // Fire-and-forget webhook (channel.deleted).
+    void dispatchWebhook(
+      (req.app.locals.pg as Pool),
+      auth.accountId,
+      auth.workspaceId ?? null,
+      'channel.deleted',
+      { channelId: existing.rows[0].id, name: existing.rows[0].name, platform: existing.rows[0].platform },
+    ).catch(() => {});
 
     res.json({ disconnected: true });
   } catch (err) {

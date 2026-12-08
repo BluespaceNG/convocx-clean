@@ -105,6 +105,12 @@ export function ChannelsPage(_props: ChannelsPageProps) {
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [filterPlatform, setFilterPlatform] = useState<string | null>(null);
+  const [filterGroup, setFilterGroup] = useState<string>('all'); // all | none | <group name>
+  const [needsReauthOnly, setNeedsReauthOnly] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [groupsOpen, setGroupsOpen] = useState(false);
+  const [groupDrafts, setGroupDrafts] = useState<Record<string, string>>({});
+  const [groupsSaving, setGroupsSaving] = useState(false);
   const [connectOpen, setConnectOpen] = useState(false);
   const [selectedPlatform, setSelectedPlatform] = useState<ChannelPlatform | null>(null);
   const [credentials, setCredentials] = useState<Record<string, string>>({});
@@ -162,14 +168,36 @@ export function ChannelsPage(_props: ChannelsPageProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const groupOf = (c: Channel): string => (c.platformMetadata?.group as string | undefined) ?? '';
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
     return channels.filter((c) => {
       if (filterPlatform && c.platform !== filterPlatform) return false;
+      if (filterGroup === 'none' && groupOf(c)) return false;
+      if (filterGroup !== 'all' && filterGroup !== 'none' && groupOf(c) !== filterGroup) return false;
+      if (needsReauthOnly && c.connectionStatus === 'connected') return false;
       if (!q) return true;
       return c.name.toLowerCase().includes(q) || c.platform.toLowerCase().includes(q);
     });
-  }, [channels, search, filterPlatform]);
+  }, [channels, search, filterPlatform, filterGroup, needsReauthOnly]);
+
+  const groups = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const c of channels) {
+      const g = groupOf(c);
+      counts.set(g, (counts.get(g) ?? 0) + 1);
+    }
+    return [...counts.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+  }, [channels]);
+
+  const platformCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const c of channels) counts.set(c.platform, (counts.get(c.platform) ?? 0) + 1);
+    return [...counts.entries()];
+  }, [channels]);
+
+  const reauthCount = useMemo(() => channels.filter((c) => c.connectionStatus !== 'connected').length, [channels]);
+  const activeFilterCount = (filterPlatform ? 1 : 0) + (filterGroup !== 'all' ? 1 : 0) + (needsReauthOnly ? 1 : 0);
 
   const connect = async () => {
     if (!selectedPlatform) return;
@@ -387,7 +415,7 @@ export function ChannelsPage(_props: ChannelsPageProps) {
           label="Manage groups"
           variant="ghost"
           className="ccx-channels__groups-btn"
-          isDisabled
+          onClick={() => setGroupsOpen(true)}
           data-testid="channels-groups"
         />
         <div className="ccx-channels__toolbar-end">
@@ -400,31 +428,67 @@ export function ChannelsPage(_props: ChannelsPageProps) {
               data-testid="channels-search"
             />
           </div>
-          <DropdownMenu
-            menuWidth={220}
-            button={{
-              label: 'Filters',
-              size: 'sm',
-              variant: 'ghost',
-              icon: <FunnelIcon />,
-              className: 'ccx-channels__filter-btn',
-            }}
-            data-testid="channels-filters"
-          >
-            <DropdownMenuItem label="All platforms" onClick={() => setFilterPlatform(null)} />
-            {platforms.map((p) => (
-              <DropdownMenuItem
-                key={p.id}
-                label={p.name}
-                onClick={() => setFilterPlatform(p.id)}
+          <div style={{ position: 'relative' }}>
+              <Button
+                label="Filters"
+                size="sm"
+                variant={activeFilterCount ? 'primary' : 'ghost'}
+                icon={<FunnelIcon />}
+                className="ccx-channels__filter-btn"
+                onClick={() => setFiltersOpen((v) => !v)}
+                data-testid="channels-filters"
               />
-            ))}
-            <DropdownMenuDivider />
-            <DropdownMenuItem
-              label="Connected only"
-              onClick={() => setFilterPlatform('__connected')}
-            />
-          </DropdownMenu>
+              {activeFilterCount > 0 && <span className="ccx-channels__filter-count">{activeFilterCount}</span>}
+              {filtersOpen && (
+                <div className="ccx-channels__filters-panel" data-testid="channels-filters-panel">
+                  <div className="ccx-channels__filters-head">
+                    <span>Filters</span>
+                    <button
+                      type="button"
+                      onClick={() => { setFilterPlatform(null); setFilterGroup('all'); setNeedsReauthOnly(false); }}
+                      data-testid="channels-filter-clear"
+                    >
+                      Clear filter
+                    </button>
+                  </div>
+                  <div className="ccx-channels__filters-section">
+                    <span className="ccx-channels__filters-label">Account groups</span>
+                    <button type="button" className={filterGroup === 'all' ? 'is-active' : ''} onClick={() => setFilterGroup('all')} data-testid="channels-group-all">
+                      All <span>{channels.length}</span>
+                    </button>
+                    <button type="button" className={filterGroup === 'none' ? 'is-active' : ''} onClick={() => setFilterGroup('none')} data-testid="channels-group-none">
+                      No group <span>{groups.find(([g]) => g === '')?.[1] ?? 0}</span>
+                    </button>
+                    {groups.filter(([g]) => g !== '').map(([g, n]) => (
+                      <button type="button" key={g} className={filterGroup === g ? 'is-active' : ''} onClick={() => setFilterGroup(g)} data-testid={`channels-group-${g}`}>
+                        {g} <span>{n}</span>
+                      </button>
+                    ))}
+                  </div>
+                  <div className="ccx-channels__filters-section">
+                    <span className="ccx-channels__filters-label">Platforms</span>
+                    {platformCounts.map(([pid, n]) => {
+                      const name = platforms.find((p) => p.id === pid)?.name ?? pid;
+                      return (
+                        <button
+                          type="button"
+                          key={pid}
+                          className={filterPlatform === pid ? 'is-active' : ''}
+                          onClick={() => setFilterPlatform(filterPlatform === pid ? null : pid)}
+                          data-testid={`channels-filter-${pid}`}
+                        >
+                          {name} <span>{n}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <label className="ccx-channels__filters-reauth" data-testid="channels-filter-reauth">
+                    <span>Needs re-authentication{reauthCount > 0 ? ` ${reauthCount}` : ''}</span>
+                    <input type="checkbox" checked={needsReauthOnly} onChange={(e) => setNeedsReauthOnly(e.target.checked)} />
+                  </label>
+                </div>
+              )}
+            </div>
         </div>
       </div>
 
@@ -655,6 +719,60 @@ export function ChannelsPage(_props: ChannelsPageProps) {
         onOpenChange={setComposeOpen}
       />
 
+
+      {/* Manage groups (AllPost parity): assign each account to a group used
+          by the Filters panel. Stored in channel platform_metadata. */}
+      <Dialog isOpen={groupsOpen} onOpenChange={setGroupsOpen}>
+        <Layout
+          header={<DialogHeader title="Manage groups" onOpenChange={() => setGroupsOpen(false)} />}
+          content={
+            <LayoutContent>
+              <div className="ccx-channels__dialog-body">
+                <p className="ccx-channels__cred-desc">
+                  Group accounts (e.g. by brand, region or team). The Filters panel filters by group; leave empty for "No group".
+                </p>
+                <div className="ccx-channels__cred-form" data-testid="channels-groups-list">
+                  {channels.map((c) => (
+                    <TextInput
+                      key={c.id}
+                      label={c.name}
+                      placeholder={(c.platformMetadata?.group as string) || 'No group'}
+                      value={groupDrafts[c.id] ?? ''}
+                      onChange={(v) => setGroupDrafts((prev) => ({ ...prev, [c.id]: v }))}
+                      data-testid={`channels-group-input-${c.id}`}
+                    />
+                  ))}
+                </div>
+                <div className="ccx-channels__cred-actions">
+                  <Button label="Cancel" variant="ghost" onClick={() => setGroupsOpen(false)} />
+                  <Button
+                    label="Save groups"
+                    variant="primary"
+                    isDisabled={groupsSaving}
+                    onClick={() => void (async () => {
+                      setGroupsSaving(true);
+                      try {
+                        for (const [id, group] of Object.entries(groupDrafts)) {
+                          await api.updateChannel(id, { group: group.trim() || null });
+                        }
+                        toast({ body: 'Groups updated' });
+                        setGroupsOpen(false);
+                        setGroupDrafts({});
+                        void load();
+                      } catch (err: unknown) {
+                        toast({ body: err instanceof Error ? err.message : 'Update failed', type: 'error' });
+                      } finally {
+                        setGroupsSaving(false);
+                      }
+                    })()}
+                    data-testid="channels-groups-save"
+                  />
+                </div>
+              </div>
+            </LayoutContent>
+          }
+        />
+      </Dialog>
 
       {/* Rename */}
       <Dialog isOpen={renaming != null} onOpenChange={(o) => !o && setRenaming(null)}>

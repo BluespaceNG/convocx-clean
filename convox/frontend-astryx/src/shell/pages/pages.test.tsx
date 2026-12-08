@@ -84,8 +84,8 @@ describe('ChannelsPage (AllPost Social Accounts parity)', () => {
   it('renders the account grid with cards, badges and the connect toolbar', async () => {
     render(<Harness><ChannelsPage /></Harness>);
     await waitFor(() => expect(screen.getAllByTestId('channels-card').length).toBe(2), { timeout: 3000 });
-    expect(screen.getByText('Support WhatsApp')).toBeTruthy();
-    expect(screen.getByText('Site Web chat')).toBeTruthy();
+    expect(screen.getAllByText('Support WhatsApp').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Site Web chat').length).toBeGreaterThan(0);
     expect(screen.getByTestId('channels-connect')).toBeTruthy();
     expect(screen.getByPlaceholderText('Search accounts')).toBeTruthy();
   });
@@ -384,11 +384,11 @@ describe('TemplatesPage (message templates + WhatsApp approval status)', () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  it('renders templates grouped by category', async () => {
+  it('renders templates as cards with a Use action', async () => {
     render(<Harness><TemplatesPage /></Harness>);
     await waitFor(() => expect(screen.getAllByTestId('templates-row').length).toBe(3), { timeout: 3000 });
-    expect(screen.getByText('Billing')).toBeTruthy();
     expect(screen.getByText('Invoice ready')).toBeTruthy();
+    expect(screen.getByTestId('templates-use-t-1')).toBeTruthy();
   });
 
   it('creates a template through the API with the chosen platform', async () => {

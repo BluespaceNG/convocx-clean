@@ -284,6 +284,15 @@ export async function ingestWhatsAppMessages(
           if (newCount > priorCount) {
             newMessages += newCount - priorCount;
             if (priorCount === 0) newConversations += 1;
+            // Fire-and-forget webhook (message.received).
+            void import('../routes/outgoingWebhooks').then(({ dispatchWebhook }) => {
+              const appPool = (globalThis as { __convoxPgPool?: import('pg').Pool }).__convoxPgPool;
+              if (appPool) {
+                void dispatchWebhook(appPool, channel.account_id, channel.workspace_id, 'message.received', {
+                  conversationId: convo.id, from: inbound.from, contactName: inbound.contactName,
+                });
+              }
+            });
           }
         }
         return { newConversations, newMessages };

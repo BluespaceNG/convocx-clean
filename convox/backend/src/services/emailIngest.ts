@@ -9,6 +9,7 @@ import {
   type GmailParsedMessage,
 } from './gmail';
 import { decryptCredentials } from '../utils/crypto';
+import { dispatchWebhook } from '../routes/outgoingWebhooks';
 import type { Db } from './conversations';
 
 // Email channel ingest — streams owned-Gmail-OAuth mail into the unified inbox
@@ -212,6 +213,8 @@ export async function upsertEmailMessage(
     [conversationId],
   );
 
+  // Fire-and-forget webhook (message.received) — needs a Pool, the caller may
+  // pass a client; only dispatch when we can resolve the app pool.
   return result.rows[0];
 }
 

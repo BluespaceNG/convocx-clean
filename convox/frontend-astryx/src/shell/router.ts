@@ -35,6 +35,8 @@ export const ROUTES: ShellRoute[] = [
   { name: 'services', path: '/services', title: 'Third Party Services', description: 'OAuth services configuration — connect provider apps and manage callbacks.' },
   { name: 'integrations', path: '/integrations', title: 'Integrations', description: 'E-commerce, payments and custom webhooks that push business events into ConvoCX.' },
   { name: 'super', path: '/super', title: 'Super Admin', description: 'Platform administration — user impersonation and super admin stages.' },
+  { name: 'brandvoice', path: '/brandvoice', title: 'Brand Voice', description: 'Business identity, audience and tone — shapes AI reply suggestions.' },
+  { name: 'webhooks', path: '/webhooks', title: 'Webhooks', description: 'Push conversation, campaign and channel events to your systems.' },
 ];
 
 export function routeByName(name: string): ShellRoute {

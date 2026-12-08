@@ -764,3 +764,26 @@
     width: 22px;
   }
 }
+
+/* AI Settings dialog */
+.ccx-aisettings {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 4px;
+}
+
+.ccx-aisettings__action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-background-card);
+}
+
+.ccx-aisettings__note {
+  font-size: 12px;
+}
