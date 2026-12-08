@@ -156,6 +156,11 @@ export async function pollImapChannel(
     } finally {
       lock.release();
     }
+  } catch (err: unknown) {
+    // Surface a message the operator can act on (e.g. wrong password).
+    const message = friendlyImapError(err);
+    logger.warn({ err, channelId: channel.id }, 'IMAP poll failed');
+    return { channelId: channel.id, newConversations: 0, newMessages: 0, error: message };
   } finally {
     try { client.close(); } catch { /* already closed */ }
   }
@@ -197,7 +202,23 @@ export async function checkImapConnection(channel: EmailChannelRow): Promise<{ o
     await client.logout();
     return { ok: true };
   } catch (err: unknown) {
-    return { ok: false, error: err instanceof Error ? err.message : 'IMAP connection failed' };
+    return { ok: false, error: friendlyImapError(err) };
   }
+}
+
+/** imapflow surfaces provider rejections as bare 'Command failed' — translate
+ *  the common cases into something the operator can act on. */
+export function friendlyImapError(err: unknown): string {
+  const msg = err instanceof Error ? err.message : String(err ?? 'IMAP connection failed');
+  if (/AUTHENTICATIONFAILED|authentication failed|Invalid credentials|LOGINDISABLED/i.test(msg)) {
+    return 'IMAP authentication failed — check the IMAP username and password in the channel settings';
+  }
+  if (/ENOTFOUND|EAI_AGAIN|getaddrinfo/i.test(msg)) {
+    return 'IMAP server hostname could not be resolved — check the IMAP server address';
+  }
+  if (/ECONNREFUSED|ETIMEDOUT|ECONNRESET/i.test(msg)) {
+    return 'Could not reach the IMAP server — check the address and port';
+  }
+  return msg === 'Command failed' ? 'IMAP connection or authentication failed — verify the server, username and password' : msg;
 }
 
