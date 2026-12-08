@@ -46,7 +46,7 @@ function mockApi() {
       return new Response(JSON.stringify({ updated: true }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
     if (url.startsWith('/api/admin/settings')) {
-      return new Response(JSON.stringify({ 'oauth.facebook': { appId: '123', appSecret: 's3cret', active: true } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      return new Response(JSON.stringify({ 'oauth.whatsapp': { appId: '123', appSecret: 's3cret', active: true } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
     return new Response(JSON.stringify({ error: 'Not found' }), { status: 404 });
   });
@@ -138,28 +138,32 @@ describe('ServicesPage (admin OAuth services)', () => {
     render(<Harness><ServicesPage /></Harness>);
     await waitFor(() => expect(screen.getByTestId('services-panel')).toBeTruthy(), { timeout: 3000 });
     expect(screen.getByTestId('services-item-facebook')).toBeTruthy();
-    expect(screen.getByTestId('services-item-openai')).toBeTruthy();
-    expect(screen.getByTestId('services-item-shlink')).toBeTruthy();
-    // facebook selected by default: saved config loaded into the fields
-    await waitFor(() => expect((screen.getByTestId('services-facebook-appid') as HTMLInputElement).value).toBe('123'));
-    expect((screen.getByTestId('services-facebook-secret') as HTMLInputElement).type).toBe('password');
-    expect((screen.getByTestId('services-facebook-active') as HTMLInputElement).checked).toBe(true);
+    // Trimmed to messaging: no AI/media/shortener groups.
+    expect(screen.queryByTestId('services-item-openai')).toBeNull();
+    expect(screen.queryByTestId('services-item-shlink')).toBeNull();
+    expect(screen.getByTestId('services-item-telegram')).toBeTruthy();
+    expect(screen.getByTestId('services-item-voice')).toBeTruthy();
+    expect(screen.queryByTestId('services-item-pinterest')).toBeNull();
+    // whatsapp selected by default (first messaging provider): saved config loaded
+    await waitFor(() => expect((screen.getByTestId('services-whatsapp-appid') as HTMLInputElement).value).toBe('123'));
+    expect((screen.getByTestId('services-whatsapp-secret') as HTMLInputElement).type).toBe('password');
+    expect((screen.getByTestId('services-whatsapp-active') as HTMLInputElement).checked).toBe(true);
   });
 
   it('saves the provider config through the admin settings API', async () => {
     render(<Harness><ServicesPage /></Harness>);
-    await waitFor(() => expect((screen.getByTestId('services-facebook-appid') as HTMLInputElement).value).toBe('123'), { timeout: 3000 });
-    fireEvent.change(screen.getByTestId('services-facebook-appid'), { target: { value: '999' } });
-    fireEvent.click(screen.getByTestId('services-facebook-save'));
+    await waitFor(() => expect((screen.getByTestId('services-whatsapp-appid') as HTMLInputElement).value).toBe('123'), { timeout: 3000 });
+    fireEvent.change(screen.getByTestId('services-whatsapp-appid'), { target: { value: '999' } });
+    fireEvent.click(screen.getByTestId('services-whatsapp-save'));
     await waitFor(() => expect(patchedSettings).not.toBeNull());
-    expect(patchedSettings?.['oauth.facebook']).toMatchObject({ appId: '999' });
+    expect(patchedSettings?.['oauth.whatsapp']).toMatchObject({ appId: '999' });
   });
 
   it('shows the OAuth callback URL for providers with backend callbacks', async () => {
     render(<Harness><ServicesPage /></Harness>);
     await waitFor(() => expect(screen.getByTestId('services-callbacks')).toBeTruthy(), { timeout: 3000 });
-    const cb = screen.getByTestId('services-facebook-callback') as HTMLInputElement;
-    expect(cb.value).toContain('/api/channels/oauth/meta/callback');
+    const cb = screen.getByTestId('services-whatsapp-callback') as HTMLInputElement;
+    expect(cb.value).toContain('/api/channels/oauth/whatsapp/embedded/connect');
   });
 });
 
