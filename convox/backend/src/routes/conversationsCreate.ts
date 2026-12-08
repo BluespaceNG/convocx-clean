@@ -63,7 +63,7 @@ conversationsCreateRouter.post('/', validate(createSchema), async (req: Authenti
 
   try {
     const channelResult = await pg.query<ChannelRow>(
-      'SELECT id, name, platform, credentials, account_id, workspace_id, created_by FROM channels WHERE id = $1 AND account_id = $2',
+      'SELECT id, name, platform, credentials, account_id, workspace_id, NULL::uuid AS created_by FROM channels WHERE id = $1 AND account_id = $2',
       [channelId, auth.accountId],
     );
     if (channelResult.rows.length === 0) {
