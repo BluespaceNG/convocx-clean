@@ -118,11 +118,11 @@ export const NAV_SECTIONS: ShellNavSection[] = [
     ],
   },
   {
+    // Settings and Billing moved to the top-left workspace dropdown
+    // (AllPost standard): the sidebar keeps only Help Centre here.
     title: 'Support',
     items: [
       { name: 'help', label: 'Help Centre', href: '#/help', icon: NAV_ICONS.help },
-      { name: 'settings', label: 'Settings', href: '#/settings', icon: NAV_ICONS.settings, adminOnly: true },
-      { name: 'billing', label: 'Billing', href: '#/billing', icon: NAV_ICONS.billing, adminOnly: true },
     ],
   },
 ];
