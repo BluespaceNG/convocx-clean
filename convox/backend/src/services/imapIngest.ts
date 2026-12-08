@@ -15,7 +15,6 @@
 import { ImapFlow } from 'imapflow';
 import { simpleParser, ParsedMail } from 'mailparser';
 import nodemailer from 'nodemailer';
-import type { Pool, PoolClient } from 'pg';
 import { logger } from '../config/logger';
 import { decryptCredentials } from '../utils/crypto';
 import type { Db } from './conversations';

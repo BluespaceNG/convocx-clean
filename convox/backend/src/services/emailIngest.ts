@@ -9,7 +9,6 @@ import {
   type GmailParsedMessage,
 } from './gmail';
 import { decryptCredentials } from '../utils/crypto';
-import { dispatchWebhook } from '../routes/outgoingWebhooks';
 import type { Db } from './conversations';
 
 // Email channel ingest — streams owned-Gmail-OAuth mail into the unified inbox

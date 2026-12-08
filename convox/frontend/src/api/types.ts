@@ -69,7 +69,18 @@ export interface PlanDefinition {
 }
 
 export interface PlansResponse {
-  plans: Record<PlanTier, PlanDefinition>;
+  /** Backend returns an array (tier embedded); kept as a flexible shape. */
+  plans: Record<PlanTier, PlanDefinition> | PlanDefinition[];
+}
+
+/** Normalize either the legacy object map or the new array into a map. */
+export function plansAsMap(plans: PlansResponse['plans']): Record<PlanTier, PlanDefinition> {
+  if (Array.isArray(plans)) {
+    const map = {} as Record<PlanTier, PlanDefinition>;
+    for (const p of plans) map[p.tier] = p;
+    return map;
+  }
+  return plans;
 }
 
 export interface CheckoutResponse {

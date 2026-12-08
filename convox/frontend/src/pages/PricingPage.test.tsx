@@ -225,3 +225,36 @@ describe('PricingPage', () => {
     });
   });
 });
+
+// The backend now returns plans as an ARRAY (tier embedded, PR #34 fix).
+describe('PricingPage with the array-shaped /api/plans response', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    (useAuth as ReturnType<typeof vi.fn>).mockReturnValue({
+      token: 'tok',
+      account: null,
+      refreshAccount: vi.fn(),
+    });
+    const arrayPlans = {
+      plans: Object.values((mockPlans as { plans: Record<string, unknown> }).plans),
+    };
+    (get as ReturnType<typeof vi.fn>).mockImplementation((path: string) => {
+      if (path === '/plans') return Promise.resolve(arrayPlans);
+      if (path === '/account') return Promise.resolve({ trial: null, nextPaymentDate: null });
+      return Promise.resolve({});
+    });
+  });
+
+  it('renders the three plan tiers from the array response', async () => {
+    render(
+      <MemoryRouter>
+        <PricingPage />
+      </MemoryRouter>
+    );
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /Starter/i })).toBeTruthy();
+      expect(screen.getByRole('heading', { name: /Growth/i })).toBeTruthy();
+      expect(screen.getByRole('heading', { name: /Business/i })).toBeTruthy();
+    });
+  });
+});

@@ -4,6 +4,7 @@ import { get, post } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import type { PlansResponse, PlanDefinition, CheckoutResponse, BillingInterval } from '../api/types';
+import { plansAsMap } from '../api/types';
 import { Spinner } from '../components/Spinner';
 import { ErrorDisplay } from '../components/ErrorDisplay';
 
@@ -65,8 +66,10 @@ export function PricingPage() {
   };
   const currentTier = account?.plan.tier;
 
-  const currentPlanPrice = account && currentTier && plans
-    ? (interval === 'year' ? plans.plans[currentTier].annual : plans.plans[currentTier].monthly)
+  const plansMap = plans ? plansAsMap(plans.plans) : null;
+
+  const currentPlanPrice = account && currentTier && plansMap
+    ? (interval === 'year' ? plansMap[currentTier].annual : plansMap[currentTier].monthly)
     : 0;
 
   const getProrationEstimate = (newPlan: PlanDefinition): number | null => {
@@ -174,8 +177,8 @@ export function PricingPage() {
         gridTemplateColumns: isMobile ? '1fr' : 'repeat(3, 1fr)',
         gap: 'var(--space-6)',
       }}>
-        {plans && (['starter', 'growth', 'business'] as const).map((tier) => {
-          const plan = plans.plans[tier];
+        {plansMap && (['starter', 'growth', 'business'] as const).map((tier) => {
+          const plan = plansMap[tier];
           const isCurrent = !!(token && currentTier === tier);
           const p = price(plan);
 

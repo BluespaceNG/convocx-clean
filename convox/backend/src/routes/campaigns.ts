@@ -1,4 +1,4 @@
-import { Router, Response } from 'express';
+import { Router } from 'express';
 import { Pool } from 'pg';
 import { z } from 'zod';
 import { authMiddleware } from '../middleware/auth';
@@ -9,7 +9,6 @@ import { logger } from '../config/logger';
 import { sendMessage as localSendMessage } from '../services/conversations';
 import { sendWhatsAppReply } from '../services/whatsappIngest';
 import { sendEmailReply } from '../services/emailIngest';
-import { decryptCredentials } from '../utils/crypto';
 import { dispatchWebhook } from './outgoingWebhooks';
 import { getWorkspaceSetting } from './workspaceSettings';
 
@@ -38,10 +37,6 @@ const campaignSchema = z.object({
 });
 
 const campaignSendSchema = z.object({});
-
-function decrypt(credentials: Record<string, unknown>): Record<string, string> {
-  return decryptCredentials(credentials) as unknown as Record<string, string>;
-}
 
 // ── Templates CRUD ───────────────────────────────────────────────────────
 
@@ -332,7 +327,6 @@ aiRouter.post('/suggest', async (req: AuthenticatedRequest, res) => {
       `SELECT name, body FROM message_templates WHERE account_id = $1 AND ($2::uuid IS NULL OR workspace_id = $2) ORDER BY updated_at DESC LIMIT 20`,
       [req.auth!.accountId, req.auth!.workspaceId],
     );
-    const textLower = lastText.toLowerCase();
     const matches = t.rows.filter((r) => {
       const b = String(r.body).toLowerCase();
       return lastText.split(/\W+/).some((w) => w.length > 3 && b.includes(w));

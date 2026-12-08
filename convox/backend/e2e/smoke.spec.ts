@@ -47,10 +47,9 @@ test.describe('ConvoCX smoke tests', () => {
       const response = await request.get(`${API_BASE}/api/plans`);
       expect(response.ok()).toBeTruthy();
       const body = await response.json();
-      expect(body.plans).toBeDefined();
-      expect(body.plans.starter).toBeDefined();
-      expect(body.plans.growth).toBeDefined();
-      expect(body.plans.business).toBeDefined();
+      expect(Array.isArray(body.plans)).toBe(true);
+      const tiers = body.plans.map((p: { tier: string }) => p.tier);
+      expect(tiers).toEqual(expect.arrayContaining(['starter', 'growth', 'business']));
     });
 
     test('health endpoint returns services status', async ({ request }) => {

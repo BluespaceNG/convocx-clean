@@ -2,7 +2,9 @@ import { test, expect } from '@playwright/test';
 
 const API_BASE = process.env.API_BASE || 'http://localhost:3001';
 
-test.describe('Billing E2E', () => {
+test.const byTier = (plans: Array<{ tier: string }>, tier: string) => plans.find((p) => p.tier === tier) as Record<string, { monthly?: number; annual?: number; currency?: string; limits?: Record<string, unknown> }>;
+
+describe('Billing E2E', () => {
   test.describe('Pricing page', () => {
     test('pricing page shows three plan tiers', async ({ page }) => {
       await page.goto('/pricing');
@@ -124,17 +126,17 @@ test.describe('Billing E2E', () => {
       const res = await request.get(`${API_BASE}/api/plans`);
       expect(res.ok()).toBeTruthy();
       const body = await res.json();
-      expect(body.plans.starter).toBeDefined();
-      expect(body.plans.growth).toBeDefined();
-      expect(body.plans.business).toBeDefined();
+      expect(byTier(body.plans, 'starter')).toBeDefined();
+      expect(byTier(body.plans, 'growth')).toBeDefined();
+      expect(byTier(body.plans, 'business')).toBeDefined();
     });
 
     test('GET /api/plans returns correct plan ordering', async ({ request }) => {
       const res = await request.get(`${API_BASE}/api/plans`);
       const body = await res.json();
-      const starterFeatures = body.plans.starter.limits.features.length;
-      const growthFeatures = body.plans.growth.limits.features.length;
-      const businessFeatures = body.plans.business.limits.features.length;
+      const starterFeatures = byTier(body.plans, 'starter').limits.features.length;
+      const growthFeatures = byTier(body.plans, 'growth').limits.features.length;
+      const businessFeatures = byTier(body.plans, 'business').limits.features.length;
       expect(growthFeatures).toBeGreaterThanOrEqual(starterFeatures);
       expect(businessFeatures).toBeGreaterThanOrEqual(growthFeatures);
     });
@@ -142,8 +144,8 @@ test.describe('Billing E2E', () => {
     test('GET /api/plans includes NGN pricing', async ({ request }) => {
       const res = await request.get(`${API_BASE}/api/plans`);
       const body = await res.json();
-      expect(body.plans.growth.monthly).toBeGreaterThan(0);
-      expect(body.plans.business.monthly).toBeGreaterThan(0);
+      expect(byTier(body.plans, 'growth').monthly).toBeGreaterThan(0);
+      expect(byTier(body.plans, 'business').monthly).toBeGreaterThan(0);
     });
   });
 
