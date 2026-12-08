@@ -12,7 +12,6 @@ import {
   SideNav,
   SideNavSection,
   SideNavItem,
-  SideNavHeading,
   MobileNav,
   Button,
   TextInput,
@@ -94,6 +93,18 @@ function SettingsIcon() {
 
 function HelpCircleIcon() {
   return strokeIcon(<><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /><circle cx="12" cy="10" r="3" /></>);
+}
+
+function KeyIcon() {
+  return strokeIcon(<><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4" /></>);
+}
+
+function PlugIcon() {
+  return strokeIcon(<><path d="M9 7v4a3 3 0 0 0 6 0V7" /><rect x="7" y="2" width="10" height="5" rx="1" /><path d="M12 12v3m0 0a5 5 0 0 1-5 5h-1a3 3 0 0 0-3 3" /></>);
+}
+
+function ShieldIcon() {
+  return strokeIcon(<><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /></>);
 }
 
 /** Open-conversation count for the Inbox nav badge (LibreDesk-style queue
@@ -182,71 +193,10 @@ function ThemeToggle({ mode, onToggleMode }: { mode: 'dark' | 'light'; onToggleM
   );
 }
 
-function ProfileMenu() {
-  const { user, logout } = useAuth();
-  const name = user?.displayName || user?.email || 'Agent';
-  const email = user?.email ?? '';
-
-  return (
-    <DropdownMenu
-      data-testid="shell-profile-menu"
-      menuWidth={240}
-      button={{
-        label: name,
-        icon: <Avatar name={name} size="sm" />,
-        variant: 'ghost',
-      }}
-    >
-      <DropdownMenuItem label={email} isDisabled />
-      <DropdownMenuDivider />
-      <DropdownMenuItem label="Sign out" variant="destructive" onClick={logout} />
-    </DropdownMenu>
-  );
-}
-
-/** Topbar quick links, AllPost topbar order (Mixpost feature cluster):
- *  Billing (Subscription), Settings, Help Centre, then workspaces — all to
- *  the left of the user profile. Admin-only items render only for admins. */
-function TopBarActions({ onNavigate }: { onNavigate: (to: string) => void }) {
-  const { user } = useAuth();
-  const isAdmin = isAdminRole(user?.role);
-
-  return (
-    <div className="ccx-shell__top-actions">
-      {isAdmin && (
-        <Button
-          label="Billing (Subscription)"
-          icon={<CreditCardIcon />}
-          variant="ghost"
-          isIconOnly
-          onClick={() => onNavigate('/billing')}
-          data-testid="shell-top-billing"
-        />
-      )}
-      {isAdmin && (
-        <Button
-          label="Settings"
-          icon={<SettingsIcon />}
-          variant="ghost"
-          isIconOnly
-          onClick={() => onNavigate('/settings')}
-          data-testid="shell-top-settings"
-        />
-      )}
-      <Button
-        label="Help Centre"
-        icon={<HelpCircleIcon />}
-        variant="ghost"
-        isIconOnly
-        onClick={() => onNavigate('/help')}
-        data-testid="shell-top-help"
-      />
-      <WorkspaceSwitcher />
-    </div>
-  );
-}
-
-function WorkspaceSwitcher() {
+/** Workspace dropdown — AllPost topbar-left cell (Mixpost `sc` component):
+ *  current workspace header, Settings, Subscription (Billing), Help Centre,
+ *  divider, then the workspace list with "Add new workspace". */
+function WorkspaceMenu({ onNavigate }: { onNavigate: (to: string) => void }) {
   const { user, createWorkspace } = useAuth();
   const wsName = user?.accountName || 'Workspace';
   const [open, setOpen] = useState(false);
@@ -278,7 +228,11 @@ function WorkspaceSwitcher() {
         endContent: <ChevronDownIcon />,
       }}
     >
-      <DropdownMenuItem label={wsName} icon={<CheckIcon />} isDisabled />
+      <DropdownMenuItem label={`${wsName} — current`} icon={<CheckIcon />} isDisabled />
+      <DropdownMenuDivider />
+      <DropdownMenuItem label="Settings" icon={<SettingsIcon />} onClick={() => onNavigate('/settings')} data-testid="shell-menu-settings" />
+      <DropdownMenuItem label="Subscription" icon={<CreditCardIcon />} onClick={() => onNavigate('/billing')} data-testid="shell-menu-billing" />
+      <DropdownMenuItem label="Help Centre" icon={<HelpCircleIcon />} onClick={() => onNavigate('/help')} data-testid="shell-menu-help" />
       <DropdownMenuDivider />
       {prompting ? (
         <div className="ccx-shell__workspace-form" data-testid="shell-workspace-create">
@@ -300,6 +254,37 @@ function WorkspaceSwitcher() {
       ) : (
         <DropdownMenuItem label="Add new workspace" icon={<PlusIcon />} hasCloseOnSelect={false} onClick={() => setPrompting(true)} />
       )}
+    </DropdownMenu>
+  );
+}
+
+/** Profile dropdown — AllPost topbar-right (Mixpost `Profile` component):
+ *  Integrations, My Settings, API, Sign Out; Admin Console for admins. */
+function ProfileMenu({ onNavigate }: { onNavigate: (to: string) => void }) {
+  const { user, logout } = useAuth();
+  const name = user?.displayName || user?.email || 'Agent';
+  const email = user?.email ?? '';
+  const isAdmin = isAdminRole(user?.role);
+
+  return (
+    <DropdownMenu
+      data-testid="shell-profile-menu"
+      menuWidth={240}
+      button={{
+        label: name,
+        icon: <Avatar name={name} size="sm" />,
+        variant: 'ghost',
+      }}
+    >
+      <DropdownMenuItem label="Integrations" icon={<PlugIcon />} onClick={() => onNavigate('/channels')} data-testid="shell-menu-integrations" />
+      <DropdownMenuItem label="My Settings" icon={<SettingsIcon />} onClick={() => onNavigate('/settings')} data-testid="shell-menu-my-settings" />
+      <DropdownMenuItem label="API" icon={<KeyIcon />} onClick={() => onNavigate('/api')} data-testid="shell-menu-api" />
+      {isAdmin && (
+        <DropdownMenuItem label="Admin Console" icon={<ShieldIcon />} onClick={() => onNavigate('/reports')} data-testid="shell-menu-admin" />
+      )}
+      <DropdownMenuDivider />
+      <DropdownMenuItem label={email} isDisabled />
+      <DropdownMenuItem label="Sign Out" variant="destructive" onClick={logout} />
     </DropdownMenu>
   );
 }
@@ -348,32 +333,24 @@ export function Shell({ mode, onToggleMode }: ShellProps) {
           label="Top navigation"
           data-testid="shell-topnav"
           heading={
-            <div className="ccx-shell__top-heading">
-              <TopNavHeading heading={route.title} />
+            <div className="ccx-shell__top-left">
+              <ChatBubbleLogo size={20} />
+              <WorkspaceMenu onNavigate={(to) => navigate(to)} />
             </div>
           }
+          centerContent={<TopNavHeading heading={route.title} />}
           endContent={
             <>
-              <TopBarActions onNavigate={(to) => navigate(to)} />
               <ThemeToggle mode={mode} onToggleMode={onToggleMode} />
-              <ProfileMenu />
+              <ProfileMenu onNavigate={(to) => navigate(to)} />
             </>
           }
         />
       }
       sideNav={
         <SideNav
-          header={
-            <div className="ccx-shell__side-head">
-              <SideNavHeading
-                icon={<ChatBubbleLogo size={20} />}
-                heading="ConvoCX"
-                headingHref="#/inbox"
-              />
-            </div>
-          }
-          topContent={<SideActions onNewConversation={() => navigate('#/inbox')} />}
           data-testid="shell-sidenav"
+          topContent={<SideActions onNewConversation={() => navigate('#/inbox')} />}
         >
           <NavContent currentPath={path} counts={counts} />
         </SideNav>

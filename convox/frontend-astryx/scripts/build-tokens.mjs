@@ -386,12 +386,23 @@ darkRun.push('/* Accent runtime extras */');
 darkRun.push('--color-accent-strong: var(--color-primary-400);');
 rule('[data-theme="dark"]', darkRun);
 
-/* ── AllPost control parity (structural, token-driven) ────────────────── */
+/* ── Buttons: AllPost convention (structural, token-driven) ───────────── */
 w('/* ---- Buttons: AllPost convention (Mixpost ButtonCore) ------------------');
-w('   Solid buttons use the BRAND primary-500 fill with white text and');
-w('   color-mix hover/active toward black — exactly the live AllPost theme.');
-w('   (White on #1db954 is 4.38:1, AA-large; that is AllPost\'s own pairing,');
-w('   so we inherit it rather than darkening buttons to primary-600.) */');
+w('   The Astryx core fills solid buttons with --color-accent. AllPost fills');
+w('   them with the BRAND primary (#1db954) + white text, hover/active via');
+w('   color-mix toward black — pin buttons to the interactive-primary token');
+w('   so --color-accent stays free for genuine accent surfaces. */');
+w('.astryx-button[data-variant="primary"] {');
+w('  background-color: var(--interactive-primary, var(--color-primary-500));');
+w('  color: var(--brand-white);');
+w('}');
+w('.astryx-button[data-variant="primary"]:hover {');
+w('  background-color: var(--control-primary-hover);');
+w('}');
+w('.astryx-button[data-variant="primary"]:active {');
+w('  background-color: var(--control-primary-active);');
+w('}');
+w('');
 w('/* ---- AllPost control parity (Mixpost live theme) ----------------------');
 w('   Values come from brand.control / brand.radius — change them there. */');
 const ctrl = [];
@@ -422,14 +433,6 @@ w('  border-radius: var(--control-radius);');
 w('  transition: background-color var(--control-transition) ease-in-out,');
 w('    border-color var(--control-transition) ease-in-out,');
 w('    box-shadow var(--control-transition) ease-in-out;');
-w('}');
-w('');
-w('.astryx-button[data-variant="primary"]:hover {');
-w('  background-color: var(--control-primary-hover);');
-w('}');
-w('');
-w('.astryx-button[data-variant="primary"]:active {');
-w('  background-color: var(--control-primary-active);');
 w('}');
 
 /* ── write CSS ────────────────────────────────────────────────────────── */

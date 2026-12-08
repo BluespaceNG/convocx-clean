@@ -36,6 +36,7 @@ export const PAGES: PageMap = {
   help: stubPage('Help Centre', 'Guides and support resources.'),
   settings: stubPage('Settings', 'Profile, security, business hours, SLA and AI preferences.'),
   billing: stubPage('Billing', 'Plans, currency and payment methods.'),
+  api: stubPage('API', 'Access tokens and developer API for your workspace.'),
 };
 
 export function pageFor(name: string): ComponentType<RoutedPageProps> {

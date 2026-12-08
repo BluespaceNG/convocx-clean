@@ -430,10 +430,21 @@
 }
 
 /* ---- Buttons: AllPost convention (Mixpost ButtonCore) ------------------
-   Solid buttons use the BRAND primary-500 fill with white text and
-   color-mix hover/active toward black — exactly the live AllPost theme.
-   (White on #1db954 is 4.38:1, AA-large; that is AllPost's own pairing,
-   so we inherit it rather than darkening buttons to primary-600.) */
+   The Astryx core fills solid buttons with --color-accent. AllPost fills
+   them with the BRAND primary (#1db954) + white text, hover/active via
+   color-mix toward black — pin buttons to the interactive-primary token
+   so --color-accent stays free for genuine accent surfaces. */
+.astryx-button[data-variant="primary"] {
+  background-color: var(--interactive-primary, var(--color-primary-500));
+  color: var(--brand-white);
+}
+.astryx-button[data-variant="primary"]:hover {
+  background-color: var(--control-primary-hover);
+}
+.astryx-button[data-variant="primary"]:active {
+  background-color: var(--control-primary-active);
+}
+
 /* ---- AllPost control parity (Mixpost live theme) ----------------------
    Values come from brand.control / brand.radius — change them there. */
 :root {
@@ -465,12 +476,4 @@
   transition: background-color var(--control-transition) ease-in-out,
     border-color var(--control-transition) ease-in-out,
     box-shadow var(--control-transition) ease-in-out;
-}
-
-.astryx-button[data-variant="primary"]:hover {
-  background-color: var(--control-primary-hover);
-}
-
-.astryx-button[data-variant="primary"]:active {
-  background-color: var(--control-primary-active);
 }
