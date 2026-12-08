@@ -335,7 +335,15 @@ export const api = {
   },
 
   getAccount(): Promise<{ account: { id: string; name?: string; plan?: string; planTier?: string; trialDaysLeft?: number; users?: number; [k: string]: unknown } }> {
-    return request('/api/account');
+    // The backend returns the account fields flat ({accountId, accountName,
+    // plan: {tier, status}, …}) — normalize into {account} for the pages.
+    return request<Record<string, unknown>>('/api/account').then((body) => {
+      const obj = (body ?? {}) as Record<string, unknown>;
+      if (obj.account && typeof obj.account === 'object') {
+        return body as { account: { id: string; [k: string]: unknown } };
+      }
+      return { account: obj as { id: string; [k: string]: unknown } };
+    });
   },
 
   getAccountLimits(): Promise<Record<string, unknown>> {
