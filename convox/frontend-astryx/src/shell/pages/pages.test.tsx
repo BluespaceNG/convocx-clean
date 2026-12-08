@@ -9,6 +9,7 @@ import { Theme } from '@astryxdesign/core';
 import { convocx } from '../../theme/convocx';
 import { ChannelsPage } from './ChannelsPage';
 import { ServicesPage } from './ServicesPage';
+import { LabelsPage } from './LabelsPage';
 
 let fetchMock: ReturnType<typeof vi.fn>;
 let patchedSettings: Record<string, unknown> | null = null;
@@ -159,5 +160,94 @@ describe('ServicesPage (admin OAuth services)', () => {
     await waitFor(() => expect(screen.getByTestId('services-callbacks')).toBeTruthy(), { timeout: 3000 });
     const cb = screen.getByTestId('services-facebook-callback') as HTMLInputElement;
     expect(cb.value).toContain('/api/channels/oauth/meta/callback');
+  });
+});
+
+describe('LabelsPage (Tags & Labels manager)', () => {
+  const labels = [
+    { id: 'lb-1', name: 'Priority', color: '#f5be00' },
+    { id: 'lb-2', name: 'Billing', color: '#2a79cc' },
+    { id: 'lb-3', name: 'VIP', color: '#e1306c' },
+  ];
+
+  beforeEach(() => {
+    patchedSettings = null;
+    fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (url.startsWith('/api/labels/') && method === 'DELETE') {
+        return new Response(JSON.stringify({ deleted: true }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.startsWith('/api/labels') && method === 'POST') {
+        const body = JSON.parse(String(init?.body ?? '{}'));
+        return new Response(JSON.stringify({ label: { id: 'lb-new', ...body } }), { status: 201, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.startsWith('/api/labels') && method === 'PATCH') {
+        const body = JSON.parse(String(init?.body ?? '{}'));
+        return new Response(JSON.stringify({ label: { id: url.split('/')[3], ...body } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.startsWith('/api/labels')) {
+        return new Response(JSON.stringify({ labels }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.startsWith('/api/conversations')) {
+        return new Response(JSON.stringify({ data: [{ id: 'c1', labels: [{ id: 'lb-1', name: 'Priority', color: '#f5be00' }] }], total: 1, limit: 50, offset: 0 }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({ error: 'nf' }), { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+  });
+
+  it('renders the label list with usage counts', async () => {
+    render(<Harness><LabelsPage /></Harness>);
+    await waitFor(() => expect(screen.getAllByTestId('labels-row').length).toBe(3), { timeout: 3000 });
+    expect(screen.getByText('Priority')).toBeTruthy();
+    expect(screen.getByText('1 conversation')).toBeTruthy();
+  });
+
+  it('creates a label through the editor with a palette colour', async () => {
+    render(<Harness><LabelsPage /></Harness>);
+    await waitFor(() => expect(screen.getAllByTestId('labels-row').length).toBe(3), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('labels-new'));
+    fireEvent.change(screen.getByTestId('labels-name-input'), { target: { value: 'Escalation' } });
+    fireEvent.click(screen.getByTestId('labels-color-3'));
+    fireEvent.click(screen.getByTestId('labels-save'));
+    await waitFor(() => {
+      const posts = fetchMock.mock.calls.filter(([u, i]) => String(u).startsWith('/api/labels') && (i?.method ?? 'GET') === 'POST');
+      expect(posts.length).toBe(1);
+      expect(JSON.parse(String(posts[0][1]?.body)).name).toBe('Escalation');
+    });
+  });
+
+  it('edits an existing label', async () => {
+    render(<Harness><LabelsPage /></Harness>);
+    await waitFor(() => expect(screen.getAllByTestId('labels-row').length).toBe(3), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('labels-edit-lb-2'));
+    fireEvent.change(screen.getByTestId('labels-name-input'), { target: { value: 'Billing team' } });
+    fireEvent.click(screen.getByTestId('labels-save'));
+    await waitFor(() => {
+      const patches = fetchMock.mock.calls.filter(([u, i]) => String(u).startsWith('/api/labels/lb-2') && (i?.method ?? 'GET') === 'PATCH');
+      expect(patches.length).toBe(1);
+      expect(JSON.parse(String(patches[0][1]?.body)).name).toBe('Billing team');
+    });
+  });
+
+  it('search filters the list', async () => {
+    render(<Harness><LabelsPage /></Harness>);
+    await waitFor(() => expect(screen.getAllByTestId('labels-row').length).toBe(3), { timeout: 3000 });
+    fireEvent.change(screen.getByPlaceholderText('Search labels'), { target: { value: 'vip' } });
+    expect(screen.getAllByTestId('labels-row').length).toBe(1);
+  });
+
+  it('deletes with confirmation', async () => {
+    render(<Harness><LabelsPage /></Harness>);
+    await waitFor(() => expect(screen.getAllByTestId('labels-row').length).toBe(3), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('labels-delete-lb-3'));
+    const deletesBefore = fetchMock.mock.calls.filter(([u, i]) => String(u).startsWith('/api/labels/lb-3') && (i?.method ?? 'GET') === 'DELETE').length;
+    expect(deletesBefore).toBe(0);
+    fireEvent.click(screen.getByTestId('labels-delete-confirm'));
+    await waitFor(() => {
+      const deletes = fetchMock.mock.calls.filter(([u, i]) => String(u).startsWith('/api/labels/lb-3') && (i?.method ?? 'GET') === 'DELETE');
+      expect(deletes.length).toBe(1);
+    });
   });
 });
