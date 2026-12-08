@@ -258,7 +258,16 @@ export async function pollEmailChannelAny(
 }
 
 function isImapChannelShape(credentials: Record<string, unknown>): boolean {
-  const keys = Object.keys(credentials ?? {});
+  // Credentials are stored encrypted ({_enc}) — the shape check must look at
+  // the DECRYPTED keys, otherwise every IMAP channel silently routes to the
+  // Gmail path and fails with 'no Gmail refresh token' (found 2026-12-08).
+  let creds: Record<string, unknown>;
+  try {
+    creds = decryptCredentials(credentials);
+  } catch {
+    return false;
+  }
+  const keys = Object.keys(creds ?? {});
   return keys.includes('imapPassword') && !keys.includes('refreshToken');
 }
 
