@@ -14,7 +14,6 @@ import net from 'net';
 import type { AuthenticatedRequest } from '../middleware/types';
 import { logger } from '../config/logger';
 import { superAdminMiddleware } from '../middleware/admin';
-import { dispatchWebhook } from './outgoingWebhooks';
 
 export const adminConsoleRouter: Router = Router();
 
