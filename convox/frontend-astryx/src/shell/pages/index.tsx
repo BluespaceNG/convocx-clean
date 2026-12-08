@@ -20,6 +20,8 @@ import { KnowledgePage, type KnowledgePageProps } from './KnowledgePage';
 import { CsatPage, type CsatPageProps } from './CsatPage';
 import { HelpPage, type HelpPageProps } from './HelpPage';
 import { ApiPage, type ApiPageProps } from './ApiPage';
+import { SuperAdminPage, type SuperAdminPageProps } from './SuperAdminPage';
+import { IntegrationsPage, type IntegrationsPageProps } from './IntegrationsPage';
 import { StubPage } from './StubPage';
 
 export interface RoutedPageProps {
@@ -52,6 +54,8 @@ export const PAGES: PageMap = {
   settings: (props: RoutedPageProps) => <SettingsPage {...(props as SettingsPageProps)} />,
   billing: (props: RoutedPageProps) => <BillingPage {...(props as BillingPageProps)} />,
   api: (props: RoutedPageProps) => <ApiPage {...(props as ApiPageProps)} />,
+  integrations: (props: RoutedPageProps) => <IntegrationsPage {...(props as IntegrationsPageProps)} />,
+  super: (props: RoutedPageProps) => <SuperAdminPage {...(props as SuperAdminPageProps)} />,
 };
 
 export function pageFor(name: string): ComponentType<RoutedPageProps> {

@@ -33,6 +33,8 @@ export const ROUTES: ShellRoute[] = [
   { name: 'billing', path: '/billing', title: 'Billing', description: 'Billing and plans.' },
   { name: 'api', path: '/api', title: 'API', description: 'Access tokens and developer API for your workspace.' },
   { name: 'services', path: '/services', title: 'Third Party Services', description: 'OAuth services configuration — connect provider apps and manage callbacks.' },
+  { name: 'integrations', path: '/integrations', title: 'Integrations', description: 'E-commerce, payments and custom webhooks that push business events into ConvoCX.' },
+  { name: 'super', path: '/super', title: 'Super Admin', description: 'Platform administration — user impersonation and super admin stages.' },
 ];
 
 export function routeByName(name: string): ShellRoute {

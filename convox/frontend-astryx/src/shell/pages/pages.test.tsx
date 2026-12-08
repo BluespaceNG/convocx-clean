@@ -18,6 +18,8 @@ import { KnowledgePage } from './KnowledgePage';
 import { CsatPage } from './CsatPage';
 import { HelpPage } from './HelpPage';
 import { ApiPage } from './ApiPage';
+import { SuperAdminPage } from './SuperAdminPage';
+import { IntegrationsPage } from './IntegrationsPage';
 
 let fetchMock: ReturnType<typeof vi.fn>;
 let patchedSettings: Record<string, unknown> | null = null;
@@ -343,6 +345,16 @@ function pageMockApi() {
     if (url.startsWith('/api/channels/oauth/whatsapp/embedded/config')) return json({ configured: true, appId: 'app-1', version: 'v21.0' });
     if (url.startsWith('/api/channels')) return json({ channels });
     if (url.startsWith('/api/labels')) return json({ labels: [{ id: 'lb-1', name: 'VIP', color: '#e1306c' }] });
+    if (url.startsWith('/api/rbac/impersonate')) return json({ token: 'imp-token', user: { id: 'u2', email: 'tunde@x.co', role: 'agent' } });
+    if (url.startsWith('/api/rbac/users')) return json({ users: [{ id: 'u1', email: 'ops@allpost.co', displayName: 'Ops Admin', role: 'workspace_admin', accountName: 'AllPost Ops', createdAt: '2026-12-01T00:00:00Z' }] });
+    if (url.startsWith('/api/rbac/super-admins')) return json({ superAdmins: [{ userId: 'u9', email: 'super@bluespace.ng', displayName: 'Bluespace Super Admin', stage: 1 }] });
+    if (url.startsWith('/api/rbac/super-admins/') && method === 'PUT') return json({ userId: url.split('/')[4], stage: 2 });
+    if (url.startsWith('/api/webhooks/integrations/')) return json({ events: [{ id: 'ev-1', provider: 'paystack', payload: '{"event":"charge.success"}', created_at: '2026-12-08T10:00:00Z' }] });
+    if (url.startsWith('/api/admin/settings') && method === 'PATCH') {
+      patchedSettings = JSON.parse(String(init?.body ?? '{}'));
+      return json({ updated: true });
+    }
+    if (url.startsWith('/api/admin/settings')) return json({});
     if (url.startsWith('/api/conversations')) {
       return json({ data: [{ id: 'c1', status: 'open', subject: 'Order help', channel_name: 'Support WhatsApp', participant_data: { name: 'Ada' }, created_at: '2026-12-07T10:00:00Z', updated_at: '2026-12-07T11:00:00Z', unread_count: 0 }], total: 1, limit: 30, offset: 0 });
     }
@@ -529,5 +541,64 @@ describe('Notifications / Knowledge / CSAT / Help / API pages', () => {
     expect(screen.getAllByTestId('api-token-row').length).toBe(1);
     fireEvent.click(screen.getByTestId(/api-token-revoke-tok-/));
     expect(screen.queryByTestId('api-token-row')).toBeNull();
+  });
+});
+
+describe('SuperAdminPage (impersonation console)', () => {
+  beforeEach(() => {
+    patchedSettings = null;
+    fetchMock = pageMockApi();
+    vi.stubGlobal('fetch', fetchMock);
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('lists platform users with accounts and super admin stages', async () => {
+    render(<Harness><SuperAdminPage /></Harness>);
+    await waitFor(() => expect(screen.getAllByTestId('super-user-row').length).toBe(1), { timeout: 3000 });
+    expect(screen.getByText('ops@allpost.co')).toBeTruthy();
+    expect(screen.getByTestId('super-admin-row')).toBeTruthy();
+  });
+
+  it('starts an impersonation session through the API', async () => {
+    render(<Harness><SuperAdminPage /></Harness>);
+    await waitFor(() => expect(screen.getAllByTestId('super-user-row').length).toBe(1), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('super-impersonate-u1'));
+    await waitFor(() => {
+      const posts = fetchMock.mock.calls.filter(([u, i]) => String(u).startsWith('/api/rbac/impersonate') && (i?.method ?? 'GET') === 'POST');
+      expect(posts.length).toBe(1);
+      expect(JSON.parse(String(posts[0][1]?.body)).userId).toBe('u1');
+    });
+  });
+});
+
+describe('IntegrationsPage (e-commerce / payments / custom webhooks)', () => {
+  beforeEach(() => {
+    patchedSettings = null;
+    fetchMock = pageMockApi();
+    vi.stubGlobal('fetch', fetchMock);
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('renders the grouped catalogue distinct from Channels', async () => {
+    render(<Harness><IntegrationsPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('integrations-card-woocommerce')).toBeTruthy(), { timeout: 3000 });
+    expect(screen.getByTestId('integrations-card-paystack')).toBeTruthy();
+    expect(screen.getByTestId('integrations-card-flutterwave')).toBeTruthy();
+    expect(screen.getByTestId('integrations-card-monnify')).toBeTruthy();
+    expect(screen.getByTestId('integrations-card-shopify')).toBeTruthy();
+    expect(screen.getByTestId('integrations-card-custom')).toBeTruthy();
+    expect((screen.getByTestId('integrations-status-paystack')).textContent).toBe('Not connected');
+  });
+
+  it('connects an integration through admin settings with its webhook URL', async () => {
+    render(<Harness><IntegrationsPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('integrations-card-paystack')).toBeTruthy(), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('integrations-card-paystack'));
+    expect(await screen.findByTestId('integrations-webhook')).toBeTruthy();
+    expect(screen.getByTestId('integrations-webhook').textContent).toContain('/api/webhooks/integrations/paystack');
+    fireEvent.change(screen.getByTestId('integrations-field-secretKey'), { target: { value: 'sk_test_x' } });
+    fireEvent.click(screen.getByTestId('integrations-save'));
+    await waitFor(() => expect(patchedSettings).not.toBeNull());
+    expect(patchedSettings?.['integration.paystack']).toMatchObject({ configured: true, secretKey: 'sk_test_x' });
   });
 });
