@@ -30,7 +30,7 @@ import type { Db } from './conversations';
 // an active member of that workspace (the channel's creator when available),
 // so the writes are visible to the tenant and never leak across workspaces.
 
-interface EmailChannelRow {
+export interface EmailChannelRow {
   id: string;
   name: string;
   credentials: Record<string, unknown>;
@@ -83,7 +83,7 @@ async function resolveSessionUser(pg: Pool | PoolClient, channel: EmailChannelRo
   return null;
 }
 
-async function withChannelSession<T>(
+export async function withChannelSession<T>(
   pool: Pool,
   channel: EmailChannelRow,
   fn: (client: PoolClient) => Promise<T>,
@@ -231,13 +231,31 @@ export async function pollWorkspaceEmailChannels(
   const results: EmailPollResult[] = [];
   for (const channel of channels) {
     try {
-      results.push(await pollEmailChannel(pg, channel, opts));
+      results.push(await pollEmailChannelAny(pg, channel, opts));
     } catch (err: any) {
       logger.error({ err, channelId: channel.id }, 'Email channel poll failed');
       results.push({ channelId: channel.id, newConversations: 0, newMessages: 0, error: err.message });
     }
   }
   return results;
+}
+
+/** Poll one email channel — Gmail (OAuth) or custom IMAP, by credential shape. */
+export async function pollEmailChannelAny(
+  pg: Db,
+  channel: EmailChannelRow,
+  opts: { since?: string; maxResults?: number } = {},
+): Promise<EmailPollResult> {
+  if (isImapChannelShape(channel.credentials)) {
+    const { pollImapChannel } = await import('./imapIngest');
+    return pollImapChannel(pg, channel, opts);
+  }
+  return pollEmailChannel(pg, channel, opts);
+}
+
+function isImapChannelShape(credentials: Record<string, unknown>): boolean {
+  const keys = Object.keys(credentials ?? {});
+  return keys.includes('imapPassword') && !keys.includes('refreshToken');
 }
 
 /**
@@ -303,8 +321,20 @@ export async function pollAllEmailChannels(
   const results: EmailPollResult[] = [];
   for (const channel of channels) {
     try {
-      const result = await withChannelSession(pool, channel, (client) => pollEmailChannel(client, channel, opts));
-      results.push(result);
+      if (isImapChannelShape(channel.credentials)) {
+        // IMAP channels poll with their own connection; wrap in the RLS session
+        // the same way so upserts stay workspace-scoped.
+        const result = await withChannelSession(pool, channel, (client) =>
+          (async () => {
+            const { pollImapChannel } = await import('./imapIngest');
+            return pollImapChannel(client, channel, { maxResults: 25 });
+          })(),
+        );
+        results.push(result);
+      } else {
+        const result = await withChannelSession(pool, channel, (client) => pollEmailChannel(client, channel, opts));
+        results.push(result);
+      }
     } catch (err: any) {
       logger.error({ err, channelId: channel.id }, 'Email channel poll failed');
       results.push({ channelId: channel.id, newConversations: 0, newMessages: 0, error: err.message });

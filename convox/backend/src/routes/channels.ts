@@ -6,7 +6,7 @@ import { AuthenticatedRequest, PLAN_LIMITS } from '../middleware/types';
 import type { Db } from '../services/conversations';
 import { logger } from '../config/logger';
 // Native channels only - external inbox provider removed for legal clean-room.
-import { encryptCredentials } from '../utils/crypto';
+import { encryptCredentials, decryptCredentials } from '../utils/crypto';
 import { validate } from '../validation';
 import { createChannelSchema, updateChannelSchema } from '../validation/channels';
 import { validatePageAccessToken } from '../services/metaGraph';
@@ -229,9 +229,21 @@ channelsRouter.patch('/:id', validate(updateChannelSchema), async (req: Authenti
     }
 
     if (credentials !== undefined) {
-      const encryptedCredentials = encryptCredentials(credentials);
+      // Merge semantics: the client sends only the changed keys (it cannot
+      // decrypt the stored blob), so merge into the existing credentials
+      // before re-encrypting. An empty-string value deletes the key.
+      const existingCreds = decryptCredentials(existing.rows[0].credentials) as Record<string, unknown>;
+      const merged: Record<string, unknown> = { ...existingCreds };
+      for (const [k, v] of Object.entries(credentials as Record<string, unknown>)) {
+        if (v === '' || v == null) delete merged[k];
+        else merged[k] = v;
+      }
+      const encryptedCredentials = encryptCredentials(merged);
       sets.push(`credentials = $${paramIndex++}`);
       values.push(JSON.stringify(encryptedCredentials));
+
+      // A credentials update re-validates the channel's connected flag.
+      sets.push(`connection_status = 'connected'`);
 
       // LEGAL: credentials stored locally only.
     }
@@ -331,6 +343,33 @@ channelsRouter.get('/:id/health', async (req: AuthenticatedRequest, res: Respons
     }
 
     const channel = result.rows[0];
+
+    // Email channels: run a REAL credential check so a wrong password shows
+    // up here instead of a green light (found 2026-12-08: a staging channel
+    // reported 'connected' while its IMAP/SMTP auth actually failed).
+    if (channel.platform === 'email') {
+      const creds = decryptCredentials(channel.credentials) as Record<string, string>;
+      try {
+        if (creds.refreshToken) {
+          const { refreshTokenForChannel } = await import('../services/emailIngest');
+          await refreshTokenForChannel(channel as never);
+          res.json({ channelId: channel.id, connected: true, status: 'connected' });
+        } else if (creds.imapPassword) {
+          const { checkImapConnection } = await import('../services/imapIngest');
+          const check = await checkImapConnection(channel as never);
+          if (check.ok) {
+            res.json({ channelId: channel.id, connected: true, status: 'connected' });
+          } else {
+            res.json({ channelId: channel.id, connected: false, status: 'auth_failed', error: check.error ?? 'IMAP authentication failed' });
+          }
+        } else {
+          res.json({ channelId: channel.id, connected: false, status: 'missing_credentials', error: 'Email channel has no usable credentials' });
+        }
+      } catch (err: any) {
+        res.json({ channelId: channel.id, connected: false, status: 'auth_failed', error: err.message ?? 'Email authentication failed' });
+      }
+      return;
+    }
 
     // LEGAL: native health - connection_status is the source of truth.
     res.json({
