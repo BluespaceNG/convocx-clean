@@ -65,6 +65,7 @@
    meets the vertical line at the corner. The sidebar itself starts
    directly with its content (no duplicated brand row). */
 [data-testid="shell-topnav"] {
+  position: relative; /* anchor for the dropdown panels */
   height: var(--spacing-nav);
   min-height: var(--spacing-nav);
   margin-block: 0;
@@ -132,6 +133,27 @@
 [data-testid="shell-sidenav"] {
   width: var(--sidebar-width);
   background: var(--color-background-popover);
+}
+
+/* Dropdown panels anchored to topbar triggers: the anchored popover sizes
+   itself against the trigger column, which collapses icon-only triggers
+   (44px) to an icon-only menu. AllPost menus are fixed-width panels. */
+[data-testid="shell-topnav"] .astryx-popover {
+  width: 260px;
+}
+
+/* The profile panel opens LEFTWARD from the bar's right edge (AllPost):
+   the anchor positioning otherwise extends it past the viewport. The
+   wrapper is the sibling of the profile trigger inside the end cluster. */
+[data-testid='shell-topnav'] div:has([data-testid='shell-profile-menu']) > [style*='position-anchor'] {
+  position: fixed !important;
+  position-area: none !important;
+  position-try-fallbacks: none !important;
+  left: auto !important;
+  right: 0 !important;
+  top: var(--spacing-nav) !important;
+  width: 260px !important;
+  min-width: 260px !important;
 }
 
 .ccx-shell__workspace-form {

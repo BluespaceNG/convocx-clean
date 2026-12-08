@@ -263,13 +263,14 @@ describe('ConvoCX app shell (CON-853)', () => {
     const leftCell = topnav?.querySelector('.ccx-shell__top-left');
     expect(leftCell).toBeTruthy();
     expect(screen.getByTestId('shell-workspace-switcher')).toBeTruthy();
-    // Open the workspace menu: Billing/Subscription, Settings, Help Centre
-    // live INSIDE the dropdown (Mixpost `sc`), not as standalone buttons.
+    // Open the workspace menu: Settings + Subscription live INSIDE the
+    // dropdown, then the workspace list and Create workspace (AllPost
+    // sequence — no Help Centre item, it is not in AllPost's menu).
     fireEvent.click(screen.getByTestId('shell-workspace-switcher'));
     expect(await screen.findByRole('menuitem', { name: 'Subscription' })).toBeTruthy();
-    expect(screen.getByRole('menuitem', { name: 'Help Centre' })).toBeTruthy();
     expect(screen.getByRole('menuitem', { name: 'Settings' })).toBeTruthy();
-    expect(screen.getByRole('menuitem', { name: 'Add new workspace' })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'Create workspace' })).toBeTruthy();
+    expect(screen.queryByRole('menuitem', { name: 'Help Centre' })).toBeNull();
   });
 
   it('shows the current page name in the bar centre and the profile cluster at the right', async () => {
@@ -310,7 +311,7 @@ describe('ConvoCX app shell (CON-853)', () => {
     await waitFor(() => expect(screen.getByTestId('shell-workspace-switcher')).toBeTruthy(), { timeout: 3000 });
 
     fireEvent.click(screen.getByTestId('shell-workspace-switcher'));
-    fireEvent.click(await screen.findByText('Add new workspace'));
+    fireEvent.click(await screen.findByText('Create workspace'));
     const input = await screen.findByLabelText(/Workspace name/);
     fireEvent.change(input, { target: { value: 'New Workspace' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create workspace' }));
