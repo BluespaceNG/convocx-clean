@@ -37,6 +37,7 @@ export interface EmailChannelRow {
   account_id: string;
   workspace_id: string | null;
   created_by: string | null;
+  platform_metadata?: Record<string, unknown>;
 }
 
 interface ConversationRow {
@@ -51,7 +52,10 @@ const MAX_POLL_MESSAGES = 50;
 
 export async function listEmailChannels(pg: Db): Promise<EmailChannelRow[]> {
   const result = await pg.query<EmailChannelRow>(
-    `SELECT id, name, credentials, account_id, workspace_id, created_by
+    // NOTE: channels has no created_by column (the interface allowed for it,
+    // found 2026-12-08 when every poll failed with 'column created_by does
+    // not exist'). platform_metadata carries the IMAP poll cursor.
+    `SELECT id, name, credentials, account_id, workspace_id, platform_metadata
      FROM channels
      WHERE platform = 'email' AND is_active = true
      ORDER BY created_at ASC`,
