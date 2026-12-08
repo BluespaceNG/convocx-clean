@@ -628,7 +628,7 @@ describe('+ New conversation compose', () => {
 
   it('lists connected channels and creates a conversation through the API', async () => {
     render(<Harness><ComposeConversationDialog open initialChannelId="ch-1" onOpenChange={() => {}} /></Harness>);
-    const channelSelect = await screen.findByTestId('compose-channel', {}, { timeout: 3000 });
+    await screen.findByTestId('compose-channel', {}, { timeout: 3000 });
     await waitFor(() => {
       const sel = screen.getByTestId('compose-channel') as HTMLSelectElement;
       expect(sel.options.length).toBeGreaterThan(1);
