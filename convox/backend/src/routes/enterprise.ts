@@ -14,6 +14,7 @@ import type { Pool } from 'pg';
 import bcrypt from 'bcryptjs';
 import type { AuthenticatedRequest } from '../middleware/types';
 import { logger } from '../config/logger';
+import { authMiddleware } from '../middleware/auth';
 import { PLAN_LIMITS } from '../middleware/types';
 
 export const enterpriseRouter: Router = Router();
@@ -24,6 +25,9 @@ const SUPER_GUARD = (req: AuthenticatedRequest): boolean => {
 };
 
 import type { NextFunction } from 'express';
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+enterpriseRouter.use(authMiddleware(true));
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 enterpriseRouter.use((req: AuthenticatedRequest, res: Response, next: NextFunction) => {
