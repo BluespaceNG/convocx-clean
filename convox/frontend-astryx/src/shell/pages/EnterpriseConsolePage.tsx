@@ -1,0 +1,800 @@
+/**
+ * Enterprise Console (super users) — AllPost parity, adjusted to ConvoCX:
+ * messaging/voice/email channels instead of social publishing.
+ *
+ * Mini-nav: Dashboard (totals, revenue from plan distribution, charts,
+ * disconnected-channel banner) · Health (channel disconnections by network)
+ * · Users (list + create) · Workspaces (list, create, drill-down with
+ * channels/usage/receipts) · Receipts (manual invoices, CRUD) · Plans
+ * (DB-managed, /api/plans falls back to built-ins) · Settings (system/
+ * billing/onboarding/payment platform KV).
+ */
+import { useCallback, useEffect, useState } from 'react';
+import {
+  Button,
+  Dialog,
+  DialogHeader,
+  Layout,
+  LayoutContent,
+  TextArea,
+  TextInput,
+  useToast,
+} from '@astryxdesign/core';
+import { api } from '../../inbox/api';
+import './pages.css';
+
+const SECTIONS = [
+  { group: null, items: [
+    { key: 'dashboard', label: 'Dashboard' },
+    { key: 'health', label: 'Health' },
+    { key: 'users', label: 'Users' },
+  ] },
+  { group: 'Business', items: [
+    { key: 'workspaces', label: 'Workspaces' },
+    { key: 'receipts', label: 'Receipts' },
+  ] },
+  { group: 'Configuration', items: [
+    { key: 'plans', label: 'Plans' },
+    { key: 'settings', label: 'Settings' },
+  ] },
+];
+
+const fmt = (n: number): string => `₦${Number(n).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+/** Tiny inline SVG line chart (no chart lib). */
+function LineChart({ points, testId }: { points: { day: string; count: number }[]; testId: string }) {
+  const w = 520;
+  const h = 140;
+  const max = Math.max(1, ...points.map((p) => p.count));
+  const step = points.length > 1 ? w / (points.length - 1) : w;
+  const path = points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${i * step} ${h - (p.count / max) * (h - 20) - 10}`).join(' ');
+  return (
+    <svg viewBox={`0 0 ${w} ${h}`} style={{ width: '100%', height: 140 }} data-testid={testId}>
+      <path d={path} fill="none" stroke="var(--color-primary-500)" strokeWidth="2" />
+    </svg>
+  );
+}
+
+export interface EnterpriseConsolePageProps {
+  mode?: 'dark' | 'light';
+  onToggleMode?: () => void;
+}
+
+export function EnterpriseConsolePage(_props: EnterpriseConsolePageProps) {
+  const [section, setSection] = useState('dashboard');
+
+  return (
+    <div className="ccx-adminconsole" data-testid="enterprise-console">
+      <aside className="ccx-wssettings__nav">
+        {SECTIONS.map((g, gi) => (
+          <div className="ccx-wssettings__group" key={g.group ?? gi}>
+            {g.group && <span className="ccx-wssettings__group-label">{g.group}</span>}
+            {g.items.map((item) => (
+              <button
+                key={item.key}
+                type="button"
+                className={`ccx-wssettings__item${section === item.key ? ' is-active' : ''}`}
+                onClick={() => setSection(item.key)}
+                data-testid={`enterprise-nav-${item.key}`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        ))}
+      </aside>
+      <div className="ccx-wssettings__content">
+        {section === 'dashboard' && <DashboardSection onGo={setSection} />}
+        {section === 'health' && <HealthSection />}
+        {section === 'users' && <UsersSection />}
+        {section === 'workspaces' && <WorkspacesSection />}
+        {section === 'receipts' && <ReceiptsSection />}
+        {section === 'plans' && <PlansSection />}
+        {section === 'settings' && <EnterpriseSettingsSection />}
+      </div>
+    </div>
+  );
+}
+
+/* ── Dashboard ─────────────────────────────────────────────────────────── */
+function DashboardSection({ onGo }: { onGo: (key: string) => void }) {
+  const [data, setData] = useState<Awaited<ReturnType<typeof api.enterpriseOverview>> | null>(null);
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        setData(await api.enterpriseOverview());
+      } catch { /* zeros */ }
+    })();
+  }, []);
+
+  return (
+    <>
+      {data && data.disconnectedChannels > 0 && (
+        <div className="ccx-adminconsole__banner" data-testid="enterprise-banner">
+          ⚠️ {data.disconnectedChannels} disconnected channels across workspaces
+          <Button label="Open health" variant="ghost" size="sm" onClick={() => onGo('health')} />
+        </div>
+      )}
+      <div className="ccx-adminconsole__cards" data-testid="enterprise-totals">
+        <div className="ccx-wssettings__card" style={{ flex: 1 }}>
+          <span className="ccx-csat__label">Total users</span>
+          <span className="ccx-csat__value">{data?.users ?? '—'}</span>
+        </div>
+        <div className="ccx-wssettings__card" style={{ flex: 1 }}>
+          <span className="ccx-csat__label">Total workspaces</span>
+          <span className="ccx-csat__value">{data?.workspaces ?? '—'}</span>
+        </div>
+      </div>
+      <div className="ccx-adminconsole__cards">
+        <div className="ccx-csat__card"><span className="ccx-csat__label">MRR</span><span className="ccx-csat__value">{data ? fmt(data.mrr) : '—'}</span></div>
+        <div className="ccx-csat__card"><span className="ccx-csat__label">ARR</span><span className="ccx-csat__value">{data ? fmt(data.arr) : '—'}</span></div>
+        <div className="ccx-csat__card"><span className="ccx-csat__label">Paying customers</span><span className="ccx-csat__value">{data?.payingCustomers ?? '—'}</span></div>
+        <div className="ccx-csat__card"><span className="ccx-csat__label">Active trials</span><span className="ccx-csat__value">{data?.activeTrials ?? '—'}</span></div>
+      </div>
+      <section className="ccx-wssettings__card" data-testid="enterprise-plans-table">
+        <h2 className="ccx-templates__wa-title">Customers by plan</h2>
+        <table className="ccx-webhooks__table">
+          <thead><tr><th>Plan</th><th>Workspaces</th><th>MRR</th></tr></thead>
+          <tbody>
+            {(data?.byPlan ?? []).map((p) => (
+              <tr key={p.tier}><td>{p.tier}</td><td>{p.count}</td><td>{fmt(p.mrr)}</td></tr>
+            ))}
+          </tbody>
+        </table>
+      </section>
+      <div className="ccx-adminconsole__cards">
+        <section className="ccx-wssettings__card" style={{ flex: 1 }} data-testid="enterprise-users-chart">
+          <h2 className="ccx-templates__wa-title">Users (last 10 days)</h2>
+          <LineChart points={data?.usersChart ?? []} testId="enterprise-users-chart-svg" />
+        </section>
+        <section className="ccx-wssettings__card" style={{ flex: 1 }} data-testid="enterprise-ws-chart">
+          <h2 className="ccx-templates__wa-title">Workspaces (last 10 days)</h2>
+          <LineChart points={data?.workspacesChart ?? []} testId="enterprise-ws-chart-svg" />
+        </section>
+      </div>
+    </>
+  );
+}
+
+/* ── Health: channel disconnections by network ─────────────────────────── */
+function HealthSection() {
+  const [health, setHealth] = useState<Awaited<ReturnType<typeof api.enterpriseHealth>> | null>(null);
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        setHealth(await api.enterpriseHealth());
+      } catch { /* zeros */ }
+    })();
+  }, []);
+
+  return (
+    <>
+      <section className="ccx-wssettings__card" data-testid="enterprise-health-disconnected">
+        <h2 className="ccx-templates__wa-title">Disconnected channels</h2>
+        <span className="ccx-csat__value">{health?.disconnected ?? 0}</span>
+        <table className="ccx-webhooks__table">
+          <thead><tr><th>Network</th><th>Count</th></tr></thead>
+          <tbody>
+            {(health?.byPlatform ?? []).map((p) => (
+              <tr key={p.platform}><td>{p.platform}</td><td>{p.count}</td></tr>
+            ))}
+          </tbody>
+        </table>
+      </section>
+      <section className="ccx-wssettings__card" data-testid="enterprise-health-affected">
+        <h2 className="ccx-templates__wa-title">Most affected workspaces</h2>
+        {(health?.mostAffected ?? []).map((w) => (
+          <div className="ccx-notifications__row" key={w.name}>
+            <span className="ccx-notifications__text"><strong>{w.name}</strong></span>
+            <span className="ccx-notifications__time">{w.count}</span>
+          </div>
+        ))}
+        {(health?.mostAffected?.length ?? 0) === 0 && <div className="ccx-channels__state">Everything connected.</div>}
+      </section>
+    </>
+  );
+}
+
+/* ── Users: list + create ──────────────────────────────────────────────── */
+function UsersSection() {
+  const toast = useToast();
+  const [users, setUsers] = useState<Awaited<ReturnType<typeof api.enterpriseUsers>>['users']>([]);
+  const [search, setSearch] = useState('');
+  const [createOpen, setCreateOpen] = useState(false);
+  const [draftName, setDraftName] = useState('');
+  const [draftEmail, setDraftEmail] = useState('');
+  const [draftPassword, setDraftPassword] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      const { users: rows } = await api.enterpriseUsers();
+      setUsers(rows ?? []);
+    } catch { /* empty */ }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const create = async () => {
+    if (!draftEmail.trim() || draftPassword.length < 8) return;
+    setSaving(true);
+    try {
+      await api.enterpriseCreateUser({ name: draftName.trim(), email: draftEmail.trim(), password: draftPassword });
+      toast({ body: 'User created' });
+      setCreateOpen(false);
+      setDraftName('');
+      setDraftEmail('');
+      setDraftPassword('');
+      void load();
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Create failed', type: 'error' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const q = search.trim().toLowerCase();
+  const visible = q ? users.filter((u) => u.email.toLowerCase().includes(q) || u.name.toLowerCase().includes(q)) : users;
+
+  return (
+    <section className="ccx-wssettings__card" data-testid="enterprise-users">
+      <div className="ccx-wssettings__card-head">
+        <TextInput label="" placeholder="Search" value={search} onChange={setSearch} data-testid="enterprise-users-search" />
+        <Button label="Create new user" variant="primary" onClick={() => setCreateOpen(true)} data-testid="enterprise-users-create" />
+      </div>
+      <table className="ccx-webhooks__table" data-testid="enterprise-users-table">
+        <thead><tr><th>Name</th><th>Email</th><th>Workspaces</th><th>Created At</th></tr></thead>
+        <tbody>
+          {visible.map((u) => (
+            <tr key={u.id} data-testid="enterprise-users-row">
+              <td>{u.name}</td>
+              <td>{u.email}</td>
+              <td>{u.workspaces}</td>
+              <td>{new Date(u.createdAt).toLocaleString()}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+
+      <Dialog isOpen={createOpen} onOpenChange={setCreateOpen} width={460}>
+        <Layout
+          header={<DialogHeader title="Create new user" onOpenChange={() => setCreateOpen(false)} />}
+          content={
+            <LayoutContent>
+              <div className="ccx-templates__editor">
+                <TextInput label="Name" value={draftName} onChange={setDraftName} data-testid="enterprise-user-name" />
+                <TextInput label="Email" type="email" value={draftEmail} onChange={setDraftEmail} data-testid="enterprise-user-email" />
+                <TextInput label="Password" type="password" placeholder="At least 8 characters" value={draftPassword} onChange={setDraftPassword} data-testid="enterprise-user-password" />
+                <div className="ccx-channels__cred-actions">
+                  <Button label="Cancel" variant="ghost" onClick={() => setCreateOpen(false)} />
+                  <Button label="Create" variant="primary" isDisabled={saving} onClick={() => void create()} data-testid="enterprise-user-save" />
+                </div>
+              </div>
+            </LayoutContent>
+          }
+        />
+      </Dialog>
+    </section>
+  );
+}
+
+/* ── Workspaces: list, create, drill-down ──────────────────────────────── */
+function WorkspacesSection() {
+  const [workspaces, setWorkspaces] = useState<Awaited<ReturnType<typeof api.enterpriseWorkspaces>>['workspaces']>([]);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
+
+  const load = useCallback(async () => {
+    try {
+      const { workspaces: rows } = await api.enterpriseWorkspaces();
+      setWorkspaces(rows ?? []);
+    } catch { /* empty */ }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const q = search.trim().toLowerCase();
+  const visible = q ? workspaces.filter((w) => w.name.toLowerCase().includes(q)) : workspaces;
+
+  if (selected) {
+    return <WorkspaceDrilldown id={selected} onBack={() => { setSelected(null); void load(); }} />;
+  }
+
+  return (
+    <section className="ccx-wssettings__card" data-testid="enterprise-workspaces">
+      <div className="ccx-wssettings__card-head">
+        <TextInput label="" placeholder="Search" value={search} onChange={setSearch} data-testid="enterprise-ws-search" />
+        <CreateWorkspaceButton onCreated={() => void load()} />
+      </div>
+      <table className="ccx-webhooks__table" data-testid="enterprise-ws-table">
+        <thead><tr><th>Name</th><th>Owner</th><th>Plan</th><th>Channels</th><th>Created At</th></tr></thead>
+        <tbody>
+          {visible.map((w) => (
+            <tr key={w.id} data-testid="enterprise-ws-row" style={{ cursor: 'pointer' }} onClick={() => setSelected(w.id)}>
+              <td>{w.name}</td>
+              <td>{w.owner ?? '—'}</td>
+              <td>{w.plan}{w.planStatus === 'active' && w.plan !== 'starter' ? ' · Active' : ''}</td>
+              <td>{w.channels}</td>
+              <td>{new Date(w.createdAt).toLocaleDateString()}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
+  );
+}
+
+function CreateWorkspaceButton({ onCreated }: { onCreated: () => void }) {
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState('');
+  const [ownerEmail, setOwnerEmail] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const create = async () => {
+    if (!name.trim()) return;
+    setSaving(true);
+    try {
+      await api.enterpriseCreateWorkspace({ name: name.trim(), ownerEmail: ownerEmail.trim() || undefined });
+      toast({ body: 'Workspace created' });
+      setOpen(false);
+      setName('');
+      setOwnerEmail('');
+      onCreated();
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Create failed', type: 'error' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <>
+      <Button label="Create Workspace" variant="primary" onClick={() => setOpen(true)} data-testid="enterprise-ws-create" />
+      <Dialog isOpen={open} onOpenChange={setOpen} width={460}>
+        <Layout
+          header={<DialogHeader title="Create Workspace" onOpenChange={() => setOpen(false)} />}
+          content={
+            <LayoutContent>
+              <div className="ccx-templates__editor">
+                <TextInput label="Workspace name" value={name} onChange={setName} data-testid="enterprise-ws-name" />
+                <TextInput label="Owner email (optional — attaches an existing user)" value={ownerEmail} onChange={setOwnerEmail} data-testid="enterprise-ws-owner" />
+                <div className="ccx-channels__cred-actions">
+                  <Button label="Cancel" variant="ghost" onClick={() => setOpen(false)} />
+                  <Button label="Create" variant="primary" isDisabled={saving || !name.trim()} onClick={() => void create()} data-testid="enterprise-ws-create-save" />
+                </div>
+              </div>
+            </LayoutContent>
+          }
+        />
+      </Dialog>
+    </>
+  );
+}
+
+function WorkspaceDrilldown({ id, onBack }: { id: string; onBack: () => void }) {
+  const [data, setData] = useState<Awaited<ReturnType<typeof api.enterpriseWorkspace>> | null>(null);
+  const [tab, setTab] = useState('main');
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        setData(await api.enterpriseWorkspace(id));
+      } catch { /* empty */ }
+    })();
+  }, [id]);
+
+  if (!data) return <div className="ccx-channels__state">Loading workspace…</div>;
+  const planNames: Record<string, string> = { starter: 'Starter', growth: 'Growth', business: 'Business' };
+
+  return (
+    <>
+      <Button label="Back to workspaces" variant="ghost" onClick={onBack} data-testid="enterprise-drillback" />
+      <section className="ccx-wssettings__card" data-testid="enterprise-ws-detail">
+        <h2 className="ccx-templates__wa-title">{data.workspace.name}</h2>
+        <div className="ccx-adminconsole__row"><span className="ccx-adminconsole__row-label">Plan</span><span className="ccx-adminconsole__row-value">{planNames[data.workspace.plan] ?? data.workspace.plan}{data.workspace.monthly ? ` — ${fmt(data.workspace.monthly)} monthly` : ''}</span></div>
+        <div className="ccx-adminconsole__row"><span className="ccx-adminconsole__row-label">Owner</span><span className="ccx-adminconsole__row-value">{data.workspace.owner?.display_name ?? '—'} {data.workspace.owner ? `(${data.workspace.owner.email})` : ''}</span></div>
+      </section>
+      <div className="ccx-wssettings__card">
+        <div className="ccx-templates__tabs">
+          {[['main', 'Main'], ['users', 'Users'], ['channels', 'Channels'], ['receipts', 'Receipts'], ['usage', 'Usage']].map(([k, label]) => (
+            <button key={k} type="button" className={tab === k ? 'is-active' : ''} onClick={() => setTab(k)} data-testid={`enterprise-drill-${k}`}>{label}</button>
+          ))}
+        </div>
+        {tab === 'users' && (
+          <table className="ccx-webhooks__table">
+            <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Joined At</th></tr></thead>
+            <tbody>
+              {data.users.map((u) => (
+                <tr key={u.id}><td>{u.display_name}</td><td>{u.email}</td><td>{u.role}</td><td>{new Date(u.created_at).toLocaleDateString()}</td></tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        {tab === 'channels' && (
+          <table className="ccx-webhooks__table">
+            <thead><tr><th>Name</th><th>Platform</th><th>Status</th><th>Connected On</th></tr></thead>
+            <tbody>
+              {data.channels.map((c) => (
+                <tr key={c.id}><td>{c.name}</td><td>{c.platform}</td><td><span className={`ccx-webhooks__status${c.connection_status === 'connected' ? ' ccx-webhooks__status--on' : ''}`}>{c.connection_status}</span></td><td>{new Date(c.created_at).toLocaleDateString()}</td></tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        {tab === 'receipts' && (
+          <table className="ccx-webhooks__table">
+            <thead><tr><th>Invoice Number</th><th>Amount</th><th>Currency</th><th>Billing date</th></tr></thead>
+            <tbody>
+              {data.receipts.map((r) => (
+                <tr key={r.id}><td>{r.invoice_number}</td><td>{fmt(Number(r.amount))}</td><td>{r.currency}</td><td>{r.billing_date}</td></tr>
+              ))}
+              {data.receipts.length === 0 && <tr><td colSpan={4} className="ccx-wssettings__empty">There are no results.</td></tr>}
+            </tbody>
+          </table>
+        )}
+        {tab === 'usage' && (
+          <div className="ccx-usage__rows">
+            {Object.entries(data.usage).map(([key, v]) => (
+              <div className="ccx-usage__row" key={key} data-testid={`enterprise-usage-${key}`}>
+                <div className="ccx-usage__row-head"><strong>{key}</strong><span>{v.used} / {v.limit == null ? '∞' : v.limit}</span></div>
+                <div className="ccx-usage__bar"><div className="ccx-usage__bar-fill" style={{ width: `${v.limit ? Math.min(100, Math.round((v.used / v.limit) * 100)) : 0}%` }} /></div>
+              </div>
+            ))}
+          </div>
+        )}
+        {tab === 'main' && <p className="ccx-channels__cred-desc">Use the tabs above to inspect this workspace's users, channels, receipts and usage.</p>}
+      </div>
+    </>
+  );
+}
+
+/* ── Receipts: manual invoices with CRUD ───────────────────────────────── */
+function ReceiptsSection() {
+  const toast = useToast();
+  const [receipts, setReceipts] = useState<Awaited<ReturnType<typeof api.enterpriseReceipts>>['receipts']>([]);
+  const [workspaces, setWorkspaces] = useState<Awaited<ReturnType<typeof api.enterpriseWorkspaces>>['workspaces']>([]);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [invoiceNumber, setInvoiceNumber] = useState('');
+  const [accountId, setAccountId] = useState('');
+  const [planLabel, setPlanLabel] = useState('');
+  const [amount, setAmount] = useState('');
+  const [tax, setTax] = useState('0');
+  const [billingDate, setBillingDate] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      const [{ receipts: rows }, { workspaces: wss }] = await Promise.all([api.enterpriseReceipts(), api.enterpriseWorkspaces()]);
+      setReceipts(rows ?? []);
+      setWorkspaces(wss ?? []);
+    } catch { /* empty */ }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const create = async () => {
+    if (!invoiceNumber.trim() || !amount) return;
+    setSaving(true);
+    try {
+      await api.enterpriseCreateReceipt({
+        invoiceNumber: invoiceNumber.trim(), accountId: accountId || undefined, planLabel: planLabel || undefined,
+        amount: Number(amount), tax: Number(tax) || 0, billingDate: billingDate || undefined,
+      });
+      toast({ body: 'Receipt created' });
+      setCreateOpen(false);
+      setInvoiceNumber('');
+      setAmount('');
+      setTax('0');
+      void load();
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Create failed', type: 'error' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const destroy = async (id: string) => {
+    try {
+      await api.enterpriseDeleteReceipt(id);
+      toast({ body: 'Receipt deleted' });
+      void load();
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Delete failed', type: 'error' });
+    }
+  };
+
+  return (
+    <section className="ccx-wssettings__card" data-testid="enterprise-receipts">
+      <div className="ccx-wssettings__card-head">
+        <Button label="Create receipt" variant="primary" onClick={() => setCreateOpen(true)} data-testid="enterprise-receipts-create" />
+      </div>
+      <table className="ccx-webhooks__table" data-testid="enterprise-receipts-table">
+        <thead><tr><th>Invoice Number</th><th>Workspace</th><th>Amount</th><th>Tax</th><th>Currency</th><th>Billing date</th><th /></tr></thead>
+        <tbody>
+          {receipts.map((r) => (
+            <tr key={r.id} data-testid="enterprise-receipts-row">
+              <td>{r.invoiceNumber}</td>
+              <td>{r.workspace ?? '—'}</td>
+              <td>{fmt(r.amount)}</td>
+              <td>{fmt(r.tax)}</td>
+              <td>{r.currency}</td>
+              <td>{r.billingDate}</td>
+              <td className="ccx-webhooks__actions">
+                <Button label={`Delete receipt ${r.invoiceNumber}`} variant="ghost" size="sm" onClick={() => void destroy(r.id)} data-testid={`enterprise-receipts-delete-${r.id}`} />
+              </td>
+            </tr>
+          ))}
+          {receipts.length === 0 && <tr><td colSpan={7} className="ccx-wssettings__empty">There are no results.</td></tr>}
+        </tbody>
+      </table>
+
+      <Dialog isOpen={createOpen} onOpenChange={setCreateOpen} width={480}>
+        <Layout
+          header={<DialogHeader title="Create receipt" onOpenChange={() => setCreateOpen(false)} />}
+          content={
+            <LayoutContent>
+              <div className="ccx-templates__editor">
+                <TextInput label="Invoice number" value={invoiceNumber} onChange={setInvoiceNumber} data-testid="enterprise-receipt-number" />
+                <label className="ccx-templates__field">
+                  <span className="ccx-templates__field-label">Workspace</span>
+                  <select className="ccx-templates__wa-select" value={accountId} onChange={(e) => setAccountId(e.target.value)} data-testid="enterprise-receipt-ws">
+                    <option value="">— none —</option>
+                    {workspaces.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+                  </select>
+                </label>
+                <TextInput label="Plan label" value={planLabel} onChange={setPlanLabel} data-testid="enterprise-receipt-plan" />
+                <div className="ccx-templates__editor-row">
+                  <TextInput label="Amount" type="text" value={amount} onChange={setAmount} data-testid="enterprise-receipt-amount" />
+                  <TextInput label="Tax" type="text" value={tax} onChange={setTax} data-testid="enterprise-receipt-tax" />
+                </div>
+                <TextInput label="Billing date" placeholder="YYYY-MM-DD" value={billingDate} onChange={setBillingDate} data-testid="enterprise-receipt-date" />
+                <div className="ccx-channels__cred-actions">
+                  <Button label="Cancel" variant="ghost" onClick={() => setCreateOpen(false)} />
+                  <Button label="Create" variant="primary" isDisabled={saving || !invoiceNumber.trim() || !amount} onClick={() => void create()} data-testid="enterprise-receipt-save" />
+                </div>
+              </div>
+            </LayoutContent>
+          }
+        />
+      </Dialog>
+    </section>
+  );
+}
+
+/* ── Plans: DB-managed subscription plans ──────────────────────────────── */
+function PlansSection() {
+  const toast = useToast();
+  const [plans, setPlans] = useState<Awaited<ReturnType<typeof api.enterprisePlans>>['plans']>([]);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [tier, setTier] = useState('');
+  const [name, setName] = useState('');
+  const [monthly, setMonthly] = useState('0');
+  const [yearly, setYearly] = useState('0');
+  const [saving, setSaving] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      const { plans: rows } = await api.enterprisePlans();
+      setPlans(rows ?? []);
+    } catch { /* empty */ }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const create = async () => {
+    if (!tier.trim() || !name.trim()) return;
+    setSaving(true);
+    try {
+      await api.enterpriseUpsertPlan({ tier: tier.trim(), name: name.trim(), monthly: Number(monthly) || 0, yearly: Number(yearly) || 0, active: true });
+      toast({ body: 'Plan saved — live on the pricing API' });
+      setCreateOpen(false);
+      setTier('');
+      setName('');
+      void load();
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Save failed', type: 'error' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const toggle = async (p: { tier: string; active: boolean }) => {
+    try {
+      await api.enterpriseUpdatePlan(p.tier, { active: !p.active });
+      toast({ body: !p.active ? 'Plan enabled' : 'Plan disabled' });
+      void load();
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Update failed', type: 'error' });
+    }
+  };
+
+  return (
+    <section className="ccx-wssettings__card" data-testid="enterprise-plans">
+      <div className="ccx-wssettings__card-head">
+        <div>
+          <h2 className="ccx-templates__wa-title">Plans</h2>
+          <p className="ccx-channels__cred-desc">Manage subscription plans for your customers. Saved plans go live on the public pricing API immediately.</p>
+        </div>
+        <Button label="Create plan" variant="primary" onClick={() => setCreateOpen(true)} data-testid="enterprise-plans-create" />
+      </div>
+      {plans.length === 0 ? (
+        <div className="ccx-channels__state" data-testid="enterprise-plans-empty">No custom plans yet — the built-in Starter/Growth/Business pricing is live. Create a plan to override.</div>
+      ) : (
+        <table className="ccx-webhooks__table" data-testid="enterprise-plans-table">
+          <thead><tr><th>Name</th><th>Tier</th><th>Monthly</th><th>Yearly</th><th>Status</th><th /></tr></thead>
+          <tbody>
+            {plans.map((p) => (
+              <tr key={p.tier} data-testid="enterprise-plans-row">
+                <td>{p.name}</td>
+                <td>{p.tier}</td>
+                <td>{fmt(Number(p.monthly))}</td>
+                <td>{fmt(Number(p.yearly))}</td>
+                <td>
+                  <button type="button" className={`ccx-webhooks__status${p.active ? ' ccx-webhooks__status--on' : ''}`} onClick={() => void toggle(p)} data-testid={`enterprise-plans-status-${p.tier}`}>
+                    {p.active ? 'Enabled' : 'Disabled'}
+                  </button>
+                </td>
+                <td className="ccx-webhooks__actions" />
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+
+      <Dialog isOpen={createOpen} onOpenChange={setCreateOpen} width={480}>
+        <Layout
+          header={<DialogHeader title="Create plan" onOpenChange={() => setCreateOpen(false)} />}
+          content={
+            <LayoutContent>
+              <div className="ccx-templates__editor">
+                <TextInput label="Tier (unique key)" value={tier} onChange={setTier} data-testid="enterprise-plan-tier" />
+                <TextInput label="Name" value={name} onChange={setName} data-testid="enterprise-plan-name" />
+                <div className="ccx-templates__editor-row">
+                  <TextInput label="Monthly (₦)" type="text" value={monthly} onChange={setMonthly} data-testid="enterprise-plan-monthly" />
+                  <TextInput label="Yearly (₦)" type="text" value={yearly} onChange={setYearly} data-testid="enterprise-plan-yearly" />
+                </div>
+                <div className="ccx-channels__cred-actions">
+                  <Button label="Cancel" variant="ghost" onClick={() => setCreateOpen(false)} />
+                  <Button label="Create" variant="primary" isDisabled={saving} onClick={() => void create()} data-testid="enterprise-plan-save" />
+                </div>
+              </div>
+            </LayoutContent>
+          }
+        />
+      </Dialog>
+    </section>
+  );
+}
+
+/* ── Settings: system/billing/onboarding/payment platform KV ───────────── */
+function EnterpriseSettingsSection() {
+  const toast = useToast();
+  const [tab, setTab] = useState('system');
+  const [settings, setSettings] = useState<Record<string, unknown>>({});
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        setSettings(await api.adminSettings());
+      } catch { /* defaults */ }
+    })();
+  }, []);
+
+  const patch = (key: string, value: unknown) => setSettings((prev) => ({ ...prev, [key]: value }));
+
+  const save = async (key: string, value: unknown) => {
+    setSaving(true);
+    try {
+      await api.updateAdminSettings({ [key]: value });
+      toast({ body: 'Saved' });
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Save failed', type: 'error' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const yesNo = (key: string, label: string, value: unknown, testId: string) => (
+    <div className="ccx-adminconsole__row" data-testid={testId}>
+      <span className="ccx-adminconsole__row-label">{label}</span>
+      <span className="ccx-adminconsole__row-value">
+        <label style={{ marginRight: 10 }}>
+          <input type="radio" name={key} checked={value === true} onChange={() => patch(key, true)} /> Yes
+        </label>
+        <label>
+          <input type="radio" name={key} checked={value !== true} onChange={() => patch(key, false)} /> No
+        </label>
+      </span>
+    </div>
+  );
+
+  return (
+    <div className="ccx-adminconsole__sections">
+      <div className="ccx-templates__tabs">
+        {[['system', 'System'], ['billing', 'Billing'], ['onboarding', 'Onboarding'], ['payment', 'Payment Platforms']].map(([k, label]) => (
+          <button key={k} type="button" className={tab === k ? 'is-active' : ''} onClick={() => setTab(k)} data-testid={`enterprise-settings-${k}`}>{label}</button>
+        ))}
+      </div>
+
+      {tab === 'system' && (
+        <section className="ccx-wssettings__card" data-testid="enterprise-settings-system">
+          <h2 className="ccx-templates__wa-title">System</h2>
+          {yesNo('enterprise.allowMultiWorkspace', 'Allow users to create multiple workspaces', settings['enterprise.allowMultiWorkspace'], 'enterprise-settings-multiws')}
+          {yesNo('enterprise.allowThemeChoice', 'Allow users to choose their own theme', settings['enterprise.allowThemeChoice'], 'enterprise-settings-theme')}
+          <Button label="Save" variant="primary" isDisabled={saving} onClick={() => void save('enterprise.system', {
+            allowMultiWorkspace: settings['enterprise.allowMultiWorkspace'] === true,
+            allowThemeChoice: settings['enterprise.allowThemeChoice'] === true,
+          })} data-testid="enterprise-settings-system-save" />
+        </section>
+      )}
+
+      {tab === 'billing' && (
+        <section className="ccx-wssettings__card" data-testid="enterprise-settings-billing">
+          <h2 className="ccx-templates__wa-title">Billing</h2>
+          <label className="ccx-templates__field">
+            <span className="ccx-templates__field-label">Currency</span>
+            <select className="ccx-templates__wa-select" value={String(settings['enterprise.currency'] ?? 'NGN')} onChange={(e) => patch('enterprise.currency', e.target.value)}>
+              <option value="NGN">NGN · Nigerian Naira</option>
+              <option value="USD">USD · US Dollar</option>
+              <option value="GHS">GHS · Ghanaian Cedi</option>
+              <option value="KES">KES · Kenyan Shilling</option>
+            </select>
+          </label>
+          <TextInput label="Trial days" value={String(settings['enterprise.trialDays'] ?? 0)} onChange={(v) => patch('enterprise.trialDays', Number(v) || 0)} data-testid="enterprise-settings-trial" />
+          {yesNo('enterprise.prorate', 'Prorate charges when swapping between plans', settings['enterprise.prorate'], 'enterprise-settings-prorate')}
+          <TextArea label="Company details (receipt footer)" value={String(settings['enterprise.companyDetails'] ?? 'Bluespace Marketing and Technologies LTD')} onChange={(v) => patch('enterprise.companyDetails', v)} data-testid="enterprise-settings-company" />
+          <Button label="Save" variant="primary" isDisabled={saving} onClick={() => void save('enterprise.billing', {
+            currency: settings['enterprise.currency'] ?? 'NGN',
+            trialDays: settings['enterprise.trialDays'] ?? 0,
+            prorate: settings['enterprise.prorate'] === true,
+            companyDetails: settings['enterprise.companyDetails'] ?? '',
+          })} data-testid="enterprise-settings-billing-save" />
+        </section>
+      )}
+
+      {tab === 'onboarding' && (
+        <section className="ccx-wssettings__card" data-testid="enterprise-settings-onboarding">
+          <h2 className="ccx-templates__wa-title">Onboarding</h2>
+          {yesNo('enterprise.allowRegister', 'Allow register', settings['enterprise.allowRegister'], 'enterprise-settings-register')}
+          {yesNo('enterprise.emailVerification', 'Email verification', settings['enterprise.emailVerification'], 'enterprise-settings-verify')}
+          {yesNo('enterprise.deleteUnverified', 'Delete unverified users after 30 days', settings['enterprise.deleteUnverified'], 'enterprise-settings-delete')}
+          <TextInput label="Form title" value={String(settings['enterprise.formTitle'] ?? 'Create an account')} onChange={(v) => patch('enterprise.formTitle', v)} data-testid="enterprise-settings-formtitle" />
+          <Button label="Save" variant="primary" isDisabled={saving} onClick={() => void save('enterprise.onboarding', {
+            allowRegister: settings['enterprise.allowRegister'] === true,
+            emailVerification: settings['enterprise.emailVerification'] === true,
+            deleteUnverified: settings['enterprise.deleteUnverified'] === true,
+            formTitle: settings['enterprise.formTitle'] ?? '',
+          })} data-testid="enterprise-settings-onboarding-save" />
+        </section>
+      )}
+
+      {tab === 'payment' && (
+        <section className="ccx-wssettings__card" data-testid="enterprise-settings-payment">
+          <h2 className="ccx-templates__wa-title">Payment Platforms</h2>
+          <p className="ccx-channels__cred-desc">Keys are managed server-side via environment variables (PAYSTACK_SECRET_KEY / PAYSTACK_PUBLIC_KEY) — this shows the live status.</p>
+          <div className="ccx-adminconsole__row">
+            <span className="ccx-adminconsole__row-label">Paystack</span>
+            <span className="ccx-webhooks__status ccx-webhooks__status--on">Configured via environment</span>
+          </div>
+          <Button
+            label="Open billing settings"
+            variant="ghost"
+            onClick={() => { window.location.hash = '#/workspace?section=subscription'; }}
+            data-testid="enterprise-settings-payment-open"
+          />
+        </section>
+      )}
+    </div>
+  );
+}

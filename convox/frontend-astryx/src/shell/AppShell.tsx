@@ -222,7 +222,7 @@ function ThemeToggle({ mode, onToggleMode }: { mode: 'dark' | 'light'; onToggleM
  *  console page is open (AllPost: 'Admin Console' in the top-left). */
 function consoleLabel(routeName: string, wsName: string): string {
   if (routeName === 'super' || routeName.startsWith('admin')) return 'Admin Console';
-  if (routeName === 'enterprise') return 'Enterprise';
+  if (routeName === 'enterprise') return 'Enterprise Console';
   return wsName;
 }
 
@@ -398,7 +398,7 @@ export function Shell({ mode, onToggleMode }: ShellProps) {
   let route: ShellRoute = routeByName(routeName);
   // Route-level role gating (least privilege): admin-only pages fall back to
   // the inbox for non-admin roles, matching the nav menu gating.
-  const adminOnly = ['teams', 'channels', 'templates', 'canned', 'labels', 'knowledge', 'csat', 'settings', 'billing', 'services', 'integrations', 'super', 'workspace'].includes(route.name);
+  const adminOnly = ['teams', 'channels', 'templates', 'canned', 'labels', 'knowledge', 'csat', 'settings', 'billing', 'services', 'integrations', 'super', 'workspace', 'enterprise'].includes(route.name);
   const isAdmin = isAdminRole(user?.role);
   if (adminOnly && !isAdmin) {
     route = routeByName(DEFAULT_ROUTE);

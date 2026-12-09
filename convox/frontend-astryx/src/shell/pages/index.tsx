@@ -22,7 +22,7 @@ import { ApiPage, type ApiPageProps } from './ApiPage';
 import { AdminConsolePage, type AdminConsolePageProps } from './AdminConsolePage';
 import { WorkspaceSettingsPage, type WorkspaceSettingsPageProps } from './WorkspaceSettingsPage';
 import { MySettingsPage, type MySettingsPageProps } from './MySettingsPage';
-import { EnterprisePage, type EnterprisePageProps } from './EnterprisePage';
+import { EnterpriseConsolePage, type EnterpriseConsolePageProps } from './EnterpriseConsolePage';
 import { IntegrationsPage, type IntegrationsPageProps } from './IntegrationsPage';
 import { BrandVoicePage, type BrandVoicePageProps } from './BrandVoicePage';
 import { WebhooksPage, type WebhooksPageProps } from './WebhooksPage';
@@ -56,7 +56,7 @@ export const PAGES: PageMap = {
   super: (props: RoutedPageProps) => <AdminConsolePage {...(props as AdminConsolePageProps)} />,
   workspace: (props: RoutedPageProps) => <WorkspaceSettingsPage {...(props as WorkspaceSettingsPageProps)} />,
   'my-settings': (props: RoutedPageProps) => <MySettingsPage {...(props as MySettingsPageProps)} />,
-  enterprise: (props: RoutedPageProps) => <EnterprisePage {...(props as EnterprisePageProps)} />,
+  enterprise: (props: RoutedPageProps) => <EnterpriseConsolePage {...(props as EnterpriseConsolePageProps)} />,
   brandvoice: (props: RoutedPageProps) => <BrandVoicePage {...(props as BrandVoicePageProps)} />,
   webhooks: (props: RoutedPageProps) => <WebhooksPage {...(props as WebhooksPageProps)} />,
 };
