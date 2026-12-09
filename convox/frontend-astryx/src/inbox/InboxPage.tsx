@@ -68,6 +68,14 @@ export function InboxPage({ mode }: InboxPageProps) {
 
   return (
     <>
+      {/* B-3.2 fit-and-finish: surface realtime connectivity instead of
+          silently going stale. Warning tone only while reconnecting; idle
+          (no token) and live states render nothing. */}
+      {inbox.realtimeStatus === 'reconnecting' && (
+        <div className="ccx-realtime-banner" role="status" data-testid="inbox-realtime-reconnecting">
+          Connection lost — reconnecting live updates…
+        </div>
+      )}
       <div
         className={`ccx-inbox${selectedId ? ' has-thread' : ''}${queueCollapsed ? ' queue-collapsed' : ''}${detailsCollapsed ? ' details-collapsed' : ''}`}
         data-theme-test={mode}

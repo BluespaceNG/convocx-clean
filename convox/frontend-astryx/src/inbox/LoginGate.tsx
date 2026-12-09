@@ -20,7 +20,7 @@ import { api } from './api';
 import { ChatBubbleLogo, CONVOX_WORDMARK } from '../brand/Logo';
 
 export function LoginGate() {
-  const { login, register, loading, error } = useAuth();
+  const { login, register, loading, error, sessionExpired } = useAuth();
   const [mode, setMode] = useState<'signin' | 'signup'>('signin');
   const [accountName, setAccountName] = useState('');
   const [email, setEmail] = useState('');
@@ -114,6 +114,11 @@ export function LoginGate() {
               isDisabled={loading}
               onClick={() => void handleAllPost()}
             />
+            {sessionExpired && (
+              <Text role="alert" style={{ color: 'var(--color-error)', textAlign: 'center' }} data-testid="login-session-expired">
+                Your session expired — please sign in again.
+              </Text>
+            )}
             {ssoNotice && (
               <Text type="supporting" role="status" style={{ textAlign: 'center' }}>
                 {ssoNotice}

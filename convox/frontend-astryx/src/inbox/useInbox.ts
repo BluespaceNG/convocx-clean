@@ -193,7 +193,7 @@ export function useInbox(token: string | null) {
   }, []);
 
   // Real-time: new messages + conversation updates
-  useInboxSocket({
+  const { connected: socketLive, status: socketStatus } = useInboxSocket({
     token,
     enabled: !!token,
     onMessage: (msg) => {
@@ -238,5 +238,8 @@ export function useInbox(token: string | null) {
     notifications,
     setNotifications,
     clearNotifications: () => setNotifications([]),
+    /** WebSocket liveness for the reconnect banner (B-3.2 fit-and-finish). */
+    realtimeLive: socketLive,
+    realtimeStatus: socketStatus,
   };
 }

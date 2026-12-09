@@ -78,6 +78,16 @@ async function request<T>(
 
   const body = await res.json().catch(() => null);
   if (!res.ok) {
+    // 401 with a token attached = dead session (revoked/expired/rotated).
+    // Broadcast once; AuthProvider clears state and the gate explains.
+    // Auth endpoints themselves are excluded (a bad login is not an expiry).
+    if (res.status === 401 && authToken && !path.startsWith('/api/auth/')) {
+      try {
+        window.dispatchEvent(new Event('convox:session-expired'));
+      } catch {
+        // non-DOM (tests) — the ApiError below still carries the status
+      }
+    }
     throw new ApiError(
       typeof body === 'object' && body && 'error' in body ? String(body.error) : `API error ${res.status}`,
       res.status,

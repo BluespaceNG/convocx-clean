@@ -656,6 +656,16 @@
   padding-right: 2px;
 }
 
+/* Realtime reconnect banner (B-3.2): warning wash, sits above the queue. */
+.ccx-realtime-banner {
+  padding: 8px 16px;
+  background: var(--color-warning-muted, rgba(245, 158, 11, 0.16));
+  color: var(--color-warning, #d97706);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+}
+
 /* ── Login gate (CON-853 v2) ─────────────────────────────────── */
 .ccx-login__row {
   display: flex;
