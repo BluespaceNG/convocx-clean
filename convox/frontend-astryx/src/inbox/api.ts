@@ -623,6 +623,76 @@ export const api = {
     });
   },
 
+  // ── Enterprise Console (super users) ───────────────────────────────────
+  enterpriseOverview(): Promise<{
+    users: number; workspaces: number; conversations: number; mrr: number; arr: number;
+    payingCustomers: number; activeTrials: number; pastDue: number; canceling: number;
+    byPlan: { tier: string; count: number; mrr: number }[];
+    usersChart: { day: string; count: number }[];
+    workspacesChart: { day: string; count: number }[];
+    disconnectedChannels: number;
+    warnings: string[];
+  }> {
+    return request('/api/enterprise/overview');
+  },
+
+  enterpriseHealth(): Promise<{ disconnected: number; byPlatform: { platform: string; count: number }[]; mostAffected: { name: string; count: number }[] }> {
+    return request('/api/enterprise/health');
+  },
+
+  enterpriseUsers(): Promise<{ users: { id: string; name: string; email: string; avatarUrl?: string | null; workspaces: number; createdAt: string }[] }> {
+    return request('/api/enterprise/users');
+  },
+
+  enterpriseCreateUser(payload: { name?: string; email: string; password: string; accountId?: string }): Promise<{ user: { id: string } }> {
+    return request('/api/enterprise/users', { method: 'POST', body: JSON.stringify(payload) });
+  },
+
+  enterpriseWorkspaces(): Promise<{ workspaces: { id: string; name: string; plan: string; planStatus?: string; owner?: string | null; channels: number; createdAt: string }[] }> {
+    return request('/api/enterprise/workspaces');
+  },
+
+  enterpriseCreateWorkspace(payload: { name: string; ownerEmail?: string }): Promise<{ workspace: { id: string } }> {
+    return request('/api/enterprise/workspaces', { method: 'POST', body: JSON.stringify(payload) });
+  },
+
+  enterpriseWorkspace(id: string): Promise<{
+    workspace: { id: string; name: string; plan: string; planStatus?: string; avatarUrl?: string | null; owner?: { display_name: string; email: string } | null; monthly: number };
+    users: { id: string; display_name: string; email: string; role: string; created_at: string }[];
+    channels: { id: string; name: string; platform: string; connection_status: string; created_at: string }[];
+    usage: Record<string, { used: number; limit: number | null }>;
+    receipts: { id: string; invoice_number: string; amount: string; tax: string; currency: string; billing_date: string }[];
+  }> {
+    return request(`/api/enterprise/workspaces/${encodeURIComponent(id)}`);
+  },
+
+  enterpriseReceipts(): Promise<{ receipts: { id: string; invoiceNumber: string; workspace?: string | null; amount: number; tax: number; currency: string; billingDate: string }[] }> {
+    return request('/api/enterprise/receipts');
+  },
+
+  enterpriseCreateReceipt(payload: { invoiceNumber: string; accountId?: string; planLabel?: string; amount: number; tax?: number; currency?: string; billingDate?: string }): Promise<{ receipt: { id: string } }> {
+    return request('/api/enterprise/receipts', { method: 'POST', body: JSON.stringify(payload) });
+  },
+
+  enterpriseDeleteReceipt(id: string): Promise<{ deleted: boolean }> {
+    return request(`/api/enterprise/receipts/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+
+  enterprisePlans(): Promise<{ plans: { tier: string; name: string; monthly: string; yearly: string; currency: string; active: boolean; recommended: boolean; sort_order: number }[] }> {
+    return request('/api/enterprise/plans');
+  },
+
+  enterpriseUpsertPlan(payload: { tier: string; name: string; monthly?: number; yearly?: number; active?: boolean; recommended?: boolean; sortOrder?: number }): Promise<{ plan: { tier: string } }> {
+    return request('/api/enterprise/plans', { method: 'POST', body: JSON.stringify(payload) });
+  },
+
+  enterpriseUpdatePlan(tier: string, patch: { active?: boolean; recommended?: boolean; monthly?: number; yearly?: number }): Promise<{ updated: boolean }> {
+    return request(`/api/enterprise/plans/${encodeURIComponent(tier)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
+  },
+
   // ── User settings (My Settings) ────────────────────────────────────────
   updateMe(payload: { displayName?: string; avatar?: string | null }): Promise<{ user: { id: string; display_name: string; avatar_url: string | null } }> {
     return request('/api/auth/me', { method: 'PATCH', body: JSON.stringify(payload) });

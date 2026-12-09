@@ -1,0 +1,449 @@
+/**
+ * Enterprise Console (super users) — business + platform administration,
+ * adjusted to ConvoCX: messaging/voice/email channels instead of publishing.
+ *
+ * Sections: Dashboard (totals, revenue computed from plan distribution,
+ * charts) · Health (channel disconnections/failures by network) · Users
+ * (list + create) · Workspaces (list, create, per-workspace drill-down with
+ * channels/usage/receipts) · Receipts (manual invoices, CRUD) · Plans
+ * (DB-managed, fallback to built-ins) · Settings (system/billing/onboarding/
+ * payment platform KV).
+ */
+import { Router, Response } from 'express';
+import type { Pool } from 'pg';
+import bcrypt from 'bcryptjs';
+import type { AuthenticatedRequest } from '../middleware/types';
+import { logger } from '../config/logger';
+import { PLAN_LIMITS } from '../middleware/types';
+
+export const enterpriseRouter: Router = Router();
+
+const SUPER_GUARD = (req: AuthenticatedRequest): boolean => {
+  const auth = req.auth!;
+  return auth.isSuperAdmin || ['super_admin_s1', 'super_admin_s2'].includes(auth.role ?? '');
+};
+
+import type { NextFunction } from 'express';
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+enterpriseRouter.use((req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  if (!SUPER_GUARD(req)) {
+    res.status(403).json({ error: 'Super admin access required' });
+    return;
+  }
+  next();
+});
+
+const PLAN_MONTHLY: Record<string, number> = { starter: 0, growth: 7900, business: 19500 };
+
+// ── Dashboard ───────────────────────────────────────────────────────────
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+enterpriseRouter.get('/overview', async (req: AuthenticatedRequest, res: Response) => {
+  const pg = req.app.locals.pg as Pool;
+  try {
+    const users = await pg.query<{ count: number }>('SELECT COUNT(*)::int AS count FROM users');
+    const workspaces = await pg.query<{ count: number }>('SELECT COUNT(*)::int AS count FROM accounts');
+    const conversations = await pg.query<{ count: number }>('SELECT COUNT(*)::int AS count FROM conversations');
+
+    // Plan distribution: count accounts per plan tier.
+    const dist = await pg.query<{ plan: string; count: number }>(
+      `SELECT COALESCE(plan, 'starter') AS plan, COUNT(*)::int AS count FROM accounts GROUP BY COALESCE(plan, 'starter')`,
+    );
+    const byPlan = dist.rows.map((r) => ({
+      tier: r.plan,
+      count: r.count,
+      mrr: (PLAN_MONTHLY[r.plan] ?? 0) * r.count,
+    }));
+    const mrr = byPlan.reduce((sum, p) => sum + p.mrr, 0);
+
+    // Trials: starter accounts younger than 14 days without subscription.
+    const trials = await pg.query<{ count: number }>(
+      `SELECT COUNT(*)::int AS count FROM accounts
+       WHERE COALESCE(plan, 'starter') = 'starter' AND created_at > NOW() - INTERVAL '14 days'`,
+    );
+
+    // Charts: users/workspaces created per day for the last 10 days.
+    const usersChart = await pg.query<{ day: string; count: number }>(
+      `SELECT TO_CHAR(d.day, 'YYYY-MM-DD') AS day, COALESCE(c.count, 0)::int AS count
+       FROM generate_series(CURRENT_DATE - INTERVAL '9 days', CURRENT_DATE, INTERVAL '1 day') AS d(day)
+       LEFT JOIN (SELECT DATE(created_at) AS day, COUNT(*)::int AS count FROM users GROUP BY 1) c ON c.day = d.day::date
+       ORDER BY d.day`,
+    );
+    const wsChart = await pg.query<{ day: string; count: number }>(
+      `SELECT TO_CHAR(d.day, 'YYYY-MM-DD') AS day, COALESCE(c.count, 0)::int AS count
+       FROM generate_series(CURRENT_DATE - INTERVAL '9 days', CURRENT_DATE, INTERVAL '1 day') AS d(day)
+       LEFT JOIN (SELECT DATE(created_at) AS day, COUNT(*)::int AS count FROM accounts GROUP BY 1) c ON c.day = d.day::date
+       ORDER BY d.day`,
+    );
+
+    // Disconnected channels across every workspace (the ConvoCX equivalent of
+    // AllPost's 'disconnected social accounts' banner).
+    const disconnected = await pg.query<{ count: number }>(
+      `SELECT COUNT(*)::int AS count FROM channels WHERE connection_status <> 'connected'`,
+    );
+    const disconnectedCount = disconnected.rows[0]?.count ?? 0;
+
+    const warnings: string[] = [];
+    if (!process.env.SMTP_HOST) warnings.push('System email (SMTP) is not configured');
+    if (!process.env.S3_BUCKET && !process.env.AWS_S3_BUCKET) warnings.push('Object storage (S3) is not configured');
+
+    res.json({
+      users: users.rows[0]?.count ?? 0,
+      workspaces: workspaces.rows[0]?.count ?? 0,
+      conversations: conversations.rows[0]?.count ?? 0,
+      mrr,
+      arr: mrr * 12,
+      payingCustomers: byPlan.filter((p) => p.tier !== 'starter').reduce((s, p) => s + p.count, 0),
+      activeTrials: trials.rows[0]?.count ?? 0,
+      pastDue: 0,
+      canceling: 0,
+      byPlan,
+      usersChart: usersChart.rows,
+      workspacesChart: wsChart.rows,
+      disconnectedChannels: disconnectedCount,
+      warnings,
+    });
+  } catch (err: unknown) {
+    logger.error({ err }, 'Failed to load enterprise overview');
+    res.status(500).json({ error: 'Failed to load overview' });
+  }
+});
+
+// ── Health: channel disconnection/failure summary ───────────────────────
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+enterpriseRouter.get('/health', async (req: AuthenticatedRequest, res: Response) => {
+  const pg = req.app.locals.pg as Pool;
+  try {
+    const byPlatform = await pg.query<{ platform: string; count: number }>(
+      `SELECT platform, COUNT(*)::int AS count FROM channels
+       WHERE connection_status <> 'connected' GROUP BY platform ORDER BY count DESC`,
+    );
+    const affected = await pg.query<{ name: string; count: number }>(
+      `SELECT a.name, COUNT(c.id)::int AS count FROM channels c
+       JOIN accounts a ON a.id = c.account_id
+       WHERE c.connection_status <> 'connected'
+       GROUP BY a.name ORDER BY count DESC LIMIT 5`,
+    );
+    const disconnectedTotal = byPlatform.rows.reduce((sum, r) => sum + r.count, 0);
+    res.json({
+      disconnected: disconnectedTotal,
+      byPlatform: byPlatform.rows,
+      mostAffected: affected.rows,
+    });
+  } catch (err: unknown) {
+    logger.error({ err }, 'Failed to load enterprise health');
+    res.status(500).json({ error: 'Failed to load health' });
+  }
+});
+
+// ── Users: list with workspace counts + create ──────────────────────────
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+enterpriseRouter.get('/users', async (req: AuthenticatedRequest, res: Response) => {
+  const pg = req.app.locals.pg as Pool;
+  try {
+    const { rows } = await pg.query<{ id: string; display_name: string; email: string; avatar_url: string | null; workspaces: number; created_at: string }>(
+      `SELECT u.id, u.display_name, u.email, u.avatar_url, u.created_at::text,
+              (SELECT COUNT(*)::int FROM accounts a WHERE a.id = u.account_id) AS workspaces
+       FROM users u ORDER BY u.created_at DESC LIMIT 500`,
+    );
+    res.json({
+      users: rows.map((r) => ({ id: r.id, name: r.display_name, email: r.email, avatarUrl: r.avatar_url, workspaces: r.workspaces, createdAt: r.created_at })),
+    });
+  } catch (err: unknown) {
+    logger.error({ err }, 'Failed to list enterprise users');
+    res.status(500).json({ error: 'Failed to list users' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+enterpriseRouter.post('/users', async (req: AuthenticatedRequest, res: Response) => {
+  const pg = req.app.locals.pg as Pool;
+  const { name, email, password, accountId } = req.body as { name?: string; email?: string; password?: string; accountId?: string };
+  if (!email || !password || String(password).length < 8) {
+    res.status(422).json({ error: 'Email and a password of at least 8 characters are required' });
+    return;
+  }
+  try {
+    const exists = await pg.query('SELECT 1 FROM users WHERE email = $1', [String(email).toLowerCase().trim()]);
+    if (exists.rows.length > 0) {
+      res.status(409).json({ error: 'A user with this email already exists' });
+      return;
+    }
+    const hash = await bcrypt.hash(String(password), 12);
+    const { rows } = await pg.query<{ id: string; display_name: string; email: string }>(
+      `INSERT INTO users (email, password_hash, display_name, role, account_id, verified)
+       VALUES ($1, $2, $3, 'agent', $4, TRUE) RETURNING id, display_name, email`,
+      [String(email).toLowerCase().trim(), hash, String(name ?? email).slice(0, 120), accountId ?? null],
+    );
+    logger.info({ userId: rows[0].id, by: req.auth!.userId }, 'Enterprise user created');
+    res.status(201).json({ user: rows[0] });
+  } catch (err: unknown) {
+    logger.error({ err }, 'Failed to create enterprise user');
+    res.status(500).json({ error: 'Failed to create user' });
+  }
+});
+
+// ── Workspaces: list, create, drill-down ────────────────────────────────
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+enterpriseRouter.get('/workspaces', async (req: AuthenticatedRequest, res: Response) => {
+  const pg = req.app.locals.pg as Pool;
+  try {
+    const { rows } = await pg.query<{ id: string; name: string; plan: string; plan_status: string; owner: string | null; channels: number; created_at: string }>(
+      `SELECT a.id, a.name, COALESCE(a.plan, 'starter') AS plan, a.plan_status,
+              (SELECT u.display_name FROM users u WHERE u.account_id = a.id ORDER BY u.created_at ASC LIMIT 1) AS owner,
+              (SELECT COUNT(*)::int FROM channels c WHERE c.account_id = a.id) AS channels,
+              a.created_at::text
+       FROM accounts a ORDER BY a.created_at DESC LIMIT 500`,
+    );
+    res.json({
+      workspaces: rows.map((r) => ({
+        id: r.id, name: r.name, plan: r.plan, planStatus: r.plan_status,
+        owner: r.owner, channels: r.channels, createdAt: r.created_at,
+      })),
+    });
+  } catch (err: unknown) {
+    logger.error({ err }, 'Failed to list enterprise workspaces');
+    res.status(500).json({ error: 'Failed to list workspaces' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+enterpriseRouter.post('/workspaces', async (req: AuthenticatedRequest, res: Response) => {
+  const pg = req.app.locals.pg as Pool;
+  const { name, ownerEmail } = req.body as { name?: string; ownerEmail?: string };
+  if (!name) {
+    res.status(422).json({ error: 'Workspace name is required' });
+    return;
+  }
+  try {
+    const { rows } = await pg.query<{ id: string; name: string }>(
+      `INSERT INTO accounts (name, plan, plan_status) VALUES ($1, 'starter', 'active') RETURNING id, name`,
+      [String(name).slice(0, 160)],
+    );
+    // Attach the owner if the email exists (enterprise-created workspace).
+    if (ownerEmail) {
+      const owner = await pg.query<{ id: string }>('SELECT id FROM users WHERE email = $1', [String(ownerEmail).toLowerCase().trim()]);
+      if (owner.rows[0]) {
+        await pg.query('UPDATE users SET account_id = $2 WHERE id = $1', [owner.rows[0].id, rows[0].id]);
+      }
+    }
+    res.status(201).json({ workspace: rows[0] });
+  } catch (err: unknown) {
+    logger.error({ err }, 'Failed to create enterprise workspace');
+    res.status(500).json({ error: 'Failed to create workspace' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+enterpriseRouter.get('/workspaces/:id', async (req: AuthenticatedRequest, res: Response) => {
+  const pg = req.app.locals.pg as Pool;
+  try {
+    const ws = await pg.query<{ id: string; name: string; plan: string; plan_status: string; avatar_url: string | null }>(
+      'SELECT id, name, COALESCE(plan, \'starter\') AS plan, plan_status, avatar_url FROM accounts WHERE id = $1',
+      [req.params.id],
+    );
+    if (ws.rows.length === 0) {
+      res.status(404).json({ error: 'Workspace not found' });
+      return;
+    }
+    const owner = await pg.query<{ display_name: string; email: string }>(
+      'SELECT display_name, email FROM users WHERE account_id = $1 ORDER BY created_at ASC LIMIT 1',
+      [req.params.id],
+    );
+    const usersList = await pg.query<{ id: string; display_name: string; email: string; role: string; created_at: string }>(
+      'SELECT id, display_name, email, role, created_at::text FROM users WHERE account_id = $1 ORDER BY created_at ASC',
+      [req.params.id],
+    );
+    const channelsList = await pg.query<{ id: string; name: string; platform: string; connection_status: string; created_at: string }>(
+      `SELECT id, name, platform, connection_status, created_at::text FROM channels
+       WHERE account_id = $1 ORDER BY created_at DESC`,
+      [req.params.id],
+    );
+    const usage = {
+      channels: channelsList.rows.length,
+      members: usersList.rows.length,
+      conversations: (await pg.query<{ count: number }>('SELECT COUNT(*)::int AS count FROM conversations WHERE account_id = $1', [req.params.id])).rows[0]?.count ?? 0,
+    };
+    const receipts = await pg.query<{ id: string; invoice_number: string; amount: string; tax: string; currency: string; billing_date: string }>(
+      'SELECT id, invoice_number, amount::text, tax::text, currency, billing_date::text FROM enterprise_receipts WHERE account_id = $1 ORDER BY billing_date DESC LIMIT 50',
+      [req.params.id],
+    );
+    const planLimits = PLAN_LIMITS[ws.rows[0].plan as keyof typeof PLAN_LIMITS] ?? PLAN_LIMITS.starter;
+    res.json({
+      workspace: {
+        id: ws.rows[0].id, name: ws.rows[0].name, plan: ws.rows[0].plan, planStatus: ws.rows[0].plan_status,
+        avatarUrl: ws.rows[0].avatar_url,
+        owner: owner.rows[0] ?? null,
+        monthly: PLAN_MONTHLY[ws.rows[0].plan] ?? 0,
+      },
+      users: usersList.rows,
+      channels: channelsList.rows,
+      usage: {
+        channels: { used: usage.channels, limit: planLimits.channels },
+        members: { used: usage.members, limit: planLimits.users },
+        conversations: { used: usage.conversations, limit: planLimits.conversationsPerDay },
+      },
+      receipts: receipts.rows,
+    });
+  } catch (err: unknown) {
+    logger.error({ err }, 'Failed to load enterprise workspace');
+    res.status(500).json({ error: 'Failed to load workspace' });
+  }
+});
+
+// ── Receipts (manual invoices; Paystack auto-receipts join later) ───────
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+enterpriseRouter.get('/receipts', async (req: AuthenticatedRequest, res: Response) => {
+  const pg = req.app.locals.pg as Pool;
+  try {
+    const { rows } = await pg.query<{ id: string; invoice_number: string; account_name: string | null; amount: string; tax: string; currency: string; billing_date: string }>(
+      `SELECT r.id, r.invoice_number, a.name AS account_name, r.amount::text, r.tax::text, r.currency, r.billing_date::text
+       FROM enterprise_receipts r LEFT JOIN accounts a ON a.id = r.account_id
+       ORDER BY r.billing_date DESC, r.created_at DESC LIMIT 200`,
+    );
+    res.json({
+      receipts: rows.map((r) => ({ id: r.id, invoiceNumber: r.invoice_number, workspace: r.account_name, amount: Number(r.amount), tax: Number(r.tax), currency: r.currency, billingDate: r.billing_date })),
+    });
+  } catch (err: unknown) {
+    logger.error({ err }, 'Failed to list enterprise receipts');
+    res.status(500).json({ error: 'Failed to list receipts' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+enterpriseRouter.post('/receipts', async (req: AuthenticatedRequest, res: Response) => {
+  const pg = req.app.locals.pg as Pool;
+  const { invoiceNumber, accountId, planLabel, amount, tax, currency, billingDate } = req.body as Record<string, unknown>;
+  if (!invoiceNumber || amount == null) {
+    res.status(422).json({ error: 'Invoice number and amount are required' });
+    return;
+  }
+  try {
+    const { rows } = await pg.query<{ id: string }>(
+      `INSERT INTO enterprise_receipts (account_id, invoice_number, plan_label, amount, tax, currency, billing_date, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7::date, CURRENT_DATE), $8) RETURNING id`,
+      [
+        accountId ?? null, String(invoiceNumber).slice(0, 80), planLabel ? String(planLabel).slice(0, 80) : null,
+        Number(amount), Number(tax ?? 0), String(currency ?? 'NGN'), billingDate ?? null, req.auth!.userId,
+      ],
+    );
+    logger.info({ receiptId: rows[0].id, by: req.auth!.userId }, 'Enterprise receipt created');
+    res.status(201).json({ receipt: rows[0] });
+  } catch (err: unknown) {
+    logger.error({ err }, 'Failed to create enterprise receipt');
+    res.status(500).json({ error: 'Failed to create receipt' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+enterpriseRouter.get('/receipts/:id', async (req: AuthenticatedRequest, res: Response) => {
+  const pg = req.app.locals.pg as Pool;
+  try {
+    const { rows } = await pg.query<{ id: string; invoice_number: string; plan_label: string | null; amount: string; tax: string; currency: string; billing_date: string; created_at: string; account_name: string | null; owner_name: string | null; owner_email: string | null; plan: string | null; plan_status: string | null }>(
+      `SELECT r.id, r.invoice_number, r.plan_label, r.amount::text, r.tax::text, r.currency, r.billing_date::text, r.created_at::text,
+              a.name AS account_name, u.display_name AS owner_name, u.email AS owner_email, a.plan, a.plan_status
+       FROM enterprise_receipts r
+       LEFT JOIN accounts a ON a.id = r.account_id
+       LEFT JOIN users u ON u.account_id = a.id
+       WHERE r.id = $1`,
+      [req.params.id],
+    );
+    if (rows.length === 0) {
+      res.status(404).json({ error: 'Receipt not found' });
+      return;
+    }
+    res.json({ receipt: rows[0] });
+  } catch (err: unknown) {
+    logger.error({ err }, 'Failed to load enterprise receipt');
+    res.status(500).json({ error: 'Failed to load receipt' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+enterpriseRouter.delete('/receipts/:id', async (req: AuthenticatedRequest, res: Response) => {
+  const pg = req.app.locals.pg as Pool;
+  try {
+    const { rowCount } = await pg.query('DELETE FROM enterprise_receipts WHERE id = $1', [req.params.id]);
+    if (!rowCount) {
+      res.status(404).json({ error: 'Receipt not found' });
+      return;
+    }
+    res.json({ deleted: true });
+  } catch (err: unknown) {
+    logger.error({ err }, 'Failed to delete enterprise receipt');
+    res.status(500).json({ error: 'Failed to delete receipt' });
+  }
+});
+
+// ── Plans (DB-managed; /api/plans falls back to built-ins while empty) ──
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+enterpriseRouter.get('/plans', async (req: AuthenticatedRequest, res: Response) => {
+  const pg = req.app.locals.pg as Pool;
+  try {
+    const { rows } = await pg.query(
+      'SELECT tier, name, monthly::text, yearly::text, currency, active, recommended, sort_order FROM enterprise_plans ORDER BY sort_order ASC, name ASC',
+    );
+    res.json({ plans: rows });
+  } catch (err: unknown) {
+    logger.error({ err }, 'Failed to list enterprise plans');
+    res.status(500).json({ error: 'Failed to list plans' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+enterpriseRouter.post('/plans', async (req: AuthenticatedRequest, res: Response) => {
+  const pg = req.app.locals.pg as Pool;
+  const { tier, name, monthly, yearly, active = true, recommended = false, sortOrder = 0, limits } = req.body as Record<string, unknown>;
+  if (!tier || !name) {
+    res.status(422).json({ error: 'Tier and name are required' });
+    return;
+  }
+  try {
+    const { rows } = await pg.query<{ tier: string }>(
+      `INSERT INTO enterprise_plans (tier, name, monthly, yearly, active, recommended, sort_order, limits)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)
+       ON CONFLICT (tier) DO UPDATE SET name = $2, monthly = $3, yearly = $4, active = $5, recommended = $6, sort_order = $7, limits = $8::jsonb, updated_at = NOW()
+       RETURNING tier`,
+      [String(tier).toLowerCase().replace(/[^a-z0-9_]/g, '_').slice(0, 30), String(name).slice(0, 60), Number(monthly ?? 0), Number(yearly ?? 0), !!active, !!recommended, Number(sortOrder ?? 0), JSON.stringify(limits ?? {})],
+    );
+    logger.info({ tier: rows[0].tier, by: req.auth!.userId }, 'Enterprise plan upserted');
+    res.status(201).json({ plan: rows[0] });
+  } catch (err: unknown) {
+    logger.error({ err }, 'Failed to upsert enterprise plan');
+    res.status(500).json({ error: 'Failed to save plan' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+enterpriseRouter.patch('/plans/:tier', async (req: AuthenticatedRequest, res: Response) => {
+  const pg = req.app.locals.pg as Pool;
+  const { active, recommended, monthly, yearly } = req.body as Record<string, unknown>;
+  try {
+    const sets: string[] = ['updated_at = NOW()'];
+    const values: unknown[] = [];
+    let i = 1;
+    if (active !== undefined) { sets.push(`active = $${i++}`); values.push(!!active); }
+    if (recommended !== undefined) { sets.push(`recommended = $${i++}`); values.push(!!recommended); }
+    if (monthly !== undefined) { sets.push(`monthly = $${i++}`); values.push(Number(monthly)); }
+    if (yearly !== undefined) { sets.push(`yearly = $${i++}`); values.push(Number(yearly)); }
+    values.push(req.params.tier);
+    const { rowCount } = await pg.query(
+      `UPDATE enterprise_plans SET ${sets.join(', ')} WHERE tier = $${i++}`,
+      values,
+    );
+    if (!rowCount) {
+      res.status(404).json({ error: 'Plan not found' });
+      return;
+    }
+    res.json({ updated: true });
+  } catch (err: unknown) {
+    logger.error({ err }, 'Failed to update enterprise plan');
+    res.status(500).json({ error: 'Failed to update plan' });
+  }
+});
