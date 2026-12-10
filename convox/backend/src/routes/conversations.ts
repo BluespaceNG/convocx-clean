@@ -179,12 +179,58 @@ conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (re
         res.status(400).json({ error: 'Conversation has no channel to reply through' });
         return;
       }
-      const channel = await pg.query<{ id: string; platform: string; credentials: Record<string, unknown> }>(
-        'SELECT id, platform, credentials FROM channels WHERE id = $1',
+      const channel = await pg.query<{
+        id: string;
+        platform: string;
+        credentials: Record<string, unknown>;
+        platform_metadata: Record<string, unknown>;
+      }>(
+        'SELECT id, platform, credentials, platform_metadata FROM channels WHERE id = $1',
         [localConvo.channel_id],
       );
       if (channel.rows.length === 0) {
         res.status(404).json({ error: 'Channel not found' });
+        return;
+      }
+
+      // B-2 borrowed channel: credentials stay vaulted in Mixpost, so there
+      // is no local provider call to make. Persist the outbound message
+      // locally (queued for bridge delivery in the M2 wiring follow-up) and
+      // report accepted. Never 500: borrowed rows always resolve here.
+      const borrowedMeta = channel.rows[0].platform_metadata as { borrowed?: boolean; mixpostAccountUuid?: string } | null;
+      if (borrowedMeta?.borrowed) {
+        if (!borrowedMeta.mixpostAccountUuid) {
+          res.status(422).json({
+            error: 'This borrowed channel lost its AllPost link — re-link it from Channels.',
+            code: 'BORROW_LINK_MISSING',
+          });
+          return;
+        }
+        const message = await localSendMessage(pg, localConvo.id, accountId, workspaceId, { body: messageBody }, req.auth!.userId);
+        await pg.query('UPDATE messages SET metadata = metadata || $1 WHERE id = $2', [
+          JSON.stringify({ borrowed: true, mixpostAccountUuid: borrowedMeta.mixpostAccountUuid, bridgeStatus: 'queued' }),
+          message.id,
+        ]);
+
+        const redis: RedisClientType = req.app.locals.redis;
+        const event = JSON.stringify({ type: 'new_message', message });
+        const convoUpdate = JSON.stringify({
+          type: 'conversation_updated',
+          conversation: { id: localConvo.id, last_message_preview: message.body?.slice(0, 120), last_message_at: message.created_at },
+        });
+        redis.publish(`conversation:${localConvo.id}:messages`, event).catch((e) => logger.error({ err: e }, 'Redis publish failed'));
+        redis.publish(`account:${accountId}:updates`, event).catch((e) => logger.error({ err: e }, 'Redis account publish failed'));
+        redis.publish(`conversation:${localConvo.id}:updates`, convoUpdate).catch((e) => logger.error({ err: e }, 'Redis convo update publish failed'));
+
+        void dispatchWebhook(
+          (req.app.locals.pg as PgPool),
+          accountId,
+          workspaceId,
+          'message.sent',
+          { conversationId: localConvo.id, messageId: message.id, channelPlatform: channel.rows[0].platform, body: messageBody, borrowed: true },
+        ).catch(() => {});
+
+        res.status(202).json({ ...message, bridgeStatus: 'queued' });
         return;
       }
 

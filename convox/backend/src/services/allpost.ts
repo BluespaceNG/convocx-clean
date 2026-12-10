@@ -293,6 +293,49 @@ export async function providerUserIdForConvoxUser(
   return r.rows[0]?.provider_user_id ?? null;
 }
 
+/**
+ * Inbound sync stub for borrowed channels (B-2 bridge, M2 wiring follow-up).
+ * Today: resolves which borrowed rows exist for a convo's workspace so the
+ * poller can skip what it cannot serve yet — and, crucially, NEVER throws:
+ * borrowed inbound that cannot be served returns an empty batch with the
+ * reason, so the poller logs and moves on instead of 500ing the sync.
+ */
+export interface BorrowedSyncBatch {
+  served: boolean;
+  reason: string;
+  messages: Array<{
+    externalId: string;
+    direction: 'inbound';
+    body: string;
+    authorName?: string;
+    sentAt: string;
+  }>;
+}
+
+export async function fetchBorrowedInbound(
+  pg: PgPool,
+  convoxUserId: string,
+  workspaceId: string | null,
+): Promise<BorrowedSyncBatch> {
+  const providerUserId = await providerUserIdForConvoxUser(pg, convoxUserId);
+  if (!providerUserId) {
+    return { served: false, reason: 'ALLPOST_NOT_LINKED', messages: [] };
+  }
+  const rows = await pg.query<{ id: string }>(
+    `SELECT id FROM channels WHERE account_id IN
+       (SELECT account_id FROM users WHERE id = $1)
+       AND workspace_id IS NOT DISTINCT FROM $2::uuid
+       AND platform_metadata->>'borrowed' = 'true'`,
+    [convoxUserId, workspaceId],
+  );
+  if (rows.rows.length === 0) {
+    return { served: false, reason: 'NO_BORROWED_CHANNELS', messages: [] };
+  }
+  // Live provider fetch lands in the M2 wiring follow-up (per-provider
+  // adapters keyed by mixpostAccountUuid). Until then: honest empty batch.
+  return { served: false, reason: 'BRIDGE_INBOUND_PENDING', messages: [] };
+}
+
 /** Default query fn: lazy mysql2 pool against the read-only Mixpost login. */
 export async function createMixpostQueryFn(): Promise<MixpostQueryFn> {
   // Dynamic import keeps mysql2 out of the module graph for unit tests and
