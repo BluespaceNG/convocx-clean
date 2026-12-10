@@ -267,8 +267,13 @@ channelsRouter.post('/', validate(createChannelSchema), async (req: Authenticate
     const { name, platform, credentials } = req.body;
 
     const limits = PLAN_LIMITS[auth.plan.tier];
+    // B-2: borrowed rows (adopted AllPost connections) never consume plan
+    // quota — capacity was already paid for in AllPost. Only native,
+    // directly-connected channels count against the limit.
     const countResult = await pg.query<{ count: number }>(
-      'SELECT COUNT(*)::int AS count FROM channels WHERE account_id = $1 AND workspace_id = $2 AND is_active = true',
+      `SELECT COUNT(*)::int AS count FROM channels
+       WHERE account_id = $1 AND workspace_id = $2 AND is_active = true
+       AND COALESCE(platform_metadata->>'borrowed', 'false') <> 'true'`,
       [auth.accountId, auth.workspaceId ?? null],
     );
     const currentCount = countResult.rows[0]?.count ?? 0;
