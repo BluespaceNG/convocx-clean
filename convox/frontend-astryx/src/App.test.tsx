@@ -145,12 +145,17 @@ describe('ConvoCX Astryx app (CON-845)', () => {
         </AuthProvider>
       </Theme>,
     );
-    await waitFor(() =>
-      expect(fetchMock).toHaveBeenCalledWith(
-        expect.stringContaining('/api/auth/sso/allpost/start'),
-        expect.anything(),
-      ),
+    // Auto-resume is delayed ~1.2s with a Cancel window so super-admin email
+    // login is never hijacked — allow the delay here.
+    await waitFor(
+      () =>
+        expect(fetchMock).toHaveBeenCalledWith(
+          expect.stringContaining('/api/auth/sso/allpost/start'),
+          expect.anything(),
+        ),
+      { timeout: 3500 },
     );
+    expect(screen.getByText(/signing you in/i)).toBeTruthy();
   });
 
   it('never auto-starts SSO for fresh browsers (no silent bounce)', async () => {

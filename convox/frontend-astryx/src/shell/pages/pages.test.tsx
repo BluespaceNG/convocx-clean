@@ -115,31 +115,33 @@ describe('ChannelsPage (AllPost Social Accounts parity)', () => {
     expect(screen.getByRole('menuitem', { name: 'Delete' })).toBeTruthy();
   });
 
-  it('connect flow splits WhatsApp chat/voice and email Gmail/custom; OAuth tiles show no credential fields', async () => {
+  it('connect flow splits email Gmail/custom; WhatsApp launches in one step with no voice tile', async () => {
+    const calls: string[] = [];
+    const withCfg = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/api/channels/oauth/whatsapp/embedded/config')) {
+        calls.push(url);
+        return new Response(JSON.stringify({ configured: true, appId: 'app-1', version: 'v21.0' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return (fetchMock as ReturnType<typeof vi.fn>)(input, init);
+    });
+    vi.stubGlobal('fetch', withCfg);
     render(<Harness><ChannelsPage /></Harness>);
     await waitFor(() => expect(screen.getByTestId('channels-grid')).toBeTruthy(), { timeout: 3000 });
     fireEvent.click(screen.getByTestId('channels-connect'));
-    // WhatsApp chat and voice are separate tiles now.
+    // WhatsApp Voice tile removed — single WhatsApp tile only.
     expect(await screen.findByTestId('channels-platform-whatsapp')).toBeTruthy();
-    expect(screen.getByTestId('channels-platform-whatsapp_voice')).toBeTruthy();
+    expect(screen.queryByTestId('channels-platform-whatsapp_voice')).toBeNull();
     // Email is split: Gmail OAuth vs custom IMAP/SMTP.
     expect(screen.getByTestId('channels-platform-gmail')).toBeTruthy();
     expect(screen.getByTestId('channels-platform-email_custom')).toBeTruthy();
-    // WhatsApp chat tile: single embedded button, no token fields, no manual Connect.
+    // WhatsApp tile: single step — embedded config checked directly, no
+    // credential form and no intermediate dialog on the happy path.
     fireEvent.click(screen.getByTestId('channels-platform-whatsapp'));
-    expect(await screen.findByTestId('channels-wa-signup')).toBeTruthy();
-    expect(screen.queryByTestId('channels-wa-voice-signup')).toBeNull();
+    await waitFor(() => {
+      expect(calls.length).toBe(1);
+    });
     expect(screen.queryByTestId('channels-field-botToken')).toBeNull();
-    expect(screen.queryByTestId('channels-connect-submit')).toBeNull();
-  });
-
-  it('WhatsApp Voice tile is standalone with its own signup button', async () => {
-    render(<Harness><ChannelsPage /></Harness>);
-    await waitFor(() => expect(screen.getByTestId('channels-grid')).toBeTruthy(), { timeout: 3000 });
-    fireEvent.click(screen.getByTestId('channels-connect'));
-    fireEvent.click(await screen.findByTestId('channels-platform-whatsapp_voice'));
-    expect(await screen.findByTestId('channels-wa-voice-signup')).toBeTruthy();
-    expect(screen.queryByTestId('channels-wa-signup')).toBeNull();
     expect(screen.queryByTestId('channels-connect-submit')).toBeNull();
   });
 

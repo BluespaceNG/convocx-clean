@@ -2481,11 +2481,20 @@
   object-fit: cover;
 }
 
-/* Channels connect: square platform tiles (AllPost box layout) */
+/* Channels connect: square platform tiles (AllPost box layout) — the add
+ *  popup never scrolls: the grid fits its content, the dialog body does not
+ *  clip, and tiles shrink on narrow screens instead of overflowing. */
+.ccx-channels__dialog-body {
+  overflow: visible;
+  max-height: none;
+}
+
 .ccx-channels__platform-grid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 10px;
+  overflow: visible;
+  max-height: none;
 }
 
 .ccx-channels__platform-tile {
