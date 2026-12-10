@@ -98,7 +98,6 @@ export function ChannelsPage(_props: ChannelsPageProps) {
   const [channels, setChannels] = useState<Channel[]>([]);
   const [platforms, setPlatforms] = useState<ChannelPlatform[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [filterPlatform, setFilterPlatform] = useState<string | null>(null);
   const [filterGroup, setFilterGroup] = useState<string>('all'); // all | none | <group name>
@@ -123,22 +122,79 @@ export function ChannelsPage(_props: ChannelsPageProps) {
   const [composeChannel, setComposeChannel] = useState('');
   const [deleting, setDeleting] = useState<Channel | null>(null);
 
+  /** B-2 borrow catalog: AllPost workspaces' connected socials for one-click
+   *  adoption. idle → loading → ready | unlinked | error. */
+  interface BorrowedAccount {
+    uuid: string;
+    workspaceUuid: string;
+    name: string;
+    username?: string | null;
+    provider: string;
+    providerId: string;
+    avatarUrl?: string | null;
+    authorized: boolean;
+    platform: string | null;
+    manageable: boolean;
+    manageUrl: string;
+  }
+  const [borrowed, setBorrowed] = useState<
+    | { status: 'idle' }
+    | { status: 'loading' }
+    | { status: 'unlinked' }
+    | { status: 'error'; message: string }
+    | { status: 'ready'; accounts: BorrowedAccount[] }
+  >({ status: 'idle' });
+  const [linkingUuid, setLinkingUuid] = useState<string | null>(null);
+
   const load = useCallback(async () => {
     setLoading(true);
-    setError(null);
     try {
       const [ch, pf] = await Promise.all([api.listChannels(), api.listPlatforms()]);
       setChannels(ch.channels);
       setPlatforms(pf.platforms);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Failed to load channels');
+      toast({ body: err instanceof Error ? err.message : 'Failed to load channels', type: 'error' });
     } finally {
       setLoading(false);
     }
   }, []);
 
+  const loadBorrowed = useCallback(async () => {
+    setBorrowed({ status: 'loading' });
+    try {
+      const res = await api.listAllpostAccounts();
+      setBorrowed({ status: 'ready', accounts: res.accounts ?? [] });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : '';
+      const status = (err as { status?: number })?.status;
+      if (status === 403 || /not linked|ALLPOST_NOT_LINKED/i.test(msg)) {
+        setBorrowed({ status: 'unlinked' });
+      } else {
+        setBorrowed({ status: 'error', message: 'Could not reach AllPost — native connect below still works.' });
+      }
+    }
+  }, []);
+
+  const linkBorrowed = useCallback(async (account: BorrowedAccount) => {
+    setLinkingUuid(account.uuid);
+    try {
+      await api.createAllpostLink({ mixpostAccountUuid: account.uuid, name: account.name });
+      await load();
+      setBorrowed((prev) => {
+        if (prev.status !== 'ready') return prev;
+        return { status: 'ready', accounts: prev.accounts.filter((a) => a.uuid !== account.uuid) };
+      });
+      toast({ body: `“${account.name}” connected from AllPost.` });
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not link that account.', type: 'error' });
+    } finally {
+      setLinkingUuid(null);
+    }
+  }, [load, toast]);
+
   useEffect(() => {
     void load();
+    void loadBorrowed();
     // OAuth return state: providers redirect back to #/channels?meta|email=…
     // (hash router tolerates the query). Surface it once, then clean the URL.
     const m = window.location.hash.match(/[#&?](meta|email)=([^&]*)/);
@@ -156,9 +212,12 @@ export function ChannelsPage(_props: ChannelsPageProps) {
       }
       const cleanHash = window.location.hash.split('?')[0];
       window.history.replaceState(null, '', window.location.pathname + window.location.search + cleanHash);
+      void load();
+      void loadBorrowed();
+      return;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [load, loadBorrowed]);
 
   const groupOf = (c: Channel): string => (c.platformMetadata?.group as string | undefined) ?? '';
   const visible = useMemo(() => {
@@ -457,12 +516,7 @@ export function ChannelsPage(_props: ChannelsPageProps) {
 
       {loading ? (
         <div className="ccx-channels__state" data-testid="channels-loading">Loading accounts…</div>
-      ) : error ? (
-        <div className="ccx-channels__state ccx-channels__state--error" data-testid="channels-error">
-          {error}
-          <Button label="Retry" variant="ghost" onClick={() => void load()} />
-        </div>
-      ) : visible.length === 0 ? (
+      ) : visible.length === 0 && borrowed.status !== 'ready' ? (
         <div className="ccx-channels__state" data-testid="channels-empty">
           No accounts connected yet — connect your first channel.
         </div>
@@ -547,6 +601,83 @@ export function ChannelsPage(_props: ChannelsPageProps) {
           ))}
         </div>
       )}
+
+      {/* B-2 borrow: Connected via AllPost — one click, no re-auth. */}
+      <div className="ccx-borrow" data-testid="borrow-section">
+        <div className="ccx-borrow__head">
+          <h2 className="ccx-borrow__title">Connected via AllPost</h2>
+          {borrowed.status === 'ready' && borrowed.accounts.length > 0 && (
+            <Button
+              label="Refresh"
+              variant="ghost"
+              size="sm"
+              onClick={() => void loadBorrowed()}
+            />
+          )}
+        </div>
+        <p className="ccx-borrow__sub">
+          Borrow the social accounts already connected in AllPost — no second login, no second token handoff.
+        </p>
+        {borrowed.status === 'loading' && (
+          <div className="ccx-channels__state" data-testid="borrow-loading">Checking AllPost accounts…</div>
+        )}
+        {borrowed.status === 'unlinked' && (
+          <div className="ccx-channels__state" data-testid="borrow-unlinked">
+            Link AllPost SSO first — then its connected accounts appear here for one-click borrowing.{' '}
+            <a href="https://app.allpost.co/in/accounts" target="_blank" rel="noreferrer">Manage in AllPost</a>
+          </div>
+        )}
+        {borrowed.status === 'error' && (
+          <div className="ccx-channels__state ccx-channels__state--error" data-testid="borrow-error">
+            {borrowed.message}
+          </div>
+        )}
+        {borrowed.status === 'ready' && borrowed.accounts.length === 0 && (
+          <div className="ccx-channels__state" data-testid="borrow-empty">
+            No borrowable accounts yet. <a href="https://app.allpost.co/in/accounts" target="_blank" rel="noreferrer">Connect one in AllPost</a>, then refresh.
+          </div>
+        )}
+        {borrowed.status === 'ready' && borrowed.accounts.length > 0 && (
+          <div className="ccx-channels__grid" data-testid="borrow-grid">
+            {borrowed.accounts.map((a) => (
+              <div className="ccx-channels__card" key={a.uuid} data-testid={`borrow-row-${a.uuid}`}>
+                <div className="ccx-channels__avatar-wrap">
+                  {a.avatarUrl ? (
+                    <img src={a.avatarUrl} alt="" className="ccx-channels__avatar-img" width={56} height={56} />
+                  ) : (
+                    <span className="ccx-channels__avatar" style={{ background: platformVar(a.provider) }} aria-hidden="true">
+                      {(a.name || '?').slice(0, 1).toUpperCase()}
+                    </span>
+                  )}
+                  <span className="ccx-channels__badge" style={{ background: platformVar(a.provider) }} aria-hidden="true">
+                    {a.provider.charAt(0).toUpperCase()}
+                  </span>
+                </div>
+                <div className="ccx-channels__name" title={a.name}>{a.name}</div>
+                <div className="ccx-channels__chip">{a.provider}</div>
+                {a.username && <div className="ccx-channels__sub">@{a.username}</div>}
+                {!a.authorized && (
+                  <div className="ccx-channels__status" data-testid={`borrow-reauth-${a.uuid}`}>
+                    Needs re-auth in AllPost
+                  </div>
+                )}
+                <div className="ccx-borrow__actions">
+                  <Button
+                    label={linkingUuid === a.uuid ? 'Linking…' : 'Use in inbox'}
+                    variant="primary"
+                    size="sm"
+                    width="fill"
+                    isDisabled={linkingUuid !== null}
+                    onClick={() => void linkBorrowed(a)}
+                    data-testid={`borrow-link-${a.uuid}`}
+                  />
+                  <a className="ccx-borrow__manage" href={a.manageUrl} target="_blank" rel="noreferrer">Manage in AllPost</a>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
 
       {/* Connect flow: platform picker → dynamic credential form */}
       <Dialog

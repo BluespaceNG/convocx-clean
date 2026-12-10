@@ -39,6 +39,12 @@ function mockApi() {
   return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = (init?.method ?? 'GET').toUpperCase();
+    if (url.startsWith('/api/channels/allpost-accounts')) {
+      return new Response(JSON.stringify({ accounts: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (url.startsWith('/api/channels/allpost-link')) {
+      return new Response(JSON.stringify({ channel: { id: 'ch-b1', name: 'Borrowed', platform: 'facebook' }, reused: false }), { status: 201, headers: { 'Content-Type': 'application/json' } });
+    }
     if (url.startsWith('/api/channels/platforms/list')) {
       return new Response(JSON.stringify({ platforms }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
@@ -137,6 +143,42 @@ describe('ChannelsPage (AllPost Social Accounts parity)', () => {
       const posts = fetchMock.mock.calls.filter(([u, i]) => String(u).startsWith('/api/channels') && (i?.method ?? 'GET') === 'POST');
       expect(posts.length).toBe(1);
     });
+  });
+
+  it('borrow section surfaces AllPost accounts with one-click link', async () => {
+    const withBorrow = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith('/api/channels/allpost-accounts')) {
+        return new Response(JSON.stringify({ accounts: [
+          { uuid: 'a-1', workspaceUuid: 'w-1', name: 'Bluespace', username: 'bluespace', provider: 'facebook_page', providerId: '109', avatarUrl: null, authorized: true, platform: 'facebook', manageable: true, manageUrl: 'https://app.allpost.co/in/accounts' },
+        ] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return (fetchMock as ReturnType<typeof vi.fn>)(input, init);
+    });
+    vi.stubGlobal('fetch', withBorrow);
+    render(<Harness><ChannelsPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('borrow-grid')).toBeTruthy(), { timeout: 3000 });
+    expect(screen.getByTestId('borrow-row-a-1').textContent).toContain('Bluespace');
+    fireEvent.click(screen.getByTestId('borrow-link-a-1'));
+    await waitFor(() => {
+      const posts = withBorrow.mock.calls.filter(([u, i]) => String(u).endsWith('/api/channels/allpost-link') && (i?.method ?? 'GET') === 'POST');
+      expect(posts.length).toBe(1);
+      expect(String(posts[0][1]?.body)).toContain('a-1');
+    });
+  });
+
+  it('borrow section explains when SSO was never linked', async () => {
+    const denied = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith('/api/channels/allpost-accounts')) {
+        return new Response(JSON.stringify({ error: 'AllPost SSO not linked', code: 'ALLPOST_NOT_LINKED' }), { status: 403, headers: { 'Content-Type': 'application/json' } });
+      }
+      return (fetchMock as ReturnType<typeof vi.fn>)(input, init);
+    });
+    vi.stubGlobal('fetch', denied);
+    render(<Harness><ChannelsPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('borrow-section')).toBeTruthy(), { timeout: 3000 });
+    expect(screen.getByText(/Link AllPost SSO first/)).toBeTruthy();
   });
 
   it('delete confirms before calling the API', async () => {
