@@ -16,7 +16,7 @@ import {
   VStack,
 } from '@astryxdesign/core';
 import { useAuth } from './auth';
-import { api } from './api';
+import { api, getToken } from './api';
 import { ChatBubbleLogo, CONVOX_WORDMARK } from '../brand/Logo';
 
 export function LoginGate() {
@@ -35,7 +35,11 @@ export function LoginGate() {
   // auto-approves returning users) → land logged in. Guards: only when a
   // previous link exists (email-only users are never bounced), not after an
   // explicit logout (tab-scoped opt-out), not on error returns (no loops),
-  // and exactly once per mount (StrictMode-safe).
+  // not when a session already exists (super-admin email login must never be
+  // hijacked), not with ?nosso=1 / ?local=1 (escape hatch for super admins
+  // on shared browsers), and exactly once per mount (StrictMode-safe).
+  // The redirect is delayed ~1.2s with a visible Cancel so a super admin can
+  // stay on email login.
   useEffect(() => {
     if (autoTried.current) return;
     autoTried.current = true;
@@ -48,24 +52,51 @@ export function LoginGate() {
       return;
     }
     if (!linked || skipped) return;
+    try {
+      if (getToken()) return;
+      const qs = new URLSearchParams(window.location.search);
+      if (qs.get('nosso') === '1' || qs.get('local') === '1') return;
+    } catch {
+      // ignore parse errors — fall through to SSO
+    }
     if (window.location.hash.startsWith('#sso=')) return;
-    void (async () => {
-      try {
-        const meta = await api.ssoStart('allpost');
-        if (meta.configured && meta.authUrl) {
-          try {
-            window.sessionStorage.setItem('convox_sso_skip_auto', '1');
-          } catch {
-            // ignore — worst case is one retry next visit
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      if (cancelled) return;
+      void (async () => {
+        try {
+          const meta = await api.ssoStart('allpost');
+          if (cancelled) return;
+          if (meta.configured && meta.authUrl) {
+            try {
+              window.sessionStorage.setItem('convox_sso_skip_auto', '1');
+            } catch {
+              // ignore — worst case is one retry next visit
+            }
+            setSsoNotice('Signing you in with AllPost…');
+            window.location.href = meta.authUrl;
           }
-          setSsoNotice('Signing you in with AllPost…');
-          window.location.href = meta.authUrl;
+        } catch {
+          // Backend unreachable or SSO disabled: stay on manual login quietly.
         }
-      } catch {
-        // Backend unreachable or SSO disabled: stay on manual login quietly.
-      }
-    })();
+      })();
+    }, 1200);
+    setSsoNotice('AllPost connected on this browser — signing you in…');
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, []);
+
+  const cancelAutoSso = () => {
+    try {
+      window.sessionStorage.setItem('convox_sso_skip_auto', '1');
+    } catch {
+      // ignore
+    }
+    autoTried.current = true;
+    setSsoNotice(null);
+  };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -121,7 +152,10 @@ export function LoginGate() {
             )}
             {ssoNotice && (
               <Text type="supporting" role="status" style={{ textAlign: 'center' }}>
-                {ssoNotice}
+                {ssoNotice}{' '}
+                <button type="button" className="ccx-login__link" onClick={cancelAutoSso}>
+                  Cancel — use email instead
+                </button>
               </Text>
             )}
             <Divider label="or" />

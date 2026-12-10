@@ -121,6 +121,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setToken(res.token, remember);
       setTokenState(res.token);
       setUser(res.user);
+      try {
+        // Email login (e.g. super admin) opts this tab out of silent SSO so
+        // a browser-level AllPost link never hijacks the session back.
+        window.sessionStorage.setItem(SSO_SKIP_KEY, '1');
+      } catch {
+        // ignore storage failures
+      }
       return true;
     } catch (err: any) {
       setError(err?.message ?? 'Login failed');

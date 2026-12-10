@@ -27,20 +27,20 @@ import type { Channel, ChannelPlatform } from '../../inbox/types';
 
 /** Backend OAuth mapping for one-click connect (AllPost-style). Keys are
  *  *display-tile* ids — tiles are split by connect method, not vendor:
- *  Gmail OAuth (`gmail`) vs custom IMAP/SMTP (`email_custom`); WhatsApp chat
- *  (`whatsapp`) vs standalone voice (`whatsapp_voice`). */
+ *  Gmail OAuth (`gmail`) vs custom IMAP/SMTP (`email_custom`). WhatsApp
+ *  uses Embedded Signup directly (single step). */
 const OAUTH_KINDS: Record<string, { kind: 'meta' | 'gmail'; platform: string; label: string }> = {
   facebook: { kind: 'meta', platform: 'facebook', label: 'Facebook' },
   instagram: { kind: 'meta', platform: 'instagram', label: 'Instagram' },
   gmail: { kind: 'gmail', platform: 'email', label: 'Google' },
-  whatsapp: { kind: 'meta', platform: 'whatsapp', label: 'WhatsApp' },
-  whatsapp_voice: { kind: 'meta', platform: 'whatsapp', label: 'WhatsApp' },
 };
 
 /** Tiles that never show credential fields or a manual Connect button.
- *  `gmail` = Google OAuth, `whatsapp*` = Embedded Signup (chat / voice
- *  separated). `email_custom` is the manual IMAP/SMTP tile. */
-const OAUTH_ONLY_TILES = new Set(['facebook', 'instagram', 'gmail', 'whatsapp', 'whatsapp_voice']);
+ *  `gmail` = Google OAuth (direct launch), `whatsapp` = Embedded Signup
+ *  (direct launch — single step, no intermediate dialog).
+ *  `email_custom` is the manual IMAP/SMTP tile. WhatsApp Voice was removed
+ *  per user request — voice is negotiated inside the WhatsApp flow. */
+const OAUTH_ONLY_TILES = new Set(['facebook', 'instagram', 'gmail', 'whatsapp']);
 
 /** WhatsApp Embedded Signup (Meta) — loads the FB SDK and launches Meta's
  *  signup widget (the same flow AllPost uses); the result is provisioned
@@ -339,12 +339,15 @@ export function ChannelsPage(_props: ChannelsPageProps) {
   };
 
 
-  const loadEmbeddedConfig = useCallback(async () => {
+  const loadEmbeddedConfig = useCallback(async (): Promise<EmbeddedConfig> => {
     try {
       const cfg = await api.whatsappEmbeddedConfig();
       setEmbeddedCfg(cfg);
+      return cfg;
     } catch {
-      setEmbeddedCfg({ configured: false });
+      const fallback: EmbeddedConfig = { configured: false };
+      setEmbeddedCfg(fallback);
+      return fallback;
     }
   }, []);
 
@@ -368,13 +371,8 @@ export function ChannelsPage(_props: ChannelsPageProps) {
     if (wa) {
       out.push({
         syntheticId: 'whatsapp', backendId: 'whatsapp', name: 'WhatsApp',
-        description: 'WhatsApp Business via Embedded Signup.',
+        description: 'WhatsApp Business via Embedded Signup — one click.',
         fields: [], oauthKind: 'meta', oauthLabel: 'WhatsApp',
-      });
-      out.push({
-        syntheticId: 'whatsapp_voice', backendId: 'whatsapp', name: 'WhatsApp Voice',
-        description: 'Voice calling over your WhatsApp Business number — standalone channel.',
-        fields: [], oauthKind: 'meta', oauthLabel: 'WhatsApp', embeddedVoice: true,
       });
     }
     for (const p of platforms) {
@@ -389,21 +387,38 @@ export function ChannelsPage(_props: ChannelsPageProps) {
     return out;
   }, [platforms]);
 
-  /** Tile click: OAuth tiles (facebook/instagram/gmail) launch the provider
-   *  flow immediately — no intermediate credential form. WhatsApp tiles open
-   *  a single-action dialog (chat vs voice separated) because Embedded Signup
-   *  needs an explicit click for the FB SDK popup. Manual tiles open the
-   *  credential form directly. */
+  /** Tile click: OAuth tiles (facebook/instagram/gmail) AND WhatsApp
+   *  launch immediately — single step, no intermediate dialog. WhatsApp uses
+   *  Embedded Signup directly (the tile click is the user gesture, so the FB
+   *  SDK popup is allowed). Manual tiles open the credential form directly. */
   const pickTile = (t: DisplayTile) => {
+    if (t.syntheticId === 'whatsapp') {
+      // Single step: fetch live config and launch the SDK straight away.
+      // No dialog — the tile click itself authorises the popup.
+      setOauthBusy(true);
+      void loadEmbeddedConfig()
+        .then((cfg) => {
+          if (!cfg.configured || !cfg.appId) {
+            setSelectedTile(t);
+            setSelectedPlatform(platforms.find((p) => p.id === t.backendId) ?? null);
+            setOauthReady({ status: 'unavailable', note: 'WhatsApp Embedded Signup is not configured on this workspace yet.' });
+            setConnectOpen(true);
+            return;
+          }
+          launchWhatsAppSignup(cfg, false);
+        })
+        .catch(() => {
+          setSelectedTile(t);
+          setSelectedPlatform(platforms.find((p) => p.id === t.backendId) ?? null);
+          setOauthReady({ status: 'unavailable' });
+          setConnectOpen(true);
+        })
+        .finally(() => setOauthBusy(false));
+      return;
+    }
     setSelectedTile(t);
     setSelectedPlatform(platforms.find((p) => p.id === t.backendId) ?? null);
     setCredentials({});
-    if (t.syntheticId === 'whatsapp' || t.syntheticId === 'whatsapp_voice') {
-      setOauthReady({ status: 'unchecked' });
-      setConnectOpen(true);
-      void loadEmbeddedConfig();
-      return;
-    }
     const kind = OAUTH_KINDS[t.syntheticId];
     if (kind) {
       setOauthReady({ status: 'checking' });
@@ -514,13 +529,18 @@ export function ChannelsPage(_props: ChannelsPageProps) {
   const startWhatsAppEmbedded = async (voice: boolean) => {
     setEmbeddedBusy(true);
     try {
-      const cfg = embeddedCfg ?? (await (async () => {
-        await loadEmbeddedConfig();
-        return embeddedCfg;
-      })());
-      if (!cfg?.configured) {
-        toast({ body: 'WhatsApp Embedded Signup is not configured on the server yet — use the manual form.', type: 'error' });
-        setEmbeddedBusy(false);
+      // Always fetch live config — the state closure is stale on first click
+      // (that staleness was the old two-step bug: first click only warmed the
+      // cache, second click launched).
+      let cfg = embeddedCfg;
+      try {
+        cfg = await api.whatsappEmbeddedConfig();
+        setEmbeddedCfg(cfg);
+      } catch {
+        cfg = embeddedCfg;
+      }
+      if (!cfg?.configured || !cfg?.appId) {
+        toast({ body: 'WhatsApp Embedded Signup is not configured on the server yet — ask an admin to configure the Meta app.', type: 'error' });
         return;
       }
       launchWhatsAppSignup(cfg, voice);
@@ -851,44 +871,27 @@ export function ChannelsPage(_props: ChannelsPageProps) {
               )}
               {selectedTile.syntheticId === 'whatsapp' && (
                 <div className="ccx-channels__wa" data-testid="channels-wa-embedded">
-                  <Button
-                    label={embeddedBusy ? 'Opening WhatsApp…' : 'Sign up with WhatsApp (embedded)'}
-                    variant="primary"
-                    isDisabled={embeddedBusy}
-                    onClick={() => void startWhatsAppEmbedded(false)}
-                    data-testid="channels-wa-signup"
-                  />
+                  <p className="ccx-channels__cred-desc">
+                    {oauthReady.status === 'unavailable'
+                      ? <>WhatsApp Embedded Signup isn&apos;t configured on this workspace yet{oauthReady.note ? ` — ${oauthReady.note}` : ''}. Ask an admin to configure the Meta app.</>
+                      : <>{embeddedBusy ? 'Opening WhatsApp signup…' : <>Opening WhatsApp signup… If nothing opens, <button type="button" className="ccx-login__link" onClick={() => void startWhatsAppEmbedded(false)} data-testid="channels-wa-signup" disabled={embeddedBusy}>click here to retry</button>.</>}</>}
+                  </p>
                   <div className="ccx-channels__cred-actions">
                     <Button label="Back" variant="ghost" onClick={() => closeConnect()} />
                   </div>
                 </div>
               )}
-              {selectedTile.syntheticId === 'whatsapp_voice' && (
-                <div className="ccx-channels__wa" data-testid="channels-wa-voice-embedded">
-                  <p className="ccx-channels__cred-desc">Standalone voice channel — uses your WhatsApp Business number for calling.</p>
-                  <Button
-                    label={embeddedBusy ? 'Opening WhatsApp…' : 'Sign up with WhatsApp + voice calling'}
-                    variant="primary"
-                    isDisabled={embeddedBusy}
-                    onClick={() => void startWhatsAppEmbedded(true)}
-                    data-testid="channels-wa-voice-signup"
-                  />
-                  <div className="ccx-channels__cred-actions">
-                    <Button label="Back" variant="ghost" onClick={() => closeConnect()} />
-                  </div>
-                </div>
-              )}
-              {OAUTH_KINDS[selectedTile.syntheticId] && selectedTile.syntheticId !== 'whatsapp' && selectedTile.syntheticId !== 'whatsapp_voice' && oauthReady.status === 'checking' && (
+              {OAUTH_KINDS[selectedTile.syntheticId] && selectedTile.syntheticId !== 'whatsapp' && oauthReady.status === 'checking' && (
                 <p className="ccx-channels__cred-desc">Opening {OAUTH_KINDS[selectedTile.syntheticId].label}…</p>
               )}
-              {OAUTH_KINDS[selectedTile.syntheticId] && selectedTile.syntheticId !== 'whatsapp' && selectedTile.syntheticId !== 'whatsapp_voice' && oauthReady.status === 'unavailable' && (
+              {OAUTH_KINDS[selectedTile.syntheticId] && selectedTile.syntheticId !== 'whatsapp' && oauthReady.status === 'unavailable' && (
                 <p className="ccx-channels__cred-desc" data-testid={`channels-oauth-unavailable-${selectedTile.syntheticId}`}>
                   One-click {OAUTH_KINDS[selectedTile.syntheticId].label} connect isn&apos;t set up on this
                   workspace yet{oauthReady.note ? ` — ${oauthReady.note}` : ''}. Ask an admin to configure
                   the provider app.
                 </p>
               )}
-              {OAUTH_KINDS[selectedTile.syntheticId] && selectedTile.syntheticId !== 'whatsapp' && selectedTile.syntheticId !== 'whatsapp_voice' && oauthReady.status !== 'checking' && (
+              {OAUTH_KINDS[selectedTile.syntheticId] && selectedTile.syntheticId !== 'whatsapp' && oauthReady.status !== 'checking' && (
                 <div className="ccx-channels__cred-actions">
                   <Button label="Back" variant="ghost" onClick={() => closeConnect()} />
                   {oauthBusy && <p className="ccx-channels__cred-desc">Opening provider…</p>}
