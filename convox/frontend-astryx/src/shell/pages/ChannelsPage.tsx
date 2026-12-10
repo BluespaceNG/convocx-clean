@@ -25,22 +25,22 @@ import {
 import { api } from '../../inbox/api';
 import type { Channel, ChannelPlatform } from '../../inbox/types';
 
-/** Backend OAuth mapping for one-click connect (AllPost-style). */
+/** Backend OAuth mapping for one-click connect (AllPost-style). Keys are
+ *  *display-tile* ids — tiles are split by connect method, not vendor:
+ *  Gmail OAuth (`gmail`) vs custom IMAP/SMTP (`email_custom`); WhatsApp chat
+ *  (`whatsapp`) vs standalone voice (`whatsapp_voice`). */
 const OAUTH_KINDS: Record<string, { kind: 'meta' | 'gmail'; platform: string; label: string }> = {
   facebook: { kind: 'meta', platform: 'facebook', label: 'Facebook' },
   instagram: { kind: 'meta', platform: 'instagram', label: 'Instagram' },
-  email: { kind: 'gmail', platform: 'email', label: 'Google' },
+  gmail: { kind: 'gmail', platform: 'email', label: 'Google' },
+  whatsapp: { kind: 'meta', platform: 'whatsapp', label: 'WhatsApp' },
+  whatsapp_voice: { kind: 'meta', platform: 'whatsapp', label: 'WhatsApp' },
 };
 
-/** Platforms whose access tokens are managed by OAuth Services (Services
- *  page / backend env) — users never paste token secrets for these. The
- *  connect modal opens the provider's OAuth flow directly. Telegram, custom
- *  email (IMAP/SMTP) and per-channel credentials (Twilio etc.) stay manual. */
-const OAUTH_ONLY_PLATFORMS = new Set(['facebook', 'instagram', 'whatsapp']);
-
-/** Platforms that only ever open an OAuth/embedded flow — no credential
- *  fields and no manual Connect button on their tile. Email is NOT here:
- *  Gmail OAuth is the default view, custom IMAP/SMTP is the opt-in form. */
+/** Tiles that never show credential fields or a manual Connect button.
+ *  `gmail` = Google OAuth, `whatsapp*` = Embedded Signup (chat / voice
+ *  separated). `email_custom` is the manual IMAP/SMTP tile. */
+const OAUTH_ONLY_TILES = new Set(['facebook', 'instagram', 'gmail', 'whatsapp', 'whatsapp_voice']);
 
 /** WhatsApp Embedded Signup (Meta) — loads the FB SDK and launches Meta's
  *  signup widget (the same flow AllPost uses); the result is provisioned
@@ -59,6 +59,19 @@ type OauthReadiness =
   | { status: 'checking' }
   | { status: 'ready' }
   | { status: 'unavailable'; note?: string };
+
+/** Display tile: one connect path per tile. OAuth tiles launch directly;
+ *  manual tiles open the credential form. `backendId` is what the API receives. */
+interface DisplayTile {
+  syntheticId: string;
+  backendId: string;
+  name: string;
+  description?: string;
+  fields: ChannelPlatform['fields'];
+  oauthKind?: 'meta' | 'gmail';
+  oauthLabel?: string;
+  embeddedVoice?: boolean;
+}
 
 import { useHashRoute } from '../router';
 import { ComposeConversationDialog } from './ComposeConversation';
@@ -119,10 +132,9 @@ export function ChannelsPage(_props: ChannelsPageProps) {
   const [selectedPlatform, setSelectedPlatform] = useState<ChannelPlatform | null>(null);
   const [credentials, setCredentials] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
-  /** Custom email (IMAP/SMTP) is opt-in — OAuth (Gmail) is the default path. */
-  const [customEmail, setCustomEmail] = useState(false);
   const [oauthBusy, setOauthBusy] = useState(false);
   const [oauthReady, setOauthReady] = useState<OauthReadiness>({ status: 'unchecked' });
+  const [selectedTile, setSelectedTile] = useState<DisplayTile | null>(null);
   const [embeddedCfg, setEmbeddedCfg] = useState<EmbeddedConfig | null>(null);
   const [embeddedBusy, setEmbeddedBusy] = useState(false);
   const [renaming, setRenaming] = useState<Channel | null>(null);
@@ -264,7 +276,7 @@ export function ChannelsPage(_props: ChannelsPageProps) {
   const activeFilterCount = (filterPlatform ? 1 : 0) + (filterGroup !== 'all' ? 1 : 0) + (needsReauthOnly ? 1 : 0);
 
   const connect = async () => {
-    if (!selectedPlatform) return;
+    if (!selectedPlatform || !selectedTile) return;
     setSaving(true);
     try {
       const missing = selectedPlatform.fields
@@ -275,10 +287,13 @@ export function ChannelsPage(_props: ChannelsPageProps) {
         setSaving(false);
         return;
       }
-      await api.createChannel({ name: selectedPlatform.name, platform: selectedPlatform.id, credentials });
-      toast({ body: `${selectedPlatform.name} connected` });
+      // email_custom reuses the backend `email` platform.
+      const backendId = selectedTile.syntheticId === 'email_custom' ? 'email' : selectedTile.backendId;
+      await api.createChannel({ name: selectedTile.name, platform: backendId, credentials });
+      toast({ body: `${selectedTile.name} connected` });
       setConnectOpen(false);
       setSelectedPlatform(null);
+      setSelectedTile(null);
       setCredentials({});
       void load();
     } catch (err: unknown) {
@@ -332,6 +347,104 @@ export function ChannelsPage(_props: ChannelsPageProps) {
       setEmbeddedCfg({ configured: false });
     }
   }, []);
+
+  const tiles: DisplayTile[] = useMemo(() => {
+    const byId = new Map(platforms.map((p) => [p.id, p]));
+    const out: DisplayTile[] = [];
+    const email = byId.get('email');
+    if (email) {
+      out.push({
+        syntheticId: 'gmail', backendId: 'email', name: 'Google Workspace',
+        description: 'Gmail via Google — one click, no passwords.',
+        fields: [], oauthKind: 'gmail', oauthLabel: 'Google',
+      });
+      out.push({
+        syntheticId: 'email_custom', backendId: 'email', name: 'Custom email (IMAP/SMTP)',
+        description: 'Any mailbox via IMAP/SMTP — manual credentials.',
+        fields: email.fields ?? [],
+      });
+    }
+    const wa = byId.get('whatsapp');
+    if (wa) {
+      out.push({
+        syntheticId: 'whatsapp', backendId: 'whatsapp', name: 'WhatsApp',
+        description: 'WhatsApp Business via Embedded Signup.',
+        fields: [], oauthKind: 'meta', oauthLabel: 'WhatsApp',
+      });
+      out.push({
+        syntheticId: 'whatsapp_voice', backendId: 'whatsapp', name: 'WhatsApp Voice',
+        description: 'Voice calling over your WhatsApp Business number — standalone channel.',
+        fields: [], oauthKind: 'meta', oauthLabel: 'WhatsApp', embeddedVoice: true,
+      });
+    }
+    for (const p of platforms) {
+      if (p.id === 'email' || p.id === 'whatsapp') continue;
+      const kind = OAUTH_KINDS[p.id];
+      out.push({
+        syntheticId: p.id, backendId: p.id, name: p.name,
+        description: p.description, fields: p.fields ?? [],
+        ...(kind ? { oauthKind: kind.kind, oauthLabel: kind.label } : {}),
+      });
+    }
+    return out;
+  }, [platforms]);
+
+  /** Tile click: OAuth tiles (facebook/instagram/gmail) launch the provider
+   *  flow immediately — no intermediate credential form. WhatsApp tiles open
+   *  a single-action dialog (chat vs voice separated) because Embedded Signup
+   *  needs an explicit click for the FB SDK popup. Manual tiles open the
+   *  credential form directly. */
+  const pickTile = (t: DisplayTile) => {
+    setSelectedTile(t);
+    setSelectedPlatform(platforms.find((p) => p.id === t.backendId) ?? null);
+    setCredentials({});
+    if (t.syntheticId === 'whatsapp' || t.syntheticId === 'whatsapp_voice') {
+      setOauthReady({ status: 'unchecked' });
+      setConnectOpen(true);
+      void loadEmbeddedConfig();
+      return;
+    }
+    const kind = OAUTH_KINDS[t.syntheticId];
+    if (kind) {
+      setOauthReady({ status: 'checking' });
+      void api
+        .oauthStatus(kind.kind)
+        .then((status) => {
+          if (status.configured) {
+            setOauthReady({ status: 'ready' });
+            void startOAuthTile(t);
+          } else {
+            // Backend not configured: fall through to the dialog with an
+            // honest explanation instead of a dead button.
+            setOauthReady({ status: 'unavailable', note: status.note });
+            setConnectOpen(true);
+          }
+        })
+        .catch(() => {
+          setOauthReady({ status: 'unavailable' });
+          setConnectOpen(true);
+        });
+      return;
+    }
+    setOauthReady({ status: 'unchecked' });
+    setConnectOpen(true);
+  };
+
+  const startOAuthTile = async (t: DisplayTile) => {
+    const kind = OAUTH_KINDS[t.syntheticId];
+    if (!kind) return;
+    setOauthBusy(true);
+    try {
+      const { url } = await api.oauthAuthorize(kind.kind, t.backendId);
+      window.location.href = url;
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : `Could not start ${kind.label} connect`, type: 'error' });
+      // Authorize failed: show the dialog so the user is not stranded.
+      setConnectOpen(true);
+    } finally {
+      setOauthBusy(false);
+    }
+  };
 
   /** Launch Meta's Embedded Signup widget through the FB SDK. */
   const launchWhatsAppSignup = useCallback((cfg: EmbeddedConfig, voice: boolean) => {
@@ -416,46 +529,12 @@ export function ChannelsPage(_props: ChannelsPageProps) {
     }
   };
 
-  const startOAuth = async (platform: ChannelPlatform) => {
-    const kind = OAUTH_KINDS[platform.id];
-    if (!kind) return;
-    setOauthBusy(true);
-    try {
-      const { url } = await api.oauthAuthorize(kind.kind, platform.id);
-      window.location.href = url;
-    } catch (err: unknown) {
-      toast({ body: err instanceof Error ? err.message : `Could not start ${kind.label} connect`, type: 'error' });
-    } finally {
-      setOauthBusy(false);
-    }
-  };
-
-  const checkOAuthReady = useCallback(async (platformId: string) => {
-    const kind = OAUTH_KINDS[platformId];
-    if (!kind) {
-      setOauthReady({ status: 'unchecked' });
-      return;
-    }
-    setOauthReady({ status: 'checking' });
-    try {
-      const status = await api.oauthStatus(kind.kind);
-      setOauthReady(
-        status.configured
-          ? { status: 'ready' }
-          : { status: 'unavailable', note: status.note },
-      );
-    } catch {
-      setOauthReady({ status: 'unavailable' });
-    }
-  }, []);
-
-  const pickPlatform = (p: ChannelPlatform | null) => {
-    setSelectedPlatform(p);
-    setCustomEmail(false);
+  const closeConnect = () => {
+    setConnectOpen(false);
+    setSelectedPlatform(null);
+    setSelectedTile(null);
+    setCredentials({});
     setOauthReady({ status: 'unchecked' });
-    if (!p) return;
-    if (p.id === 'whatsapp') void loadEmbeddedConfig();
-    if (OAUTH_KINDS[p.id]) void checkOAuthReady(p.id);
   };
 
   const copy = async (value: string, label: string) => {
@@ -477,7 +556,9 @@ export function ChannelsPage(_props: ChannelsPageProps) {
           onClick={() => {
             setConnectOpen(true);
             setSelectedPlatform(null);
+            setSelectedTile(null);
             setCredentials({});
+            setOauthReady({ status: 'unchecked' });
           }}
           data-testid="channels-connect"
         />
@@ -720,36 +801,40 @@ export function ChannelsPage(_props: ChannelsPageProps) {
         )}
       </div>
 
-      {/* Connect flow: platform picker → dynamic credential form */}
+      {/* Connect flow: split tiles → direct OAuth or single-action form.
+          Facebook/Instagram/Gmail tiles launch OAuth on click (no form).
+          WhatsApp chat / WhatsApp Voice are separate tiles, each with its own
+          single Embedded-Signup button. Custom email is its own manual tile. */}
       <Dialog
         isOpen={connectOpen}
-        onOpenChange={setConnectOpen}
+        onOpenChange={(open) => { setConnectOpen(open); if (!open) closeConnect(); }}
         data-testid="channels-connect-dialog"
       >
         <Layout
-          header={<DialogHeader title={selectedPlatform ? `Connect ${selectedPlatform.name}` : 'Connect account'} onOpenChange={setConnectOpen} />}
+          header={<DialogHeader title={selectedTile ? `Connect ${selectedTile.name}` : 'Connect account'} onOpenChange={() => closeConnect()} />}
           content={
             <LayoutContent><div className="ccx-channels__dialog-body">
-          {!selectedPlatform ? (
+          {!selectedTile ? (
             <div className="ccx-channels__platform-grid" data-testid="channels-platform-grid">
-              {platforms.map((p) => (
+              {tiles.map((tile) => (
                 <button
-                  key={p.id}
+                  key={tile.syntheticId}
                   type="button"
                   className="ccx-channels__platform-tile"
                   onClick={() => {
-                    pickPlatform(p);
+                    pickTile(tile);
                   }}
-                  data-testid={`channels-platform-${p.id}`}
+                  data-testid={`channels-platform-${tile.syntheticId}`}
+                  title={tile.description ?? tile.name}
                 >
                   <span
                     className="ccx-channels__platform-logo"
-                    style={{ color: platformIcon(p.id).color }}
+                    style={{ color: platformIcon(tile.backendId).color }}
                     aria-hidden="true"
                   >
-                    {platformIcon(p.id).icon}
+                    {platformIcon(tile.backendId).icon}
                   </span>
-                  <span className="ccx-channels__platform-name">{p.name}</span>
+                  <span className="ccx-channels__platform-name">{tile.name}</span>
                 </button>
               ))}
             </div>
@@ -761,7 +846,10 @@ export function ChannelsPage(_props: ChannelsPageProps) {
                 void connect();
               }}
             >
-              {selectedPlatform.id === 'whatsapp' && (
+              {selectedTile.description && (
+                <p className="ccx-channels__cred-desc">{selectedTile.description}</p>
+              )}
+              {selectedTile.syntheticId === 'whatsapp' && (
                 <div className="ccx-channels__wa" data-testid="channels-wa-embedded">
                   <Button
                     label={embeddedBusy ? 'Opening WhatsApp…' : 'Sign up with WhatsApp (embedded)'}
@@ -770,77 +858,60 @@ export function ChannelsPage(_props: ChannelsPageProps) {
                     onClick={() => void startWhatsAppEmbedded(false)}
                     data-testid="channels-wa-signup"
                   />
+                  <div className="ccx-channels__cred-actions">
+                    <Button label="Back" variant="ghost" onClick={() => closeConnect()} />
+                  </div>
+                </div>
+              )}
+              {selectedTile.syntheticId === 'whatsapp_voice' && (
+                <div className="ccx-channels__wa" data-testid="channels-wa-voice-embedded">
+                  <p className="ccx-channels__cred-desc">Standalone voice channel — uses your WhatsApp Business number for calling.</p>
                   <Button
                     label={embeddedBusy ? 'Opening WhatsApp…' : 'Sign up with WhatsApp + voice calling'}
-                    variant="ghost"
-                    className="ccx-channels__wa-voice"
+                    variant="primary"
                     isDisabled={embeddedBusy}
                     onClick={() => void startWhatsAppEmbedded(true)}
-                    data-testid="channels-wa-voice"
+                    data-testid="channels-wa-voice-signup"
                   />
+                  <div className="ccx-channels__cred-actions">
+                    <Button label="Back" variant="ghost" onClick={() => closeConnect()} />
+                  </div>
                 </div>
               )}
-              {selectedPlatform.id !== 'whatsapp' && OAUTH_KINDS[selectedPlatform.id] && oauthReady.status === 'checking' && (
-                <p className="ccx-channels__cred-desc">Checking one-click connect…</p>
+              {OAUTH_KINDS[selectedTile.syntheticId] && selectedTile.syntheticId !== 'whatsapp' && selectedTile.syntheticId !== 'whatsapp_voice' && oauthReady.status === 'checking' && (
+                <p className="ccx-channels__cred-desc">Opening {OAUTH_KINDS[selectedTile.syntheticId].label}…</p>
               )}
-              {selectedPlatform.id !== 'whatsapp' && OAUTH_KINDS[selectedPlatform.id] && oauthReady.status === 'ready' && (
-                <Button
-                  label={oauthBusy ? 'Opening provider…' : `Connect with ${OAUTH_KINDS[selectedPlatform.id].label}`}
-                  variant="primary"
-                  isDisabled={oauthBusy}
-                  onClick={() => void startOAuth(selectedPlatform)}
-                  data-testid={`channels-oauth-${selectedPlatform.id}`}
-                />
-              )}
-              {selectedPlatform.id !== 'whatsapp' && OAUTH_KINDS[selectedPlatform.id] && oauthReady.status === 'unavailable' && (
-                <p className="ccx-channels__cred-desc" data-testid={`channels-oauth-unavailable-${selectedPlatform.id}`}>
-                  One-click {OAUTH_KINDS[selectedPlatform.id].label} connect isn&apos;t set up on this
-                  workspace yet{oauthReady.note ? ` — ${oauthReady.note}` : ''}. Use manual credentials
-                  below, or ask an admin to configure the provider app.
+              {OAUTH_KINDS[selectedTile.syntheticId] && selectedTile.syntheticId !== 'whatsapp' && selectedTile.syntheticId !== 'whatsapp_voice' && oauthReady.status === 'unavailable' && (
+                <p className="ccx-channels__cred-desc" data-testid={`channels-oauth-unavailable-${selectedTile.syntheticId}`}>
+                  One-click {OAUTH_KINDS[selectedTile.syntheticId].label} connect isn&apos;t set up on this
+                  workspace yet{oauthReady.note ? ` — ${oauthReady.note}` : ''}. Ask an admin to configure
+                  the provider app.
                 </p>
               )}
-              {selectedPlatform.id === 'email' && !customEmail && OAUTH_KINDS.email && oauthReady.status === 'checking' && (
-                <p className="ccx-channels__cred-desc">Checking Google connect…</p>
-              )}
-              {selectedPlatform.id === 'email' && !customEmail && OAUTH_KINDS.email && oauthReady.status === 'unavailable' && (
-                <p className="ccx-channels__cred-desc" data-testid="channels-oauth-unavailable-email">
-                  Google one-click connect isn&apos;t set up on this workspace yet
-                  {oauthReady.note ? ` — ${oauthReady.note}` : ''}. Use a custom email server instead,
-                  or ask an admin to configure the Google OAuth client.
-                </p>
-              )}
-              {selectedPlatform.id === 'email' && (
-                <div className="ccx-channels__cred-actions ccx-channels__cred-actions--start">
-                  <Button
-                    label={customEmail ? 'Use Google (OAuth) instead' : 'Use a custom email server (IMAP/SMTP) instead'}
-                    variant="ghost"
-                    onClick={() => setCustomEmail((v) => !v)}
-                    data-testid="channels-custom-email-toggle"
-                  />
-                </div>
-              )}
-              {selectedPlatform.id !== 'whatsapp' && (!OAUTH_ONLY_PLATFORMS.has(selectedPlatform.id) || (selectedPlatform.id === 'email' && customEmail)) &&
-                (selectedPlatform.fields ?? []).map((field) => (
-                  <TextInput
-                    key={field.key}
-                    label={field.label + (field.required ? ' *' : '')}
-                    type={field.type === 'number' ? 'text' : (field.type as 'text' | 'email' | 'password')}
-                    placeholder={field.placeholder}
-                    value={credentials[field.key] ?? ''}
-                    onChange={(v) => setCredentials((prev) => ({ ...prev, [field.key]: v }))}
-                    data-testid={`channels-field-${field.key}`}
-                  />
-                ))}
-              {(!OAUTH_ONLY_PLATFORMS.has(selectedPlatform.id) || (selectedPlatform.id === 'email' && customEmail)) && (
+              {OAUTH_KINDS[selectedTile.syntheticId] && selectedTile.syntheticId !== 'whatsapp' && selectedTile.syntheticId !== 'whatsapp_voice' && oauthReady.status !== 'checking' && (
                 <div className="ccx-channels__cred-actions">
-                  <Button label="Back" variant="ghost" onClick={() => setSelectedPlatform(null)} />
-                  <Button label="Connect" variant="primary" isDisabled={saving} onClick={() => void connect()} data-testid="channels-connect-submit" />
+                  <Button label="Back" variant="ghost" onClick={() => closeConnect()} />
+                  {oauthBusy && <p className="ccx-channels__cred-desc">Opening provider…</p>}
                 </div>
               )}
-              {(selectedPlatform.id === 'whatsapp' || (OAUTH_ONLY_PLATFORMS.has(selectedPlatform.id) && selectedPlatform.id !== 'email')) && (
-                <div className="ccx-channels__cred-actions">
-                  <Button label="Back" variant="ghost" onClick={() => setSelectedPlatform(null)} />
-                </div>
+              {!OAUTH_ONLY_TILES.has(selectedTile.syntheticId) && (
+                <>
+                  {(selectedPlatform?.fields ?? []).map((field) => (
+                    <TextInput
+                      key={field.key}
+                      label={field.label + (field.required ? ' *' : '')}
+                      type={field.type === 'number' ? 'text' : (field.type as 'text' | 'email' | 'password')}
+                      placeholder={field.placeholder}
+                      value={credentials[field.key] ?? ''}
+                      onChange={(v) => setCredentials((prev) => ({ ...prev, [field.key]: v }))}
+                      data-testid={`channels-field-${field.key}`}
+                    />
+                  ))}
+                  <div className="ccx-channels__cred-actions">
+                    <Button label="Back" variant="ghost" onClick={() => closeConnect()} />
+                    <Button label="Connect" variant="primary" isDisabled={saving} onClick={() => void connect()} data-testid="channels-connect-submit" />
+                  </div>
+                </>
               )}
             </form>
           )}
