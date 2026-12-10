@@ -29,6 +29,7 @@ vi.mock('../services/metaGraph', () => ({
   exchangeForLongLivedToken: vi.fn(),
   getUserPages: vi.fn(),
   getInstagramBusinessAccount: vi.fn(),
+  getGrantedScopes: vi.fn(),
 }));
 
 // LEGAL: no external inbox mock - OAuth channels are native-only.
@@ -153,11 +154,16 @@ describe('metaOAuthRouter', () => {
         { id: 'page-1', name: 'ConvoCX', accessToken: 'page-token', instagramBusinessAccount: { id: 'ig-1', username: 'convocx' } },
       ]);
       vi.mocked(metaGraph.getInstagramBusinessAccount).mockResolvedValue({ id: 'ig-1', username: 'convocx' });
+      vi.mocked(metaGraph.getGrantedScopes).mockResolvedValue(['instagram_basic', 'instagram_manage_messages']);
 
+      const queries: Array<{ sql: string; params: unknown[] }> = [];
       const app = createApp();
       app.locals.pg = {
         connect: () => Promise.resolve({
-          query: vi.fn().mockResolvedValue({ rows: [{ id: 'ch-1' }] }),
+          query: vi.fn(async (sql: string, ...rest: unknown[][]) => {
+            queries.push({ sql, params: (rest[0] ?? []) as unknown[] });
+            return { rows: [{ id: 'ch-1' }] };
+          }),
           release: vi.fn(),
         }),
       };
@@ -176,6 +182,12 @@ describe('metaOAuthRouter', () => {
 
       expect(res.status).toBe(302);
       expect(res.headers.location).toContain('meta=connected');
+      // Scope capture: the granted list lands on platform_metadata.
+      const insert = queries.find((q) => q.sql.includes('INSERT INTO channels'));
+      expect(insert).toBeDefined();
+      const metadata = JSON.parse(String(insert!.params[2]));
+      expect(metadata.grantedScopes).toEqual(['instagram_basic', 'instagram_manage_messages']);
+      expect(typeof metadata.grantedAt).toBe('string');
     });
 
     it('redirects to denied when Meta returns an error', async () => {

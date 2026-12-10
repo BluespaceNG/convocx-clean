@@ -1,0 +1,199 @@
+import type { Pool } from 'pg';
+import { logger } from '../config/logger';
+import { decryptCredentials } from '../utils/crypto';
+
+export interface WhatsAppInboundEvent {
+  phoneNumberId: string;
+  displayPhoneNumber?: string;
+  from: string;
+  contactName?: string;
+  messageId: string;
+  text: string;
+  timestamp: number;
+  messageType: string;
+}
+
+interface WhatsAppChange {
+  field?: string;
+  value?: {
+    messaging_product?: string;
+    metadata?: { display_phone_number?: string; phone_number_id?: string };
+    contacts?: Array<{ profile?: { name?: string }; wa_id?: string }>;
+    messages?: Array<{
+      from?: string;
+      id?: string;
+      timestamp?: string;
+      type?: string;
+      text?: { body?: string };
+      image?: { caption?: string };
+      video?: { caption?: string };
+      audio?: { caption?: string };
+      document?: { caption?: string; filename?: string };
+    }>;
+  };
+}
+
+/** Extract a readable body from a Cloud API message (text, captioned media, fallback label). */
+export function whatsAppBodyText(m: NonNullable<NonNullable<WhatsAppChange['value']>['messages']>[number]): string {
+  if (typeof m.text?.body === 'string') return m.text.body;
+  const caption = m.image?.caption ?? m.video?.caption ?? m.audio?.caption ?? m.document?.caption;
+  if (caption) return caption;
+  if (m.document?.filename) return `📄 ${m.document.filename}`;
+  const label = (m.type ?? 'message').charAt(0).toUpperCase() + (m.type ?? 'message').slice(1);
+  return `📎 ${label}`;
+}
+
+/** Parse a WhatsApp Cloud API webhook (object whatsapp) into inbound events. */
+export function parseWhatsAppWebhookEvents(payload: unknown): WhatsAppInboundEvent[] {
+  if (!payload || typeof payload !== 'object') return [];
+  const body = payload as { object?: string; entry?: Array<{ changes?: WhatsAppChange[] }> };
+  if (body.object !== 'whatsapp') return [];
+  const out: WhatsAppInboundEvent[] = [];
+  for (const entry of body.entry ?? []) {
+    for (const change of entry.changes ?? []) {
+      if (change.field && change.field !== 'messages') continue;
+      const value = change.value;
+      const phoneNumberId = value?.metadata?.phone_number_id;
+      if (!phoneNumberId || !Array.isArray(value?.messages)) continue;
+      const names = new Map<string, string>();
+      for (const c of value.contacts ?? []) {
+        if (c.wa_id && c.profile?.name) names.set(c.wa_id, c.profile.name);
+      }
+      for (const m of value.messages ?? []) {
+        if (!m.from || !m.id) continue;
+        out.push({
+          phoneNumberId,
+          displayPhoneNumber: value.metadata?.display_phone_number,
+          from: m.from,
+          contactName: names.get(m.from),
+          messageId: m.id,
+          text: whatsAppBodyText(m),
+          timestamp: m.timestamp ? Number(m.timestamp) * 1000 : Date.now(),
+          messageType: m.type ?? 'text',
+        });
+      }
+    }
+  }
+  return out;
+}
+
+export interface WhatsAppChannelRow {
+  id: string;
+  name: string;
+  platform: string;
+  account_id: string;
+  workspace_id: string | null;
+  credentials: Record<string, unknown>;
+}
+
+/** Match an event to the native channel provisioned for that phone number id. */
+export async function findWhatsAppChannel(
+  pg: Pool,
+  event: WhatsAppInboundEvent,
+): Promise<WhatsAppChannelRow | null> {
+  const { rows } = await pg.query<WhatsAppChannelRow>(
+    `SELECT id, name, platform, account_id, workspace_id, credentials
+     FROM channels
+     WHERE is_active = true AND platform = 'whatsapp'`,
+  );
+  for (const row of rows) {
+    let creds: Record<string, unknown>;
+    try {
+      creds = decryptCredentials(row.credentials ?? {}) as Record<string, unknown>;
+    } catch {
+      continue;
+    }
+    if (typeof creds.phoneNumberId === 'string' && creds.phoneNumberId === event.phoneNumberId) return row;
+  }
+  return null;
+}
+
+export interface WhatsAppIngestResult {
+  conversationId: string;
+  messageId: string;
+  created: boolean;
+}
+
+/** Idempotent upsert of one inbound WhatsApp event (wamid = external_id). */
+export async function ingestWhatsAppEvent(
+  pg: Pool,
+  redis: { publish: (channel: string, message: string) => Promise<unknown> } | undefined,
+  channel: WhatsAppChannelRow,
+  event: WhatsAppInboundEvent,
+): Promise<WhatsAppIngestResult> {
+  const convoExternalId = `whatsapp:${event.phoneNumberId}:${event.from}`;
+  const existingConvo = await pg.query<{ id: string }>(
+    'SELECT id FROM conversations WHERE channel_id = $1 AND external_id = $2 LIMIT 1',
+    [channel.id, convoExternalId],
+  );
+  let conversationId = existingConvo.rows[0]?.id;
+  if (!conversationId) {
+    const contactName = event.contactName || event.from;
+    const created = await pg.query<{ id: string }>(
+      `INSERT INTO conversations (
+         channel_id, external_id, subject, status, priority,
+         participant_data, last_message_at, account_id, workspace_id
+       ) VALUES ($1, $2, $3, 'open', 'normal', $4, to_timestamp($5), $6, $7)
+       RETURNING id`,
+      [
+        channel.id,
+        convoExternalId,
+        `WhatsApp — ${contactName}`.slice(0, 500),
+        JSON.stringify({ name: contactName, phone: event.from, whatsapp: true }),
+        Math.floor(event.timestamp / 1000),
+        channel.account_id,
+        channel.workspace_id,
+      ],
+    );
+    conversationId = created.rows[0].id;
+  }
+
+  const existingMsg = await pg.query<{ id: string }>(
+    'SELECT id FROM messages WHERE conversation_id = $1 AND external_id = $2 LIMIT 1',
+    [conversationId, event.messageId],
+  );
+  if (existingMsg.rows[0]) {
+    return { conversationId, messageId: existingMsg.rows[0].id, created: false };
+  }
+
+  const createdAt = new Date(event.timestamp).toISOString();
+  const inserted = await pg.query<{ id: string }>(
+    `INSERT INTO messages (
+       conversation_id, external_id, direction, body, html_body,
+       metadata, sender_data, workspace_id, created_at, delivered_at
+     ) VALUES ($1, $2, 'inbound', $3, NULL, $4, $5, $6, $7, $7)
+     RETURNING id`,
+    [
+      conversationId,
+      event.messageId,
+      event.text,
+      JSON.stringify({ whatsapp: { phoneNumberId: event.phoneNumberId, from: event.from, type: event.messageType } }),
+      JSON.stringify({ name: event.contactName || event.from, phone: event.from, type: 'contact' }),
+      channel.workspace_id,
+      createdAt,
+    ],
+  );
+  const messageId = inserted.rows[0].id;
+
+  await pg.query(
+    'UPDATE conversations SET last_message_at = $2, updated_at = NOW() WHERE id = $1',
+    [conversationId, createdAt],
+  );
+
+  if (redis) {
+    const msgEvent = JSON.stringify({
+      type: 'new_message',
+      message: { id: messageId, conversation_id: conversationId, direction: 'inbound', body: event.text, sender_data: { name: event.contactName || event.from }, created_at: createdAt },
+    });
+    const convoEvent = JSON.stringify({
+      type: 'conversation_updated',
+      conversation: { id: conversationId, last_message_preview: event.text.slice(0, 120), last_message_at: createdAt },
+    });
+    await Promise.all([
+      redis.publish(`conversation:${conversationId}:messages`, msgEvent),
+      redis.publish(`conversation:${conversationId}:updates`, convoEvent),
+      redis.publish(`account:${channel.account_id}:updates`, convoEvent),
+    ].map((p) => Promise.resolve(p).catch((e) => logger.error({ err: e }, 'WhatsApp webhook Redis publish failed'))));
+  }
+  return { conversationId, messageId, created: true };
+}

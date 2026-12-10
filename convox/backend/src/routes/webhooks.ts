@@ -9,6 +9,11 @@ import {
   findMetaChannel,
   ingestMetaEvent,
 } from '../services/metaWebhook';
+import {
+  parseWhatsAppWebhookEvents,
+  findWhatsAppChannel,
+  ingestWhatsAppEvent,
+} from '../services/whatsappWebhook';
 
 export const webhooksRouter: Router = Router();
 
@@ -86,6 +91,66 @@ webhooksRouter.post('/meta', async (req: Request, res: Response) => {
   } catch (err) {
     logger.error({ err }, 'Meta webhook handling failed');
     // Still 200 if headers not sent? No — errors here are ours, not Meta's.
+    if (!res.headersSent) res.status(500).json({ error: 'Webhook handling failed' });
+  }
+});
+
+// ── WhatsApp Cloud API inbound ─────────────────────────────────────────
+// Same verify-token/HMAC contract as /meta (one Meta app, one secret), but a
+// separate object subscription: App Dashboard → Webhooks → WhatsApp Business
+// Account → callback URL https://<host>/api/webhooks/whatsapp. Until this is
+// subscribed, WhatsApp DMs never leave Meta — the embedded connect alone only
+// provisions sending.
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+webhooksRouter.get('/whatsapp', (req: Request, res: Response) => {
+  const mode = req.query['hub.mode'];
+  const token = req.query['hub.verify_token'];
+  const challenge = req.query['hub.challenge'];
+  if (
+    mode === 'subscribe' &&
+    typeof token === 'string' &&
+    token &&
+    token === config.meta.webhookVerifyToken &&
+    typeof challenge === 'string'
+  ) {
+    res.status(200).send(challenge);
+    return;
+  }
+  res.status(403).json({ error: 'Webhook verification failed' });
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+webhooksRouter.post('/whatsapp', async (req: Request, res: Response) => {
+  const pg: Pool = (req as Request & { app: { locals: { pg: Pool } } }).app.locals.pg;
+  const redis = (req as Request & { app: { locals: { redis?: import('redis').RedisClientType } } }).app.locals.redis;
+  try {
+    const rawBody = (req as unknown as Record<string, unknown>).rawBody as Buffer | undefined;
+    const signature = req.headers['x-hub-signature-256'] as string | undefined;
+    const { verifyMetaWebhookSignature } = await import('../services/metaGraph');
+    if (!rawBody || !verifyMetaWebhookSignature(rawBody, signature)) {
+      res.status(401).json({ error: 'Invalid webhook signature' });
+      return;
+    }
+    const events = parseWhatsAppWebhookEvents(req.body);
+    res.status(200).json({ received: true, events: events.length });
+    for (const event of events) {
+      try {
+        const channel = await findWhatsAppChannel(pg, event);
+        if (!channel) {
+          logger.warn({ phoneNumberId: event.phoneNumberId }, 'WhatsApp event for unknown number — channel not connected?');
+          continue;
+        }
+        const result = await ingestWhatsAppEvent(pg, redis, channel, event);
+        if (result.created) {
+          logger.info({ channelId: channel.id, messageId: result.messageId }, 'WhatsApp inbound message ingested');
+        }
+      } catch (err) {
+        logger.error({ err, phoneNumberId: event.phoneNumberId }, 'WhatsApp event ingest failed');
+      }
+    }
+  } catch (err) {
+    logger.error({ err }, 'WhatsApp webhook handling failed');
     if (!res.headersSent) res.status(500).json({ error: 'Webhook handling failed' });
   }
 });

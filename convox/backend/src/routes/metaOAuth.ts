@@ -185,6 +185,16 @@ metaOAuthRouter.get('/callback', async (req: AuthenticatedRequest, res: Response
 
     const encryptedCredentials = encryptCredentials(credentials);
 
+    // Granted-scope capture: record what Meta actually approved so Channels
+    // can display it (scope self-service). Best-effort — never fails connect.
+    let grantedScopes: string[] = [];
+    try {
+      const { getGrantedScopes } = await import('../services/metaGraph');
+      grantedScopes = await getGrantedScopes(userToken);
+    } catch {
+      grantedScopes = [];
+    }
+
     const pg: Pool = req.app.locals.pg;
     const client = await pg.connect();
     try {
@@ -197,7 +207,12 @@ metaOAuthRouter.get('/callback', async (req: AuthenticatedRequest, res: Response
         [
           oauth.channelName,
           oauth.platform,
-          JSON.stringify({ oauth: true, platform: oauth.platform }),
+          JSON.stringify({
+            oauth: true,
+            platform: oauth.platform,
+            grantedScopes,
+            grantedAt: new Date().toISOString(),
+          }),
           JSON.stringify(encryptedCredentials),
           'connected',
           oauth.accountId,

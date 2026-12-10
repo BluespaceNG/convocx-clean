@@ -243,6 +243,27 @@ describe('ChannelsPage (AllPost Social Accounts parity)', () => {
     expect(screen.getByText(/Link AllPost SSO first/)).toBeTruthy();
   });
 
+  it('update dialog shows Meta granted scopes when the channel has them', async () => {
+    const withScopes = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/api/channels' || url.startsWith('/api/channels?')) {
+        return new Response(JSON.stringify({ channels: [
+          { ...channels[0], platformMetadata: { oauth: true, grantedScopes: ['pages_messaging', 'instagram_basic'], grantedAt: '2026-12-10T00:00:00Z' } },
+          channels[1],
+        ] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return (fetchMock as ReturnType<typeof vi.fn>)(input, init);
+    });
+    vi.stubGlobal('fetch', withScopes);
+    render(<Harness><ChannelsPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('channels-grid')).toBeTruthy(), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('channels-card-menu-ch-1'));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Update' }));
+    const scopes = await screen.findByTestId('channels-granted-scopes');
+    expect(scopes.textContent).toContain('pages_messaging');
+    expect(scopes.textContent).toContain('instagram_basic');
+  });
+
   it('delete confirms before calling the API', async () => {
     render(<Harness><ChannelsPage /></Harness>);
     await waitFor(() => expect(screen.getByTestId('channels-grid')).toBeTruthy(), { timeout: 3000 });
