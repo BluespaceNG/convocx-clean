@@ -170,6 +170,16 @@ services:
       - "traefik.http.routers.convocx-api-root.entrypoints=web"
       - "traefik.http.routers.convocx-api-root.service=convocx-api-root"
       - "traefik.http.services.convocx-api-root.loadbalancer.server.port=3001"
+      # Live-updates socket: /ws must reach the backend WS server on both app
+      # hosts, or the SPA banner sticks at "Connection lost — reconnecting".
+      # (API_DOMAIN needs nothing: its router has no PathPrefix, so /ws
+      # already routes to the backend.)
+      - "traefik.http.routers.convocx-ws.rule=Host(`${APP_DOMAIN}`) && PathPrefix(`/ws`)"
+      - "traefik.http.routers.convocx-ws.entrypoints=web"
+      - "traefik.http.routers.convocx-ws.service=convocx-api"
+      - "traefik.http.routers.convocx-ws-root.rule=Host(`${PRODUCTION_DOMAIN}`) && PathPrefix(`/ws`)"
+      - "traefik.http.routers.convocx-ws-root.entrypoints=web"
+      - "traefik.http.routers.convocx-ws-root.service=convocx-api-root"
       - "traefik.http.routers.convocx-api-ext.rule=Host(`${API_DOMAIN}`)"
       - "traefik.http.routers.convocx-api-ext.entrypoints=web"
       - "traefik.http.routers.convocx-api-ext.service=convocx-api-ext"

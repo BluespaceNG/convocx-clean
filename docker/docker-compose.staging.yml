@@ -22,6 +22,18 @@ services:
       - "traefik.http.routers.convocx-api-staging.entrypoints=web"
       - "traefik.http.routers.convocx-api-staging.service=convocx-api-staging"
       - "traefik.http.services.convocx-api-staging.loadbalancer.server.port=3001"
+      # Live-updates socket (B-3.2): /ws must reach the backend WS server.
+      # Without this the SPA banner sticks at "Connection lost — reconnecting".
+      - "traefik.http.routers.convocx-ws-staging.rule=Host(`${STAGING_DOMAIN}`) && PathPrefix(`/ws`)"
+      - "traefik.http.routers.convocx-ws-staging.entrypoints=web"
+      - "traefik.http.routers.convocx-ws-staging.service=convocx-api-staging"
+      # Inbox preview host (bundle Option A): same backend for /api and /ws.
+      - "traefik.http.routers.convocx-inbox-api.rule=Host(`inbox.allpost.co`) && PathPrefix(`/api`)"
+      - "traefik.http.routers.convocx-inbox-api.entrypoints=web"
+      - "traefik.http.routers.convocx-inbox-api.service=convocx-api-staging"
+      - "traefik.http.routers.convocx-inbox-ws.rule=Host(`inbox.allpost.co`) && PathPrefix(`/ws`)"
+      - "traefik.http.routers.convocx-inbox-ws.entrypoints=web"
+      - "traefik.http.routers.convocx-inbox-ws.service=convocx-api-staging"
 
   frontend:
     image: ghcr.io/bluespaceng/convocx-clean/convox:develop-frontend
@@ -32,6 +44,9 @@ services:
       - "traefik.http.routers.convocx-web-staging.entrypoints=web"
       - "traefik.http.routers.convocx-web-staging.service=convocx-web-staging"
       - "traefik.http.services.convocx-web-staging.loadbalancer.server.port=80"
+      - "traefik.http.routers.convocx-inbox-preview.rule=Host(`inbox.allpost.co`)"
+      - "traefik.http.routers.convocx-inbox-preview.entrypoints=web"
+      - "traefik.http.routers.convocx-inbox-preview.service=convocx-web-staging"
 
   traefik:
     image: traefik:latest
