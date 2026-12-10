@@ -54,10 +54,15 @@ export function metaGraphUrl(version: string, path: string, query: Record<string
 }
 
 export function buildInstagramAuthorizeUrl(state: string, redirectUri: string = config.meta.redirectUri): string {
+  // pages_messaging is required on the linked Page for IG DMs to arrive via
+  // the Messenger Platform (instagram_manage_messages alone is not enough —
+  // without it, DMs like the ones just tested never reach any webhook or
+  // inbox sync). Re-auth is needed for existing grants to pick it up.
   const scope = [
     'instagram_basic',
     'instagram_manage_messages',
     'instagram_manage_comments',
+    'pages_messaging',
     'pages_show_list',
     'pages_read_engagement',
     'business_management',
