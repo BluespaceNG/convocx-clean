@@ -336,6 +336,49 @@ export async function fetchBorrowedInbound(
   return { served: false, reason: 'BRIDGE_INBOUND_PENDING', messages: [] };
 }
 
+export interface TelegramBotIdentity {
+  valid: boolean;
+  reachable: boolean;
+  botId?: number;
+  botUsername?: string;
+  botName?: string;
+  error?: string;
+}
+
+/**
+ * Verify a Telegram bot token with getMe before accepting the channel.
+ * Hard-fail shape mirrors the Meta validator: valid / reachable+invalid /
+ * unreachable. Without this gate the UI reports success while nothing can
+ * ever send or receive (seen live Dec 2026).
+ */
+export async function validateTelegramBotToken(botToken: string): Promise<TelegramBotIdentity> {
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${botToken}/getMe`, { method: 'GET' });
+    const body = (await res.json().catch(() => null)) as {
+      ok?: boolean;
+      result?: { id?: number; username?: string; first_name?: string };
+      description?: string;
+    } | null;
+    if (res.ok && body?.ok && body.result?.id) {
+      return {
+        valid: true,
+        reachable: true,
+        botId: body.result.id,
+        botUsername: body.result.username,
+        botName: body.result.first_name,
+      };
+    }
+    return {
+      valid: false,
+      reachable: true,
+      error: body?.description || 'Bot token rejected by Telegram',
+    };
+  } catch (err) {
+    logger.warn({ err }, 'Telegram API unreachable during bot token validation');
+    return { valid: false, reachable: false, error: 'Telegram API unreachable' };
+  }
+}
+
 /** Default query fn: lazy mysql2 pool against the read-only Mixpost login. */
 export async function createMixpostQueryFn(): Promise<MixpostQueryFn> {
   // Dynamic import keeps mysql2 out of the module graph for unit tests and
