@@ -118,7 +118,6 @@ export async function ingestMetaEvent(
     [channel.id, convoExternalId],
   );
   let conversationId = existingConvo.rows[0]?.id;
-  let convoCreated = false;
   if (!conversationId) {
     const created = await pg.query<{ id: string }>(
       `INSERT INTO conversations (
@@ -137,7 +136,6 @@ export async function ingestMetaEvent(
       ],
     );
     conversationId = created.rows[0].id;
-    convoCreated = true;
   }
 
   const existingMsg = await pg.query<{ id: string }>(
