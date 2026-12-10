@@ -385,9 +385,7 @@
   --color-background-surface: #1b1b1d;
   --color-background-card: #1b1b1d;
   --color-background-popover: #222224;
-  --color-background-canvas: #1c1c1e;
   --color-background-canvas: color-mix(in srgb, white 4%, var(--color-canvas));
-  --color-background-muted: #2d2d2f;
   --color-background-muted: color-mix(in srgb, white 8%, var(--color-surface));
   --color-background-inverted: #e8e8ea;
   --color-background-error-inverted: #b93737;
