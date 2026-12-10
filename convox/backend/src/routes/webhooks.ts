@@ -3,6 +3,12 @@ import { Request } from 'express';
 import type { Pool } from 'pg';
 import { logger } from '../config/logger';
 import { authMiddleware } from '../middleware/auth';
+import { config } from '../config';
+import {
+  parseMetaWebhookEvents,
+  findMetaChannel,
+  ingestMetaEvent,
+} from '../services/metaWebhook';
 
 export const webhooksRouter: Router = Router();
 
@@ -19,6 +25,69 @@ webhooksRouter.post('/portal', async (_req: Request, res: Response) => {
     error: 'External inbox provider removed. Use native inbox APIs.',
     code: 'PROVIDER_REMOVED',
   });
+});
+
+// ── Meta (Messenger + Instagram) inbound ───────────────────────────────
+// No Bearer here by design: Meta calls with HMAC (X-Hub-Signature-256 over
+// the raw body, app secret) instead. The human half lives in App Dashboard →
+// Webhooks → object Page (+ Instagram) → callback URL
+// https://<host>/api/webhooks/meta + the META_WEBHOOK_VERIFY_TOKEN value.
+// Until subscribed + verified, DMs never leave Meta (CON-839 covers the
+// non-test-user half of that).
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+webhooksRouter.get('/meta', (req: Request, res: Response) => {
+  const mode = req.query['hub.mode'];
+  const token = req.query['hub.verify_token'];
+  const challenge = req.query['hub.challenge'];
+  if (
+    mode === 'subscribe' &&
+    typeof token === 'string' &&
+    token &&
+    token === config.meta.webhookVerifyToken &&
+    typeof challenge === 'string'
+  ) {
+    res.status(200).send(challenge);
+    return;
+  }
+  res.status(403).json({ error: 'Webhook verification failed' });
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+webhooksRouter.post('/meta', async (req: Request, res: Response) => {
+  const pg: Pool = (req as Request & { app: { locals: { pg: Pool } } }).app.locals.pg;
+  const redis = (req as Request & { app: { locals: { redis?: import('redis').RedisClientType } } }).app.locals.redis;
+  try {
+    const rawBody = (req as unknown as Record<string, unknown>).rawBody as Buffer | undefined;
+    const signature = req.headers['x-hub-signature-256'] as string | undefined;
+    const { verifyMetaWebhookSignature } = await import('../services/metaGraph');
+    if (!rawBody || !verifyMetaWebhookSignature(rawBody, signature)) {
+      res.status(401).json({ error: 'Invalid webhook signature' });
+      return;
+    }
+    const events = parseMetaWebhookEvents(req.body);
+    // Meta retries until 200 — acknowledge first, ingest after.
+    res.status(200).json({ received: true, events: events.length });
+    for (const event of events) {
+      try {
+        const channel = await findMetaChannel(pg, event);
+        if (!channel) {
+          logger.warn({ pageId: event.pageId }, 'Meta event for unknown page — channel not connected?');
+          continue;
+        }
+        const result = await ingestMetaEvent(pg, redis, channel, event);
+        if (result.created) {
+          logger.info({ channelId: channel.id, messageId: result.messageId }, 'Meta inbound message ingested');
+        }
+      } catch (err) {
+        logger.error({ err, pageId: event.pageId }, 'Meta event ingest failed');
+      }
+    }
+  } catch (err) {
+    logger.error({ err }, 'Meta webhook handling failed');
+    // Still 200 if headers not sent? No — errors here are ours, not Meta's.
+    if (!res.headersSent) res.status(500).json({ error: 'Webhook handling failed' });
+  }
 });
 
 // ── Integration webhook sink (WooCommerce, Shopify, Paystack, …) ─────
