@@ -33,6 +33,7 @@ const channels = [
 const platforms = [
   { id: 'whatsapp', name: 'WhatsApp', description: 'WhatsApp Business messages', icon: 'chat', fields: [{ key: 'botToken', label: 'Bot Token', type: 'password', required: true }] },
   { id: 'website', name: 'Web chat', description: 'Website live chat widget', icon: 'globe', fields: [{ key: 'domain', label: 'Domain', type: 'text', required: true, default: 'example.com' }] },
+  { id: 'facebook', name: 'Facebook', description: 'Facebook Page messages', icon: 'facebook', fields: [] },
 ];
 
 function mockApi() {
@@ -124,6 +125,32 @@ describe('ChannelsPage (AllPost Social Accounts parity)', () => {
     expect(await screen.findByTestId('channels-wa-signup')).toBeTruthy();
     expect(screen.queryByTestId('channels-field-botToken')).toBeNull();
     expect(screen.queryByTestId('channels-connect-submit')).toBeNull();
+  });
+
+  it('OAuth buttons appear only when the backend reports configured', async () => {
+    const withStatus = (configured: boolean) => vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/api/channels/oauth/status')) {
+        return new Response(JSON.stringify({ platform: 'instagram', configured, status: 'pending' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return (fetchMock as ReturnType<typeof vi.fn>)(input, init);
+    });
+    // Configured → one-click button renders.
+    vi.stubGlobal('fetch', withStatus(true));
+    const { unmount } = render(<Harness><ChannelsPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('channels-grid')).toBeTruthy(), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('channels-connect'));
+    fireEvent.click(await screen.findByTestId('channels-platform-facebook'));
+    expect(await screen.findByTestId('channels-oauth-facebook')).toBeTruthy();
+    unmount();
+    // Not configured → honest unavailable note, no dead button.
+    vi.stubGlobal('fetch', withStatus(false));
+    render(<Harness><ChannelsPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('channels-grid')).toBeTruthy(), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('channels-connect'));
+    fireEvent.click(await screen.findByTestId('channels-platform-facebook'));
+    expect(await screen.findByTestId('channels-oauth-unavailable-facebook')).toBeTruthy();
+    expect(screen.queryByTestId('channels-oauth-facebook')).toBeNull();
   });
 
   it('manual platforms keep the credential form and submit through the API', async () => {

@@ -38,6 +38,10 @@ const OAUTH_KINDS: Record<string, { kind: 'meta' | 'gmail'; platform: string; la
  *  email (IMAP/SMTP) and per-channel credentials (Twilio etc.) stay manual. */
 const OAUTH_ONLY_PLATFORMS = new Set(['facebook', 'instagram', 'whatsapp']);
 
+/** Platforms that only ever open an OAuth/embedded flow — no credential
+ *  fields and no manual Connect button on their tile. Email is NOT here:
+ *  Gmail OAuth is the default view, custom IMAP/SMTP is the opt-in form. */
+
 /** WhatsApp Embedded Signup (Meta) — loads the FB SDK and launches Meta's
  *  signup widget (the same flow AllPost uses); the result is provisioned
  *  through /api/channels/oauth/whatsapp/embedded/connect. Voice calling is
@@ -47,6 +51,14 @@ interface EmbeddedConfig {
   appId?: string;
   version?: string;
 }
+
+/** Per-platform OAuth readiness, checked when a platform is picked so the
+ *  dialog shows one-click only where the backend is actually configured. */
+type OauthReadiness =
+  | { status: 'unchecked' }
+  | { status: 'checking' }
+  | { status: 'ready' }
+  | { status: 'unavailable'; note?: string };
 
 import { useHashRoute } from '../router';
 import { ComposeConversationDialog } from './ComposeConversation';
@@ -110,6 +122,7 @@ export function ChannelsPage(_props: ChannelsPageProps) {
   /** Custom email (IMAP/SMTP) is opt-in — OAuth (Gmail) is the default path. */
   const [customEmail, setCustomEmail] = useState(false);
   const [oauthBusy, setOauthBusy] = useState(false);
+  const [oauthReady, setOauthReady] = useState<OauthReadiness>({ status: 'unchecked' });
   const [embeddedCfg, setEmbeddedCfg] = useState<EmbeddedConfig | null>(null);
   const [embeddedBusy, setEmbeddedBusy] = useState(false);
   const [renaming, setRenaming] = useState<Channel | null>(null);
@@ -417,6 +430,34 @@ export function ChannelsPage(_props: ChannelsPageProps) {
     }
   };
 
+  const checkOAuthReady = useCallback(async (platformId: string) => {
+    const kind = OAUTH_KINDS[platformId];
+    if (!kind) {
+      setOauthReady({ status: 'unchecked' });
+      return;
+    }
+    setOauthReady({ status: 'checking' });
+    try {
+      const status = await api.oauthStatus(kind.kind);
+      setOauthReady(
+        status.configured
+          ? { status: 'ready' }
+          : { status: 'unavailable', note: status.note },
+      );
+    } catch {
+      setOauthReady({ status: 'unavailable' });
+    }
+  }, []);
+
+  const pickPlatform = (p: ChannelPlatform | null) => {
+    setSelectedPlatform(p);
+    setCustomEmail(false);
+    setOauthReady({ status: 'unchecked' });
+    if (!p) return;
+    if (p.id === 'whatsapp') void loadEmbeddedConfig();
+    if (OAUTH_KINDS[p.id]) void checkOAuthReady(p.id);
+  };
+
   const copy = async (value: string, label: string) => {
     try {
       await navigator.clipboard.writeText(value);
@@ -697,9 +738,7 @@ export function ChannelsPage(_props: ChannelsPageProps) {
                   type="button"
                   className="ccx-channels__platform-tile"
                   onClick={() => {
-                    setSelectedPlatform(p);
-                    setCustomEmail(false);
-                    if (p.id === 'whatsapp') void loadEmbeddedConfig();
+                    pickPlatform(p);
                   }}
                   data-testid={`channels-platform-${p.id}`}
                 >
@@ -741,7 +780,10 @@ export function ChannelsPage(_props: ChannelsPageProps) {
                   />
                 </div>
               )}
-              {selectedPlatform.id !== 'whatsapp' && OAUTH_KINDS[selectedPlatform.id] && (
+              {selectedPlatform.id !== 'whatsapp' && OAUTH_KINDS[selectedPlatform.id] && oauthReady.status === 'checking' && (
+                <p className="ccx-channels__cred-desc">Checking one-click connect…</p>
+              )}
+              {selectedPlatform.id !== 'whatsapp' && OAUTH_KINDS[selectedPlatform.id] && oauthReady.status === 'ready' && (
                 <Button
                   label={oauthBusy ? 'Opening provider…' : `Connect with ${OAUTH_KINDS[selectedPlatform.id].label}`}
                   variant="primary"
@@ -749,6 +791,23 @@ export function ChannelsPage(_props: ChannelsPageProps) {
                   onClick={() => void startOAuth(selectedPlatform)}
                   data-testid={`channels-oauth-${selectedPlatform.id}`}
                 />
+              )}
+              {selectedPlatform.id !== 'whatsapp' && OAUTH_KINDS[selectedPlatform.id] && oauthReady.status === 'unavailable' && (
+                <p className="ccx-channels__cred-desc" data-testid={`channels-oauth-unavailable-${selectedPlatform.id}`}>
+                  One-click {OAUTH_KINDS[selectedPlatform.id].label} connect isn&apos;t set up on this
+                  workspace yet{oauthReady.note ? ` — ${oauthReady.note}` : ''}. Use manual credentials
+                  below, or ask an admin to configure the provider app.
+                </p>
+              )}
+              {selectedPlatform.id === 'email' && !customEmail && OAUTH_KINDS.email && oauthReady.status === 'checking' && (
+                <p className="ccx-channels__cred-desc">Checking Google connect…</p>
+              )}
+              {selectedPlatform.id === 'email' && !customEmail && OAUTH_KINDS.email && oauthReady.status === 'unavailable' && (
+                <p className="ccx-channels__cred-desc" data-testid="channels-oauth-unavailable-email">
+                  Google one-click connect isn&apos;t set up on this workspace yet
+                  {oauthReady.note ? ` — ${oauthReady.note}` : ''}. Use a custom email server instead,
+                  or ask an admin to configure the Google OAuth client.
+                </p>
               )}
               {selectedPlatform.id === 'email' && (
                 <div className="ccx-channels__cred-actions ccx-channels__cred-actions--start">
