@@ -170,6 +170,27 @@ describe('ConvoCX Astryx app (CON-845)', () => {
     expect(screen.getByRole('button', { name: 'Continue with AllPost' })).toBeTruthy();
   });
 
+  it('shows a session-expired notice on the gate (no silent looping)', async () => {
+    render(
+      <Theme theme={convocx} mode="light">
+        <AuthProvider>
+          <App mode="light" onToggleMode={() => {}} />
+        </AuthProvider>
+      </Theme>,
+    );
+    // A dead session mid-visit (revoked/expired token): any authed call 401s,
+    // the gate explains instead of looping. Dispatch post-mount so the
+    // provider is listening.
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Continue with AllPost' })).toBeTruthy(),
+    );
+    window.dispatchEvent(new Event('convox:session-expired'));
+    await waitFor(() =>
+      expect(screen.getByTestId('login-session-expired')).toBeTruthy(),
+    );
+    expect(screen.getByTestId('login-session-expired').textContent).toMatch(/session expired/i);
+  });
+
   it('renders the three-pane inbox shell once authenticated, light default', async () => {
     render(<AuthenticatedHarness initialMode="light" />);
     await waitFor(() => expect(screen.getByTestId('inbox-queue')).toBeTruthy(), { timeout: 3000 });

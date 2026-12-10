@@ -3,7 +3,7 @@
 // update stream and per-conversation message streams, and routes events to
 // handlers for live inbox updates + toast notifications.
 
-import { useEffect, useRef, useCallback } from 'react';
+import { useEffect, useRef, useCallback, useState } from 'react';
 import { getToken } from './api';
 import type { Conversation, Message } from './types';
 
@@ -36,6 +36,9 @@ export function useInboxSocket({
   const retryCount = useRef(0);
   const reconnectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mounted = useRef(true);
+  const [status, setStatus] = useState<'connecting' | 'live' | 'reconnecting' | 'idle'>(
+    enabled && token ? 'connecting' : 'idle',
+  );
   const handlersRef = useRef({ onMessage, onConversationUpdate, onAuthenticated });
   handlersRef.current = { onMessage, onConversationUpdate, onAuthenticated };
 
@@ -50,6 +53,7 @@ export function useInboxSocket({
 
     ws.onopen = () => {
       retryCount.current = 0;
+      if (mounted.current) setStatus('live');
       ws.send(JSON.stringify({ type: 'auth', token }));
     };
 
@@ -74,6 +78,7 @@ export function useInboxSocket({
     ws.onclose = () => {
       wsRef.current = null;
       if (!mounted.current || !enabled) return;
+      if (mounted.current) setStatus('reconnecting');
       const delay = Math.min(BASE_DELAY * 2 ** retryCount.current, MAX_BACKOFF);
       retryCount.current += 1;
       reconnectTimer.current = setTimeout(connect, delay);
@@ -86,6 +91,7 @@ export function useInboxSocket({
 
   useEffect(() => {
     mounted.current = true;
+    if (enabled && token && status === 'idle') setStatus('connecting');
     connect();
     return () => {
       mounted.current = false;
@@ -93,9 +99,10 @@ export function useInboxSocket({
       wsRef.current?.close();
       wsRef.current = null;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [connect]);
 
-  return { connected: wsRef.current?.readyState === WebSocket.OPEN };
+  return { connected: status === 'live', status };
 }
 
 export function subscribeToConversations(ws: WebSocket | null, conversationIds: string[]) {
