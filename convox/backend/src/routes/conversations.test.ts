@@ -630,3 +630,70 @@ describe('POST /:id/star', () => {
     expect(res.status).toBe(404);
   });
 });
+
+describe('POST /:id/messages — borrowed channels (B-2 bridge)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  const borrowedRow = {
+    id: 'ch-borrowed',
+    platform: 'facebook',
+    credentials: {},
+    platform_metadata: { borrowed: true, mixpostAccountUuid: 'a-1', mixpostProvider: 'facebook_page' },
+  };
+
+  it('accepts outbound on a borrowed channel (202 queued, never 500)', async () => {
+    mockLocalGetConversation.mockResolvedValue({
+      id: 'convo-b1',
+      account_id: 'test-account-id',
+      channel_id: 'ch-borrowed',
+      channel_name: 'Bluespace',
+      participant_data: {},
+    });
+    mockLocalSendMessage.mockResolvedValue({
+      id: 'msg-1',
+      body: 'Hello borrowed world',
+      created_at: new Date().toISOString(),
+    });
+    const pgQuery = vi.fn().mockResolvedValue({ rows: [borrowedRow] });
+    const redisPublish = vi.fn().mockResolvedValue(1);
+
+    const app = await createApp();
+    app.locals.pg = { query: pgQuery };
+    app.locals.redis = { publish: redisPublish };
+
+    const res = await request(app)
+      .post('/api/conversations/convo-b1/messages')
+      .send({ body: 'Hello borrowed world' });
+
+    expect(res.status).toBe(202);
+    expect(res.body.bridgeStatus).toBe('queued');
+    expect(pgQuery).toHaveBeenCalledWith(
+      expect.stringContaining('SELECT id, platform, credentials, platform_metadata FROM channels'),
+      expect.anything(),
+    );
+  });
+
+  it('422s when the borrow link is broken (re-link instead of 500)', async () => {
+    mockLocalGetConversation.mockResolvedValue({
+      id: 'convo-b2',
+      account_id: 'test-account-id',
+      channel_id: 'ch-broken',
+      participant_data: {},
+    });
+    const pgQuery = vi.fn().mockResolvedValue({
+      rows: [{ ...borrowedRow, id: 'ch-broken', platform_metadata: { borrowed: true } }],
+    });
+    const app = await createApp();
+    app.locals.pg = { query: pgQuery };
+    app.locals.redis = { publish: vi.fn().mockResolvedValue(1) };
+
+    const res = await request(app)
+      .post('/api/conversations/convo-b2/messages')
+      .send({ body: 'hi' });
+
+    expect(res.status).toBe(422);
+    expect(res.body.code).toBe('BORROW_LINK_MISSING');
+  });
+});

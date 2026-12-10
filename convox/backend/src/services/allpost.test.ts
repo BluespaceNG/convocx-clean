@@ -251,3 +251,40 @@ describe('allpost SSO service', () => {
     });
   });
 });
+
+describe('borrowed inbound stub', () => {
+  it('never serves: honest empty batches, never throws', async () => {
+    const { fetchBorrowedInbound } = await import('./allpost');
+    // Not linked at all:
+    const unlinked = { query: vi.fn(async () => ({ rows: [] })) } as unknown as Pool;
+    expect(await fetchBorrowedInbound(unlinked, 'u-9', null)).toEqual({
+      served: false,
+      reason: 'ALLPOST_NOT_LINKED',
+      messages: [],
+    });
+    // Linked but no borrowed rows:
+    const { providerUserIdForConvoxUser } = await import('./allpost');
+    void providerUserIdForConvoxUser;
+    const linkedNoRows = {
+      query: vi.fn()
+        .mockResolvedValueOnce({ rows: [{ provider_user_id: '5' }] })
+        .mockResolvedValueOnce({ rows: [] }),
+    } as unknown as Pool;
+    expect(await fetchBorrowedInbound(linkedNoRows, 'u-1', null)).toEqual({
+      served: false,
+      reason: 'NO_BORROWED_CHANNELS',
+      messages: [],
+    });
+    // Borrowed rows exist: pending bridge, still an honest empty batch.
+    const linkedWithRows = {
+      query: vi.fn()
+        .mockResolvedValueOnce({ rows: [{ provider_user_id: '5' }] })
+        .mockResolvedValueOnce({ rows: [{ id: 'ch-1' }] }),
+    } as unknown as Pool;
+    expect(await fetchBorrowedInbound(linkedWithRows, 'u-1', null)).toEqual({
+      served: false,
+      reason: 'BRIDGE_INBOUND_PENDING',
+      messages: [],
+    });
+  });
+});
