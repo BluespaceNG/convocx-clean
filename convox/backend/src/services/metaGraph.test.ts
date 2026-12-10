@@ -181,6 +181,25 @@ describe('metaGraph', () => {
     });
   });
 
+  describe('getGrantedScopes', () => {
+    it('returns the scopes Meta reports', async () => {
+      global.fetch = vi.fn(async () => ({
+        ok: true,
+        json: async () => ({ data: { scopes: ['pages_messaging', 'instagram_basic'] } }),
+      })) as unknown as typeof fetch;
+      const mod = await import('./metaGraph');
+      expect(await mod.getGrantedScopes('user-token')).toEqual(['pages_messaging', 'instagram_basic']);
+    });
+
+    it('returns [] when Graph is unreachable or the payload is empty', async () => {
+      global.fetch = vi.fn(async () => { throw new Error('down'); }) as unknown as typeof fetch;
+      const mod = await import('./metaGraph');
+      expect(await mod.getGrantedScopes('user-token')).toEqual([]);
+      global.fetch = vi.fn(async () => ({ ok: false })) as unknown as typeof fetch;
+      expect(await mod.getGrantedScopes('user-token')).toEqual([]);
+    });
+  });
+
   describe('validatePageAccessToken', () => {
     it('returns valid with page identity when Graph responds', async () => {
       vi.mocked(global.fetch).mockResolvedValueOnce({

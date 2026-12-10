@@ -939,6 +939,12 @@ export function ChannelsPage(_props: ChannelsPageProps) {
             <LayoutContent>
               <div className="ccx-channels__dialog-body">
                 <TextInput label="Channel name" value={renameValue} onChange={setRenameValue} />
+                {renaming && Array.isArray((renaming.platformMetadata as Record<string, unknown> | null)?.grantedScopes) &&
+                  ((renaming.platformMetadata as Record<string, unknown>).grantedScopes as string[]).length > 0 && (
+                  <p className="ccx-channels__cred-desc" data-testid="channels-granted-scopes">
+                    Meta granted: {((renaming.platformMetadata as Record<string, unknown>).grantedScopes as string[]).join(', ')}
+                  </p>
+                )}
                 {renaming && (platforms.find((p) => p.id === renaming.platform)?.fields ?? []).length > 0 && (
                   <div className="ccx-channels__cred-form" style={{ marginTop: 10 }}>
                     <p className="ccx-channels__cred-desc">Leave a field empty to keep its stored value.</p>

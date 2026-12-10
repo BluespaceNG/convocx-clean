@@ -94,6 +94,29 @@ export function buildMessengerAuthorizeUrl(state: string, redirectUri: string = 
   return `https://www.facebook.com/${config.meta.apiVersion}/dialog/oauth?${qs.toString()}`;
 }
 
+/**
+ * Granted-scope capture (scope self-service): debug the user token and record
+ * which permissions Meta actually granted, so Channels can show them instead
+ * of anyone guessing from the authorize URL. Best-effort — returns [] when
+ * the debug call fails; the connect must never fail because of this.
+ */
+export async function getGrantedScopes(userToken: string): Promise<string[]> {
+  try {
+    if (!config.meta.appId || !config.meta.appSecret) return [];
+    const url = metaGraphUrl(config.meta.apiVersion, '/debug_token', {
+      input_token: userToken,
+      access_token: `${config.meta.appId}|${config.meta.appSecret}`,
+    });
+    const res = await fetch(url);
+    if (!res.ok) return [];
+    const json = (await res.json().catch(() => null)) as { data?: { scopes?: unknown } } | null;
+    const scopes = json?.data?.scopes;
+    return Array.isArray(scopes) ? scopes.filter((s): s is string => typeof s === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
 export async function exchangeCodeForToken(code: string, redirectUri: string = config.meta.redirectUri): Promise<MetaTokenResponse> {
   const url = metaGraphUrl(config.meta.apiVersion, '/oauth/access_token', {
     client_id: config.meta.appId,

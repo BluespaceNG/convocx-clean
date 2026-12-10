@@ -1,0 +1,144 @@
+import { describe, it, expect, vi } from 'vitest';
+import {
+  parseWhatsAppWebhookEvents,
+  findWhatsAppChannel,
+  ingestWhatsAppEvent,
+  whatsAppBodyText,
+} from './whatsappWebhook';
+
+vi.mock('../config', () => ({
+  config: { encryptionKey: 'a'.repeat(64) },
+}));
+
+vi.mock('../config/logger', () => ({
+  logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+}));
+
+import { encryptCredentials } from '../utils/crypto';
+
+const textPayload = {
+  object: 'whatsapp',
+  entry: [
+    {
+      changes: [
+        {
+          field: 'messages',
+          value: {
+            messaging_product: 'whatsapp',
+            metadata: { display_phone_number: '15550001111', phone_number_id: 'pn-1' },
+            contacts: [{ profile: { name: 'Jane' }, wa_id: '2348000000001' }],
+            messages: [{ from: '2348000000001', id: 'wamid.1', timestamp: '1790000000', type: 'text', text: { body: 'Hello' } }],
+          },
+        },
+      ],
+    },
+  ],
+};
+
+describe('parseWhatsAppWebhookEvents', () => {
+  it('parses text messages with contact names', () => {
+    const events = parseWhatsAppWebhookEvents(textPayload);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      phoneNumberId: 'pn-1', from: '2348000000001', contactName: 'Jane',
+      messageId: 'wamid.1', text: 'Hello',
+    });
+  });
+
+  it('ignores statuses and non-whatsapp objects', () => {
+    expect(parseWhatsAppWebhookEvents({ object: 'page', entry: [] })).toEqual([]);
+    expect(
+      parseWhatsAppWebhookEvents({
+        object: 'whatsapp',
+        entry: [{ changes: [{ field: 'messages', value: { metadata: { phone_number_id: 'pn-1' }, statuses: [{}] } }] }],
+      }),
+    ).toEqual([]);
+    expect(parseWhatsAppWebhookEvents(null)).toEqual([]);
+  });
+
+  it('falls back to captions and labels for media', () => {
+    expect(whatsAppBodyText({ type: 'image', image: { caption: 'See this' } } as never)).toBe('See this');
+    expect(whatsAppBodyText({ type: 'audio' } as never)).toBe('📎 Audio');
+  });
+});
+
+function pgWithNumbers(ids: string[]) {
+  return {
+    query: vi.fn(async (sql: string) => {
+      if (sql.includes("platform = 'whatsapp'")) {
+        return {
+          rows: ids.map((id, i) => ({
+            id: `ch-${i}`, name: 'WA', platform: 'whatsapp', account_id: 'acct-1',
+            workspace_id: null, credentials: encryptCredentials({ phoneNumberId: id, accessToken: 't' }),
+          })),
+        };
+      }
+      return { rows: [] };
+    }),
+  } as unknown as import('pg').Pool;
+}
+
+const waEvent = {
+  phoneNumberId: 'pn-1', from: '2348000000001', contactName: 'Jane',
+  messageId: 'wamid.1', text: 'Hello', timestamp: 1790000000000, messageType: 'text',
+};
+
+describe('findWhatsAppChannel', () => {
+  it('matches by phoneNumberId', async () => {
+    const pg = pgWithNumbers(['pn-9', 'pn-1']);
+    expect((await findWhatsAppChannel(pg, waEvent))?.id).toBe('ch-1');
+  });
+  it('returns null for unknown numbers', async () => {
+    const pg = pgWithNumbers(['pn-9']);
+    expect(await findWhatsAppChannel(pg, waEvent)).toBeNull();
+  });
+});
+
+describe('ingestWhatsAppEvent', () => {
+  const channel = { id: 'ch-1', name: 'WA', platform: 'whatsapp', account_id: 'acct-1', workspace_id: null, credentials: {} };
+
+  function pgMock() {
+    const store = { convos: new Map<string, string>(), messages: new Set<string>() };
+    const query = vi.fn(async (sql: string, params: unknown[]) => {
+      if (sql.includes('FROM conversations')) {
+        const found = store.convos.get(String(params[1]));
+        return { rows: found ? [{ id: found }] : [] };
+      }
+      if (sql.startsWith('INSERT INTO conversations')) {
+        const id = `convo-${store.convos.size + 1}`;
+        store.convos.set(String(params[1]), id);
+        return { rows: [{ id }] };
+      }
+      if (sql.includes('FROM messages')) {
+        const key = `${params[0]}|${params[1]}`;
+        return { rows: store.messages.has(key) ? [{ id: 'm-x' }] : [] };
+      }
+      if (sql.startsWith('INSERT INTO messages')) {
+        store.messages.add(`${params[0]}|${params[1]}`);
+        return { rows: [{ id: `db-${store.messages.size}` }] };
+      }
+      return { rows: [] };
+    });
+    return { pg: { query } as unknown as import('pg').Pool };
+  }
+
+  it('creates conversation + message keyed by wamid and publishes live', async () => {
+    const { pg } = pgMock();
+    const published: string[] = [];
+    const redis = { publish: vi.fn(async (c: string) => { published.push(c); }) } as never;
+    const res = await ingestWhatsAppEvent(pg, redis, channel, waEvent);
+    expect(res.created).toBe(true);
+    expect(published.sort()).toEqual([
+      'account:acct-1:updates',
+      'conversation:convo-1:messages',
+      'conversation:convo-1:updates',
+    ]);
+  });
+
+  it('is idempotent on redelivery', async () => {
+    const { pg } = pgMock();
+    await ingestWhatsAppEvent(pg, undefined, channel, waEvent);
+    const res = await ingestWhatsAppEvent(pg, undefined, channel, waEvent);
+    expect(res.created).toBe(false);
+  });
+});
