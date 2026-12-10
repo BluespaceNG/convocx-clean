@@ -314,15 +314,19 @@ describe('GET /api/conversations', () => {
     expect(mockListLocalConversations).toHaveBeenCalled();
   });
 
-  it('handles native listing errors gracefully', async () => {
+  it('handles native listing errors gracefully (stable contract, never raw driver text)', async () => {
     mockListLocalConversations.mockRejectedValue(new Error('Service unavailable'));
 
     const app = await createApp();
     const res = await request(app)
       .get('/api/conversations');
 
+    // B-3.1 never-500 contract: only genuine crashes 500, and then with a
+    // stable code + message (the raw driver text stays in server logs).
     expect(res.status).toBe(500);
-    expect(res.body.error).toContain('Service unavailable');
+    expect(res.body.error).toBe('Could not load conversations — please retry.');
+    expect(res.body.code).toBe('CONVERSATIONS_UNAVAILABLE');
+    expect(res.body.error).not.toContain('Service unavailable');
   });
 });
 

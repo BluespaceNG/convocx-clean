@@ -18,9 +18,13 @@ vi.mock('../config/logger', () => ({
   logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
 }));
 
-vi.mock('./metaGraph', () => ({
-  verifyMetaWebhookSignature: vi.fn((body: Buffer, sig: string | undefined) => Boolean(sig && sig.length > 0)),
-}));
+vi.mock('./metaGraph', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./metaGraph')>();
+  return {
+    ...actual,
+    verifyMetaWebhookSignature: vi.fn((body: Buffer, sig: string | undefined) => Boolean(sig && sig.length > 0)),
+  };
+});
 
 describe('whatsapp', () => {
   beforeEach(() => {
@@ -153,6 +157,22 @@ describe('whatsapp', () => {
       const templates = await mod.listWhatsAppTemplates('waba-1', 'token');
       expect(templates[0].name).toBe('hello');
       expect(templates[0].status).toBe('APPROVED');
+    });
+  });
+
+  describe('webhook HMAC gate (B-3.2)', () => {
+    it('accepts the exact Meta signature, rejects tampered/empty ones', async () => {
+      const crypto = await import('node:crypto');
+      const actual = (await vi.importActual<typeof import('./metaGraph')>('./metaGraph'));
+      const { verifyMetaWebhookSignature } = actual;
+      const body = Buffer.from(JSON.stringify({ object: 'whatsapp', entry: [] }));
+      const good = 'sha256=' + crypto.createHmac('sha256', 'META_APP_SECRET').update(body).digest('hex');
+      expect(verifyMetaWebhookSignature(body, good)).toBe(true);
+      const bad = good.slice(0, -2) + (good.endsWith('00') ? '11' : '00');
+      expect(verifyMetaWebhookSignature(body, bad)).toBe(false);
+      expect(verifyMetaWebhookSignature(body, undefined)).toBe(false);
+      expect(verifyMetaWebhookSignature(body, '')).toBe(false);
+      expect(verifyMetaWebhookSignature(body, 'sha256=short')).toBe(false);
     });
   });
 
