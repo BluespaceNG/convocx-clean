@@ -67,7 +67,7 @@ channelsRouter.get('/', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const result = await pg.query<ChannelRow>(
       `SELECT * FROM channels
-       WHERE account_id = $1 AND workspace_id = $2
+       WHERE account_id = $1 AND workspace_id IS NOT DISTINCT FROM $2
        ORDER BY created_at DESC`,
       [auth.accountId, auth.workspaceId ?? null],
     );
@@ -89,7 +89,7 @@ channelsRouter.get('/status', async (req: AuthenticatedRequest, res: Response) =
   try {
     const result = await pg.query<ChannelRow>(
       `SELECT * FROM channels
-       WHERE account_id = $1 AND workspace_id = $2
+       WHERE account_id = $1 AND workspace_id IS NOT DISTINCT FROM $2
        ORDER BY created_at DESC`,
       [auth.accountId, auth.workspaceId ?? null],
     );
@@ -199,7 +199,7 @@ channelsRouter.post('/allpost-link', async (req: AuthenticatedRequest, res: Resp
       }
       // Idempotent: same source + workspace returns the existing row.
       const existing = await pg.query<ChannelRow>(
-        `SELECT * FROM channels WHERE account_id = $1 AND workspace_id = $2
+        `SELECT * FROM channels WHERE account_id = $1 AND workspace_id IS NOT DISTINCT FROM $2
          AND platform_metadata->>'mixpostAccountUuid' = $3 LIMIT 1`,
         [auth.accountId, auth.workspaceId ?? null, source.uuid],
       );
@@ -242,7 +242,7 @@ channelsRouter.get('/:id', async (req: AuthenticatedRequest, res: Response) => {
 
   try {
     const result = await pg.query<ChannelRow>(
-      'SELECT * FROM channels WHERE id::text = $1 AND account_id = $2 AND workspace_id = $3',
+      'SELECT * FROM channels WHERE id::text = $1 AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $3',
       [req.params.id, auth.accountId, auth.workspaceId ?? null],
     );
 
@@ -272,7 +272,7 @@ channelsRouter.post('/', validate(createChannelSchema), async (req: Authenticate
     // directly-connected channels count against the limit.
     const countResult = await pg.query<{ count: number }>(
       `SELECT COUNT(*)::int AS count FROM channels
-       WHERE account_id = $1 AND workspace_id = $2 AND is_active = true
+       WHERE account_id = $1 AND workspace_id IS NOT DISTINCT FROM $2 AND is_active = true
        AND COALESCE(platform_metadata->>'borrowed', 'false') <> 'true'`,
       [auth.accountId, auth.workspaceId ?? null],
     );
@@ -383,7 +383,7 @@ channelsRouter.patch('/:id', validate(updateChannelSchema), async (req: Authenti
 
   try {
     const existing = await pg.query<ChannelRow>(
-      'SELECT * FROM channels WHERE id::text = $1 AND account_id = $2 AND workspace_id = $3',
+      'SELECT * FROM channels WHERE id::text = $1 AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $3',
       [req.params.id, auth.accountId, auth.workspaceId ?? null],
     );
 
@@ -430,7 +430,7 @@ channelsRouter.patch('/:id', validate(updateChannelSchema), async (req: Authenti
     }
 
     const result = await pg.query<ChannelRow>(
-      `UPDATE channels SET ${sets.join(', ')} WHERE id::text = $1 AND account_id = $2 AND workspace_id = $3 RETURNING *`,
+      `UPDATE channels SET ${sets.join(', ')} WHERE id::text = $1 AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $3 RETURNING *`,
       values,
     );
 
@@ -448,7 +448,7 @@ channelsRouter.delete('/:id', async (req: AuthenticatedRequest, res: Response) =
 
   try {
     const existing = await pg.query<ChannelRow>(
-      'SELECT * FROM channels WHERE id::text = $1 AND account_id = $2 AND workspace_id = $3',
+      'SELECT * FROM channels WHERE id::text = $1 AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $3',
       [req.params.id, auth.accountId, auth.workspaceId ?? null],
     );
 
@@ -460,7 +460,7 @@ channelsRouter.delete('/:id', async (req: AuthenticatedRequest, res: Response) =
     // LEGAL: external inbox removed. Soft-deactivate locally only.
 
     await pg.query(
-      'UPDATE channels SET is_active = false, connection_status = $1, connection_error = $2, updated_at = NOW() WHERE id = $3 AND account_id = $4 AND workspace_id = $5',
+      'UPDATE channels SET is_active = false, connection_status = $1, connection_error = $2, updated_at = NOW() WHERE id = $3 AND account_id = $4 AND workspace_id IS NOT DISTINCT FROM $5',
       ['disconnected', 'Channel removed by user', req.params.id, auth.accountId, auth.workspaceId ?? null],
     );
 
@@ -487,7 +487,7 @@ channelsRouter.post('/:id/reconnect', async (req: AuthenticatedRequest, res: Res
 
   try {
     const existing = await pg.query<ChannelRow>(
-      'SELECT * FROM channels WHERE id::text = $1 AND account_id = $2 AND workspace_id = $3',
+      'SELECT * FROM channels WHERE id::text = $1 AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $3',
       [req.params.id, auth.accountId, auth.workspaceId ?? null],
     );
 
@@ -500,12 +500,12 @@ channelsRouter.post('/:id/reconnect', async (req: AuthenticatedRequest, res: Res
     await pg.query(
       `UPDATE channels
        SET connection_status = 'connected', last_connected_at = NOW(), connection_error = NULL, updated_at = NOW()
-       WHERE id::text = $1 AND account_id = $2 AND workspace_id = $3`,
+       WHERE id::text = $1 AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $3`,
       [req.params.id, auth.accountId, auth.workspaceId ?? null],
     );
 
     const updated = await pg.query<ChannelRow>(
-      'SELECT * FROM channels WHERE id::text = $1 AND account_id = $2 AND workspace_id = $3',
+      'SELECT * FROM channels WHERE id::text = $1 AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $3',
       [req.params.id, auth.accountId, auth.workspaceId ?? null],
     );
 
@@ -523,7 +523,7 @@ channelsRouter.get('/:id/health', async (req: AuthenticatedRequest, res: Respons
 
   try {
     const result = await pg.query<ChannelRow>(
-      'SELECT * FROM channels WHERE id::text = $1 AND account_id = $2 AND workspace_id = $3',
+      'SELECT * FROM channels WHERE id::text = $1 AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $3',
       [req.params.id, auth.accountId, auth.workspaceId ?? null],
     );
 

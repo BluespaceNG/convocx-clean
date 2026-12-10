@@ -13,9 +13,15 @@ import nodemailer from 'nodemailer';
 import net from 'net';
 import type { AuthenticatedRequest } from '../middleware/types';
 import { logger } from '../config/logger';
+import { authMiddleware } from '../middleware/auth';
 import { superAdminMiddleware } from '../middleware/admin';
 
 export const adminConsoleRouter: Router = Router();
+
+// Auth first (sets req.auth), then the super-admin gate — without the auth
+// step every call 401s and the SPA treats it as session expiry (login loop).
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+adminConsoleRouter.use(authMiddleware(true));
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 adminConsoleRouter.use(superAdminMiddleware());
