@@ -239,6 +239,26 @@ describe('ConvoCX app shell (CON-853)', () => {
     expect(screen.getByRole('button', { name: 'Switch to dark' })).toBeTruthy();
   });
 
+  it('toggles dark mode and back without unmounting the inbox (CON-924)', async () => {
+    render(<AuthenticatedHarness initialMode="light" />);
+    await waitFor(() => expect(screen.getByTestId('inbox-queue')).toBeTruthy(), { timeout: 3000 });
+    // Light default: no data-theme override on the root yet.
+    expect(document.documentElement.getAttribute('data-theme')).not.toBe('dark');
+    // Flip to dark: toggle label swaps, inbox stays mounted.
+    fireEvent.click(screen.getByRole('button', { name: 'Switch to dark' }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Switch to light' })).toBeTruthy(),
+    );
+    expect(screen.getByTestId('inbox-queue')).toBeTruthy();
+    expect(screen.getByTestId('inbox-thread')).toBeTruthy();
+    // Flip back: dark override clears, session state intact.
+    fireEvent.click(screen.getByRole('button', { name: 'Switch to light' }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Switch to dark' })).toBeTruthy(),
+    );
+    expect(screen.getByTestId('inbox-queue')).toBeTruthy();
+  });
+
   it('exposes multi-select status and channel filter dropdowns', async () => {
     render(<AuthenticatedHarness />);
     await waitFor(() => expect(screen.getByTestId('inbox-status-filter')).toBeTruthy(), { timeout: 3000 });
