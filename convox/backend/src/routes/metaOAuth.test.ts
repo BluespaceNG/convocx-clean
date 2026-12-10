@@ -188,6 +188,49 @@ describe('metaOAuthRouter', () => {
       const metadata = JSON.parse(String(insert!.params[2]));
       expect(metadata.grantedScopes).toEqual(['instagram_basic', 'instagram_manage_messages']);
       expect(typeof metadata.grantedAt).toBe('string');
+      // Profile naming (Mixpost parity): name follows the granted IG profile.
+      expect(String(insert!.params[0])).toContain('convocx');
+      expect(metadata.pageId).toBe('page-1');
+      expect(metadata.pageName).toBe('ConvoCX');
+      expect(metadata.instagramAccountId).toBe('ig-1');
+      expect(metadata.instagramUsername).toBe('convocx');
+    });
+
+    it('names Messenger channels after the granted Page', async () => {
+      vi.mocked(metaGraph.exchangeCodeForToken).mockResolvedValue({ access_token: 'short' } as any);
+      vi.mocked(metaGraph.exchangeForLongLivedToken).mockResolvedValue({ access_token: 'long' } as any);
+      vi.mocked(metaGraph.getUserPages).mockResolvedValue([
+        { id: 'page-9', name: 'Google Business Group Abeokuta', accessToken: 'page-token' },
+      ]);
+      vi.mocked(metaGraph.getGrantedScopes).mockResolvedValue(['pages_messaging']);
+
+      const queries: Array<{ sql: string; params: unknown[] }> = [];
+      const app = createApp();
+      app.locals.pg = {
+        connect: () => Promise.resolve({
+          query: vi.fn(async (sql: string, ...rest: unknown[][]) => {
+            queries.push({ sql, params: (rest[0] ?? []) as unknown[] });
+            return { rows: [{ id: 'ch-2' }] };
+          }),
+          release: vi.fn(),
+        }),
+      };
+
+      const jwt = require('jsonwebtoken');
+      const state = jwt.sign(
+        { accountId: 'acct-1', workspaceId: 'ws-1', userId: 'user-1', channelName: 'Messenger — connecting…', platform: 'facebook' },
+        mockConfig.jwt.secret,
+        { expiresIn: '10m' },
+      );
+
+      const res = await request(app)
+        .get('/api/channels/oauth/callback')
+        .query({ code: 'auth-code', state });
+
+      expect(res.status).toBe(302);
+      const insert = queries.find((q) => q.sql.includes('INSERT INTO channels'));
+      expect(String(insert!.params[0])).toBe('Messenger — Google Business Group Abeokuta');
+      expect(JSON.parse(String(insert!.params[2])).pageId).toBe('page-9');
     });
 
     it('redirects to denied when Meta returns an error', async () => {
