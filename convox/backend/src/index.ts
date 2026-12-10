@@ -96,10 +96,16 @@ app.use('/api/webhooks-out', outgoingWebhooksRouter);
 app.use('/api/auth/workspaces-managed', workspaceManageRouter);
 app.use('/api/admin/console', adminConsoleRouter);
 app.use('/api/enterprise', enterpriseRouter);
-app.use('/api/channels', channelsRouter);
+// OAuth routers BEFORE channelsRouter: channelsRouter applies authMiddleware
+// globally, so a Meta/Gmail redirect (plain browser GET, no Bearer) to
+// /api/channels/oauth/callback would otherwise be rejected with 401
+// "Authentication required" before reaching the callback handler. The
+// authorize/status endpoints keep their own authMiddleware, so they stay
+// protected; only the provider callback is public (signed state JWT).
 app.use('/api/channels/oauth', metaOAuthRouter);
 app.use('/api/channels/oauth', gmailOAuthRouter);
 app.use('/api/channels/oauth', whatsappOAuthRouter);
+app.use('/api/channels', channelsRouter);
 app.use('/api/labels', labelsRouter);
 app.use('/api/webhooks', webhooksRouter);
 app.use('/api/widget', widgetRouter);
