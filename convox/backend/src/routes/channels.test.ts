@@ -32,6 +32,7 @@ vi.mock('../services/allpost', async (importOriginal) => {
     createMixpostQueryFn: vi.fn(),
     providerUserIdForConvoxUser: vi.fn(),
     fetchAllpostSocialAccounts: vi.fn(),
+    validateTelegramBotToken: vi.fn(),
   };
 });
 
@@ -702,5 +703,58 @@ describe('POST /api/channels/allpost-link', () => {
 
     expect(res.status).toBe(403);
     expect(res.body.code).toBe('ALLPOST_NOT_LINKED');
+  });
+});
+
+
+describe('POST /api/channels — Telegram token gate (Dec 2026)', () => {
+  let app: Express;
+  let queryMock: MockQuery;
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    queryMock = vi.fn().mockResolvedValue({ rows: [{ count: 0 }] });
+    app = await createApp(createPoolMock({ query: queryMock }));
+    injectAuth(app);
+  });
+
+  it('422s a rejected bot token instead of creating a dead channel', async () => {
+    const { validateTelegramBotToken } = await import('../services/allpost');
+    (validateTelegramBotToken as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      valid: false, reachable: true, error: 'Unauthorized: bot token invalid',
+    });
+
+    const res = await request(app)
+      .post('/api/channels')
+      .send({ name: 'T', platform: 'telegram', credentials: { botToken: 'bad-token' } });
+
+    expect(res.status).toBe(422);
+    expect(res.body.code).toBe('TELEGRAM_TOKEN_INVALID');
+    expect(queryMock.mock.calls.some(([sql]) => String(sql).includes('INSERT INTO channels'))).toBe(false);
+  });
+
+  it('creates the channel when Telegram accepts the token', async () => {
+    const { validateTelegramBotToken } = await import('../services/allpost');
+    (validateTelegramBotToken as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      valid: true, reachable: true, botId: 1, botUsername: 'b', botName: 'B',
+    });
+    queryMock
+      .mockResolvedValueOnce({ rows: [{ count: 0 }] })
+      .mockResolvedValueOnce({
+        rows: [{
+          id: 'ch-t', name: 'T', platform: 'telegram',
+          platform_metadata: { botUsername: 'b' }, credentials: {},
+          is_active: true, connection_status: 'connected', portal_inbox_id: null,
+          connection_error: null, last_connected_at: new Date().toISOString(),
+          account_id: 'acct-1', workspace_id: null,
+          created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+        }],
+      });
+
+    const res = await request(app)
+      .post('/api/channels')
+      .send({ name: 'T', platform: 'telegram', credentials: { botToken: 'good-token' } });
+
+    expect(res.status).toBe(201);
   });
 });

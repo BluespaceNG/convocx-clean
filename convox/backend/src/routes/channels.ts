@@ -18,6 +18,7 @@ import {
   fetchAllpostSocialAccounts,
   mixpostProviderToPlatform,
   providerUserIdForConvoxUser,
+  validateTelegramBotToken,
 } from '../services/allpost';
 
 export const channelsRouter: Router = Router();
@@ -313,6 +314,29 @@ channelsRouter.post('/', validate(createChannelSchema), async (req: Authenticate
         return;
       } else {
         logger.warn({ platform }, 'Meta Graph unreachable during manual connect, proceeding with unverified token');
+      }
+    }
+
+    // Telegram: verify the bot token with getMe before accepting, and capture
+    // the bot identity. Hard-fail on rejection (wrong/revoked token), proceed
+    // unverified only when Telegram itself is unreachable. Without this the
+    // UI reports success while nothing can ever send or receive.
+    if (platform === 'telegram' && typeof credentials?.botToken === 'string' && credentials.botToken.trim()) {
+      const validation = await validateTelegramBotToken(credentials.botToken.trim());
+      if (validation.valid) {
+        platformMetadata = {
+          botId: validation.botId,
+          botUsername: validation.botUsername,
+          botName: validation.botName,
+        };
+      } else if (validation.reachable) {
+        res.status(422).json({
+          error: validation.error || 'Bot token is invalid',
+          code: 'TELEGRAM_TOKEN_INVALID',
+        });
+        return;
+      } else {
+        logger.warn({ platform }, 'Telegram API unreachable during manual connect, proceeding with unverified token');
       }
     }
 
