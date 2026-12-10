@@ -66,6 +66,59 @@
   gap: 16px;
 }
 
+/* B-2 borrow section: same card geometry language as the account grid. */
+.ccx-borrow {
+  margin-top: 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ccx-borrow__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ccx-borrow__title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+  margin: 0;
+}
+
+.ccx-borrow__sub {
+  font-size: 13px;
+  color: var(--color-text-secondary);
+  margin: 0;
+}
+
+.ccx-borrow__actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  margin-top: 8px;
+}
+
+.ccx-borrow__manage {
+  font-size: 12px;
+  text-align: center;
+}
+
+.ccx-channels__sub {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+
+.ccx-channels__avatar-img {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
 .ccx-channels__card {
   position: relative;
   background: var(--color-background-card);
