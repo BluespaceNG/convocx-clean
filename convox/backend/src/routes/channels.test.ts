@@ -25,6 +25,16 @@ vi.mock('../middleware/auth', () => ({
   authMiddleware: () => mockAuthMiddleware,
 }));
 
+vi.mock('../services/allpost', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../services/allpost')>();
+  return {
+    ...actual,
+    createMixpostQueryFn: vi.fn(),
+    providerUserIdForConvoxUser: vi.fn(),
+    fetchAllpostSocialAccounts: vi.fn(),
+  };
+});
+
 type MockQuery = ReturnType<typeof vi.fn>;
 
 function createPoolMock(overrides?: { query?: MockQuery }): Pool {
@@ -534,5 +544,163 @@ describe('GET /api/channels/:id/health', () => {
     expect(res.status).toBe(200);
     expect(res.body.connected).toBe(true);
     expect(res.body.status).toBe('connected');
+  });
+});
+
+describe('GET /api/channels/allpost-accounts', () => {
+  it('403s when AllPost SSO was never linked', async () => {
+    const { providerUserIdForConvoxUser } = await import('../services/allpost');
+    (providerUserIdForConvoxUser as ReturnType<typeof vi.fn>).mockResolvedValueOnce(null);
+    const app = await createApp();
+    injectAuth(app);
+
+    const res = await request(app).get('/api/channels/allpost-accounts');
+
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe('ALLPOST_NOT_LINKED');
+  });
+
+  it('lists borrowable accounts with platform mapping', async () => {
+    const allpost = await import('../services/allpost');
+    (allpost.providerUserIdForConvoxUser as ReturnType<typeof vi.fn>).mockResolvedValueOnce('5');
+    (allpost.fetchAllpostSocialAccounts as ReturnType<typeof vi.fn>).mockResolvedValueOnce([
+      {
+        uuid: 'a-1', workspaceUuid: 'w-1', name: 'Bluespace', username: 'bluespace',
+        provider: 'facebook_page', providerId: '109', avatarUrl: 'https://x/a.jpg', authorized: true,
+      },
+      {
+        uuid: 't-1', workspaceUuid: 'w-1', name: 'Sing', username: null,
+        provider: 'youtube', providerId: 'UC9', avatarUrl: null, authorized: false,
+      },
+    ]);
+    const app = await createApp();
+    injectAuth(app);
+
+    const res = await request(app).get('/api/channels/allpost-accounts');
+
+    expect(res.status).toBe(200);
+    const [fb, yt] = res.body.accounts;
+    expect(fb.platform).toBe('facebook');
+    expect(fb.manageable).toBe(true);
+    expect(fb.manageUrl).toBe('https://app.allpost.co/in/accounts');
+    expect(yt.platform).toBe('email');
+    expect(yt.authorized).toBe(false);
+  });
+});
+
+describe('POST /api/channels/allpost-link', () => {
+  const q = (rows: any[]) => ({ rows });
+
+  it('links a borrowed account into a native channel row', async () => {
+    const allpost = await import('../services/allpost');
+    (allpost.providerUserIdForConvoxUser as ReturnType<typeof vi.fn>).mockResolvedValueOnce('5');
+    (allpost.fetchAllpostSocialAccounts as ReturnType<typeof vi.fn>).mockResolvedValueOnce([
+      {
+        uuid: 'a-1', workspaceUuid: 'w-9', name: 'Bluespace', username: 'bluespace',
+        provider: 'facebook_page', providerId: '109', avatarUrl: null, authorized: true,
+      },
+    ]);
+    const queryMock = vi.fn()
+      .mockResolvedValueOnce({ rows: [] }) // idempotency check: no existing row
+      .mockResolvedValueOnce({
+        rows: [
+          {
+            id: 'ch-9',
+            name: 'Bluespace',
+            platform: 'facebook',
+            platform_metadata: { borrowed: true },
+            credentials: {},
+            is_active: true,
+            connection_status: 'connected',
+            portal_inbox_id: null,
+            connection_error: null,
+            last_connected_at: new Date().toISOString(),
+            account_id: 'acct-1',
+            workspace_id: null,
+            created_at: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+          },
+        ],
+      });
+    const app = await createApp(createPoolMock({ query: queryMock }));
+    injectAuth(app);
+
+    const res = await request(app)
+      .post('/api/channels/allpost-link')
+      .send({ mixpostAccountUuid: 'a-1' });
+
+    expect(res.status).toBe(201);
+    expect(res.body.channel.name).toBe('Bluespace');
+    expect(res.body.reused).toBe(false);
+    const insertSql = queryMock.mock.calls[1][0] as string;
+    expect(insertSql).toContain('platform_metadata');
+    const insertParams = queryMock.mock.calls[1][1] as unknown[];
+    expect(insertParams[2]).toContain('mixpostAccountUuid');
+  });
+
+  it('reuses the row when the same account is linked twice', async () => {
+    const allpost = await import('../services/allpost');
+    (allpost.providerUserIdForConvoxUser as ReturnType<typeof vi.fn>).mockResolvedValueOnce('5');
+    (allpost.fetchAllpostSocialAccounts as ReturnType<typeof vi.fn>).mockResolvedValueOnce([
+      {
+        uuid: 'a-1', workspaceUuid: 'w-9', name: 'Bluespace', username: 'x',
+        provider: 'facebook_page', providerId: '109', avatarUrl: null, authorized: true,
+      },
+    ]);
+    const queryMock = vi.fn().mockResolvedValueOnce(q([channelRow()]));
+    const app = await createApp(createPoolMock({ query: queryMock }));
+    injectAuth(app);
+
+    const res = await request(app)
+      .post('/api/channels/allpost-link')
+      .send({ mixpostAccountUuid: 'a-1', name: 'Custom' });
+
+    expect(res.status).toBe(200);
+    expect(res.body.reused).toBe(true);
+  });
+
+  it('422s an unauthorized source with a Manage-in-AllPost path', async () => {
+    const allpost = await import('../services/allpost');
+    (allpost.providerUserIdForConvoxUser as ReturnType<typeof vi.fn>).mockResolvedValueOnce('5');
+    (allpost.fetchAllpostSocialAccounts as ReturnType<typeof vi.fn>).mockResolvedValueOnce([
+      {
+        uuid: 'a-2', workspaceUuid: 'w-9', name: 'Stale', username: null,
+        provider: 'instagram', providerId: '9', avatarUrl: null, authorized: false,
+      },
+    ]);
+    const app = await createApp();
+    injectAuth(app);
+
+    const res = await request(app)
+      .post('/api/channels/allpost-link')
+      .send({ mixpostAccountUuid: 'a-2' });
+
+    expect(res.status).toBe(422);
+    expect(res.body.code).toBe('SOURCE_UNAUTHORIZED');
+    expect(res.body.manageUrl).toContain('app.allpost.co');
+  });
+
+  it('422s validation failures (never 500s on malformed input)', async () => {
+    const app = await createApp();
+    injectAuth(app);
+
+    const res = await request(app).post('/api/channels/allpost-link').send({});
+
+    expect(res.status).toBe(422);
+    expect(res.body.code).toBe('VALIDATION_ERROR');
+  });
+
+  it('403s link attempts without an SSO link', async () => {
+    const allpost = await import('../services/allpost');
+    (allpost.providerUserIdForConvoxUser as ReturnType<typeof vi.fn>).mockResolvedValueOnce(null);
+    const app = await createApp();
+    injectAuth(app);
+
+    const res = await request(app)
+      .post('/api/channels/allpost-link')
+      .send({ mixpostAccountUuid: 'a-1' });
+
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe('ALLPOST_NOT_LINKED');
   });
 });

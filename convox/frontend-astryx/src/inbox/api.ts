@@ -260,6 +260,16 @@ export const api = {
     });
   },
 
+  createAllpostLink(payload: {
+    mixpostAccountUuid: string;
+    name?: string;
+  }): Promise<{ channel: Channel }> {
+    return request<{ channel: Channel }>('/api/channels/allpost-link', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
   // ── Team (assignment) ────────────────────────────────────────────────
   listTeamMembers(): Promise<{ members: TeamMember[] }> {
     return request<{ members: TeamMember[] }>('/api/teams/members');
@@ -268,6 +278,24 @@ export const api = {
   // ── Channels (native multi-channel connect, F-09..F-16) ──────────────
   listChannels(): Promise<{ channels: Channel[] }> {
     return request<{ channels: Channel[] }>('/api/channels');
+  },
+
+  listAllpostAccounts(): Promise<{
+    accounts: {
+      uuid: string;
+      workspaceUuid: string;
+      name: string;
+      username?: string | null;
+      provider: string;
+      providerId: string;
+      avatarUrl?: string | null;
+      authorized: boolean;
+      platform: string | null;
+      manageable: boolean;
+      manageUrl: string;
+    }[];
+  }> {
+    return request('/api/channels/allpost-accounts');
   },
 
   listPlatforms(): Promise<{ platforms: ChannelPlatform[] }> {

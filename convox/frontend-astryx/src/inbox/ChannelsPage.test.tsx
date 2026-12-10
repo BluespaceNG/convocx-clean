@@ -57,6 +57,7 @@ describe('ChannelsPage', () => {
   beforeEach(() => {
     fetchMock = mockApi({
       '/api/channels/platforms/list': { platforms },
+      '/api/channels/allpost-accounts': { accounts: [] },
       '/api/channels': { channels: [channel] },
       '/api/channels/oauth/status': { platform: 'instagram', configured: false },
     });
@@ -81,6 +82,7 @@ describe('ChannelsPage', () => {
   it('shows the empty state when no channels are connected', async () => {
     fetchMock = mockApi({
       '/api/channels/platforms/list': { platforms },
+      '/api/channels/allpost-accounts': { accounts: [] },
       '/api/channels': { channels: [] },
     });
     vi.stubGlobal('fetch', fetchMock);
@@ -105,7 +107,89 @@ describe('ChannelsPage', () => {
     fireEvent.click(screen.getByTestId('channels-connect-open'));
     await waitFor(() => expect(screen.getByTestId('channels-connect-submit')).toBeTruthy());
     fireEvent.click(screen.getByTestId('channels-connect-submit'));
-    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Choose a platform first.'));
+    await waitFor(() =>
+      expect(
+        screen
+          .getAllByRole('alert')
+          .map((el) => el.textContent ?? '')
+          .join(' '),
+      ).toContain('Choose a platform first.'),
+    );
+  });
+
+  it('lists borrowed AllPost accounts for one-click linking', async () => {
+    fetchMock = mockApi({
+      '/api/channels/platforms/list': { platforms },
+      '/api/channels/allpost-accounts': {
+        accounts: [
+          {
+            uuid: 'a-1', workspaceUuid: 'w-1', name: 'Bluespace', username: 'bluespace',
+            provider: 'facebook_page', providerId: '109', avatarUrl: null, authorized: true,
+            platform: 'facebook', manageable: true, manageUrl: 'https://app.allpost.co/in/accounts',
+          },
+        ],
+      },
+      '/api/channels': { channels: [] },
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<ChannelsPage />);
+    await waitFor(() => expect(screen.getByTestId('borrow-list')).toBeTruthy());
+    expect(screen.getByTestId('borrow-row-a-1').textContent).toContain('Bluespace');
+    expect(screen.getByText('Manage in AllPost').getAttribute('href')).toBe(
+      'https://app.allpost.co/in/accounts',
+    );
+  });
+
+  it('links a borrowed account with one click', async () => {
+    const calls: Array<[string, RequestInit?]> = [];
+    fetchMock = mockApi({
+      '/api/channels/platforms/list': { platforms },
+      '/api/channels/allpost-accounts': {
+        accounts: [
+          {
+            uuid: 'a-1', workspaceUuid: 'w-1', name: 'Bluespace', username: null,
+            provider: 'facebook_page', providerId: '109', avatarUrl: null, authorized: true,
+            platform: 'facebook', manageable: true, manageUrl: 'https://app.allpost.co/in/accounts',
+          },
+        ],
+      },
+      '/api/channels': { channels: [] },
+      '/api/channels/allpost-link': (url: string, init?: RequestInit) => {
+        calls.push([url, init]);
+        return { channel: { id: 'ch-9', name: 'Bluespace' }, reused: false };
+      },
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<ChannelsPage />);
+    await waitFor(() => expect(screen.getByTestId('borrow-list')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('borrow-link-a-1'));
+    await waitFor(() => {
+      const post = calls.find(([u, i]) => u.endsWith('/api/channels/allpost-link') && i?.method === 'POST');
+      expect(post).toBeTruthy();
+      expect(String(post?.[1]?.body)).toContain('a-1');
+    });
+  });
+
+  it('explains when SSO was never linked (no silent bounce)', async () => {
+    fetchMock = (() => {
+      const base = mockApi({
+        '/api/channels/platforms/list': { platforms },
+        '/api/channels': { channels: [] },
+      });
+      return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith('/api/channels/allpost-accounts')) {
+          return new Response(JSON.stringify({ error: 'AllPost SSO not linked', code: 'ALLPOST_NOT_LINKED' }), {
+            status: 403,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        return base(input, init);
+      });
+    })();
+    vi.stubGlobal('fetch', fetchMock);
+    render(<ChannelsPage />);
+    await waitFor(() => expect(screen.getByText(/Link AllPost SSO first/)).toBeTruthy());
   });
 
   it('opens the kebab menu with Mixpost-style actions', async () => {
@@ -125,6 +209,7 @@ describe('ChannelsPage', () => {
     const calls: Array<[string, RequestInit?]> = [];
     fetchMock = mockApi({
       '/api/channels/platforms/list': { platforms },
+      '/api/channels/allpost-accounts': { accounts: [] },
       '/api/channels': { channels: [channel] },
       '/api/channels/ch-1': (url: string, init?: RequestInit) => {
         calls.push([url, init]);
