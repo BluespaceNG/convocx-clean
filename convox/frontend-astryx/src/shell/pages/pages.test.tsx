@@ -34,6 +34,7 @@ const platforms = [
   { id: 'whatsapp', name: 'WhatsApp', description: 'WhatsApp Business messages', icon: 'chat', fields: [{ key: 'botToken', label: 'Bot Token', type: 'password', required: true }] },
   { id: 'website', name: 'Web chat', description: 'Website live chat widget', icon: 'globe', fields: [{ key: 'domain', label: 'Domain', type: 'text', required: true, default: 'example.com' }] },
   { id: 'facebook', name: 'Facebook', description: 'Facebook Page messages', icon: 'facebook', fields: [] },
+  { id: 'email', name: 'Email', description: 'Email inbox', icon: 'email', fields: [{ key: 'imapHost', label: 'IMAP host', type: 'text', required: true }] },
 ];
 
 function mockApi() {
@@ -114,43 +115,75 @@ describe('ChannelsPage (AllPost Social Accounts parity)', () => {
     expect(screen.getByRole('menuitem', { name: 'Delete' })).toBeTruthy();
   });
 
-  it('connect flow lists platforms; OAuth-only platforms show no credential fields', async () => {
+  it('connect flow splits WhatsApp chat/voice and email Gmail/custom; OAuth tiles show no credential fields', async () => {
     render(<Harness><ChannelsPage /></Harness>);
     await waitFor(() => expect(screen.getByTestId('channels-grid')).toBeTruthy(), { timeout: 3000 });
     fireEvent.click(screen.getByTestId('channels-connect'));
+    // WhatsApp chat and voice are separate tiles now.
     expect(await screen.findByTestId('channels-platform-whatsapp')).toBeTruthy();
+    expect(screen.getByTestId('channels-platform-whatsapp_voice')).toBeTruthy();
+    // Email is split: Gmail OAuth vs custom IMAP/SMTP.
+    expect(screen.getByTestId('channels-platform-gmail')).toBeTruthy();
+    expect(screen.getByTestId('channels-platform-email_custom')).toBeTruthy();
+    // WhatsApp chat tile: single embedded button, no token fields, no manual Connect.
     fireEvent.click(screen.getByTestId('channels-platform-whatsapp'));
-    // WhatsApp is embedded-signup only: Meta's widget opens, no token fields,
-    // no manual Connect button — tokens are managed by OAuth Services.
     expect(await screen.findByTestId('channels-wa-signup')).toBeTruthy();
+    expect(screen.queryByTestId('channels-wa-voice-signup')).toBeNull();
     expect(screen.queryByTestId('channels-field-botToken')).toBeNull();
     expect(screen.queryByTestId('channels-connect-submit')).toBeNull();
   });
 
-  it('OAuth buttons appear only when the backend reports configured', async () => {
-    const withStatus = (configured: boolean) => vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+  it('WhatsApp Voice tile is standalone with its own signup button', async () => {
+    render(<Harness><ChannelsPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('channels-grid')).toBeTruthy(), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('channels-connect'));
+    fireEvent.click(await screen.findByTestId('channels-platform-whatsapp_voice'));
+    expect(await screen.findByTestId('channels-wa-voice-signup')).toBeTruthy();
+    expect(screen.queryByTestId('channels-wa-signup')).toBeNull();
+    expect(screen.queryByTestId('channels-connect-submit')).toBeNull();
+  });
+
+  it('Facebook tile launches OAuth directly (no intermediate form when configured)', async () => {
+    const calls: Array<[string, RequestInit?]> = [];
+    const withStatus = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.endsWith('/api/channels/oauth/status')) {
-        return new Response(JSON.stringify({ platform: 'instagram', configured, status: 'pending' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        return new Response(JSON.stringify({ platform: 'facebook', configured: true, status: 'pending' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.endsWith('/api/channels/oauth/authorize')) {
+        calls.push([url, init]);
+        return new Response(JSON.stringify({ url: 'https://fb.dialog/oauth?ok=1' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
       }
       return (fetchMock as ReturnType<typeof vi.fn>)(input, init);
     });
-    // Configured → one-click button renders.
-    vi.stubGlobal('fetch', withStatus(true));
-    const { unmount } = render(<Harness><ChannelsPage /></Harness>);
+    vi.stubGlobal('fetch', withStatus);
+    render(<Harness><ChannelsPage /></Harness>);
     await waitFor(() => expect(screen.getByTestId('channels-grid')).toBeTruthy(), { timeout: 3000 });
     fireEvent.click(screen.getByTestId('channels-connect'));
     fireEvent.click(await screen.findByTestId('channels-platform-facebook'));
-    expect(await screen.findByTestId('channels-oauth-facebook')).toBeTruthy();
-    unmount();
-    // Not configured → honest unavailable note, no dead button.
-    vi.stubGlobal('fetch', withStatus(false));
+    // Direct launch: authorize is called without showing a credential form.
+    await waitFor(() => {
+      expect(calls.length).toBe(1);
+    });
+    expect(calls[0][0]).toContain('/api/channels/oauth/authorize');
+    expect(JSON.parse(String(calls[0][1]?.body ?? '{}')).platform).toBe('facebook');
+    expect(screen.queryByTestId('channels-field-botToken')).toBeNull();
+  });
+
+  it('OAuth tile falls back to an honest note when the provider is not configured', async () => {
+    const withStatus = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/api/channels/oauth/status')) {
+        return new Response(JSON.stringify({ platform: 'facebook', configured: false, note: 'Meta app not set' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return (fetchMock as ReturnType<typeof vi.fn>)(input, init);
+    });
+    vi.stubGlobal('fetch', withStatus);
     render(<Harness><ChannelsPage /></Harness>);
     await waitFor(() => expect(screen.getByTestId('channels-grid')).toBeTruthy(), { timeout: 3000 });
     fireEvent.click(screen.getByTestId('channels-connect'));
     fireEvent.click(await screen.findByTestId('channels-platform-facebook'));
     expect(await screen.findByTestId('channels-oauth-unavailable-facebook')).toBeTruthy();
-    expect(screen.queryByTestId('channels-oauth-facebook')).toBeNull();
   });
 
   it('manual platforms keep the credential form and submit through the API', async () => {
