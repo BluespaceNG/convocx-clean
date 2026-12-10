@@ -193,9 +193,9 @@ async function insertMessageIfNew(
   const messageId = inserted.rows[0].id;
 
   await pg.query(
-    `UPDATE conversations SET last_message_at = $2, last_message_preview = $3, updated_at = NOW()
+    `UPDATE conversations SET last_message_at = $2, updated_at = NOW()
      WHERE id = $1`,
-    [conversationId, createdAt, body.slice(0, 120)],
+    [conversationId, createdAt],
   );
 
   if (redis) {
