@@ -57,7 +57,9 @@ metaOAuthRouter.post('/authorize', authMiddleware(true), validate(oauthAuthorize
 
     const auth = req.auth!;
     const platform = req.body.platform as OAuthState['platform'];
-    const channelName = `${platform === 'instagram' ? 'Instagram' : 'Messenger'} — ${auth.accountName || auth.accountId}`;
+    // Provisional name — the callback renames to the granted Page/profile
+    // (Mixpost parity: card shows the connected profile, not the workspace).
+    const channelName = `${platform === 'instagram' ? 'Instagram' : 'Messenger'} — connecting…`;
 
     // Per-host callback: whoever starts the flow gets finished on the same
     // host (staging vs inbox preview). Falls back to the single configured
@@ -169,6 +171,15 @@ metaOAuthRouter.get('/callback', async (req: AuthenticatedRequest, res: Response
       return;
     }
 
+    // Profile naming (Mixpost parity): the card shows the granted profile —
+    // IG username for Instagram, Page name for Messenger — not the workspace.
+    const grantedPage = pages.find((p) => p.id === pageId);
+    const profileName =
+      oauth.platform === 'instagram'
+        ? instagramUsername || grantedPage?.name || oauth.channelName
+        : grantedPage?.name || oauth.channelName;
+    const finalChannelName = `${oauth.platform === 'instagram' ? 'Instagram' : 'Messenger'} — ${profileName}`.slice(0, 200);
+
     const credentials: Record<string, string> = oauth.platform === 'instagram'
       ? {
           pageAccessToken: pageToken,
@@ -205,13 +216,19 @@ metaOAuthRouter.get('/callback', async (req: AuthenticatedRequest, res: Response
          VALUES ($1, $2, $3, $4, true, $5, $6, $7)
          RETURNING id`,
         [
-          oauth.channelName,
+          finalChannelName,
           oauth.platform,
           JSON.stringify({
             oauth: true,
             platform: oauth.platform,
             grantedScopes,
             grantedAt: new Date().toISOString(),
+            // Profile identity (Mixpost parity) — card shows the granted
+            // Page/profile; stored for matching + future renames.
+            pageId,
+            pageName: grantedPage?.name ?? null,
+            instagramAccountId: instagramAccountId || null,
+            instagramUsername: instagramUsername || null,
           }),
           JSON.stringify(encryptedCredentials),
           'connected',
