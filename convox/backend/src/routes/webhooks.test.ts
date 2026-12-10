@@ -42,3 +42,19 @@ describe('POST /api/webhooks/portal', () => {
     expect(res.body.error).toContain('removed');
   });
 });
+
+describe('POST /api/webhooks/portal — legacy kill-switch (B-3.2)', () => {
+  it('410s every legacy shape: events, pings, empty bodies', async () => {
+    const app = await createApp();
+    for (const payload of [
+      { event: 'message_created' },
+      { event: 'ping' },
+      {},
+      { completely: 'unrelated' },
+    ]) {
+      const res = await request(app).post('/api/webhooks/portal').send(payload);
+      expect(res.status).toBe(410);
+      expect(res.body.code).toBe('PROVIDER_REMOVED');
+    }
+  });
+});

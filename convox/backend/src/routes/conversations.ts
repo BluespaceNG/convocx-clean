@@ -83,8 +83,15 @@ conversationsRouter.get('/', async (req: AuthenticatedRequest, res: Response) =>
       return;
     }
   } catch (err: any) {
+    // B-3.1 never-500: a backend outage is the one case that returns 500,
+    // but never with a raw driver message — stable code + request id for
+    // correlation. Malformed input is handled upstream (400/404/422).
     logger.error({ err }, 'Failed to list conversations');
-    res.status(500).json({ error: err.message || 'Failed to fetch conversations' });
+    res.status(500).json({
+      error: 'Could not load conversations — please retry.',
+      code: 'CONVERSATIONS_UNAVAILABLE',
+      ...(req.requestId ? { requestId: req.requestId } : {}),
+    });
   }
 });
 
