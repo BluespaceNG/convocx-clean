@@ -215,6 +215,14 @@ metaOAuthRouter.get('/callback', async (req: AuthenticatedRequest, res: Response
     }
 
     logger.info({ accountId: oauth.accountId, platform: oauth.platform }, 'Meta OAuth connect flow completed');
+
+    // Best-effort Page→app subscription so messaging events flow without a
+    // manual Graph call. Failures only log: the connect itself succeeded and
+    // the human can subscribe from App Dashboard instead (runbook §4).
+    if (pageId) {
+      const { subscribePageToApp } = await import('../services/metaWebhook');
+      void subscribePageToApp(pageId, pageToken);
+    }
     finish(`meta=connected&platform=${oauth.platform}`);
   } catch (err: any) {
     logger.error({ err }, 'Meta OAuth callback failed');
