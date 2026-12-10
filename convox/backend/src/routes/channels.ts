@@ -8,10 +8,17 @@ import { logger } from '../config/logger';
 // Native channels only - external inbox provider removed for legal clean-room.
 import { encryptCredentials, decryptCredentials } from '../utils/crypto';
 import { dispatchWebhook } from './outgoingWebhooks';
+import { z } from 'zod';
 import { validate } from '../validation';
 import { createChannelSchema, updateChannelSchema } from '../validation/channels';
 import { validatePageAccessToken } from '../services/metaGraph';
 import { pollWorkspaceEmailChannels } from '../services/emailIngest';
+import {
+  createMixpostQueryFn,
+  fetchAllpostSocialAccounts,
+  mixpostProviderToPlatform,
+  providerUserIdForConvoxUser,
+} from '../services/allpost';
 
 export const channelsRouter: Router = Router();
 
@@ -98,6 +105,134 @@ channelsRouter.get('/status', async (req: AuthenticatedRequest, res: Response) =
     res.status(500).json({ error: 'Failed to get channel statuses' });
   }
 });
+
+/* B-2 Connections borrowing (F-17, no double-connect).
+ * GET /allpost-accounts — catalog of the SSO user's own AllPost workspaces'
+ * connected social accounts (uuid/name/provider/avatar, authorized flag).
+ * No tokens leave Mixpost; the vault stays there. 403 when the caller never
+ * linked AllPost SSO (link first), 502 when the Mixpost read replica is
+ * unreachable — never a silent empty list.
+ */
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+channelsRouter.get('/allpost-accounts', async (req: AuthenticatedRequest, res: Response) => {
+  const auth = req.auth!;
+  const pg: Pool = req.app.locals.pg as Pool;
+  try {
+    const providerUserId = await providerUserIdForConvoxUser(pg, auth.userId);
+    if (!providerUserId) {
+      res.status(403).json({
+        error: 'AllPost SSO not linked — connect with AllPost first, then borrow its connections.',
+        code: 'ALLPOST_NOT_LINKED',
+      });
+      return;
+    }
+    const accounts = await fetchAllpostSocialAccounts(providerUserId, await createMixpostQueryFn());
+    res.json({
+      accounts: accounts.map((a) => ({
+        ...a,
+        platform: mixpostProviderToPlatform(a.provider),
+        manageable: true,
+        manageUrl: 'https://app.allpost.co/in/accounts',
+      })),
+    });
+  } catch (err) {
+    logger.error({ err }, 'Failed to list AllPost social accounts');
+    res.status(502).json({ error: 'Could not reach AllPost — try again shortly.' });
+  }
+});
+
+// POST /allpost-link — adopt one borrowed AllPost social account as a native
+// channel row (credentials stay vaulted in Mixpost; the row records the
+// source uuid + provider id so sends/receives route through the bridge).
+// Idempotent per (account, workspace): re-linking returns the existing row.
+/* eslint-disable @typescript-eslint/no-explicit-any */
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+channelsRouter.post('/allpost-link', async (req: AuthenticatedRequest, res: Response) => {
+  const parsed = z
+    .object({
+      mixpostAccountUuid: z.string().min(1, 'mixpostAccountUuid is required'),
+      name: z.string().min(1).max(200).optional(),
+    })
+    .safeParse(req.body);
+  if (!parsed.success) {
+    res.status(422).json({
+      error: 'Validation failed',
+      code: 'VALIDATION_ERROR',
+      details: parsed.error.issues.map((e) => ({ field: e.path.join('.'), message: e.message })),
+    });
+    return;
+  }
+  const auth = req.auth!;
+  const pg: Pool = req.app.locals.pg as Pool;
+  try {
+    const { mixpostAccountUuid, name } = parsed.data;
+      const providerUserId = await providerUserIdForConvoxUser(pg, auth.userId);
+      if (!providerUserId) {
+        res.status(403).json({
+          error: 'AllPost SSO not linked — connect with AllPost first, then borrow its connections.',
+          code: 'ALLPOST_NOT_LINKED',
+        });
+        return;
+      }
+      const accounts = await fetchAllpostSocialAccounts(providerUserId, await createMixpostQueryFn());
+      const source = accounts.find((a) => a.uuid === mixpostAccountUuid);
+      if (!source) {
+        res.status(404).json({ error: 'That AllPost account is not in your workspaces (or was disconnected there).' });
+        return;
+      }
+      if (!source.authorized) {
+        res.status(422).json({
+          error: 'That AllPost account needs re-authorizing in AllPost first.',
+          code: 'SOURCE_UNAUTHORIZED',
+          manageUrl: 'https://app.allpost.co/in/accounts',
+        });
+        return;
+      }
+      const platform = mixpostProviderToPlatform(source.provider);
+      if (!platform) {
+        res.status(422).json({
+          error: `AllPost provider "${source.provider}" has no inbox equivalent yet — connect it natively instead.`,
+          code: 'UNSUPPORTED_PROVIDER',
+        });
+        return;
+      }
+      // Idempotent: same source + workspace returns the existing row.
+      const existing = await pg.query<ChannelRow>(
+        `SELECT * FROM channels WHERE account_id = $1 AND workspace_id = $2
+         AND platform_metadata->>'mixpostAccountUuid' = $3 LIMIT 1`,
+        [auth.accountId, auth.workspaceId ?? null, source.uuid],
+      );
+      if (existing.rows[0]) {
+        res.json({ channel: mapChannel(existing.rows[0]), reused: true });
+        return;
+      }
+      const channelName = (name?.trim() || source.name || `${source.provider} account`).slice(0, 200);
+      const metadata = {
+        borrowed: true,
+        borrowedFrom: 'allpost',
+        mixpostAccountUuid: source.uuid,
+        mixpostWorkspaceUuid: source.workspaceUuid,
+        mixpostProvider: source.provider,
+        mixpostProviderId: source.providerId,
+        avatarUrl: source.avatarUrl ?? null,
+        manageUrl: 'https://app.allpost.co/in/accounts',
+      };
+      // Borrowed rows carry no credentials by design: the vault stays in
+      // Mixpost; sends/receives route through the bridge keyed by uuid.
+      const created = await pg.query<ChannelRow>(
+        `INSERT INTO channels (name, platform, platform_metadata, credentials, is_active,
+          connection_status, last_connected_at, account_id, workspace_id)
+         VALUES ($1, $2, $3::jsonb, $4::jsonb, true, 'connected', NOW(), $5, $6)
+         RETURNING *`,
+        [channelName, platform, JSON.stringify(metadata), JSON.stringify({}), auth.accountId, auth.workspaceId ?? null],
+      );
+      res.status(201).json({ channel: mapChannel(created.rows[0]), reused: false });
+    } catch (err) {
+      logger.error({ err }, 'Failed to link AllPost social account');
+      res.status(502).json({ error: 'Could not reach AllPost — try again shortly.' });
+    }
+  },
+);
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 channelsRouter.get('/:id', async (req: AuthenticatedRequest, res: Response) => {

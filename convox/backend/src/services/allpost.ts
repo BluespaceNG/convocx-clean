@@ -190,6 +190,109 @@ export async function fetchAllpostIdentity(
   };
 }
 
+/** Borrowable AllPost social profile (catalog row, no secrets). */
+export interface AllpostSocialAccount {
+  uuid: string;
+  workspaceUuid: string;
+  name: string;
+  username?: string | null;
+  provider: string;
+  providerId: string;
+  avatarUrl?: string | null;
+  authorized: boolean;
+}
+
+/**
+ * List the SSO user's own AllPost workspaces' connected social accounts.
+ * Read-only catalog over the existing `convox_sso_ro` login (same least-
+ * privilege pattern as fetchAllpostIdentity): id/uuid/name/username,
+ * provider/provider_id/avatar + authorized flag. No tokens leave Mixpost —
+ * the vault stays there; the inbox links by uuid and pulls message content
+ * through the provider's own APIs with the stored credential.
+ */
+export async function fetchAllpostSocialAccounts(
+  providerUserId: string,
+  queryFn: MixpostQueryFn,
+): Promise<AllpostSocialAccount[]> {
+  const rows = await queryFn(
+    `SELECT a.uuid, a.name, a.username, a.provider, a.provider_id, a.media, a.authorized,
+            w.uuid AS workspace_uuid
+     FROM mixpost_accounts a
+     JOIN mixpost_workspaces w ON w.id = a.workspace_id
+     JOIN mixpost_workspace_user wu ON wu.workspace_id = w.id
+     WHERE wu.user_id = ?
+     ORDER BY a.name ASC`,
+    [providerUserId],
+  );
+  return rows.map((r) => {
+    let avatar: string | null = null;
+    try {
+      const media = r.media;
+      if (typeof media === 'string') {
+        const parsed = JSON.parse(media) as { url?: string; thumb?: string } | null;
+        avatar = parsed?.thumb ?? parsed?.url ?? null;
+      } else if (media && typeof media === 'object') {
+        const m = media as { url?: string; thumb?: string };
+        avatar = m.thumb ?? m.url ?? null;
+      }
+    } catch {
+      avatar = null;
+    }
+    return {
+      uuid: String(r.uuid ?? ''),
+      workspaceUuid: String(r.workspace_uuid ?? ''),
+      name: String(r.name ?? ''),
+      username: r.username != null ? String(r.username) : null,
+      provider: String(r.provider ?? ''),
+      providerId: String(r.provider_id ?? ''),
+      avatarUrl: avatar,
+      authorized: r.authorized === 1 || r.authorized === true,
+    };
+  });
+}
+
+/** Mixpost provider strings → ConvoCX channel platform.
+ * Pass-through when Mixpost already uses our platform name. */
+export const MIXPOST_PROVIDER_TO_PLATFORM: Record<string, string> = {
+  facebook_page: 'facebook',
+  facebook: 'facebook',
+  instagram: 'instagram',
+  facebook_group: 'facebook',
+  twitter: 'twitter',
+  tiktok: 'tiktok',
+  youtube: 'email',
+  linkedin: 'linkedin',
+  linkedin_page: 'linkedin',
+  pinterest: 'website',
+  mastodon: 'website',
+  bluesky: 'website',
+  threads: 'instagram',
+  google_business: 'website',
+};
+
+const CONVOX_PLATFORMS = [
+  'email', 'telegram', 'facebook', 'instagram', 'twitter',
+  'whatsapp', 'tiktok', 'sms', 'voice', 'website', 'linkedin',
+] as const;
+
+export function mixpostProviderToPlatform(provider: string): string | null {
+  if ((CONVOX_PLATFORMS as readonly string[]).includes(provider)) return provider;
+  return MIXPOST_PROVIDER_TO_PLATFORM[provider] ?? null;
+}
+
+/** Resolve the SSO caller's Mixpost user id from their ConvoCX user id.
+ * Used by every borrow endpoint: no link = no borrowing (403, not 500). */
+export async function providerUserIdForConvoxUser(
+  pg: PgPool,
+  convoxUserId: string,
+): Promise<string | null> {
+  const r = await pg.query<{ provider_user_id: string }>(
+    `SELECT provider_user_id FROM sso_links WHERE provider = 'allpost' AND convox_user_id = $1`,
+    [convoxUserId],
+  );
+  return r.rows[0]?.provider_user_id ?? null;
+}
+
 /** Default query fn: lazy mysql2 pool against the read-only Mixpost login. */
 export async function createMixpostQueryFn(): Promise<MixpostQueryFn> {
   // Dynamic import keeps mysql2 out of the module graph for unit tests and

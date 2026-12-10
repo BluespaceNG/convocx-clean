@@ -181,4 +181,73 @@ describe('allpost SSO service', () => {
       expect(out).toEqual({ userId: 'u-9', email: 'new@example.co', accountId: 'a-9', created: true });
     });
   });
+
+  describe('borrow catalog helpers', () => {
+    it('maps Mixpost provider strings to ConvoCX platforms, passing ours through', async () => {
+      const { mixpostProviderToPlatform } = await import('./allpost');
+      expect(mixpostProviderToPlatform('facebook_page')).toBe('facebook');
+      expect(mixpostProviderToPlatform('instagram')).toBe('instagram');
+      expect(mixpostProviderToPlatform('tiktok')).toBe('tiktok');
+      expect(mixpostProviderToPlatform('youtube')).toBe('email');
+      expect(mixpostProviderToPlatform('email')).toBe('email');
+      expect(mixpostProviderToPlatform('nope')).toBeNull();
+    });
+
+    it('resolves the SSO caller Mixpost user id, null when never linked', async () => {
+      const { providerUserIdForConvoxUser } = await import('./allpost');
+      const hit = { query: vi.fn(async () => ({ rows: [{ provider_user_id: '42' }] })) } as unknown as Pool;
+      expect(await providerUserIdForConvoxUser(hit, 'u-1')).toBe('42');
+      const miss = { query: vi.fn(async () => ({ rows: [] })) } as unknown as Pool;
+      expect(await providerUserIdForConvoxUser(miss, 'u-9')).toBeNull();
+    });
+
+    it('catalogs the user workspaces accounts with avatar + authorized flag', async () => {
+      const { fetchAllpostSocialAccounts } = await import('./allpost');
+      const query = vi.fn(async () => [
+        {
+          uuid: 'a-uuid',
+          workspace_uuid: 'w-uuid',
+          name: 'Bluespace',
+          username: 'bluespace',
+          provider: 'facebook_page',
+          provider_id: '109',
+          media: JSON.stringify({ thumb: 'https://x/t.jpg', url: 'https://x/u.jpg' }),
+          authorized: 1,
+        },
+        {
+          uuid: 'b-uuid',
+          workspace_uuid: 'w-uuid',
+          name: 'Plain',
+          username: null,
+          provider: 'tiktok',
+          provider_id: '7',
+          media: null,
+          authorized: 0,
+        },
+      ]);
+      const out = await fetchAllpostSocialAccounts('5', query);
+      expect(out).toEqual([
+        {
+          uuid: 'a-uuid',
+          workspaceUuid: 'w-uuid',
+          name: 'Bluespace',
+          username: 'bluespace',
+          provider: 'facebook_page',
+          providerId: '109',
+          avatarUrl: 'https://x/t.jpg',
+          authorized: true,
+        },
+        {
+          uuid: 'b-uuid',
+          workspaceUuid: 'w-uuid',
+          name: 'Plain',
+          username: null,
+          provider: 'tiktok',
+          providerId: '7',
+          avatarUrl: null,
+          authorized: false,
+        },
+      ]);
+    });
+  });
 });
