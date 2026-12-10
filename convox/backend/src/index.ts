@@ -34,6 +34,8 @@ import { rbacRouter } from './routes/rbac';
 import { createPostgresPool } from './db/postgres';
 import { createRedisClient } from './db/redis';
 import { pollAllEmailChannels } from './services/emailIngest';
+import { syncBorrowedInbox } from './services/allpostInbox';
+import { allpostEnabled, createMixpostQueryFn } from './services/allpost';
 import { createWebSocketServer } from './ws/server';
 import { requestIdMiddleware } from './middleware/requestId';
 import { metricsMiddleware } from './middleware/metrics';
@@ -174,6 +176,38 @@ async function start(): Promise<void> {
     }, 60_000);
     emailPollTimer.unref?.();
 
+    // ── Borrowed AllPost inbox bridge (M2 inbound, CON-921) ──────────────
+    // Borrowed channels link by Mixpost uuid; without this nothing pulled
+    // Mixpost DMs/comments into native conversations, so the inbox stayed
+    // empty after "connected successfully". Polls every 60s (staggered from
+    // the email poller), per-channel cursors in platform_metadata, overlap
+    // guard, never throws the batch.
+    let borrowedPollBusy = false;
+    let mixpostQuery: Awaited<ReturnType<typeof createMixpostQueryFn>> | null = null;
+    const borrowedPollTimer = setInterval(() => {
+      if (borrowedPollBusy || !allpostEnabled()) return;
+      borrowedPollBusy = true;
+      void (async () => {
+        try {
+          mixpostQuery ??= await createMixpostQueryFn();
+          const results = await syncBorrowedInbox(pgPool, mixpostQuery, { redis });
+          const withMail = results.filter((r) => r.newMessages > 0);
+          if (withMail.length > 0) {
+            logger.info({ channels: withMail }, 'Borrowed inbox delivered new messages');
+          }
+          const failed = results.filter((r) => r.error);
+          for (const f of failed) {
+            logger.warn({ channelId: f.channelId, error: f.error }, 'Borrowed inbox channel sync failed');
+          }
+        } catch (err: unknown) {
+          logger.error({ err }, 'Borrowed inbox poll failed');
+        } finally {
+          borrowedPollBusy = false;
+        }
+      })();
+    }, 60_000);
+    borrowedPollTimer.unref?.();
+
     const server = httpServer.listen(config.port, config.host, () => {
       logger.info({ port: config.port }, `ConvoCX API server running`);
     });
@@ -181,6 +215,7 @@ async function start(): Promise<void> {
     const shutdown = async () => {
       logger.info('Shutting down...');
       clearInterval(emailPollTimer);
+      clearInterval(borrowedPollTimer);
       server.close();
       await redis.quit();
       await pgPool.end();
