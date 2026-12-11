@@ -28,10 +28,12 @@ import type { Channel, ChannelPlatform } from '../../inbox/types';
  *  *display-tile* ids — tiles are split by connect method, not vendor:
  *  Gmail OAuth (`gmail`) vs custom IMAP/SMTP (`email_custom`). WhatsApp
  *  uses Embedded Signup directly (single step). */
-const OAUTH_KINDS: Record<string, { kind: 'meta' | 'gmail'; platform: string; label: string }> = {
+const OAUTH_KINDS: Record<string, { kind: 'meta' | 'gmail' | 'x' | 'tiktok'; platform: string; label: string }> = {
   facebook: { kind: 'meta', platform: 'facebook', label: 'Facebook' },
   instagram: { kind: 'meta', platform: 'instagram', label: 'Instagram' },
   gmail: { kind: 'gmail', platform: 'email', label: 'Google' },
+  twitter: { kind: 'x', platform: 'twitter', label: 'X' },
+  tiktok: { kind: 'tiktok', platform: 'tiktok', label: 'TikTok' },
 };
 
 /** Tiles that never show credential fields or a manual Connect button.
@@ -39,7 +41,7 @@ const OAUTH_KINDS: Record<string, { kind: 'meta' | 'gmail'; platform: string; la
  *  (direct launch — single step, no intermediate dialog).
  *  `email_custom` is the manual IMAP/SMTP tile. WhatsApp Voice was removed
  *  per user request — voice is negotiated inside the WhatsApp flow. */
-const OAUTH_ONLY_TILES = new Set(['facebook', 'instagram', 'gmail', 'whatsapp']);
+const OAUTH_ONLY_TILES = new Set(['facebook', 'instagram', 'gmail', 'whatsapp', 'twitter', 'tiktok']);
 
 /** WhatsApp Embedded Signup (Meta) — loads the FB SDK and launches Meta's
  *  signup widget (the same flow AllPost uses); the result is provisioned
@@ -68,7 +70,7 @@ interface DisplayTile {
   name: string;
   description?: string;
   fields: ChannelPlatform['fields'];
-  oauthKind?: 'meta' | 'gmail';
+  oauthKind?: 'meta' | 'gmail' | 'x' | 'tiktok';
   oauthLabel?: string;
   embeddedVoice?: boolean;
 }
@@ -177,6 +179,7 @@ export function ChannelsPage(_props: ChannelsPageProps) {
       void Promise.allSettled([
         api.oauthStatus('meta').then((s) => setServiceCfg((p) => ({ ...p, meta: s.configured }))),
         api.oauthStatus('gmail').then((s) => setServiceCfg((p) => ({ ...p, gmail: s.configured }))),
+        api.oauthStatus('x').catch(() => ({ configured: false })).then((s) => setServiceCfg((p) => ({ ...p, x: (s as { configured: boolean }).configured }))),
         api.whatsappEmbeddedConfig().then((s) => setServiceCfg((p) => ({ ...p, whatsapp: s.configured }))),
       ]);
     } catch (err: unknown) {
@@ -366,7 +369,8 @@ export function ChannelsPage(_props: ChannelsPageProps) {
    *  notice shows instead of dead tiles. */
   const [serviceCfg, setServiceCfg] = useState<{
     meta: boolean | null; gmail: boolean | null; whatsapp: boolean | null;
-  }>({ meta: null, gmail: null, whatsapp: null });
+    x: boolean | null; tiktok: boolean | null;
+  }>({ meta: null, gmail: null, whatsapp: null, x: null, tiktok: null });
 
   const tiles: DisplayTile[] = useMemo(() => {
     const byId = new Map(platforms.map((p) => [p.id, p]));

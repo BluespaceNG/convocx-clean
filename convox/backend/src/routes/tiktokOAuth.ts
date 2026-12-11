@@ -1,0 +1,132 @@
+import { Router, Response } from 'express';
+import type { Pool } from 'pg';
+import jwt from 'jsonwebtoken';
+import { authMiddleware } from '../middleware/auth';
+import { AuthenticatedRequest } from '../middleware/types';
+import { config } from '../config';
+import { resolveOAuthRedirectUri } from '../services/oauthHosts';
+import { logger } from '../config/logger';
+import { encryptCredentials } from '../utils/crypto';
+import { validate } from '../validation';
+import { oauthAuthorizeSchema } from '../validation/channels';
+import { buildTikTokAuthorizeUrl, exchangeTikTokCode, isTikTokConfigured } from '../services/tiktokdm';
+
+export const tiktokOAuthRouter: Router = Router();
+
+interface TikTokOAuthState {
+  accountId: string;
+  workspaceId: string | null;
+  userId: string;
+  platform: 'tiktok';
+}
+
+function signState(payload: TikTokOAuthState): string {
+  return jwt.sign(payload, config.jwt.secret, { expiresIn: '10m' });
+}
+
+function verifyState(state: string): TikTokOAuthState | null {
+  try {
+    const payload = jwt.verify(state, config.jwt.secret) as TikTokOAuthState;
+    return payload;
+  } catch {
+    return null;
+  }
+}
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+tiktokOAuthRouter.post('/tiktok/authorize', authMiddleware(true), validate(oauthAuthorizeSchema), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    if (!isTikTokConfigured()) {
+      res.status(503).json({
+        error: 'TikTok OAuth is not configured. TIKTOK_CLIENT_KEY / TIKTOK_CLIENT_SECRET must be set.',
+        code: 'TIKTOK_NOT_CONFIGURED',
+      });
+      return;
+    }
+    const auth = req.auth!;
+    res.json({
+      url: buildTikTokAuthorizeUrl(signState({
+        accountId: auth.accountId,
+        workspaceId: auth.workspaceId,
+        userId: auth.userId,
+        platform: 'tiktok',
+      })),
+      platform: 'tiktok',
+    });
+  } catch (err: unknown) {
+    logger.error({ err }, 'TikTok OAuth authorize failed');
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to start TikTok OAuth flow' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+tiktokOAuthRouter.get('/tiktok/status', authMiddleware(true), (_req: AuthenticatedRequest, res: Response) => {
+  res.json({
+    platform: 'tiktok',
+    configured: isTikTokConfigured(),
+    status: isTikTokConfigured() ? 'ready' : 'pending',
+    note: isTikTokConfigured()
+      ? 'Business Messaging open beta — needs VBA + privacy review for DMs.'
+      : 'TikTok app not configured (TIKTOK_CLIENT_KEY / TIKTOK_CLIENT_SECRET).',
+  });
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+tiktokOAuthRouter.get('/tiktok/callback', async (req: AuthenticatedRequest, res: Response) => {
+  const redirectUri =
+    resolveOAuthRedirectUri(req.get('host'), ['staging.convocx.com', 'inbox.allpost.co'], '/api/channels/oauth/tiktok/callback') ??
+    config.tiktok.redirectUri;
+  let finishHost: string | null = null;
+  try {
+    finishHost = new URL(redirectUri).host;
+  } catch {
+    finishHost = null;
+  }
+  if (!finishHost) {
+    res.status(400).json({ error: 'Unknown host for TikTok OAuth callback' });
+    return;
+  }
+  const finish = (suffix: string) => res.redirect(`https://${finishHost}/#/channels?${suffix}`);
+  try {
+    const { code, state, error, error_description } = req.query;
+    if (error) {
+      finish(`tiktok=denied&reason=${encodeURIComponent(String(error_description || error))}`);
+      return;
+    }
+    if (!code || !state) {
+      res.status(400).json({ error: 'Missing code or state' });
+      return;
+    }
+    const oauth = verifyState(String(state));
+    if (!oauth) {
+      res.status(400).json({ error: 'Invalid or expired OAuth state' });
+      return;
+    }
+    const tokens = await exchangeTikTokCode(String(code));
+    const encrypted = encryptCredentials({
+      accessToken: tokens.access_token,
+      refreshToken: tokens.refresh_token ?? '',
+      openId: tokens.open_id ?? '',
+    });
+    const pg: Pool = req.app.locals.pg;
+    const client = await pg.connect();
+    try {
+      await client.query('SELECT set_config($1, $2, false)', ['app.workspace_id', oauth.workspaceId]);
+      await client.query('SELECT set_config($1, $2, false)', ['app.user_id', oauth.userId]);
+      await client.query(
+        `INSERT INTO channels (name, platform, platform_metadata, credentials, is_active, connection_status, account_id, workspace_id)
+         VALUES ($1, $2, $3, $4, true, $5, $6, $7) RETURNING id`,
+        ['TikTok — connecting…', 'tiktok', JSON.stringify({ oauth: true, platform: 'tiktok', dmAdapter: 'business-messaging', grantedAt: new Date().toISOString() }), JSON.stringify(encrypted), 'connected', oauth.accountId, oauth.workspaceId],
+      );
+    } finally {
+      await client.query("SELECT set_config('app.workspace_id', NULL, false)").catch(() => {});
+      await client.query("SELECT set_config('app.user_id', NULL, false)").catch(() => {});
+      client.release();
+    }
+    logger.info({ accountId: oauth.accountId }, 'TikTok OAuth connect flow completed');
+    finish('tiktok=connected&platform=tiktok');
+  } catch (err: unknown) {
+    logger.error({ err }, 'TikTok OAuth callback failed');
+    finish(`tiktok=error&reason=${encodeURIComponent(err instanceof Error ? err.message : 'TikTok OAuth callback failed')}`);
+  }
+});

@@ -22,6 +22,8 @@ import { channelsRouter } from './routes/channels';
 import { metaOAuthRouter } from './routes/metaOAuth';
 import { gmailOAuthRouter } from './routes/gmailOAuth';
 import { whatsappOAuthRouter } from './routes/whatsappOAuth';
+import { xOAuthRouter } from './routes/xOAuth';
+import { tiktokOAuthRouter } from './routes/tiktokOAuth';
 import { labelsRouter } from './routes/labels';
 import { webhooksRouter } from './routes/webhooks';
 import { widgetRouter } from './routes/widget';
@@ -107,6 +109,8 @@ app.use('/api/enterprise', enterpriseRouter);
 app.use('/api/channels/oauth', metaOAuthRouter);
 app.use('/api/channels/oauth', gmailOAuthRouter);
 app.use('/api/channels/oauth', whatsappOAuthRouter);
+app.use('/api/channels/oauth', xOAuthRouter);
+app.use('/api/channels/oauth', tiktokOAuthRouter);
 app.use('/api/channels', channelsRouter);
 app.use('/api/labels', labelsRouter);
 app.use('/api/webhooks', webhooksRouter);
@@ -212,10 +216,97 @@ async function start(): Promise<void> {
       logger.info({ port: config.port }, `ConvoCX API server running`);
     });
 
+    // ── X DM + Bluesky pollers (native adapters) ────────────────────────
+    // X needs no webhook (activity subscriptions are partner-gated); poll
+    // per channel every 120s. Bluesky has no webhooks at all — poll every
+    // ~5min per their guidance. Both best-effort, overlap-guarded.
+    let xPollBusy = false;
+    const xPollTimer = setInterval(() => {
+      if (xPollBusy) return;
+      xPollBusy = true;
+      void (async () => {
+        try {
+          const { rows } = await pgPool.query<{ id: string; name: string; account_id: string; workspace_id: string | null; credentials: Record<string, unknown> }>(
+            "SELECT id, name, account_id, workspace_id, credentials FROM channels WHERE is_active = true AND platform = 'twitter' AND credentials::text LIKE '%accessToken%'"
+          );
+          const { pollXChannel } = await import('./routes/xOAuth.js');
+          for (const ch of rows) {
+            try {
+              const r = await pollXChannel(pgPool, redis, ch);
+              if (r.newMessages > 0) logger.info({ channelId: ch.id, ...r }, 'X DM poll delivered');
+            } catch (err) {
+              logger.warn({ err, channelId: ch.id }, 'X DM channel poll failed');
+            }
+          }
+        } catch (err) {
+          logger.error({ err }, 'X DM poll failed');
+        } finally {
+          xPollBusy = false;
+        }
+      })();
+    }, 120_000);
+    xPollTimer.unref?.();
+
+    let bskyPollBusy = false;
+    const bskyPollTimer = setInterval(() => {
+      if (bskyPollBusy) return;
+      bskyPollBusy = true;
+      void (async () => {
+        try {
+          const { pollBlueskyInbox } = await import('./services/blueskydm.js');
+          const { rows } = await pgPool.query<{ id: string; account_id: string; workspace_id: string | null }>(
+            "SELECT id, account_id, workspace_id FROM channels WHERE is_active = true AND platform = 'bluesky' LIMIT 5"
+          );
+          if (rows.length === 0) return;
+          const inbox = await pollBlueskyInbox(30);
+          for (const { convo, messages } of inbox) {
+            const target = rows[0];
+            const convoExt = `bsky:${convo.convoId}`;
+            const existing = await pgPool.query<{ id: string }>(
+              'SELECT id FROM conversations WHERE channel_id = $1 AND external_id = $2 LIMIT 1',
+              [target.id, convoExt],
+            );
+            let convoId = existing.rows[0]?.id;
+            if (!convoId) {
+              const created = await pgPool.query<{ id: string }>(
+                `INSERT INTO conversations (channel_id, external_id, subject, status, priority, participant_data, last_message_at, account_id, workspace_id)
+                 VALUES ($1, $2, $3, 'open', 'normal', $4, NOW(), $5, $6) RETURNING id`,
+                [target.id, convoExt, `Bluesky — ${convo.members.slice(0, 2).join(', ')}`.slice(0, 200), JSON.stringify({ members: convo.members }), target.account_id, target.workspace_id],
+              );
+              convoId = created.rows[0].id;
+            }
+            for (const m of messages) {
+              const seen = await pgPool.query('SELECT id FROM messages WHERE conversation_id = $1 AND external_id = $2 LIMIT 1', [convoId, m.id]);
+              if (seen.rows[0]) continue;
+              const ins = await pgPool.query<{ id: string }>(
+                `INSERT INTO messages (conversation_id, external_id, direction, body, metadata, sender_data, workspace_id, created_at, delivered_at)
+                 VALUES ($1, $2, 'inbound', $3, $4, $5, $6, $7, $7) RETURNING id`,
+                [convoId, m.id, m.text, JSON.stringify({ bluesky: { convoId: convo.convoId, senderDid: m.senderDid } }), JSON.stringify({ name: m.senderDid, type: 'contact' }), target.workspace_id, m.sentAt],
+              );
+              const msgEvent = JSON.stringify({ type: 'new_message', message: { id: ins.rows[0].id, conversation_id: convoId, direction: 'inbound', body: m.text, created_at: m.sentAt } });
+              const convoEvent = JSON.stringify({ type: 'conversation_updated', conversation: { id: convoId, last_message_preview: m.text.slice(0, 120), last_message_at: m.sentAt } });
+              await Promise.all([
+                redis.publish(`conversation:${convoId}:messages`, msgEvent),
+                redis.publish(`conversation:${convoId}:updates`, convoEvent),
+                redis.publish(`account:${target.account_id}:updates`, convoEvent),
+              ].map((q) => Promise.resolve(q).catch((e) => logger.error({ err: e }, 'Bluesky Redis publish failed'))));
+            }
+          }
+        } catch (err) {
+          logger.error({ err }, 'Bluesky poll failed');
+        } finally {
+          bskyPollBusy = false;
+        }
+      })();
+    }, 300_000);
+    bskyPollTimer.unref?.();
+
     const shutdown = async () => {
       logger.info('Shutting down...');
       clearInterval(emailPollTimer);
       clearInterval(borrowedPollTimer);
+      clearInterval(xPollTimer);
+      clearInterval(bskyPollTimer);
       server.close();
       await redis.quit();
       await pgPool.end();

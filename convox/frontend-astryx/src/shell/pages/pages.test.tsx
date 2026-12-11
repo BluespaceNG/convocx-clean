@@ -370,6 +370,17 @@ describe('ServicesPage (admin OAuth services)', () => {
     });
   });
 
+  it('shows X and TikTok OAuth entries with capability notes and toggles', async () => {
+    render(<Harness><ServicesPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('services-panel')).toBeTruthy(), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('services-item-twitter'));
+    expect(await screen.findByTestId('services-capability-twitter')).toBeTruthy();
+    expect(screen.getByTestId('services-capability-note-twitter').textContent).toContain('Mentions + replies');
+    fireEvent.click(screen.getByTestId('services-item-tiktok'));
+    expect(await screen.findByTestId('services-capability-tiktok')).toBeTruthy();
+    expect((screen.getByTestId('services-tiktok-inbox') as HTMLInputElement).checked).toBe(true);
+  });
+
   it('saves the provider config through the admin settings API', async () => {
     render(<Harness><ServicesPage /></Harness>);
     await waitFor(() => expect((screen.getByTestId('services-whatsapp-appid') as HTMLInputElement).value).toBe('123'), { timeout: 3000 });
