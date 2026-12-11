@@ -58,14 +58,22 @@ export function buildInstagramAuthorizeUrl(state: string, redirectUri: string = 
   // the Messenger Platform (instagram_manage_messages alone is not enough —
   // without it, DMs like the ones just tested never reach any webhook or
   // inbox sync). Re-auth is needed for existing grants to pick it up.
+  // Scope set = Mixpost MetaProvider getSupportedScopeList (default branch)
+  // PLUS pages_messaging for IG DMs (Messenger Platform delivery) — Mixpost
+  // lacks it, which is exactly why Mixpost-ingested DMs need our receiver.
   const scope = [
-    'instagram_basic',
-    'instagram_manage_messages',
-    'instagram_manage_comments',
-    'pages_messaging',
-    'pages_show_list',
-    'pages_read_engagement',
     'business_management',
+    'pages_show_list',
+    'read_insights',
+    'pages_manage_posts',
+    'pages_read_engagement',
+    'pages_manage_engagement',
+    'instagram_basic',
+    'instagram_content_publish',
+    'instagram_manage_insights',
+    'instagram_manage_comments',
+    'instagram_manage_messages',
+    'pages_messaging',
   ].join(',');
   const qs = new URLSearchParams({
     client_id: config.meta.appId,
@@ -78,11 +86,17 @@ export function buildInstagramAuthorizeUrl(state: string, redirectUri: string = 
 }
 
 export function buildMessengerAuthorizeUrl(state: string, redirectUri: string = config.meta.redirectUri): string {
+  // Same Mixpost alignment note as Instagram: publishing scopes mirror
+  // MetaProvider so reconnects grant what Mixpost expects, pages_messaging
+  // added so Messenger DMs flow to webhooks.
   const scope = [
-    'pages_messaging',
-    'pages_show_list',
-    'pages_read_engagement',
     'business_management',
+    'pages_show_list',
+    'read_insights',
+    'pages_manage_posts',
+    'pages_read_engagement',
+    'pages_manage_engagement',
+    'pages_messaging',
   ].join(',');
   const qs = new URLSearchParams({
     client_id: config.meta.appId,

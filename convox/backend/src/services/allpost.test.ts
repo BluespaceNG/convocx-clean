@@ -188,7 +188,10 @@ describe('allpost SSO service', () => {
       expect(mixpostProviderToPlatform('facebook_page')).toBe('facebook');
       expect(mixpostProviderToPlatform('instagram')).toBe('instagram');
       expect(mixpostProviderToPlatform('tiktok')).toBe('tiktok');
-      expect(mixpostProviderToPlatform('youtube')).toBe('email');
+      expect(mixpostProviderToPlatform('youtube')).toBe('youtube');
+      expect(mixpostProviderToPlatform('facebook_group')).toBe('facebook_group');
+      expect(mixpostProviderToPlatform('linkedin_page')).toBe('linkedin_page');
+      expect(mixpostProviderToPlatform('threads')).toBe('threads');
       expect(mixpostProviderToPlatform('email')).toBe('email');
       expect(mixpostProviderToPlatform('nope')).toBeNull();
     });

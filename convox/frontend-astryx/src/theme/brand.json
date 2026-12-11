@@ -1,18 +1,20 @@
 {
   "$meta": {
-    "name": "Allpost brand tokens — ConvoCX single source of truth",
+    "name": "Allpost brand tokens \u2014 ConvoCX single source of truth",
     "version": "2.1.0",
-    "generated": ["src/theme/design-tokens.css", "src/theme/design-tokens.json"],
+    "generated": [
+      "src/theme/design-tokens.css",
+      "src/theme/design-tokens.json"
+    ],
     "sync": "node scripts/build-tokens.mjs",
     "sources": {
-      "allpost": "Mixpost live theme (CT112, app_color=custom) — primary ramp, accent, canvas, surfaces, navigation, radii, Inter",
-      "mixpost": "Mixpost vendor CSS (app bundle) — status fg/hover/active, alpha washes, link colors, thread-canvas and sunken formulas",
+      "allpost": "Mixpost live theme (CT112, app_color=custom) \u2014 primary ramp, accent, canvas, surfaces, navigation, radii, Inter",
+      "mixpost": "Mixpost vendor CSS (app bundle) \u2014 status fg/hover/active, alpha washes, link colors, thread-canvas and sunken formulas",
       "verified": "2026-12-08 against /vendor/mixpost/assets/app-CurufLuz.css on the live AllPost instance"
     },
     "rule": "Components reference token names, never raw values. To change the look: edit THIS file, run 'node scripts/build-tokens.mjs', commit the regenerated CSS/JSON. CI test theme-consistency fails if generated files drift from this file.",
     "formulas": "Derived colours are color-mix() formulas over the base values, so they follow any re-brand automatically. Literal fallbacks (pre-color-mix browsers) are emitted just before each formula, Mixpost-style."
   },
-
   "color": {
     "primary": {
       "$doc": "Allpost live theme stops 50/100/200/500/700/800/900 are verbatim; 300/400/600/950 are the design-sweep derivations.",
@@ -31,7 +33,7 @@
       "activeFormula": "color-mix(in srgb, var(--color-primary-500) 72%, black)"
     },
     "accent": {
-      "$doc": "Brand green (the logo colour) — used by checkbox fills and accent UI. Was Allpost #84e9f5; unified to the ConvoCX green so controls match the brand.",
+      "$doc": "Brand green (the logo colour) \u2014 used by checkbox fills and accent UI. Was Allpost #84e9f5; unified to the ConvoCX green so controls match the brand.",
       "base": "#1db954",
       "fgLight": "color-mix(in srgb, var(--color-accent) 45%, black)",
       "fgLightFallback": "#14682f",
@@ -40,7 +42,7 @@
       "muted": "color-mix(in srgb, var(--color-accent) 20%, transparent)",
       "mutedFallback": "#1db95433",
       "on": "#ffffff",
-      "$docOn": "Text ON an accent surface — white ink, readable on the brand green in both modes."
+      "$docOn": "Text ON an accent surface \u2014 white ink, readable on the brand green in both modes."
     },
     "status": {
       "$doc": "fg values are Mixpost's own (light theme). Dark fg values are Mixpost's [data-appearance=dark] set. muted = Mixpost '25% over surface' formula.",
@@ -104,10 +106,22 @@
     },
     "surface": {
       "$doc": "Mixpost canvas/surface verbatim: #fff / #131315 canvas, #1b1b1d dark surface, #222224 = Allpost --theme-navigation (dark raised). inverted = Mixpost container-inverted (#131315 light ink / #e8e8ea dark).",
-      "canvas": { "light": "#ffffff", "dark": "#131315" },
-      "surface": { "light": "#ffffff", "dark": "#1b1b1d" },
-      "raised": { "light": "#ffffff", "dark": "#222224" },
-      "inverted": { "light": "#131315", "dark": "#e8e8ea" }
+      "canvas": {
+        "light": "#ffffff",
+        "dark": "#131315"
+      },
+      "surface": {
+        "light": "#ffffff",
+        "dark": "#1b1b1d"
+      },
+      "raised": {
+        "light": "#ffffff",
+        "dark": "#222224"
+      },
+      "inverted": {
+        "light": "#131315",
+        "dark": "#e8e8ea"
+      }
     },
     "text": {
       "light": {
@@ -125,13 +139,27 @@
     },
     "border": {
       "$doc": "Mixpost border alphas: default 10%, strong 20% light / 18% dark, subtle 5% light / 6% dark.",
-      "light": { "default": "rgba(0, 0, 0, 0.10)", "strong": "rgba(0, 0, 0, 0.20)", "subtle": "rgba(0, 0, 0, 0.05)" },
-      "dark": { "default": "rgba(255, 255, 255, 0.10)", "strong": "rgba(255, 255, 255, 0.18)", "subtle": "rgba(255, 255, 255, 0.06)" }
+      "light": {
+        "default": "rgba(0, 0, 0, 0.10)",
+        "strong": "rgba(0, 0, 0, 0.20)",
+        "subtle": "rgba(0, 0, 0, 0.05)"
+      },
+      "dark": {
+        "default": "rgba(255, 255, 255, 0.10)",
+        "strong": "rgba(255, 255, 255, 0.18)",
+        "subtle": "rgba(255, 255, 255, 0.06)"
+      }
     },
     "wash": {
       "$doc": "Alpha washes + formulas, Mixpost-verified. threadCanvas = container-neutral-solid; sunken = container-neutral-strong-solid; nav = black/white alpha on the sidebar.",
-      "navHover": { "light": "rgba(0, 0, 0, 0.025)", "dark": "rgba(255, 255, 255, 0.03)" },
-      "navActive": { "light": "rgba(0, 0, 0, 0.05)", "dark": "rgba(255, 255, 255, 0.06)" },
+      "navHover": {
+        "light": "rgba(0, 0, 0, 0.025)",
+        "dark": "rgba(255, 255, 255, 0.03)"
+      },
+      "navActive": {
+        "light": "rgba(0, 0, 0, 0.05)",
+        "dark": "rgba(255, 255, 255, 0.06)"
+      },
       "threadCanvas": {
         "light": "color-mix(in srgb, black 2.5%, var(--color-canvas))",
         "lightFallback": "#f9f9f9",
@@ -150,12 +178,21 @@
         "dark": "color-mix(in srgb, white 8%, var(--color-surface))",
         "darkFallback": "#2d2d2f"
       },
-      "overlay": { "light": "rgba(0, 0, 0, 0.45)", "dark": "rgba(0, 0, 0, 0.60)" },
-      "skeleton": { "light": "rgba(0, 0, 0, 0.10)", "dark": "rgba(255, 255, 255, 0.10)" },
-      "track": { "light": "rgba(0, 0, 0, 0.20)", "dark": "rgba(255, 255, 255, 0.18)" }
+      "overlay": {
+        "light": "rgba(0, 0, 0, 0.45)",
+        "dark": "rgba(0, 0, 0, 0.60)"
+      },
+      "skeleton": {
+        "light": "rgba(0, 0, 0, 0.10)",
+        "dark": "rgba(255, 255, 255, 0.10)"
+      },
+      "track": {
+        "light": "rgba(0, 0, 0, 0.20)",
+        "dark": "rgba(255, 255, 255, 0.18)"
+      }
     },
     "link": {
-      "$doc": "Mixpost link colours — AllPost renders links blue, not brand green.",
+      "$doc": "Mixpost link colours \u2014 AllPost renders links blue, not brand green.",
       "light": "#1a6ac9",
       "hoverFormula": "color-mix(in srgb, var(--color-link) 80%, black)",
       "hoverFallback": "#1555a1",
@@ -178,21 +215,33 @@
       "line": "#00c300",
       "voice": "#f97316",
       "tiktok": "#fe2c55",
-      "api": "#6366f1"
+      "api": "#6366f1",
+      "facebook_group": "#1877f2",
+      "threads": "#000000",
+      "mastodon": "#6364ff",
+      "bluesky": "#0285ff",
+      "youtube": "#FF0000",
+      "pinterest": "#BD081C",
+      "linkedin_page": "#0a66c2",
+      "facebook_page": "#1877f2"
     }
   },
-
   "typography": {
     "$doc": "Inter is the sole face (matches Mixpost). Loaded via Google Fonts in index.html and the widget loader.",
     "sans": "Inter",
     "sansFallback": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
     "mono": "JetBrains Mono",
     "monoFallback": "\"SF Mono\", Monaco, Consolas, monospace",
-    "weights": { "regular": 400, "medium": 500, "semibold": 600, "bold": 700, "extrabold": 800 },
+    "weights": {
+      "regular": 400,
+      "medium": 500,
+      "semibold": 600,
+      "bold": 700,
+      "extrabold": 800
+    },
     "scaleBase": 16,
     "scaleRatio": 1.125
   },
-
   "radius": {
     "$doc": "Allpost live: radius-default 0 (buttons/inputs), radius-md 6px (.375rem). Pills and circles for chips/avatars/dots.",
     "none": "0",
@@ -205,7 +254,6 @@
     "circle": "50%",
     "control": "0"
   },
-
   "control": {
     "$doc": "AllPost control parity (Mixpost ButtonCore/Input md, verified against the live theme).",
     "minHeight": "36px",
@@ -216,7 +264,6 @@
     "fontWeight": "500",
     "transition": "200ms"
   },
-
   "motion": {
     "instant": "0ms",
     "fast": "100ms",
@@ -228,7 +275,6 @@
     "easeEmphasized": "cubic-bezier(0.3, 0.0, 0.0, 1.0)",
     "easeDeceleration": "cubic-bezier(0.0, 0.0, 0.2, 1.0)"
   },
-
   "shadow": {
     "$doc": "Elevation + brand glow. The brand glow derives from primary so a re-brand recolours shadows automatically.",
     "xs": "0 1px 2px rgba(0, 0, 0, 0.05)",
@@ -246,13 +292,11 @@
     "darkLg": "0 12px 32px rgba(0, 0, 0, 0.55), 0 4px 8px rgba(0, 0, 0, 0.4)",
     "darkXl": "0 24px 56px rgba(0, 0, 0, 0.6), 0 8px 16px rgba(0, 0, 0, 0.5)"
   },
-
   "widget": {
     "$doc": "Embedded chat widget (shadow root). Surfaces/borders/text follow the Allpost canvas and alpha system; the floating window keeps radius-lg, controls follow the Allpost control radius.",
     "windowRadius": "12px",
     "controlRadius": "0"
   },
-
   "layout": {
     "$doc": "Allpost chrome metrics. navHeight = Mixpost --spacing-nav (3.25rem / 52px, the h-nav bar). sidebarWidth = Mixpost .aside (240px).",
     "sidebarWidth": "240px",
@@ -260,15 +304,59 @@
     "conversationListWidth": "360px",
     "appMaxWidth": "1440px",
     "navHeight": "52px",
-    "space": ["0", "4px", "8px", "12px", "16px", "20px", "24px", "32px", "40px", "48px", "64px", "80px", "96px"],
-    "spaceExtra": { "14": "56px", "0p5": "2px", "1p5": "6px", "2p5": "10px" },
-    "controlHeight": { "sm": "28px", "md": "36px", "lg": "44px" },
+    "space": [
+      "0",
+      "4px",
+      "8px",
+      "12px",
+      "16px",
+      "20px",
+      "24px",
+      "32px",
+      "40px",
+      "48px",
+      "64px",
+      "80px",
+      "96px"
+    ],
+    "spaceExtra": {
+      "14": "56px",
+      "0p5": "2px",
+      "1p5": "6px",
+      "2p5": "10px"
+    },
+    "controlHeight": {
+      "sm": "28px",
+      "md": "36px",
+      "lg": "44px"
+    },
     "avatarMd": "2.5rem",
     "composerHeight": "64px",
     "messageHeaderHeight": "56px",
-    "containers": { "xs": "480px", "sm": "640px", "md": "768px", "lg": "1024px", "xl": "1280px" },
-    "message": { "inboundBg": "color-mix(in srgb, black 3%, white)", "inboundBgFallback": "#f7f7f7", "inboundDarkBg": "color-mix(in srgb, white 3%, var(--color-surface))", "inboundDarkBgFallback": "#26262a", "outboundBg": "var(--color-primary-50)", "outboundFg": "rgba(0, 0, 0, 0.90)", "radius": "16px" }
+    "containers": {
+      "xs": "480px",
+      "sm": "640px",
+      "md": "768px",
+      "lg": "1024px",
+      "xl": "1280px"
+    },
+    "message": {
+      "inboundBg": "color-mix(in srgb, black 3%, white)",
+      "inboundBgFallback": "#f7f7f7",
+      "inboundDarkBg": "color-mix(in srgb, white 3%, var(--color-surface))",
+      "inboundDarkBgFallback": "#26262a",
+      "outboundBg": "var(--color-primary-50)",
+      "outboundFg": "rgba(0, 0, 0, 0.90)",
+      "radius": "16px"
+    }
   },
-
-  "zIndex": { "base": 0, "dropdown": 100, "sticky": 200, "overlay": 900, "modal": 1000, "toast": 1200, "tooltip": 1300 }
+  "zIndex": {
+    "base": 0,
+    "dropdown": 100,
+    "sticky": 200,
+    "overlay": 900,
+    "modal": 1000,
+    "toast": 1200,
+    "tooltip": 1300
+  }
 }

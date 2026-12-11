@@ -1,8 +1,12 @@
 import { z } from 'zod';
 
+// Mixpost-first: separate providers stay separate (matches Mixpost
+// SocialProviders identifiers). Generic/manual-only providers ride the
+// website platform until their adapter lands.
 export const SUPPORTED_PLATFORMS = [
-  'email', 'telegram', 'facebook', 'instagram', 'twitter',
-  'whatsapp', 'tiktok', 'sms', 'voice', 'website', 'linkedin',
+  'email', 'telegram', 'facebook', 'facebook_group', 'instagram',
+  'twitter', 'whatsapp', 'tiktok', 'sms', 'voice', 'website', 'linkedin',
+  'linkedin_page', 'threads', 'mastodon', 'bluesky', 'youtube', 'pinterest',
 ] as const;
 
 // Required credential fields per platform. Only Meta channels (the F-02
