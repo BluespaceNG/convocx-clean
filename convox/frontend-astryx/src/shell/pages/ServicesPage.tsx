@@ -35,15 +35,19 @@ const CopyIcon = () => stroke(<path d="M15.75 17.25v3.375c0 .621-.504 1.125-1.12
 const EyeIcon = () => stroke(<><path d="M2.036 12.322a1.012 1.012 0 0 1 0-.639C3.423 7.51 7.36 4.5 12 4.5c4.638 0 8.573 3.007 9.963 7.178.07.207.07.431 0 .639C20.577 16.49 16.64 19.5 12 19.5c-4.638 0-8.573-3.007-9.963-7.178Z" /><path d="M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z" /></>);
 const EyeSlashIcon = () => stroke(<path d="M3.98 8.223A10.477 10.477 0 0 0 1.934 12C3.226 16.338 7.244 19.5 12 19.5c.993 0 1.953-.138 2.863-.395M6.228 6.228A10.451 10.451 0 0 1 12 4.5c4.756 0 8.773 3.162 10.065 7.498a10.522 10.522 0 0 1-4.293 5.774M6.228 6.228 3 3m3.228 3.228 3.65 3.65m7.894 7.894L21 21m-3.228-3.228-3.65-3.65m0 0a3 3 0 1 0-4.243-4.243m4.242 4.242L9.88 9.88" />);
 
-/** The provider catalogue — messaging-only, backend-supported (from the
- *  channels platform list + OAuth routes). AllPost's Media/AI/shortener
- *  sections are posting-tool concerns; ConvoCX is messaging, so they are
- *  not here. Unsupported networks (Pinterest, Threads, Bluesky, Mastodon,
- *  Pixelfed) are excluded — the backend has no channel for them. */
+/** The provider catalogue — every backend channel platform, grouped by
+ *  inbox role. `messaging`/`comments` = what the provider API actually
+ *  supports (verified, not assumed): publishing-only networks show their
+ *  honest note. The per-platform toggle is the enterprise gate — super admin
+ *  decides which socials the inbox supports; borrow list + connect tiles
+ *  respect it (persisted as channel.<id>.enabled). */
 interface ProviderDef {
   id: string;
   name: string;
-  group: 'Social Platforms' | 'Email' | 'Direct / per-channel';
+  group: 'Social Platforms' | 'Email' | 'Direct / per-channel' | 'Publishing only';
+  messaging: boolean;
+  comments: boolean;
+  capabilityNote: string;
   /** OAuth app-level: config panel with app id/secret + callback URLs. */
   oauth?: { kind: 'meta' | 'gmail'; callbackPath: string; callbackLabel: string; apiVersions?: string[] };
   /** Manual/credential-per-channel platforms: no app-level config. */
@@ -51,22 +55,29 @@ interface ProviderDef {
 }
 
 const PROVIDERS: ProviderDef[] = [
-  { id: 'whatsapp', name: 'WhatsApp', group: 'Social Platforms', oauth: { kind: 'meta', callbackPath: '/api/channels/oauth/whatsapp/embedded/connect', callbackLabel: 'Embedded signup domain', apiVersions: ['v21.0', 'v20.0'] }, docsUrl: 'https://developers.facebook.com/docs/whatsapp/embedded-signup' },
-  { id: 'facebook', name: 'Facebook', group: 'Social Platforms', oauth: { kind: 'meta', callbackPath: '/api/channels/oauth/callback', callbackLabel: 'OAuth callback URL', apiVersions: ['v21.0', 'v20.0'] }, docsUrl: 'https://developers.facebook.com/apps' },
-  { id: 'instagram', name: 'Instagram', group: 'Social Platforms', oauth: { kind: 'meta', callbackPath: '/api/channels/oauth/callback', callbackLabel: 'OAuth callback URL', apiVersions: ['v21.0', 'v20.0'] }, docsUrl: 'https://developers.facebook.com/docs/instagram-platform' },
-  { id: 'email', name: 'Gmail', group: 'Email', oauth: { kind: 'gmail', callbackPath: '/api/channels/oauth/gmail/callback', callbackLabel: 'OAuth callback URL' }, docsUrl: 'https://console.cloud.google.com/apis/credentials' },
+  { id: 'whatsapp', name: 'WhatsApp', group: 'Social Platforms', messaging: true, comments: false, capabilityNote: 'Cloud API DMs', oauth: { kind: 'meta', callbackPath: '/api/channels/oauth/whatsapp/embedded/connect', callbackLabel: 'Embedded signup domain', apiVersions: ['v21.0', 'v20.0'] }, docsUrl: 'https://developers.facebook.com/docs/whatsapp/embedded-signup' },
+  { id: 'facebook', name: 'Facebook', group: 'Social Platforms', messaging: true, comments: true, capabilityNote: 'Messenger + post comments', oauth: { kind: 'meta', callbackPath: '/api/channels/oauth/callback', callbackLabel: 'OAuth callback URL', apiVersions: ['v21.0', 'v20.0'] }, docsUrl: 'https://developers.facebook.com/apps' },
+  { id: 'facebook_group', name: 'Facebook Group', group: 'Social Platforms', messaging: false, comments: false, capabilityNote: 'Publishing only' },
+  { id: 'instagram', name: 'Instagram', group: 'Social Platforms', messaging: true, comments: true, capabilityNote: 'DMs via Messenger Platform + comments', oauth: { kind: 'meta', callbackPath: '/api/channels/oauth/callback', callbackLabel: 'OAuth callback URL', apiVersions: ['v21.0', 'v20.0'] }, docsUrl: 'https://developers.facebook.com/docs/instagram-platform' },
+  { id: 'threads', name: 'Threads', group: 'Social Platforms', messaging: false, comments: false, capabilityNote: 'Publishing only' },
+  { id: 'mastodon', name: 'Mastodon', group: 'Social Platforms', messaging: false, comments: false, capabilityNote: 'Publishing only' },
+  { id: 'bluesky', name: 'Bluesky', group: 'Social Platforms', messaging: false, comments: false, capabilityNote: 'Publishing only' },
+  { id: 'email', name: 'Gmail', group: 'Email', messaging: true, comments: false, capabilityNote: 'IMAP/Gmail', oauth: { kind: 'gmail', callbackPath: '/api/channels/oauth/gmail/callback', callbackLabel: 'OAuth callback URL' }, docsUrl: 'https://console.cloud.google.com/apis/credentials' },
   // Direct/per-channel: credentials live on each channel (Channels page),
   // not app-level — the panel links there instead of fake app fields.
-  { id: 'telegram', name: 'Telegram', group: 'Direct / per-channel' },
-  { id: 'sms', name: 'SMS', group: 'Direct / per-channel' },
-  { id: 'voice', name: 'Voice', group: 'Direct / per-channel' },
-  { id: 'website', name: 'Website', group: 'Direct / per-channel' },
-  { id: 'twitter', name: 'Twitter / X', group: 'Direct / per-channel' },
-  { id: 'tiktok', name: 'TikTok', group: 'Direct / per-channel' },
-  { id: 'linkedin', name: 'LinkedIn', group: 'Direct / per-channel' },
+  { id: 'telegram', name: 'Telegram', group: 'Direct / per-channel', messaging: true, comments: false, capabilityNote: 'Bot API DMs' },
+  { id: 'sms', name: 'SMS', group: 'Direct / per-channel', messaging: true, comments: false, capabilityNote: 'Twilio' },
+  { id: 'voice', name: 'Voice', group: 'Direct / per-channel', messaging: true, comments: false, capabilityNote: 'Voice calls' },
+  { id: 'website', name: 'Website', group: 'Direct / per-channel', messaging: true, comments: false, capabilityNote: 'Live-chat widget' },
+  { id: 'twitter', name: 'Twitter / X', group: 'Direct / per-channel', messaging: true, comments: false, capabilityNote: 'Mentions only — X DMs need dm.read + paid tier' },
+  { id: 'tiktok', name: 'TikTok', group: 'Direct / per-channel', messaging: false, comments: false, capabilityNote: 'Publishing only' },
+  { id: 'linkedin', name: 'LinkedIn', group: 'Direct / per-channel', messaging: false, comments: false, capabilityNote: 'Publishing only' },
+  { id: 'linkedin_page', name: 'LinkedIn Page', group: 'Direct / per-channel', messaging: false, comments: false, capabilityNote: 'Publishing only' },
+  { id: 'youtube', name: 'YouTube', group: 'Publishing only', messaging: false, comments: false, capabilityNote: 'Comment publishing only' },
+  { id: 'pinterest', name: 'Pinterest', group: 'Publishing only', messaging: false, comments: false, capabilityNote: 'Publishing only' },
 ];
 
-const GROUPS = ['Social Platforms', 'Email', 'Direct / per-channel'] as const;
+const GROUPS = ['Social Platforms', 'Email', 'Direct / per-channel', 'Publishing only'] as const;
 
 interface ProviderDraft {
   appId: string;
@@ -74,11 +85,14 @@ interface ProviderDraft {
   apiVersion: string;
   active: boolean;
   webhooks: boolean;
+  /** Enterprise gate: inbox supports this social type (default true). */
+  inboxEnabled: boolean;
 }
 
-const emptyDraft = (): ProviderDraft => ({ appId: '', appSecret: '', apiVersion: '', active: false, webhooks: false });
+const emptyDraft = (): ProviderDraft => ({ appId: '', appSecret: '', apiVersion: '', active: false, webhooks: false, inboxEnabled: true });
 
 const SETTINGS_PREFIX = 'oauth.';
+const CHANNEL_PREFIX = 'channel.';
 
 export interface ServicesPageProps {
   mode?: 'dark' | 'light';
@@ -110,6 +124,15 @@ export function ServicesPage(_props: ServicesPageProps) {
           d.apiVersion = String(rec.apiVersion ?? '');
           d.active = rec.active === true;
           d.webhooks = rec.webhooks === true;
+        }
+        // Enterprise gate never defaults OFF: missing key or unparseable = enabled.
+        const gateRaw = settings[`${CHANNEL_PREFIX}${provider.id}.enabled`];
+        d.inboxEnabled = gateRaw === undefined || gateRaw === null ? true : gateRaw === true || gateRaw === 'true';
+        try {
+          if (typeof gateRaw === 'string') d.inboxEnabled = JSON.parse(gateRaw) as boolean;
+          else if (typeof gateRaw === 'boolean') d.inboxEnabled = gateRaw;
+        } catch {
+          d.inboxEnabled = true;
         }
         next[provider.id] = d;
       }
@@ -143,6 +166,7 @@ export function ServicesPage(_props: ServicesPageProps) {
           active: draft.active,
           webhooks: draft.webhooks,
         },
+        [`${CHANNEL_PREFIX}${provider.id}.enabled`]: draft.inboxEnabled,
       });
       toast({ body: `${provider.name} saved` });
     } catch (err: unknown) {
@@ -226,6 +250,27 @@ export function ServicesPage(_props: ServicesPageProps) {
             {provider.name.charAt(0).toUpperCase()}
           </span>
           <h3 className="ccx-services__provider-name">{provider.name}</h3>
+        </div>
+
+        <div className="ccx-services__card" data-testid={`services-capability-${provider.id}`}>
+          <p className="ccx-services__guide" data-testid={`services-capability-note-${provider.id}`}>
+            Inbox: {provider.messaging ? 'messages' : 'no DMs'}{provider.comments ? ' + comments' : ''} — {provider.capabilityNote}.
+          </p>
+          <div className="ccx-services__field-row">
+            <span className="ccx-services__label">Inbox support</span>
+            <div className="ccx-services__field">
+              <label className="ccx-services__check">
+                <input
+                  type="checkbox"
+                  checked={draft.inboxEnabled}
+                  onChange={(e) => setField({ inboxEnabled: e.target.checked })}
+                  data-testid={`services-${provider.id}-inbox`}
+                />
+                <span>Enabled in inbox</span>
+              </label>
+              <Button label="Save" variant="primary" size="sm" isDisabled={saving} onClick={() => void save()} data-testid={`services-${provider.id}-inbox-save`} />
+            </div>
+          </div>
         </div>
 
         {provider.oauth ? (

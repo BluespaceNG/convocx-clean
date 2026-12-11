@@ -563,7 +563,7 @@ describe('GET /api/channels/allpost-accounts', () => {
     expect(res.body.code).toBe('ALLPOST_NOT_LINKED');
   });
 
-  it('lists borrowable accounts with platform mapping', async () => {
+  it('lists borrowable accounts with capability flags and admin gate', async () => {
     const allpost = await import('../services/allpost');
     (allpost.providerUserIdForConvoxUser as ReturnType<typeof vi.fn>).mockResolvedValueOnce('5');
     (allpost.fetchAllpostSocialAccounts as ReturnType<typeof vi.fn>).mockResolvedValueOnce([
@@ -573,21 +573,44 @@ describe('GET /api/channels/allpost-accounts', () => {
       },
       {
         uuid: 't-1', workspaceUuid: 'w-1', name: 'Sing', username: null,
-        provider: 'youtube', providerId: 'UC9', avatarUrl: null, authorized: false,
+        provider: 'tiktok', providerId: 'TT1', avatarUrl: null, authorized: true,
       },
     ]);
-    const app = await createApp();
+    const queryMock = vi.fn(async () => ({ rows: [] }));
+    const app = await createApp(createPoolMock({ query: queryMock }));
     injectAuth(app);
 
     const res = await request(app).get('/api/channels/allpost-accounts');
 
     expect(res.status).toBe(200);
-    const [fb, yt] = res.body.accounts;
+    const [fb, tt] = res.body.accounts;
     expect(fb.platform).toBe('facebook');
-    expect(fb.manageable).toBe(true);
-    expect(fb.manageUrl).toBe('https://app.allpost.co/in/accounts');
-    expect(yt.platform).toBe('youtube');
-    expect(yt.authorized).toBe(false);
+    expect(fb.borrowable).toBe(true);
+    expect(fb.inboxCapable).toBe(true);
+    expect(tt.platform).toBe('tiktok');
+    expect(tt.inboxCapable).toBe(false);
+    expect(tt.borrowable).toBe(false);
+    expect(String(tt.capabilityNote)).toMatch(/Publishing only/);
+  });
+
+  it('marks admin-disabled platforms as not borrowable', async () => {
+    const allpost = await import('../services/allpost');
+    (allpost.providerUserIdForConvoxUser as ReturnType<typeof vi.fn>).mockResolvedValueOnce('5');
+    (allpost.fetchAllpostSocialAccounts as ReturnType<typeof vi.fn>).mockResolvedValueOnce([
+      {
+        uuid: 'a-1', workspaceUuid: 'w-1', name: 'Bluespace', username: 'bluespace',
+        provider: 'facebook_page', providerId: '109', avatarUrl: null, authorized: true,
+      },
+    ]);
+    const queryMock = vi.fn(async () => ({ rows: [{ key: 'channel.facebook.enabled', value: 'false' }] }));
+    const app = await createApp(createPoolMock({ query: queryMock }));
+    injectAuth(app);
+
+    const res = await request(app).get('/api/channels/allpost-accounts');
+
+    expect(res.status).toBe(200);
+    expect(res.body.accounts[0].adminEnabled).toBe(false);
+    expect(res.body.accounts[0].borrowable).toBe(false);
   });
 });
 
@@ -604,6 +627,7 @@ describe('POST /api/channels/allpost-link', () => {
       },
     ]);
     const queryMock = vi.fn()
+      .mockResolvedValueOnce({ rows: [] }) // channel.facebook.enabled gate: no setting
       .mockResolvedValueOnce({ rows: [] }) // idempotency check: no existing row
       .mockResolvedValueOnce({
         rows: [
@@ -635,10 +659,10 @@ describe('POST /api/channels/allpost-link', () => {
     expect(res.status).toBe(201);
     expect(res.body.channel.name).toBe('Bluespace');
     expect(res.body.reused).toBe(false);
-    const insertSql = queryMock.mock.calls[1][0] as string;
+    const insertSql = queryMock.mock.calls[2][0] as string;
     expect(insertSql).toContain('platform_metadata');
-    const insertParams = queryMock.mock.calls[1][1] as unknown[];
-    expect(insertParams[2]).toContain('mixpostAccountUuid');
+    const insertParams = queryMock.mock.calls[2][1] as unknown[];
+    expect(String(insertParams[2])).toContain('mixpostAccountUuid');
   });
 
   it('reuses the row when the same account is linked twice', async () => {
@@ -650,7 +674,9 @@ describe('POST /api/channels/allpost-link', () => {
         provider: 'facebook_page', providerId: '109', avatarUrl: null, authorized: true,
       },
     ]);
-    const queryMock = vi.fn().mockResolvedValueOnce(q([channelRow()]));
+    const queryMock = vi.fn()
+      .mockResolvedValueOnce({ rows: [] }) // channel.facebook.enabled gate: no setting
+      .mockResolvedValueOnce(q([channelRow()]));
     const app = await createApp(createPoolMock({ query: queryMock }));
     injectAuth(app);
 

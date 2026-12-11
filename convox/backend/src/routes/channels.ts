@@ -128,13 +128,39 @@ channelsRouter.get('/allpost-accounts', async (req: AuthenticatedRequest, res: R
       return;
     }
     const accounts = await fetchAllpostSocialAccounts(providerUserId, await createMixpostQueryFn());
+    // Enterprise gate (Services → per-platform toggle): admin decides which
+    // social types the inbox supports. Defaults ON when never configured.
+    const { rows: settingRows } = await pg.query<{ key: string; value: unknown }>(
+      "SELECT key, value FROM platform_settings WHERE key LIKE 'channel.%.enabled'",
+    );
+    const enabledByPlatform: Record<string, boolean> = {};
+    for (const row of settingRows) {
+      const m = /^channel\.(.+)\.enabled$/.exec(row.key);
+      if (!m) continue;
+      try {
+        enabledByPlatform[m[1]] = JSON.parse(String(row.value)) as boolean;
+      } catch {
+        enabledByPlatform[m[1]] = row.value === true as boolean;
+      }
+    }
+    const { isBorrowable, inboxCapability } = await import('../services/allpost.js');
     res.json({
-      accounts: accounts.map((a) => ({
-        ...a,
-        platform: mixpostProviderToPlatform(a.provider),
-        manageable: true,
-        manageUrl: 'https://app.allpost.co/in/accounts',
-      })),
+      accounts: accounts.map((a) => {
+        const platform = mixpostProviderToPlatform(a.provider);
+        const cap = platform ? inboxCapability(platform) : { messaging: false, comments: false, note: 'Unknown provider' };
+        const adminEnabled = platform ? (enabledByPlatform[platform] ?? true) : true;
+        return {
+          ...a,
+          platform,
+          manageable: true,
+          manageUrl: 'https://app.allpost.co/in/accounts',
+          inboxCapable: platform ? isBorrowable(platform) : false,
+          capabilityNote: cap.note,
+          adminEnabled,
+          // Borrowable only when the provider does inbox AND admin allows it.
+          borrowable: (platform ? isBorrowable(platform) : false) && adminEnabled,
+        };
+      }),
     });
   } catch (err) {
     logger.error({ err }, 'Failed to list AllPost social accounts');
@@ -196,6 +222,37 @@ channelsRouter.post('/allpost-link', async (req: AuthenticatedRequest, res: Resp
           code: 'UNSUPPORTED_PROVIDER',
         });
         return;
+      }
+      // Capability + enterprise gates: publishing-only providers and
+      // admin-disabled platforms cannot be borrowed (explains why, links
+      // back to AllPost where the account stays fully usable).
+      const { isBorrowable: gateBorrowable, inboxCapability: gateCap } = await import('../services/allpost.js');
+      if (!gateBorrowable(platform)) {
+        res.status(422).json({
+          error: `AllPost ${source.provider} has no messaging in the inbox (${gateCap(platform).note}) — manage it in AllPost.`,
+          code: 'NO_INBOX_CAPABILITY',
+          manageUrl: 'https://app.allpost.co/in/accounts',
+        });
+        return;
+      }
+      const { rows: gateRows } = await pg.query<{ value: unknown }>(
+        'SELECT value FROM platform_settings WHERE key = $1',
+        [`channel.${platform}.enabled`],
+      );
+      if (gateRows.length > 0) {
+        let allowed = true;
+        try {
+          allowed = JSON.parse(String(gateRows[0].value)) as boolean;
+        } catch {
+          allowed = gateRows[0].value === true as boolean;
+        }
+        if (!allowed) {
+          res.status(422).json({
+            error: `Your admin has disabled ${platform} channels in Services — ask them to enable it.`,
+            code: 'PLATFORM_DISABLED',
+          });
+          return;
+        }
       }
       // Idempotent: same source + workspace returns the existing row.
       const existing = await pg.query<ChannelRow>(

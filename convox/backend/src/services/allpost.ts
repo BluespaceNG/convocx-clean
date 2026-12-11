@@ -251,6 +251,53 @@ export async function fetchAllpostSocialAccounts(
   });
 }
 
+/** Inbox capability per platform (DM = direct messages, comments =
+ * post/reply comments). Verified against Mixpost SocialProviders + provider
+ * API reality — NOT all accounts have these:
+ * - facebook_page/instagram: full (Messenger Platform + comments traits)
+ * - whatsapp/telegram/email/sms/voice/website: messaging-native, no comments
+ * - twitter: mentions only (X DMs need dm.read + paid tier — Mixpost never
+ *   implemented them; see Services/TwitterService OAuth1-era form)
+ * - tiktok/linkedin/linkedin_page/youtube/pinterest/mastodon/bluesky/
+ *   threads/facebook_group/gbp: publishing/analytics, no inbox. */
+export interface InboxCapability {
+  messaging: boolean;
+  comments: boolean;
+  note: string;
+}
+
+export const INBOX_CAPABILITIES: Record<string, InboxCapability> = {
+  facebook: { messaging: true, comments: true, note: 'Messenger + post comments' },
+  instagram: { messaging: true, comments: true, note: 'DMs via Messenger Platform + comments' },
+  whatsapp: { messaging: true, comments: false, note: 'Cloud API DMs' },
+  telegram: { messaging: true, comments: false, note: 'Bot API DMs' },
+  email: { messaging: true, comments: false, note: 'IMAP/Gmail' },
+  sms: { messaging: true, comments: false, note: 'Twilio' },
+  voice: { messaging: true, comments: false, note: 'Voice calls' },
+  website: { messaging: true, comments: false, note: 'Live-chat widget' },
+  twitter: { messaging: true, comments: false, note: 'Mentions only — X DMs need dm.read + paid tier (not implemented)' },
+  facebook_group: { messaging: false, comments: false, note: 'Publishing only' },
+  tiktok: { messaging: false, comments: false, note: 'Publishing only' },
+  linkedin: { messaging: false, comments: false, note: 'Publishing only' },
+  linkedin_page: { messaging: false, comments: false, note: 'Publishing only' },
+  youtube: { messaging: false, comments: false, note: 'Comment publishing only' },
+  pinterest: { messaging: false, comments: false, note: 'Publishing only' },
+  mastodon: { messaging: false, comments: false, note: 'Publishing only' },
+  bluesky: { messaging: false, comments: false, note: 'Publishing only' },
+  threads: { messaging: false, comments: false, note: 'Publishing only' },
+};
+
+export function inboxCapability(platform: string): InboxCapability {
+  return INBOX_CAPABILITIES[platform] ?? { messaging: false, comments: false, note: 'Unknown provider' };
+}
+
+/** Borrowable = has at least one inbox direction. Publishing-only providers
+ * stay in AllPost; the borrow list explains why instead of silently hiding. */
+export function isBorrowable(platform: string): boolean {
+  const cap = inboxCapability(platform);
+  return cap.messaging || cap.comments;
+}
+
 /** Mixpost provider strings → ConvoCX channel platform.
  * Pass-through when Mixpost already uses our platform name.
  *
