@@ -58,6 +58,9 @@ export async function listEmailChannels(pg: Db): Promise<EmailChannelRow[]> {
     `SELECT id, name, credentials, account_id, workspace_id, platform_metadata
      FROM channels
      WHERE platform = 'email' AND is_active = true
+       -- Borrowed rows carry no local credentials (they live in Mixpost);
+       -- polling them only produces refresh-token noise every 60s.
+       AND COALESCE((platform_metadata->>'borrowed')::boolean, false) = false
      ORDER BY created_at ASC`,
   );
   return result.rows;
@@ -351,6 +354,17 @@ export async function pollAllEmailChannels(
         results.push(result);
       }
     } catch (err: any) {
+      // Surface auth failures on the channel (Channels card shows the red
+      // dot) instead of erroring every 60s with no visible state change.
+      if (err?.authenticationFailed || err?.serverResponseCode === 'AUTHENTICATIONFAILED') {
+        await pool
+          .query(
+            `UPDATE channels SET connection_status = 'unauthorized',
+             connection_error = $2, updated_at = NOW() WHERE id = $1`,
+            [channel.id, 'IMAP authentication failed — reconnect this channel.'],
+          )
+          .catch(() => undefined);
+      }
       logger.error({ err, channelId: channel.id }, 'Email channel poll failed');
       results.push({ channelId: channel.id, newConversations: 0, newMessages: 0, error: err.message });
     }

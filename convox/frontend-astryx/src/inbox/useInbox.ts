@@ -124,7 +124,9 @@ export function useInbox(token: string | null) {
     if (!selectedId) return null;
     try {
       const msg = await api.sendMessage(selectedId, body, opts);
-      setMessages((prev) => [...prev, msg]);
+      // The WS event (published before this response resolves) may already
+      // have appended it — dedupe by id so replies never render twice.
+      setMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
       const preview = body.slice(0, 120);
       setConversations((prev) =>
         prev.map((c) => (c.id === selectedId ? { ...c, last_message_preview: preview, last_message_at: msg.created_at, last_message_direction: 'outbound' } : c)),
