@@ -49,28 +49,28 @@ interface ProviderDef {
   comments: boolean;
   capabilityNote: string;
   /** OAuth app-level: config panel with app id/secret + callback URLs. */
-  oauth?: { kind: 'meta' | 'gmail' | 'x' | 'tiktok'; callbackPath: string; callbackLabel: string; apiVersions?: string[] };
+  oauth?: { kind: 'meta' | 'gmail' | 'x' | 'tiktok'; callbackPath: string; callbackLabel: string; apiVersions?: string[]; appIdLabel?: string; appSecretLabel?: string; tierOptions?: string[] };
   /** Manual/credential-per-channel platforms: no app-level config. */
   docsUrl?: string;
 }
 
 const PROVIDERS: ProviderDef[] = [
-  { id: 'whatsapp', name: 'WhatsApp', group: 'Social Platforms', messaging: true, comments: false, capabilityNote: 'Cloud API DMs', oauth: { kind: 'meta', callbackPath: '/api/channels/oauth/whatsapp/embedded/connect', callbackLabel: 'Embedded signup domain', apiVersions: ['v21.0', 'v20.0'] }, docsUrl: 'https://developers.facebook.com/docs/whatsapp/embedded-signup' },
-  { id: 'facebook', name: 'Facebook', group: 'Social Platforms', messaging: true, comments: true, capabilityNote: 'Messenger + post comments', oauth: { kind: 'meta', callbackPath: '/api/channels/oauth/callback', callbackLabel: 'OAuth callback URL', apiVersions: ['v21.0', 'v20.0'] }, docsUrl: 'https://developers.facebook.com/apps' },
+  { id: 'whatsapp', name: 'WhatsApp', group: 'Social Platforms', messaging: true, comments: false, capabilityNote: 'Cloud API DMs', oauth: { kind: 'meta', callbackPath: '/api/channels/oauth/whatsapp/embedded/connect', callbackLabel: 'Embedded signup domain', apiVersions: ['v21.0', 'v20.0'], appIdLabel: 'App ID (same Meta app)', appSecretLabel: 'App secret' }, docsUrl: 'https://developers.facebook.com/docs/whatsapp/embedded-signup' },
+  { id: 'facebook', name: 'Facebook', group: 'Social Platforms', messaging: true, comments: true, capabilityNote: 'Messenger + post comments', oauth: { kind: 'meta', callbackPath: '/api/channels/oauth/callback', callbackLabel: 'OAuth callback URL', apiVersions: ['v21.0', 'v20.0'], appIdLabel: 'App ID', appSecretLabel: 'App secret' }, docsUrl: 'https://developers.facebook.com/apps' },
   { id: 'facebook_group', name: 'Facebook Group', group: 'Social Platforms', messaging: false, comments: false, capabilityNote: 'Publishing only' },
-  { id: 'instagram', name: 'Instagram', group: 'Social Platforms', messaging: true, comments: true, capabilityNote: 'DMs via Messenger Platform + comments', oauth: { kind: 'meta', callbackPath: '/api/channels/oauth/callback', callbackLabel: 'OAuth callback URL', apiVersions: ['v21.0', 'v20.0'] }, docsUrl: 'https://developers.facebook.com/docs/instagram-platform' },
+  { id: 'instagram', name: 'Instagram', group: 'Social Platforms', messaging: true, comments: true, capabilityNote: 'DMs via Messenger Platform + comments', oauth: { kind: 'meta', callbackPath: '/api/channels/oauth/callback', callbackLabel: 'OAuth callback URL', apiVersions: ['v21.0', 'v20.0'], appIdLabel: 'App ID', appSecretLabel: 'App secret' }, docsUrl: 'https://developers.facebook.com/docs/instagram-platform' },
   { id: 'threads', name: 'Threads', group: 'Social Platforms', messaging: false, comments: false, capabilityNote: 'Publishing only' },
   { id: 'mastodon', name: 'Mastodon', group: 'Social Platforms', messaging: false, comments: false, capabilityNote: 'Publishing only' },
   { id: 'bluesky', name: 'Bluesky', group: 'Social Platforms', messaging: false, comments: false, capabilityNote: 'Publishing only' },
-  { id: 'email', name: 'Gmail', group: 'Email', messaging: true, comments: false, capabilityNote: 'IMAP/Gmail', oauth: { kind: 'gmail', callbackPath: '/api/channels/oauth/gmail/callback', callbackLabel: 'OAuth callback URL' }, docsUrl: 'https://console.cloud.google.com/apis/credentials' },
+  { id: 'email', name: 'Gmail', group: 'Email', messaging: true, comments: false, capabilityNote: 'IMAP/Gmail', oauth: { kind: 'gmail', callbackPath: '/api/channels/oauth/gmail/callback', callbackLabel: 'OAuth callback URL', appIdLabel: 'Google Client ID', appSecretLabel: 'Google Client secret' }, docsUrl: 'https://console.cloud.google.com/apis/credentials' },
   // Direct/per-channel: credentials live on each channel (Channels page),
   // not app-level — the panel links there instead of fake app fields.
   { id: 'telegram', name: 'Telegram', group: 'Direct / per-channel', messaging: true, comments: false, capabilityNote: 'Bot API DMs' },
   { id: 'sms', name: 'SMS', group: 'Direct / per-channel', messaging: true, comments: false, capabilityNote: 'Twilio' },
   { id: 'voice', name: 'Voice', group: 'Direct / per-channel', messaging: true, comments: false, capabilityNote: 'Voice calls' },
   { id: 'website', name: 'Website', group: 'Direct / per-channel', messaging: true, comments: false, capabilityNote: 'Live-chat widget' },
-  { id: 'twitter', name: 'Twitter / X', group: 'Direct / per-channel', messaging: true, comments: true, capabilityNote: 'Mentions + replies today; X DMs need dm.read + paid tier', oauth: { kind: 'x', callbackPath: '/api/channels/oauth/x/callback', callbackLabel: 'OAuth callback URL' } },
-  { id: 'tiktok', name: 'TikTok', group: 'Direct / per-channel', messaging: true, comments: true, capabilityNote: 'Business Messaging API: DMs + comments (open beta, VBA + review)', oauth: { kind: 'tiktok', callbackPath: '/api/channels/oauth/tiktok/callback', callbackLabel: 'OAuth callback URL' } },
+  { id: 'twitter', name: 'Twitter / X', group: 'Direct / per-channel', messaging: true, comments: true, capabilityNote: 'Mentions + replies today; X DMs need dm.read + paid tier', oauth: { kind: 'x', callbackPath: '/api/channels/oauth/x/callback', callbackLabel: 'OAuth callback URL', appIdLabel: 'Client ID', appSecretLabel: 'Client secret', tierOptions: ['pay-as-you-go'] } },
+  { id: 'tiktok', name: 'TikTok', group: 'Direct / per-channel', messaging: true, comments: true, capabilityNote: 'Business Messaging API: DMs + comments (open beta, VBA + review)', oauth: { kind: 'tiktok', callbackPath: '/api/channels/oauth/tiktok/callback', callbackLabel: 'OAuth callback URL', appIdLabel: 'Client key', appSecretLabel: 'Client secret' } },
   { id: 'linkedin', name: 'LinkedIn', group: 'Direct / per-channel', messaging: false, comments: false, capabilityNote: 'Member DMs approved-partners only' },
   { id: 'linkedin_page', name: 'LinkedIn Page', group: 'Direct / per-channel', messaging: false, comments: false, capabilityNote: 'Page messaging partner-only' },
   { id: 'youtube', name: 'YouTube', group: 'Publishing only', messaging: false, comments: true, capabilityNote: 'commentThreads list + reply (youtube.force-ssl)' },
@@ -88,13 +88,14 @@ interface ProviderDraft {
   appId: string;
   appSecret: string;
   apiVersion: string;
+  tier: string;
   active: boolean;
   webhooks: boolean;
   /** Enterprise gate: inbox supports this social type (default true). */
   inboxEnabled: boolean;
 }
 
-const emptyDraft = (): ProviderDraft => ({ appId: '', appSecret: '', apiVersion: '', active: false, webhooks: false, inboxEnabled: true });
+const emptyDraft = (): ProviderDraft => ({ appId: '', appSecret: '', apiVersion: '', tier: '', active: false, webhooks: false, inboxEnabled: true });
 
 const SETTINGS_PREFIX = 'oauth.';
 const CHANNEL_PREFIX = 'channel.';
@@ -127,6 +128,7 @@ export function ServicesPage(_props: ServicesPageProps) {
           d.appId = String(rec.appId ?? '');
           d.appSecret = String(rec.appSecret ?? '');
           d.apiVersion = String(rec.apiVersion ?? '');
+          d.tier = String(rec.tier ?? '');
           d.active = rec.active === true;
           d.webhooks = rec.webhooks === true;
         }
@@ -168,6 +170,7 @@ export function ServicesPage(_props: ServicesPageProps) {
           appId: draft.appId,
           appSecret: draft.appSecret,
           apiVersion: draft.apiVersion,
+          tier: draft.tier,
           active: draft.active,
           webhooks: draft.webhooks,
         },
@@ -294,7 +297,7 @@ export function ServicesPage(_props: ServicesPageProps) {
               <div className="ccx-services__fields">
                 <div className="ccx-services__field-row">
                   <label className="ccx-services__label" htmlFor={`svc-${provider.id}-appid`}>
-                    App ID <span className="ccx-services__req">*</span>
+                    {provider.oauth?.appIdLabel ?? 'App ID'} <span className="ccx-services__req">*</span>
                   </label>
                   <div className="ccx-services__field">
                     <input
@@ -309,7 +312,7 @@ export function ServicesPage(_props: ServicesPageProps) {
 
                 <div className="ccx-services__field-row">
                   <label className="ccx-services__label" htmlFor={`svc-${provider.id}-secret`}>
-                    App secret <span className="ccx-services__req">*</span>
+                    {provider.oauth?.appSecretLabel ?? 'App secret'} <span className="ccx-services__req">*</span>
                   </label>
                   <div className="ccx-services__field ccx-services__field--secret">
                     <input
@@ -330,6 +333,28 @@ export function ServicesPage(_props: ServicesPageProps) {
                     </button>
                   </div>
                 </div>
+
+                {provider.oauth.tierOptions && (
+                  <div className="ccx-services__field-row">
+                    <label className="ccx-services__label" htmlFor={`svc-${provider.id}-tier`}>
+                      Tier
+                    </label>
+                    <div className="ccx-services__field">
+                      <select
+                        id={`svc-${provider.id}-tier`}
+                        className="ccx-input"
+                        value={draft.tier}
+                        onChange={(e) => setField({ tier: e.target.value })}
+                        data-testid={`services-${provider.id}-tier`}
+                      >
+                        <option value="">Select tier</option>
+                        {provider.oauth.tierOptions.map((v) => (
+                          <option key={v} value={v}>{v}</option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                )}
 
                 {provider.oauth.apiVersions && (
                   <div className="ccx-services__field-row">

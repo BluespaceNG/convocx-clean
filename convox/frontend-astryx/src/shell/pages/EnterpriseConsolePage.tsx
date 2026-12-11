@@ -65,14 +65,15 @@ export function EnterpriseConsolePage(_props: EnterpriseConsolePageProps) {
 
   return (
     <div className="ccx-adminconsole ccx-page" data-testid="enterprise-console">
-    <div className="ccx-page__header" data-testid="ccx-adminconsole-page-header">
-      <div className="ccx-page__title-wrap">
-        <h1 className="ccx-page__title">Enterprise Console</h1>
-        <p className="ccx-page__desc">Platform overview for operators.</p>
+      <div className="ccx-page__header" data-testid="ccx-enterprise-page-header">
+        <div className="ccx-page__title-wrap">
+          <h1 className="ccx-page__title">Enterprise Console</h1>
+          <p className="ccx-page__desc">Platform overview for operators.</p>
+        </div>
       </div>
-    </div>
 
-      <aside className="ccx-wssettings__nav">
+      <div className="ccx-adminconsole__body" data-testid="enterprise-body">
+      <aside className="ccx-wssettings__nav" aria-label="Enterprise sections">
         {SECTIONS.map((g, gi) => (
           <div className="ccx-wssettings__group" key={g.group ?? gi}>
             {g.group && <span className="ccx-wssettings__group-label">{g.group}</span>}
@@ -98,6 +99,7 @@ export function EnterpriseConsolePage(_props: EnterpriseConsolePageProps) {
         {section === 'receipts' && <ReceiptsSection />}
         {section === 'plans' && <PlansSection />}
         {section === 'settings' && <EnterpriseSettingsSection />}
+      </div>
       </div>
     </div>
   );

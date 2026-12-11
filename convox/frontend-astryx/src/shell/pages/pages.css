@@ -2730,6 +2730,58 @@
   }
 }
 
+/* Admin/Enterprise console shell: nav + content side-by-side on desktop,
+   stacked with horizontal nav on mobile (Mixpost panel parity). */
+.ccx-adminconsole__body {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 26px;
+  align-items: start;
+}
+
+/* Impersonating marker in the profile menu (Mixpost warning Badge parity). */
+.ccx-shell__impersonating {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+}
+
+.ccx-shell__impersonating-badge {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  background: var(--status-warning-bg, #fff8e1);
+  color: var(--status-warning-fg, #7a5c00);
+  border-radius: var(--radius-pill);
+  padding: 2px 8px;
+}
+
+.ccx-shell__impersonating-email {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 900px) {
+  .ccx-adminconsole__body {
+    grid-template-columns: 1fr;
+  }
+  .ccx-adminconsole__body .ccx-wssettings__nav {
+    position: static;
+    flex-direction: row;
+    overflow-x: auto;
+    padding-bottom: 4px;
+  }
+  .ccx-adminconsole__body .ccx-wssettings__group {
+    flex-direction: row;
+    align-items: center;
+  }
+}
+
 /* Page header rhythm (Mixpost PageHeader: title + description, actions right). */
 .ccx-page__header {
   display: flex;

@@ -353,6 +353,17 @@ describe('ServicesPage (admin OAuth services)', () => {
     expect((screen.getByTestId('services-whatsapp-active') as HTMLInputElement).checked).toBe(true);
   });
 
+  it('shows per-channel OAuth config for X and TikTok', async () => {
+    render(<Harness><ServicesPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('services-panel')).toBeTruthy(), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('services-item-twitter'));
+    expect(await screen.findByTestId('services-twitter-callback')).toBeTruthy();
+    expect(screen.getByTestId('services-twitter-appid')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('services-item-tiktok'));
+    expect(await screen.findByTestId('services-tiktok-callback')).toBeTruthy();
+    expect(screen.getByTestId('services-tiktok-appid')).toBeTruthy();
+  });
+
   it('toggles inbox support per provider (enterprise gate)', async () => {
     render(<Harness><ServicesPage /></Harness>);
     await waitFor(() => expect(screen.getByTestId('services-panel')).toBeTruthy(), { timeout: 3000 });
@@ -376,8 +387,12 @@ describe('ServicesPage (admin OAuth services)', () => {
     fireEvent.click(screen.getByTestId('services-item-twitter'));
     expect(await screen.findByTestId('services-capability-twitter')).toBeTruthy();
     expect(screen.getByTestId('services-capability-note-twitter').textContent).toContain('Mentions + replies');
+    expect(screen.getByTestId('services-twitter-callback')).toBeTruthy();
+    expect(screen.getByTestId('services-twitter-appid')).toBeTruthy();
     fireEvent.click(screen.getByTestId('services-item-tiktok'));
     expect(await screen.findByTestId('services-capability-tiktok')).toBeTruthy();
+    expect(screen.getByTestId('services-tiktok-callback')).toBeTruthy();
+    expect(screen.getByTestId('services-tiktok-appid')).toBeTruthy();
     expect((screen.getByTestId('services-tiktok-inbox') as HTMLInputElement).checked).toBe(true);
   });
 
@@ -779,6 +794,12 @@ describe('AdminConsolePage (impersonation console)', () => {
     vi.stubGlobal('fetch', fetchMock);
   });
   afterEach(() => vi.unstubAllGlobals());
+
+  it('renders the two-column console shell (nav + content)', async () => {
+    render(<Harness><AdminConsolePage /></Harness>);
+    expect(await screen.findByTestId('admin-body')).toBeTruthy();
+    expect(screen.getByTestId('admin-nav-home')).toBeTruthy();
+  });
 
   it('lists platform users with accounts and super admin stages', async () => {
     render(<Harness><AdminConsolePage /></Harness>);

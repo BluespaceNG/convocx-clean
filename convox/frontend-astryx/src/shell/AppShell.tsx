@@ -313,6 +313,7 @@ function ProfileMenu() {
   const name = user?.displayName || user?.email || 'Agent';
   const email = user?.email ?? '';
   const isSuperAdmin = isSuperAdminRole(user?.role);
+  const impersonation = useImpersonation();
 
   return (
     <DropdownMenu
@@ -339,6 +340,15 @@ function ProfileMenu() {
           <span>{email}</span>
         </span>
       </div>
+      {/* Mixpost parity: impersonating badge right under the identity (their
+          warning Badge), plus stop-impersonating as the LAST item so Sign Out
+          stays logout-only. */}
+      {impersonation.email && (
+        <div className="ccx-shell__impersonating" data-testid="shell-menu-impersonating">
+          <span className="ccx-shell__impersonating-badge">Impersonating</span>
+          <span className="ccx-shell__impersonating-email">{impersonation.email}</span>
+        </div>
+      )}
       <DropdownMenuDivider />
       {isSuperAdmin && (
         <DropdownMenuItem label="Admin Console" icon={<AdminConsoleIcon />} onClick={() => navigate('/super')} data-testid="shell-menu-admin" />
@@ -350,6 +360,9 @@ function ProfileMenu() {
       <DropdownMenuItem label="My Settings" icon={<CogIcon />} onClick={() => navigate('/my-settings')} data-testid="shell-menu-my-settings" />
       <DropdownMenuItem label="API" icon={<DocSearchIcon />} onClick={() => navigate('/api')} data-testid="shell-menu-api" />
       <DropdownMenuItem label="Integrations" icon={<PuzzleIcon />} onClick={() => navigate('/integrations')} data-testid="shell-menu-integrations" />
+      {impersonation.email && (
+        <DropdownMenuItem label="Stop impersonating" icon={<SignOutIcon />} onClick={impersonation.exit} data-testid="shell-menu-stop-impersonation" />
+      )}
       <DropdownMenuDivider />
       <DropdownMenuItem label="Sign Out" variant="destructive" icon={<SignOutIcon />} onClick={logout} />
     </DropdownMenu>
