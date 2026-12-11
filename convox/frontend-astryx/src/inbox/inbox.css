@@ -831,3 +831,204 @@
 .ccx-aisettings__note {
   font-size: 12px;
 }
+
+/* ── 4th pane: unified contact (Chatwoot ContactPanel parity) ───────── */
+.ccx-inbox__contact {
+  width: 300px;
+  flex-shrink: 0;
+  border-left: 1px solid var(--color-border);
+  background: var(--color-background-card);
+  overflow-y: auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.ccx-contact__state {
+  padding: 24px 16px;
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  text-align: center;
+}
+
+.ccx-contact__head {
+  display: flex;
+  gap: 12px;
+  padding: 16px;
+  border-bottom: 1px solid var(--color-border);
+  align-items: center;
+}
+
+.ccx-contact__name {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.ccx-contact__line {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ccx-contact__section {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.ccx-contact__section h4 {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--color-text-secondary);
+  margin: 0 0 8px;
+}
+
+.ccx-contact__identity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+}
+
+.ccx-contact__badge svg {
+  width: 18px;
+  height: 18px;
+}
+
+.ccx-contact__identity-name {
+  font-size: 13px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ccx-contact__mono {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--color-text-secondary);
+}
+
+.ccx-contact__row {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+}
+
+.ccx-contact__hint {
+  font-size: 11px;
+  color: var(--color-text-secondary);
+  margin: 6px 0 0;
+}
+
+.ccx-contact__convo {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-background-body);
+  padding: 8px 10px;
+  margin-bottom: 6px;
+  cursor: pointer;
+}
+
+.ccx-contact__convo-subject {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ccx-contact__convo-meta {
+  font-size: 11px;
+  color: var(--color-text-secondary);
+}
+
+.ccx-contact__note {
+  border-left: 2px solid var(--color-accent, #1db954);
+  padding: 4px 8px;
+  margin-bottom: 8px;
+  background: var(--color-background-body);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+}
+
+.ccx-contact__note-body {
+  font-size: 13px;
+}
+
+.ccx-contact__note-meta {
+  font-size: 11px;
+  color: var(--color-text-secondary);
+}
+
+.ccx-contact__macro {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 4px 0;
+}
+
+.ccx-contact__macro-name {
+  font-size: 13px;
+}
+
+.ccx-contact__empty {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+
+.ccx-contact__edit {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--color-border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* Reply / Private note tabs (Chatwoot/LibreDesk parity) */
+.ccx-thread__tabs {
+  display: flex;
+  gap: 4px;
+  padding: 8px 12px 0;
+}
+
+.ccx-thread__tabs button {
+  border: 1px solid transparent;
+  background: transparent;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 12px;
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
+  cursor: pointer;
+  color: var(--color-text-secondary);
+}
+
+.ccx-thread__tabs button.is-active {
+  background: var(--color-background-canvas);
+  border-color: var(--color-border);
+  border-bottom-color: transparent;
+  color: var(--color-text-primary);
+}
+
+.ccx-thread__tabs button.is-private.is-active {
+  background: #fff8e1;
+  border-color: #f0d060;
+  color: #7a5c00;
+}
+
+/* Private-note bubbles render amber-tinted so agents never mistake them */
+.ccx-msg-private {
+  background: #fff8e1 !important;
+  border: 1px dashed #e0b800 !important;
+}
+
+@media (max-width: 1280px) {
+  .ccx-inbox__contact {
+    display: none;
+  }
+}

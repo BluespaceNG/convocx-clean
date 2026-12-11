@@ -120,10 +120,10 @@ export function useInbox(token: string | null) {
     }
   }, [fetchMessages]);
 
-  const sendMessage = useCallback(async (body: string) => {
+  const sendMessage = useCallback(async (body: string, opts?: { isPrivate?: boolean }) => {
     if (!selectedId) return null;
     try {
-      const msg = await api.sendMessage(selectedId, body);
+      const msg = await api.sendMessage(selectedId, body, opts);
       setMessages((prev) => [...prev, msg]);
       const preview = body.slice(0, 120);
       setConversations((prev) =>

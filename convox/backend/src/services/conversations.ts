@@ -50,6 +50,7 @@ interface MessageRow {
   delivered_at: string | null;
   read_at: string | null;
   created_at: string;
+  is_private: boolean;
 }
 
 function mapConversation(row: ConversationRow): Conversation {
@@ -91,6 +92,7 @@ function mapMessage(row: MessageRow): Message {
     delivered_at: row.delivered_at,
     read_at: row.read_at,
     created_at: row.created_at,
+    is_private: row.is_private ?? false,
   };
 }
 
@@ -395,8 +397,8 @@ export async function sendMessage(
   const sender = senderData.rows[0] ?? { display_name: 'Agent', email: '' };
 
   const result = await pg.query<MessageRow>(
-    `INSERT INTO messages (conversation_id, direction, body, html_body, sender_data, workspace_id)
-     VALUES ($1, $2, $3, $4, $5, $6)
+    `INSERT INTO messages (conversation_id, direction, body, html_body, sender_data, workspace_id, is_private)
+     VALUES ($1, $2, $3, $4, $5, $6, $7)
      RETURNING *`,
     [
       conversationId,
@@ -405,6 +407,7 @@ export async function sendMessage(
       payload.html_body ?? null,
       JSON.stringify({ name: sender.display_name, email: sender.email }),
       workspaceId,
+      payload.isPrivate ?? false,
     ],
   );
 
