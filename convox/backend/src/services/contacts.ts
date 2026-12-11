@@ -151,7 +151,6 @@ export async function mergeContacts(pg: Pool, accountId: string, targetId: strin
   await pg.query('UPDATE contact_identities SET contact_id = $1 WHERE contact_id = $2', [targetId, sourceId]);
   await pg.query('UPDATE contact_notes SET contact_id = $1 WHERE contact_id = $2', [targetId, sourceId]);
   // Fill blanks on target from source.
-  const t = target.rows[0];
   const s = source.rows[0];
   await pg.query(
     `UPDATE contacts SET name = CASE WHEN name = '' OR name = 'Unknown contact' THEN $2 ELSE name END,

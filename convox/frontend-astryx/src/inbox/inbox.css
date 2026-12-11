@@ -950,7 +950,7 @@
 }
 
 .ccx-contact__note {
-  border-left: 2px solid var(--color-accent, #1db954);
+  border-left: 2px solid var(--color-accent);
   padding: 4px 8px;
   margin-bottom: 8px;
   background: var(--color-background-body);
@@ -1016,15 +1016,15 @@
 }
 
 .ccx-thread__tabs button.is-private.is-active {
-  background: #fff8e1;
-  border-color: #f0d060;
-  color: #7a5c00;
+  background: var(--color-note-bg);
+  border-color: var(--color-note-border);
+  color: var(--color-note-fg);
 }
 
 /* Private-note bubbles render amber-tinted so agents never mistake them */
 .ccx-msg-private {
-  background: #fff8e1 !important;
-  border: 1px dashed #e0b800 !important;
+  background: var(--color-note-bg) !important;
+  border: 1px dashed var(--color-note-dash) !important;
 }
 
 @media (max-width: 1280px) {
