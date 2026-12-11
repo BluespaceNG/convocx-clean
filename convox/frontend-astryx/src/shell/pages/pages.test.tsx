@@ -264,6 +264,29 @@ describe('ChannelsPage (AllPost Social Accounts parity)', () => {
     expect(scopes.textContent).toContain('instagram_basic');
   });
 
+  it('hides user-removed channels behind an audit toggle', async () => {
+    const withRemoved = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/api/channels' || url.startsWith('/api/channels?')) {
+        return new Response(JSON.stringify({ channels: [
+          channels[0],
+          { ...channels[1], connectionStatus: 'disconnected', connectionError: 'Channel removed by user', isActive: false },
+        ] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return (fetchMock as ReturnType<typeof vi.fn>)(input, init);
+    });
+    vi.stubGlobal('fetch', withRemoved);
+    render(<Harness><ChannelsPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('channels-grid')).toBeTruthy(), { timeout: 3000 });
+    // Main grid shows only the live channel; removed tile is hidden.
+    expect(screen.getAllByTestId('channels-card')).toHaveLength(1);
+    expect(screen.queryByTestId('channels-removed-grid')).toBeNull();
+    // Audit toggle reveals it with its label intact.
+    fireEvent.click(screen.getByTestId('channels-removed-toggle'));
+    expect(await screen.findByTestId('channels-removed-grid')).toBeTruthy();
+    expect(screen.getByTestId('channels-removed-card').textContent).toContain('Channel removed by user');
+  });
+
   it('delete confirms before calling the API', async () => {
     render(<Harness><ChannelsPage /></Harness>);
     await waitFor(() => expect(screen.getByTestId('channels-grid')).toBeTruthy(), { timeout: 3000 });

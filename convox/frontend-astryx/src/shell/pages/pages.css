@@ -200,6 +200,15 @@
   color: var(--status-danger-fg);
 }
 
+/* Removed-channels audit (collapsed by default — history without clutter). */
+.ccx-channels__removed {
+  margin-top: 14px;
+}
+
+.ccx-channels__card--removed {
+  opacity: 0.75;
+}
+
 .ccx-channels__state {
   padding: 40px;
   color: var(--color-text-secondary);
