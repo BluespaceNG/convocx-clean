@@ -38,14 +38,15 @@ export function AdminConsolePage(_props: AdminConsolePageProps) {
 
   return (
     <div className="ccx-adminconsole ccx-page" data-testid="admin-console">
-    <div className="ccx-page__header" data-testid="ccx-adminconsole-page-header">
-      <div className="ccx-page__title-wrap">
-        <h1 className="ccx-page__title">Admin Console</h1>
-        <p className="ccx-page__desc">System status, users, workspaces and webhooks.</p>
+      <div className="ccx-page__header" data-testid="ccx-adminconsole-page-header">
+        <div className="ccx-page__title-wrap">
+          <h1 className="ccx-page__title">Admin Console</h1>
+          <p className="ccx-page__desc">System status, users, workspaces and webhooks.</p>
+        </div>
       </div>
-    </div>
 
-      <aside className="ccx-wssettings__nav">
+      <div className="ccx-adminconsole__body" data-testid="admin-body">
+      <aside className="ccx-wssettings__nav" aria-label="Admin sections">
         {SECTIONS.map((g, gi) => (
           <div className="ccx-wssettings__group" key={g.group ?? gi}>
             {g.group && <span className="ccx-wssettings__group-label">{g.group}</span>}
@@ -69,6 +70,7 @@ export function AdminConsolePage(_props: AdminConsolePageProps) {
         {section === 'webhooks' && <SystemWebhooksSection />}
         {section === 'superadmins' && <SuperAdminsSection />}
         {section === 'users' && <UsersSection />}
+      </div>
       </div>
     </div>
   );
