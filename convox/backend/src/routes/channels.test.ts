@@ -572,8 +572,8 @@ describe('GET /api/channels/allpost-accounts', () => {
         provider: 'facebook_page', providerId: '109', avatarUrl: 'https://x/a.jpg', authorized: true,
       },
       {
-        uuid: 't-1', workspaceUuid: 'w-1', name: 'Sing', username: null,
-        provider: 'tiktok', providerId: 'TT1', avatarUrl: null, authorized: true,
+        uuid: 't-1', workspaceUuid: 'w-1', name: 'Replies', username: null,
+        provider: 'threads', providerId: 'TH1', avatarUrl: null, authorized: true,
       },
     ]);
     const queryMock = vi.fn(async () => ({ rows: [] }));
@@ -583,14 +583,14 @@ describe('GET /api/channels/allpost-accounts', () => {
     const res = await request(app).get('/api/channels/allpost-accounts');
 
     expect(res.status).toBe(200);
-    const [fb, tt] = res.body.accounts;
+    const [fb, th] = res.body.accounts;
     expect(fb.platform).toBe('facebook');
     expect(fb.borrowable).toBe(true);
     expect(fb.inboxCapable).toBe(true);
-    expect(tt.platform).toBe('tiktok');
-    expect(tt.inboxCapable).toBe(false);
-    expect(tt.borrowable).toBe(false);
-    expect(String(tt.capabilityNote)).toMatch(/Publishing only/);
+    expect(th.platform).toBe('threads');
+    expect(th.inboxCapable).toBe(true);
+    expect(th.borrowable).toBe(true);
+    expect(String(th.capabilityNote)).toMatch(/Replies/);
   });
 
   it('marks admin-disabled platforms as not borrowable', async () => {
