@@ -14,6 +14,7 @@ import {
   getGmailAppVerificationStatus,
 } from '../services/gmail';
 import { encryptCredentials } from '../utils/crypto';
+import { upsertOAuthChannel } from '../services/channelUpsert';
 // LEGAL: native channels only - external inbox provider removed.
 import { validate } from '../validation';
 import { oauthAuthorizeSchema } from '../validation/channels';
@@ -141,20 +142,16 @@ gmailOAuthRouter.get('/gmail/callback', async (req: AuthenticatedRequest, res: R
     try {
       await client.query('SELECT set_config($1, $2, false)', ['app.workspace_id', oauth.workspaceId]);
       await client.query('SELECT set_config($1, $2, false)', ['app.user_id', oauth.userId]);
-      await client.query(
-        `INSERT INTO channels (name, platform, platform_metadata, credentials, is_active, connection_status, account_id, workspace_id)
-         VALUES ($1, $2, $3, $4, true, $5, $6, $7)
-         RETURNING id`,
-        [
-          oauth.channelName,
-          'email',
-          JSON.stringify({ oauth: true, platform: 'email', gmailAddress: profile.emailAddress }),
-          JSON.stringify(encryptedCredentials),
-          'connected',
-          oauth.accountId,
-          oauth.workspaceId,
-        ],
-      );
+      await upsertOAuthChannel({
+        client,
+        accountId: oauth.accountId,
+        workspaceId: oauth.workspaceId,
+        platform: 'email',
+        name: oauth.channelName,
+        metadata: { oauth: true, platform: 'email', gmailAddress: profile.emailAddress },
+        encryptedCredentials,
+        identityKey: 'gmailAddress',
+      });
 
       // LEGAL: native-only channels. The direct Gmail poller streams messages;
       // no external inbox provisioning.

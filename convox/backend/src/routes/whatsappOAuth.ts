@@ -15,6 +15,7 @@ import {
   isWhatsAppConfigured,
 } from '../services/whatsapp';
 import { encryptCredentials, decryptCredentials } from '../utils/crypto';
+import { upsertOAuthChannel } from '../services/channelUpsert';
 // LEGAL: native channels only - external inbox provider removed.
 
 // WhatsApp Meta Cloud API connect (PRD v6.1 FR-3.2.3, D4). ConvoCX owns the
@@ -122,28 +123,24 @@ whatsappOAuthRouter.post('/whatsapp/embedded/connect', authMiddleware(true), asy
     // with app.workspace_id / app.user_id GUCs set for this request; reuse it
     // directly so channel writes are visible to the tenant and never leak.
     const client = req.db ?? (req.app.locals.pg as Pool);
-    await client.query(
-      `INSERT INTO channels (name, platform, platform_metadata, credentials, is_active, connection_status, account_id, workspace_id)
-       VALUES ($1, $2, $3, $4, true, $5, $6, $7)
-       RETURNING id`,
-      [
-        name,
-        'whatsapp',
-        JSON.stringify({
-          oauth: true,
-          embedded: true,
-          platform: 'whatsapp',
-          wabaId,
-          businessName: businessName || waba.name,
-          phoneNumber: resolvedPhoneNumber,
-          phoneNumberId: resolvedPhoneNumberId,
-        }),
-        JSON.stringify(encryptedCredentials),
-        'connected',
-        auth.accountId,
-        auth.workspaceId,
-      ],
-    );
+    await upsertOAuthChannel({
+      client,
+      accountId: auth.accountId,
+      workspaceId: auth.workspaceId,
+      platform: 'whatsapp',
+      name,
+      metadata: {
+        oauth: true,
+        embedded: true,
+        platform: 'whatsapp',
+        wabaId,
+        businessName: businessName || waba.name,
+        phoneNumber: resolvedPhoneNumber,
+        phoneNumberId: resolvedPhoneNumberId,
+      },
+      encryptedCredentials,
+      identityKey: 'phoneNumberId',
+    });
 
     // LEGAL: native-only channels. No external inbox provisioning.
 
