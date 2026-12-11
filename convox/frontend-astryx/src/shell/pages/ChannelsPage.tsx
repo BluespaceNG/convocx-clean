@@ -16,7 +16,6 @@ import {
   DialogHeader,
   DropdownMenu,
   DropdownMenuItem,
-  DropdownMenuDivider,
   Layout,
   LayoutContent,
   TextInput,
@@ -73,8 +72,6 @@ interface DisplayTile {
   embeddedVoice?: boolean;
 }
 
-import { useHashRoute } from '../router';
-import { ComposeConversationDialog } from './ComposeConversation';
 import { platformIcon } from '../../brand/platformIcons';
 import './pages.css';
 
@@ -101,10 +98,7 @@ const FunnelIcon = () => stroke(<path d="M12 3c2.755 0 5.455.232 8.083.678.533.0
 const DotsIcon = () => stroke(<path d="M12 6.75a.75.75 0 1 1 0-1.5.75.75 0 0 1 0 1.5ZM12 12.75a.75.75 0 1 1 0-1.5.75.75 0 0 1 0 1.5ZM12 18.75a.75.75 0 1 1 0-1.5.75.75 0 0 1 0 1.5Z" />);
 const PencilIcon = () => stroke(<path d="m16.862 4.487 1.687-1.688a1.875 1.875 0 1 1 2.652 2.652L10.582 16.07a4.5 4.5 0 0 1-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 0 1 1.13-1.897l8.932-8.931Zm0 0L19.5 7.125M18 14v4.75A2.25 2.25 0 0 1 15.75 21H5.25A2.25 2.25 0 0 1 3 18.75V8.25A2.25 2.25 0 0 1 5.25 6H10" />);
 const RefreshIcon = () => stroke(<path d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0 3.181 3.183a8.25 8.25 0 0 0 13.803-3.7M4.031 9.865a8.25 8.25 0 0 1 13.803-3.7l3.181 3.182m0-4.991v4.99" />);
-const CopyIcon = () => stroke(<path d="M15.75 17.25v3.375c0 .621-.504 1.125-1.125 1.125h-9.75a1.125 1.125 0 0 1-1.125-1.125V7.875c0-.621.504-1.125 1.125-1.125H6.75a9.06 9.06 0 0 1 1.5.124m7.5 10.376h3.375c.621 0 1.125-.504 1.125-1.125V11.25c0-4.46-3.243-8.161-7.5-8.876a9.06 9.06 0 0 0-1.5-.124H9.375c-.621 0-1.125.504-1.125 1.125v3.5m7.5 10.375H9.375a1.125 1.125 0 0 1-1.125-1.125v-9.25m12 6.625v-1.875a3.375 3.375 0 0 0-3.375-3.375h-1.5a1.125 1.125 0 0 1-1.125-1.125v-1.5a3.375 3.375 0 0 0-3.375-3.375H9.75" />);
 const TrashIcon = () => stroke(<path d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0" />);
-const ChartIcon = () => stroke(<path d="M3 13.125C3 12.504 3.504 12 4.125 12h2.25c.621 0 1.125.504 1.125 1.125v6.75C7.5 20.496 6.996 21 6.375 21h-2.25A1.125 1.125 0 0 1 3 19.875v-6.75ZM9.75 8.625c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125v11.25c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 0 1-1.125-1.125V8.625ZM16.5 4.125c0-.621.504-1.125 1.125-1.125h2.25C20.496 3 21 3.504 21 4.125v15.75c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 0 1-1.125-1.125V4.125Z" />);
-const ChatIcon = () => stroke(<path d="M8.625 9.75a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm0 0H8.25m4.125 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm0 0H12m4.125 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm0 0h-.375m-13.5 3.01c0 1.6 1.123 2.994 2.707 3.227 1.087.16 2.185.283 3.293.369V21l4.184-4.183a1.14 1.14 0 0 1 .778-.332 48.294 48.294 0 0 0 5.83-.498c1.585-.233 2.708-1.626 2.708-3.228V6.741c0-1.602-1.123-2.995-2.707-3.228A48.394 48.394 0 0 0 12 3c-2.392 0-4.744.175-7.043.513C3.373 3.746 2.25 5.14 2.25 6.741v6.018Z" />);
 
 /** Platform display metadata — colour tokens from brand.json; unknown
  *  platforms fall back to the neutral badge. */
@@ -119,7 +113,6 @@ export interface ChannelsPageProps {
 
 export function ChannelsPage(_props: ChannelsPageProps) {
   const toast = useToast();
-  const { navigate } = useHashRoute();
   const [channels, setChannels] = useState<Channel[]>([]);
   const [platforms, setPlatforms] = useState<ChannelPlatform[]>([]);
   const [loading, setLoading] = useState(true);
@@ -141,10 +134,6 @@ export function ChannelsPage(_props: ChannelsPageProps) {
   const [renameValue, setRenameValue] = useState('');
   /** Credential patch for the Update dialog (merge semantics on the API). */
   const [renameCreds, setRenameCreds] = useState<Record<string, string>>({});
-  /** + New conversation compose dialog (shared component). composeChannel
-   *  carries the preselect from the card menu. */
-  const [composeOpen, setComposeOpen] = useState(false);
-  const [composeChannel, setComposeChannel] = useState('');
   const [deleting, setDeleting] = useState<Channel | null>(null);
 
   /** B-2 borrow catalog: AllPost workspaces' connected socials for one-click
@@ -177,6 +166,14 @@ export function ChannelsPage(_props: ChannelsPageProps) {
       const [ch, pf] = await Promise.all([api.listChannels(), api.listPlatforms()]);
       setChannels(ch.channels);
       setPlatforms(pf.platforms);
+      // Service liveness (Mixpost is_service_active.*): probe each OAuth
+      // backend once so unconfigured providers hide their tiles + show the
+      // unconfigured notice instead of dead buttons.
+      void Promise.allSettled([
+        api.oauthStatus('meta').then((s) => setServiceCfg((p) => ({ ...p, meta: s.configured }))),
+        api.oauthStatus('gmail').then((s) => setServiceCfg((p) => ({ ...p, gmail: s.configured }))),
+        api.whatsappEmbeddedConfig().then((s) => setServiceCfg((p) => ({ ...p, whatsapp: s.configured }))),
+      ]);
     } catch (err: unknown) {
       toast({ body: err instanceof Error ? err.message : 'Failed to load channels', type: 'error' });
     } finally {
@@ -354,16 +351,25 @@ export function ChannelsPage(_props: ChannelsPageProps) {
     }
   }, []);
 
+  /** Live service config (Mixpost is_service_active.* parity): OAuth tiles
+   *  only render when their backend is configured; otherwise an unconfigured
+   *  notice shows instead of dead tiles. */
+  const [serviceCfg, setServiceCfg] = useState<{
+    meta: boolean | null; gmail: boolean | null; whatsapp: boolean | null;
+  }>({ meta: null, gmail: null, whatsapp: null });
+
   const tiles: DisplayTile[] = useMemo(() => {
     const byId = new Map(platforms.map((p) => [p.id, p]));
     const out: DisplayTile[] = [];
     const email = byId.get('email');
     if (email) {
-      out.push({
-        syntheticId: 'gmail', backendId: 'email', name: 'Google Workspace',
-        description: 'Gmail via Google — one click, no passwords.',
-        fields: [], oauthKind: 'gmail', oauthLabel: 'Google',
-      });
+      if (serviceCfg.gmail !== false) {
+        out.push({
+          syntheticId: 'gmail', backendId: 'email', name: 'Google Workspace',
+          description: 'Gmail via Google — one click, no passwords.',
+          fields: [], oauthKind: 'gmail', oauthLabel: 'Google',
+        });
+      }
       out.push({
         syntheticId: 'email_custom', backendId: 'email', name: 'Custom email (IMAP/SMTP)',
         description: 'Any mailbox via IMAP/SMTP — manual credentials.',
@@ -371,7 +377,7 @@ export function ChannelsPage(_props: ChannelsPageProps) {
       });
     }
     const wa = byId.get('whatsapp');
-    if (wa) {
+    if (wa && serviceCfg.whatsapp !== false) {
       out.push({
         syntheticId: 'whatsapp', backendId: 'whatsapp', name: 'WhatsApp',
         description: 'WhatsApp Business via Embedded Signup — one click.',
@@ -560,31 +566,30 @@ export function ChannelsPage(_props: ChannelsPageProps) {
     setOauthReady({ status: 'unchecked' });
   };
 
-  const copy = async (value: string, label: string) => {
-    try {
-      await navigator.clipboard.writeText(value);
-      toast({ body: `${label} copied` });
-    } catch {
-      toast({ body: 'Copy failed', type: 'error' });
-    }
-  };
-
   return (
-    <div className="ccx-channels">
+    <div className="ccx-channels ccx-page">
+      <div className="ccx-page__header" data-testid="channels-page-header">
+        <div className="ccx-page__title-wrap">
+          <h1 className="ccx-page__title">Social Accounts</h1>
+          <p className="ccx-page__desc">Connect a social account you&apos;d like to manage.</p>
+        </div>
+        <div className="ccx-page__actions">
+          <Button
+            label="Add account"
+            icon={<PlusIcon />}
+            variant="primary"
+            onClick={() => {
+              setConnectOpen(true);
+              setSelectedPlatform(null);
+              setSelectedTile(null);
+              setCredentials({});
+              setOauthReady({ status: 'unchecked' });
+            }}
+            data-testid="channels-connect"
+          />
+        </div>
+      </div>
       <div className="ccx-channels__toolbar">
-        <Button
-          label="Connect account"
-          icon={<PlusIcon />}
-          variant="primary"
-          onClick={() => {
-            setConnectOpen(true);
-            setSelectedPlatform(null);
-            setSelectedTile(null);
-            setCredentials({});
-            setOauthReady({ status: 'unchecked' });
-          }}
-          data-testid="channels-connect"
-        />
         <div className="ccx-channels__toolbar-end">
           <div className="ccx-channels__search">
             <SearchIcon />
@@ -683,17 +688,12 @@ export function ChannelsPage(_props: ChannelsPageProps) {
                   }}
                 >
                   <DropdownMenuItem
-                    label="New conversation"
-                    icon={<ChatIcon />}
-                    onClick={() => {
-                      setComposeChannel(channel.id);
-                      setComposeOpen(true);
-                    }}
+                    label="Re-authenticate"
+                    icon={<RefreshIcon />}
+                    onClick={() => void reauthenticate(channel)}
                   />
-                  <DropdownMenuItem label="Analytics" icon={<ChartIcon />} onClick={() => navigate('#/reports')} />
-                  <DropdownMenuDivider />
                   <DropdownMenuItem
-                    label="Update"
+                    label="Edit suffix"
                     icon={<PencilIcon />}
                     onClick={() => {
                       setRenaming(channel);
@@ -702,19 +702,6 @@ export function ChannelsPage(_props: ChannelsPageProps) {
                       setRenameCreds({});
                     }}
                   />
-                  <DropdownMenuItem
-                    label="Re-authenticate"
-                    icon={<RefreshIcon />}
-                    onClick={() => void reauthenticate(channel)}
-                  />
-                  <DropdownMenuDivider />
-                  <DropdownMenuItem label="Usage in API" isDisabled />
-                  <DropdownMenuItem
-                    label="Copy ID"
-                    icon={<CopyIcon />}
-                    onClick={() => void copy(channel.id, 'Channel ID')}
-                  />
-                  <DropdownMenuDivider />
                   <DropdownMenuItem
                     label="Delete"
                     variant="destructive"
@@ -731,8 +718,8 @@ export function ChannelsPage(_props: ChannelsPageProps) {
                 >
                   {channel.name.charAt(0).toUpperCase()}
                 </span>
-                {/* Provider glyph badge (Mixpost: small icon chip overlapping
-                    the avatar's bottom-right), not a platform initial. */}
+                {/* Provider glyph badge (Mixpost Account.vue: icon chip on the
+                    avatar corner), not a platform initial. */}
                 <span
                   className="ccx-channels__badge ccx-channels__badge--provider"
                   style={{ color: platformIcon(channel.platform).color }}
@@ -740,18 +727,19 @@ export function ChannelsPage(_props: ChannelsPageProps) {
                 >
                   {platformIcon(channel.platform).icon}
                 </span>
+                {channel.connectionStatus !== 'connected' && (
+                  <span
+                    className="ccx-channels__unauth"
+                    title="Unauthorized — re-authenticate your account"
+                    data-testid="channels-card-unauth"
+                    aria-label="Unauthorized"
+                  />
+                )}
               </div>
               <div className="ccx-channels__name" title={channel.name}>{channel.name}</div>
-              <div className="ccx-channels__chip">
-                {channel.platform === 'facebook' ? 'Facebook Page'
-                  : channel.platform === 'instagram' ? 'Instagram'
-                  : channel.platform}
+              <div className="ccx-channels__added">
+                Added {channel.createdAt ? new Date(channel.createdAt).toLocaleDateString() : 'recently'}
               </div>
-              {channel.connectionStatus !== 'connected' && (
-                <div className="ccx-channels__status" data-testid="channels-card-status">
-                  {channel.connectionError || channel.connectionStatus}
-                </div>
-              )}
             </div>
           ))}
         </div>
@@ -842,20 +830,25 @@ export function ChannelsPage(_props: ChannelsPageProps) {
         )}
       </div>
 
-      {/* Connect flow: split tiles → direct OAuth or single-action form.
-          Facebook/Instagram/Gmail tiles launch OAuth on click (no form).
-          WhatsApp chat / WhatsApp Voice are separate tiles, each with its own
-          single Embedded-Signup button. Custom email is its own manual tile. */}
+      {/* Connect flow (Mixpost AddAccount modal parity): one modal lists
+          only configured providers; unconfigured backends collapse into a
+          single notice instead of dead tiles. */}
       <Dialog
         isOpen={connectOpen}
         onOpenChange={(open) => { setConnectOpen(open); if (!open) closeConnect(); }}
         data-testid="channels-connect-dialog"
       >
         <Layout
-          header={<DialogHeader title={selectedTile ? `Connect ${selectedTile.name}` : 'Connect account'} onOpenChange={() => closeConnect()} />}
+          header={<DialogHeader title={selectedTile ? `Connect ${selectedTile.name}` : 'Add account'} onOpenChange={() => closeConnect()} />}
           content={
             <LayoutContent><div className="ccx-channels__dialog-body">
           {!selectedTile ? (
+            <>
+            {(serviceCfg.meta === false || serviceCfg.gmail === false || serviceCfg.whatsapp === false) && (
+              <p className="ccx-channels__cred-desc" data-testid="channels-unconfigured-notice">
+                Some providers aren&apos;t configured on this workspace yet — ask an admin to set them up.
+              </p>
+            )}
             <div className="ccx-channels__platform-grid" data-testid="channels-platform-grid">
               {tiles.map((tile) => (
                 <button
@@ -879,6 +872,7 @@ export function ChannelsPage(_props: ChannelsPageProps) {
                 </button>
               ))}
             </div>
+            </>
           ) : (
             <form
               className="ccx-channels__cred-form"
@@ -943,13 +937,6 @@ export function ChannelsPage(_props: ChannelsPageProps) {
           }
         />
       </Dialog>
-
-      <ComposeConversationDialog
-        open={composeOpen}
-        initialChannelId={composeChannel}
-        onOpenChange={setComposeOpen}
-      />
-
 
 
       {/* Rename */}

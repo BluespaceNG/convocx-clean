@@ -205,10 +205,27 @@
   padding: 2px 8px;
 }
 
-.ccx-channels__status {
-  margin-top: 6px;
-  font-size: 11px;
-  color: var(--status-danger-fg);
+/* Mixpost Account.vue parity: white ring avatar + red-dot unauthorized
+ * top-left (not a bottom status line). Name + Added line underneath. */
+.ccx-channels__avatar {
+  border: 2px solid var(--color-background-card);
+  outline: 2px solid var(--color-border);
+}
+
+.ccx-channels__unauth {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--status-danger-fg);
+}
+
+.ccx-channels__added {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--color-text-secondary);
 }
 
 
@@ -2711,4 +2728,41 @@
   .ccx-adminconsole {
     grid-template-columns: 1fr;
   }
+}
+
+/* Page header rhythm (Mixpost PageHeader: title + description, actions right). */
+.ccx-page__header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 0 24px;
+  margin-bottom: 24px;
+}
+
+.ccx-page__title {
+  font-size: 20px;
+  font-weight: 600;
+  margin: 0;
+}
+
+.ccx-page__desc {
+  margin: 4px 0 0;
+  font-size: 14px;
+  color: var(--color-text-secondary);
+}
+
+.ccx-page__actions {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+/* Channel action buttons (Mixpost parity: uppercase micro-labels). */
+.ccx-channels__dialog-body .ccx-channels__cred-actions .astryx-btn,
+.ccx-page__actions .astryx-btn {
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-size: 12px;
+  font-weight: 600;
 }

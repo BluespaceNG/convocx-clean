@@ -105,14 +105,32 @@ describe('ChannelsPage (AllPost Social Accounts parity)', () => {
     expect(screen.getAllByTestId('channels-card').length).toBe(1);
   });
 
-  it('card menu exposes Update, Re-authenticate, Copy ID and Delete', async () => {
+  it('card menu exposes Update, Edit suffix and Delete (Mixpost parity)', async () => {
     render(<Harness><ChannelsPage /></Harness>);
     await waitFor(() => expect(screen.getByTestId('channels-grid')).toBeTruthy(), { timeout: 3000 });
     fireEvent.click(screen.getByTestId('channels-card-menu-ch-1').querySelector('button') ?? screen.getByTestId('channels-card-menu-ch-1'));
-    expect(await screen.findByRole('menuitem', { name: 'Update' })).toBeTruthy();
-    expect(screen.getByRole('menuitem', { name: 'Re-authenticate' })).toBeTruthy();
-    expect(screen.getByRole('menuitem', { name: 'Copy ID' })).toBeTruthy();
+    expect(await screen.findByRole('menuitem', { name: 'Re-authenticate' })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'Edit suffix' })).toBeTruthy();
     expect(screen.getByRole('menuitem', { name: 'Delete' })).toBeTruthy();
+    expect(screen.queryByRole('menuitem', { name: 'Copy ID' })).toBeNull();
+  });
+
+  it('cards show Added line and red-dot unauthorized badge (Mixpost parity)', async () => {
+    const withDown = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/api/channels' || url.startsWith('/api/channels?')) {
+        return new Response(JSON.stringify({ channels: [
+          channels[0],
+          { ...channels[1], connectionStatus: 'disconnected', connectionError: 'Token expired' },
+        ] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return (fetchMock as ReturnType<typeof vi.fn>)(input, init);
+    });
+    vi.stubGlobal('fetch', withDown);
+    render(<Harness><ChannelsPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('channels-grid')).toBeTruthy(), { timeout: 3000 });
+    expect(screen.getAllByText(/Added /).length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByTestId('channels-card-unauth')).toBeTruthy();
   });
 
   it('connect flow splits email Gmail/custom; WhatsApp launches in one step with no voice tile', async () => {
@@ -122,6 +140,9 @@ describe('ChannelsPage (AllPost Social Accounts parity)', () => {
       if (url.endsWith('/api/channels/oauth/whatsapp/embedded/config')) {
         calls.push(url);
         return new Response(JSON.stringify({ configured: true, appId: 'app-1', version: 'v21.0' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.endsWith('/api/channels/oauth/status') || url.endsWith('/api/channels/oauth/gmail/status')) {
+        return new Response(JSON.stringify({ platform: 'x', configured: true }), { status: 200, headers: { 'Content-Type': 'application/json' } });
       }
       return (fetchMock as ReturnType<typeof vi.fn>)(input, init);
     });
@@ -137,9 +158,10 @@ describe('ChannelsPage (AllPost Social Accounts parity)', () => {
     expect(screen.getByTestId('channels-platform-email_custom')).toBeTruthy();
     // WhatsApp tile: single step — embedded config checked directly, no
     // credential form and no intermediate dialog on the happy path.
+    // (load() probes config on mount + pickTile fetches live: >=1 call.)
     fireEvent.click(screen.getByTestId('channels-platform-whatsapp'));
     await waitFor(() => {
-      expect(calls.length).toBe(1);
+      expect(calls.length).toBeGreaterThanOrEqual(1);
     });
     expect(screen.queryByTestId('channels-field-botToken')).toBeNull();
     expect(screen.queryByTestId('channels-connect-submit')).toBeNull();
@@ -258,7 +280,7 @@ describe('ChannelsPage (AllPost Social Accounts parity)', () => {
     render(<Harness><ChannelsPage /></Harness>);
     await waitFor(() => expect(screen.getByTestId('channels-grid')).toBeTruthy(), { timeout: 3000 });
     fireEvent.click(screen.getByTestId('channels-card-menu-ch-1').querySelector('button') ?? screen.getByTestId('channels-card-menu-ch-1'));
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Update' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit suffix' }));
     const scopes = await screen.findByTestId('channels-granted-scopes');
     expect(scopes.textContent).toContain('pages_messaging');
     expect(scopes.textContent).toContain('instagram_basic');
@@ -813,7 +835,7 @@ describe('ChannelsPage Update dialog (credential fix flow)', () => {
     render(<Harness><ChannelsPage /></Harness>);
     await waitFor(() => expect(screen.getByTestId('channels-grid')).toBeTruthy(), { timeout: 3000 });
     fireEvent.click(screen.getByTestId('channels-card-menu-ch-1').querySelector('button') ?? screen.getByTestId('channels-card-menu-ch-1'));
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Update' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit suffix' }));
     // The Update dialog shows the platform's credential fields (empty = unchanged).
     expect(await screen.findByTestId('channels-update-botToken')).toBeTruthy();
     fireEvent.change(screen.getByTestId('channels-update-botToken'), { target: { value: 'new-bot-token' } });
