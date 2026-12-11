@@ -132,6 +132,7 @@
   min-height: 148px;
 }
 
+.ccx-channels__card > .ccx-channels__card-menu,
 .ccx-channels__card > [data-testid^='channels-card-menu'] {
   position: absolute;
   top: 6px;
@@ -175,6 +176,16 @@
   box-sizing: content-box;
 }
 
+/* Provider-glyph badge (Mixpost: icon chip overlapping avatar corner). */
+.ccx-channels__badge--provider {
+  background: var(--color-background-card);
+}
+
+.ccx-channels__badge--provider svg {
+  width: 14px;
+  height: 14px;
+}
+
 .ccx-channels__name {
   font-size: 14px;
   font-weight: 600;
@@ -198,6 +209,15 @@
   margin-top: 6px;
   font-size: 11px;
   color: var(--status-danger-fg);
+}
+
+/* Removed-channels audit (collapsed by default — history without clutter). */
+.ccx-channels__removed {
+  margin-top: 14px;
+}
+
+.ccx-channels__card--removed {
+  opacity: 0.75;
 }
 
 .ccx-channels__state {
