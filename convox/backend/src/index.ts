@@ -42,6 +42,7 @@ import { syncBorrowedInbox } from './services/allpostInbox';
 import { allpostEnabled, createMixpostQueryFn } from './services/allpost';
 import { createWebSocketServer } from './ws/server';
 import { requestIdMiddleware } from './middleware/requestId';
+import { oauthSettingsMiddleware } from './middleware/oauthSettings';
 import { metricsMiddleware } from './middleware/metrics';
 import { generalLimiter } from './middleware/rateLimit';
 import { metricsRouter } from './routes/metrics';
@@ -87,6 +88,11 @@ app.use(
 app.use(express.urlencoded({ limit: config.maxBodySize, extended: true }));
 
 app.use(generalLimiter);
+
+// Hydrate admin-managed OAuth credentials (platform_settings `oauth.*`) onto
+// config before any router can build an authorize URL or exchange a token —
+// Mixpost ServiceManager parity (DB-stored service config, env fallback).
+app.use(oauthSettingsMiddleware as unknown as RequestHandler);
 
 app.use('/api/metrics', metricsRouter);
 app.use('/api/health', healthRouter);
