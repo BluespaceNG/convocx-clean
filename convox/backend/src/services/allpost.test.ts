@@ -196,6 +196,20 @@ describe('allpost SSO service', () => {
       expect(mixpostProviderToPlatform('nope')).toBeNull();
     });
 
+    it('flags inbox capability per platform (verified, not assumed)', async () => {
+      const { inboxCapability, isBorrowable } = await import('./allpost');
+      expect(inboxCapability('facebook')).toMatchObject({ messaging: true, comments: true });
+      expect(inboxCapability('instagram')).toMatchObject({ messaging: true, comments: true });
+      expect(inboxCapability('whatsapp')).toMatchObject({ messaging: true, comments: false });
+      // X: mentions only — DMs need dm.read + paid tier, never implemented
+      expect(inboxCapability('twitter')).toMatchObject({ messaging: true, comments: false });
+      expect(inboxCapability('tiktok')).toMatchObject({ messaging: false, comments: false });
+      expect(inboxCapability('linkedin')).toMatchObject({ messaging: false, comments: false });
+      expect(isBorrowable('facebook')).toBe(true);
+      expect(isBorrowable('tiktok')).toBe(false);
+      expect(isBorrowable('linkedin_page')).toBe(false);
+    });
+
     it('resolves the SSO caller Mixpost user id, null when never linked', async () => {
       const { providerUserIdForConvoxUser } = await import('./allpost');
       const hit = { query: vi.fn(async () => ({ rows: [{ provider_user_id: '42' }] })) } as unknown as Pool;

@@ -150,6 +150,10 @@ export function ChannelsPage(_props: ChannelsPageProps) {
     platform: string | null;
     manageable: boolean;
     manageUrl: string;
+    inboxCapable?: boolean;
+    capabilityNote?: string;
+    adminEnabled?: boolean;
+    borrowable?: boolean;
   }
   const [borrowed, setBorrowed] = useState<
     | { status: 'idle' }
@@ -812,13 +816,23 @@ export function ChannelsPage(_props: ChannelsPageProps) {
                     Needs re-auth in AllPost
                   </div>
                 )}
+                {a.inboxCapable === false && (
+                  <div className="ccx-channels__status" data-testid={`borrow-nocap-${a.uuid}`}>
+                    No inbox for {a.provider} yet{a.capabilityNote ? ` — ${a.capabilityNote}` : ''}. Manage in AllPost.
+                  </div>
+                )}
+                {a.inboxCapable !== false && a.adminEnabled === false && (
+                  <div className="ccx-channels__status" data-testid={`borrow-disabled-${a.uuid}`}>
+                    Disabled by admin in Services — ask them to enable {a.platform}.
+                  </div>
+                )}
                 <div className="ccx-borrow__actions">
                   <Button
                     label={linkingUuid === a.uuid ? 'Linking…' : 'Use in inbox'}
                     variant="primary"
                     size="sm"
                     width="fill"
-                    isDisabled={linkingUuid !== null}
+                    isDisabled={linkingUuid !== null || a.borrowable === false}
                     onClick={() => void linkBorrowed(a)}
                     data-testid={`borrow-link-${a.uuid}`}
                   />

@@ -234,7 +234,8 @@ describe('ChannelsPage (AllPost Social Accounts parity)', () => {
       const url = String(input);
       if (url.startsWith('/api/channels/allpost-accounts')) {
         return new Response(JSON.stringify({ accounts: [
-          { uuid: 'a-1', workspaceUuid: 'w-1', name: 'Bluespace', username: 'bluespace', provider: 'facebook_page', providerId: '109', avatarUrl: null, authorized: true, platform: 'facebook', manageable: true, manageUrl: 'https://app.allpost.co/in/accounts' },
+          { uuid: 'a-1', workspaceUuid: 'w-1', name: 'Bluespace', username: 'bluespace', provider: 'facebook_page', providerId: '109', avatarUrl: null, authorized: true, platform: 'facebook', manageable: true, manageUrl: 'https://app.allpost.co/in/accounts', inboxCapable: true, capabilityNote: 'Messenger + post comments', adminEnabled: true, borrowable: true },
+          { uuid: 't-9', workspaceUuid: 'w-1', name: 'Clips', username: null, provider: 'tiktok', providerId: 'TT1', avatarUrl: null, authorized: true, platform: 'tiktok', manageable: true, manageUrl: 'https://app.allpost.co/in/accounts', inboxCapable: false, capabilityNote: 'Publishing only', adminEnabled: true, borrowable: false },
         ] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
       }
       return (fetchMock as ReturnType<typeof vi.fn>)(input, init);
@@ -249,6 +250,24 @@ describe('ChannelsPage (AllPost Social Accounts parity)', () => {
       expect(posts.length).toBe(1);
       expect(String(posts[0][1]?.body)).toContain('a-1');
     });
+  });
+
+  it('borrow section explains publishing-only accounts instead of hiding them', async () => {
+    const withTik = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith('/api/channels/allpost-accounts')) {
+        return new Response(JSON.stringify({ accounts: [
+          { uuid: 't-9', workspaceUuid: 'w-1', name: 'Clips', username: null, provider: 'tiktok', providerId: 'TT1', avatarUrl: null, authorized: true, platform: 'tiktok', manageable: true, manageUrl: 'https://app.allpost.co/in/accounts', inboxCapable: false, capabilityNote: 'Publishing only', adminEnabled: true, borrowable: false },
+        ] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return (fetchMock as ReturnType<typeof vi.fn>)(input, init);
+    });
+    vi.stubGlobal('fetch', withTik);
+    const { unmount } = render(<Harness><ChannelsPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('borrow-grid')).toBeTruthy(), { timeout: 3000 });
+    expect(screen.getByTestId('borrow-row-t-9').textContent).toContain('Publishing only');
+    expect((screen.getByTestId('borrow-link-t-9') as HTMLButtonElement).disabled).toBe(true);
+    unmount();
   });
 
   it('borrow section explains when SSO was never linked', async () => {
@@ -320,7 +339,12 @@ describe('ServicesPage (admin OAuth services)', () => {
     expect(screen.queryByTestId('services-item-shlink')).toBeNull();
     expect(screen.getByTestId('services-item-telegram')).toBeTruthy();
     expect(screen.getByTestId('services-item-voice')).toBeTruthy();
-    expect(screen.queryByTestId('services-item-pinterest')).toBeNull();
+    // Publishing-only networks now listed honestly with their note.
+    expect(screen.getByTestId('services-item-pinterest')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('services-item-pinterest'));
+    expect(await screen.findByTestId('services-capability-pinterest')).toBeTruthy();
+    expect(screen.getByTestId('services-capability-note-pinterest').textContent).toContain('Publishing only');
+    fireEvent.click(screen.getByTestId('services-item-whatsapp'));
     // whatsapp selected by default (first messaging provider): saved config loaded
     await waitFor(() => expect((screen.getByTestId('services-whatsapp-appid') as HTMLInputElement).value).toBe('123'));
     expect((screen.getByTestId('services-whatsapp-secret') as HTMLInputElement).type).toBe('password');
