@@ -203,10 +203,11 @@ describe('ConvoCX Astryx app (CON-845)', () => {
     expect(screen.getByTestId('login-session-expired').textContent).toMatch(/session expired/i);
   });
 
-  it('renders the four-pane inbox shell once authenticated, light default', async () => {
+  it('renders the four-region inbox shell once authenticated, light default', async () => {
     render(<AuthenticatedHarness initialMode="light" />);
     await waitFor(() => expect(screen.getByTestId('inbox-queue')).toBeTruthy(), { timeout: 3000 });
     expect(screen.getByTestId('inbox-thread')).toBeTruthy();
+    expect(screen.getByTestId('inbox-side')).toBeTruthy();
     expect(screen.getByTestId('inbox-details')).toBeTruthy();
     // Select the seeded conversation to expose the composer + contact pane.
     const row = await waitFor(() => screen.getByTestId('inbox-queue-row'), { timeout: 3000 });
