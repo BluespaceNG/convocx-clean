@@ -183,13 +183,16 @@ describe('metaOAuthRouter', () => {
       expect(res.status).toBe(302);
       expect(res.headers.location).toContain('meta=connected');
       // Scope capture: the granted list lands on platform_metadata.
+      // Upsert (dedupe fix): write is INSERT (new asset) or UPDATE (reconnect);
+      // name is param 0 in both, platform_metadata param 2 (insert) / 1 (update).
       const insert = queries.find((q) => q.sql.includes('INSERT INTO channels'));
-      expect(insert).toBeDefined();
-      const metadata = JSON.parse(String(insert!.params[2]));
+      const write = insert ?? queries.find((q) => q.sql.includes('UPDATE channels'));
+      expect(write).toBeDefined();
+      const metadata = JSON.parse(String(write!.params[insert ? 2 : 1]));
       expect(metadata.grantedScopes).toEqual(['instagram_basic', 'instagram_manage_messages']);
       expect(typeof metadata.grantedAt).toBe('string');
       // Profile naming (Mixpost parity): name follows the granted IG profile.
-      expect(String(insert!.params[0])).toContain('convocx');
+      expect(String(write!.params[0])).toContain('convocx');
       expect(metadata.pageId).toBe('page-1');
       expect(metadata.pageName).toBe('ConvoCX');
       expect(metadata.instagramAccountId).toBe('ig-1');
@@ -229,8 +232,9 @@ describe('metaOAuthRouter', () => {
 
       expect(res.status).toBe(302);
       const insert = queries.find((q) => q.sql.includes('INSERT INTO channels'));
-      expect(String(insert!.params[0])).toBe('Messenger — Google Business Group Abeokuta');
-      expect(JSON.parse(String(insert!.params[2])).pageId).toBe('page-9');
+      const write = insert ?? queries.find((q) => q.sql.includes('UPDATE channels'));
+      expect(String(write!.params[0])).toBe('Messenger — Google Business Group Abeokuta');
+      expect(JSON.parse(String(write!.params[insert ? 2 : 1])).pageId).toBe('page-9');
     });
 
     it('redirects to denied when Meta returns an error', async () => {

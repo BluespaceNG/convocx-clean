@@ -7,6 +7,7 @@ import { config } from '../config';
 import { resolveOAuthRedirectUri } from '../services/oauthHosts';
 import { logger } from '../config/logger';
 import { encryptCredentials } from '../utils/crypto';
+import { upsertOAuthChannel } from '../services/channelUpsert';
 import { validate } from '../validation';
 import { oauthAuthorizeSchema } from '../validation/channels';
 import { buildTikTokAuthorizeUrl, exchangeTikTokCode, isTikTokConfigured } from '../services/tiktokdm';
@@ -113,11 +114,17 @@ tiktokOAuthRouter.get('/tiktok/callback', async (req: AuthenticatedRequest, res:
     try {
       await client.query('SELECT set_config($1, $2, false)', ['app.workspace_id', oauth.workspaceId]);
       await client.query('SELECT set_config($1, $2, false)', ['app.user_id', oauth.userId]);
-      await client.query(
-        `INSERT INTO channels (name, platform, platform_metadata, credentials, is_active, connection_status, account_id, workspace_id)
-         VALUES ($1, $2, $3, $4, true, $5, $6, $7) RETURNING id`,
-        ['TikTok — connecting…', 'tiktok', JSON.stringify({ oauth: true, platform: 'tiktok', dmAdapter: 'business-messaging', grantedAt: new Date().toISOString() }), JSON.stringify(encrypted), 'connected', oauth.accountId, oauth.workspaceId],
-      );
+      // TikTok metadata has no asset identity yet; dedupe at platform level:
+      // one OAuth TikTok channel per account.
+      await upsertOAuthChannel({
+        client,
+        accountId: oauth.accountId,
+        workspaceId: oauth.workspaceId,
+        platform: 'tiktok',
+        name: 'TikTok — connecting…',
+        metadata: { oauth: true, platform: 'tiktok', dmAdapter: 'business-messaging', grantedAt: new Date().toISOString() },
+        encryptedCredentials: encrypted,
+      });
     } finally {
       await client.query("SELECT set_config('app.workspace_id', NULL, false)").catch(() => {});
       await client.query("SELECT set_config('app.user_id', NULL, false)").catch(() => {});

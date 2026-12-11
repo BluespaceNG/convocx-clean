@@ -172,9 +172,10 @@ describe('gmailOAuth routes', () => {
       expect(res.status).toBe(302);
       expect(res.headers.location).toContain('email=connected');
       const insertCall = client.query.mock.calls.find((c: any) => c[0].includes('INSERT INTO channels'));
-      expect(insertCall).toBeTruthy();
+      const writeCall = insertCall ?? client.query.mock.calls.find((c: any) => c[0].includes('UPDATE channels'));
+      expect(writeCall).toBeTruthy();
       // Values: [name, platform, platform_metadata, credentials, 'connected', account_id, workspace_id]
-      expect(insertCall[1][1]).toBe('email');
+      expect(insertCall ? writeCall[1][1] : JSON.parse(writeCall[1][1]).platform).toBe('email');
     });
   });
 });

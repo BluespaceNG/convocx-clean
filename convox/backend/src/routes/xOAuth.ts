@@ -7,6 +7,7 @@ import { config } from '../config';
 import { resolveOAuthRedirectUri } from '../services/oauthHosts';
 import { logger } from '../config/logger';
 import { encryptCredentials, decryptCredentials } from '../utils/crypto';
+import { upsertOAuthChannel } from '../services/channelUpsert';
 import { validate } from '../validation';
 import { oauthAuthorizeSchema } from '../validation/channels';
 import {
@@ -121,11 +122,17 @@ xOAuthRouter.get('/x/callback', async (req: AuthenticatedRequest, res: Response)
     try {
       await client.query('SELECT set_config($1, $2, false)', ['app.workspace_id', oauth.workspaceId]);
       await client.query('SELECT set_config($1, $2, false)', ['app.user_id', oauth.userId]);
-      await client.query(
-        `INSERT INTO channels (name, platform, platform_metadata, credentials, is_active, connection_status, account_id, workspace_id)
-         VALUES ($1, $2, $3, $4, true, $5, $6, $7) RETURNING id`,
-        ['X — connecting…', 'twitter', JSON.stringify({ oauth: true, platform: 'twitter', dmAdapter: 'x-v2', grantedAt: new Date().toISOString() }), JSON.stringify(encrypted), 'connected', oauth.accountId, oauth.workspaceId],
-      );
+      // X metadata has no asset identity yet (profile fetch lands later);
+      // dedupe at platform level: one OAuth X channel per account.
+      await upsertOAuthChannel({
+        client,
+        accountId: oauth.accountId,
+        workspaceId: oauth.workspaceId,
+        platform: 'twitter',
+        name: 'X — connecting…',
+        metadata: { oauth: true, platform: 'twitter', dmAdapter: 'x-v2', grantedAt: new Date().toISOString() },
+        encryptedCredentials: encrypted,
+      });
     } finally {
       await client.query("SELECT set_config('app.workspace_id', NULL, false)").catch(() => {});
       await client.query("SELECT set_config('app.user_id', NULL, false)").catch(() => {});

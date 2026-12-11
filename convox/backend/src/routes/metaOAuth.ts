@@ -17,6 +17,7 @@ import {
   getAppVerificationStatus,
 } from '../services/metaGraph';
 import { encryptCredentials } from '../utils/crypto';
+import { upsertOAuthChannel } from '../services/channelUpsert';
 // LEGAL: native channels only - external inbox provider removed.
 import { validate } from '../validation';
 import { oauthAuthorizeSchema } from '../validation/channels';
@@ -211,31 +212,32 @@ metaOAuthRouter.get('/callback', async (req: AuthenticatedRequest, res: Response
     try {
       await client.query('SELECT set_config($1, $2, false)', ['app.workspace_id', oauth.workspaceId]);
       await client.query('SELECT set_config($1, $2, false)', ['app.user_id', oauth.userId]);
-      await client.query(
-        `INSERT INTO channels (name, platform, platform_metadata, credentials, is_active, connection_status, account_id, workspace_id)
-         VALUES ($1, $2, $3, $4, true, $5, $6, $7)
-         RETURNING id`,
-        [
-          finalChannelName,
-          oauth.platform,
-          JSON.stringify({
-            oauth: true,
-            platform: oauth.platform,
-            grantedScopes,
-            grantedAt: new Date().toISOString(),
-            // Profile identity (Mixpost parity) — card shows the granted
-            // Page/profile; stored for matching + future renames.
-            pageId,
-            pageName: grantedPage?.name ?? null,
-            instagramAccountId: instagramAccountId || null,
-            instagramUsername: instagramUsername || null,
-          }),
-          JSON.stringify(encryptedCredentials),
-          'connected',
-          oauth.accountId,
-          oauth.workspaceId,
-        ],
-      );
+
+      const channelMetadata = {
+        oauth: true,
+        platform: oauth.platform,
+        grantedScopes,
+        grantedAt: new Date().toISOString(),
+        // Profile identity (Mixpost parity) — card shows the granted
+        // Page/profile; stored for matching + future renames.
+        pageId,
+        pageName: grantedPage?.name ?? null,
+        instagramAccountId: instagramAccountId || null,
+        instagramUsername: instagramUsername || null,
+      };
+
+      // Upsert by provider identity: reconnecting the same Page/IG account
+      // refreshes the existing channel row instead of duplicating it.
+      await upsertOAuthChannel({
+        client,
+        accountId: oauth.accountId,
+        workspaceId: oauth.workspaceId,
+        platform: oauth.platform,
+        name: finalChannelName,
+        metadata: channelMetadata,
+        encryptedCredentials,
+        identityKey: 'pageId',
+      });
 
       // LEGAL: native-only channels. No external inbox provisioning.
       // All channel writes run on the same GUC-carrying client so RLS policy
