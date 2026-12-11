@@ -79,6 +79,32 @@ export const config = {
       .filter(Boolean),
   },
 
+  x: {
+    // X DM adapter (OAuth 2.0 PKCE user context, pay-per-use $0.010/DM read).
+    // Empty until the X developer app is approved + budget exists; until
+    // then channels stay manual-key and inbound stays mentions-only.
+    clientId: process.env.X_CLIENT_ID || process.env.TWITTER_CLIENT_ID || '',
+    clientSecret: process.env.X_CLIENT_SECRET || process.env.TWITTER_CLIENT_SECRET || '',
+    redirectUri: process.env.X_OAUTH_REDIRECT_URI || '',
+    allowedHosts: (process.env.X_ALLOWED_HOSTS || 'staging.convocx.com,inbox.allpost.co')
+      .split(',')
+      .map((h) => h.trim().toLowerCase())
+      .filter(Boolean),
+  },
+
+  tiktok: {
+    // TikTok Business Messaging (open beta, VBA + privacy review).
+    clientKey: process.env.TIKTOK_CLIENT_KEY || '',
+    clientSecret: process.env.TIKTOK_CLIENT_SECRET || '',
+    redirectUri: process.env.TIKTOK_OAUTH_REDIRECT_URI || '',
+  },
+  bluesky: {
+    // Bluesky chat.bsky poller: handle + app password WITH the DM grant
+    // (baked in at creation; without it every call is "Bad token scope").
+    handle: process.env.BLUESKY_HANDLE || '',
+    appPassword: process.env.BLUESKY_APP_PASSWORD || '',
+  },
+
   encryptionKey: process.env.ENCRYPTION_KEY || '',
 
   allpost: {

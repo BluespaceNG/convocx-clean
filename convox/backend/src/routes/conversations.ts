@@ -285,6 +285,72 @@ conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (re
         return;
       }
 
+      if (channel.rows[0].platform === 'twitter') {
+        // Native X DM send (OAuth user context). Falls back to honest 422
+        // when the channel predates X OAuth (manual keys only).
+        const { sendXDM } = await import('../services/xdm.js');
+        const { getXAccessToken } = await import('./xOAuth.js');
+        const creds = channel.rows[0].credentials as Record<string, unknown>;
+        const token = await getXAccessToken(creds);
+        if (!token || typeof creds.accessToken !== 'string') {
+          res.status(422).json({
+            error: 'This X channel uses manual keys — reconnect via X OAuth to enable DMs.',
+            code: 'X_OAUTH_REQUIRED',
+          });
+          return;
+        }
+        const convoExt = String(localConvo.external_id ?? '');
+        const convoId = convoExt.startsWith('x:') ? convoExt.slice(2).split(':')[0] : '';
+        if (!convoId) {
+          res.status(422).json({ error: 'This X conversation has no DM thread yet (mentions only).' });
+          return;
+        }
+        const sent = await sendXDM(token, convoId, messageBody);
+        if (sent.error) {
+          res.status(502).json({ error: sent.error });
+          return;
+        }
+        const message = await localSendMessage(pg, localConvo.id, accountId, workspaceId, { body: messageBody }, req.auth!.userId);
+        await pg.query('UPDATE messages SET external_id = $1 WHERE id = $2', [sent.eventId ?? null, message.id]);
+        const redis: RedisClientType = req.app.locals.redis;
+        const event = JSON.stringify({ type: 'new_message', message });
+        redis.publish(`conversation:${localConvo.id}:messages`, event).catch((e) => logger.error({ err: e }, 'Redis publish failed'));
+        redis.publish(`account:${accountId}:updates`, event).catch((e) => logger.error({ err: e }, 'Redis account publish failed'));
+        res.status(201).json(message);
+        return;
+      }
+
+      if (channel.rows[0].platform === 'tiktok') {
+        const { sendTikTokMessage } = await import('../services/tiktokdm.js');
+        const creds = channel.rows[0].credentials as Record<string, unknown>;
+        const token = typeof creds.accessToken === 'string' ? creds.accessToken : '';
+        if (!token) {
+          res.status(422).json({
+            error: 'This TikTok channel is not connected via Business Messaging — reconnect it.',
+            code: 'TIKTOK_OAUTH_REQUIRED',
+          });
+          return;
+        }
+        const convoExt = String(localConvo.external_id ?? '');
+        const convoId = convoExt.startsWith('tiktok:') ? convoExt.slice(7) : '';
+        if (!convoId) {
+          res.status(422).json({ error: 'This TikTok conversation has no DM thread yet.' });
+          return;
+        }
+        const sent = await sendTikTokMessage(token, convoId, messageBody);
+        if (!sent.ok) {
+          res.status(502).json({ error: sent.error });
+          return;
+        }
+        const message = await localSendMessage(pg, localConvo.id, accountId, workspaceId, { body: messageBody }, req.auth!.userId);
+        const redis: RedisClientType = req.app.locals.redis;
+        const event = JSON.stringify({ type: 'new_message', message });
+        redis.publish(`conversation:${localConvo.id}:messages`, event).catch((e) => logger.error({ err: e }, 'Redis publish failed'));
+        redis.publish(`account:${accountId}:updates`, event).catch((e) => logger.error({ err: e }, 'Redis account publish failed'));
+        res.status(201).json(message);
+        return;
+      }
+
       if (channel.rows[0].platform === 'whatsapp') {
         const participant = (localConvo.participant_data ?? {}) as Record<string, unknown>;
         const to = (participant.phone as string) || (participant.external_id as string) || (participant.name as string);

@@ -49,7 +49,7 @@ interface ProviderDef {
   comments: boolean;
   capabilityNote: string;
   /** OAuth app-level: config panel with app id/secret + callback URLs. */
-  oauth?: { kind: 'meta' | 'gmail'; callbackPath: string; callbackLabel: string; apiVersions?: string[] };
+  oauth?: { kind: 'meta' | 'gmail' | 'x' | 'tiktok'; callbackPath: string; callbackLabel: string; apiVersions?: string[] };
   /** Manual/credential-per-channel platforms: no app-level config. */
   docsUrl?: string;
 }
@@ -69,8 +69,8 @@ const PROVIDERS: ProviderDef[] = [
   { id: 'sms', name: 'SMS', group: 'Direct / per-channel', messaging: true, comments: false, capabilityNote: 'Twilio' },
   { id: 'voice', name: 'Voice', group: 'Direct / per-channel', messaging: true, comments: false, capabilityNote: 'Voice calls' },
   { id: 'website', name: 'Website', group: 'Direct / per-channel', messaging: true, comments: false, capabilityNote: 'Live-chat widget' },
-  { id: 'twitter', name: 'Twitter / X', group: 'Direct / per-channel', messaging: true, comments: true, capabilityNote: 'Mentions + replies today; X DMs need dm.read + paid tier' },
-  { id: 'tiktok', name: 'TikTok', group: 'Direct / per-channel', messaging: true, comments: true, capabilityNote: 'Business Messaging API: DMs + comments (open beta, VBA + review)' },
+  { id: 'twitter', name: 'Twitter / X', group: 'Direct / per-channel', messaging: true, comments: true, capabilityNote: 'Mentions + replies today; X DMs need dm.read + paid tier', oauth: { kind: 'x', callbackPath: '/api/channels/oauth/x/callback', callbackLabel: 'OAuth callback URL' } },
+  { id: 'tiktok', name: 'TikTok', group: 'Direct / per-channel', messaging: true, comments: true, capabilityNote: 'Business Messaging API: DMs + comments (open beta, VBA + review)', oauth: { kind: 'tiktok', callbackPath: '/api/channels/oauth/tiktok/callback', callbackLabel: 'OAuth callback URL' } },
   { id: 'linkedin', name: 'LinkedIn', group: 'Direct / per-channel', messaging: false, comments: false, capabilityNote: 'Member DMs approved-partners only' },
   { id: 'linkedin_page', name: 'LinkedIn Page', group: 'Direct / per-channel', messaging: false, comments: false, capabilityNote: 'Page messaging partner-only' },
   { id: 'youtube', name: 'YouTube', group: 'Publishing only', messaging: false, comments: true, capabilityNote: 'commentThreads list + reply (youtube.force-ssl)' },

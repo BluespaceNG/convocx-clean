@@ -450,18 +450,25 @@ export const api = {
   // reports configured:false until its app credentials are set; the UI
   // always keeps the manual-credential path as fallback.
   oauthStatus(
-    kind: 'meta' | 'gmail',
+    kind: 'meta' | 'gmail' | 'x' | 'tiktok',
   ): Promise<{ platform: string; configured: boolean; status?: string; note?: string }> {
-    const path = kind === 'meta' ? '/api/channels/oauth/status' : '/api/channels/oauth/gmail/status';
+    const path =
+      kind === 'meta' ? '/api/channels/oauth/status'
+      : kind === 'gmail' ? '/api/channels/oauth/gmail/status'
+      : kind === 'x' ? '/api/channels/oauth/x/status'
+      : '/api/channels/oauth/tiktok/status';
     return request<{ platform: string; configured: boolean; status?: string; note?: string }>(path);
   },
 
   oauthAuthorize(
-    kind: 'meta' | 'gmail',
+    kind: 'meta' | 'gmail' | 'x' | 'tiktok',
     platform: string,
   ): Promise<{ url: string; state?: string; platform?: string }> {
     const path =
-      kind === 'meta' ? '/api/channels/oauth/authorize' : '/api/channels/oauth/gmail/authorize';
+      kind === 'meta' ? '/api/channels/oauth/authorize'
+      : kind === 'gmail' ? '/api/channels/oauth/gmail/authorize'
+      : kind === 'x' ? '/api/channels/oauth/x/authorize'
+      : '/api/channels/oauth/tiktok/authorize';
     return request<{ url: string; state?: string; platform?: string }>(path, {
       method: 'POST',
       body: JSON.stringify({ platform }),
