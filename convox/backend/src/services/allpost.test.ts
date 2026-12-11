@@ -201,13 +201,24 @@ describe('allpost SSO service', () => {
       expect(inboxCapability('facebook')).toMatchObject({ messaging: true, comments: true });
       expect(inboxCapability('instagram')).toMatchObject({ messaging: true, comments: true });
       expect(inboxCapability('whatsapp')).toMatchObject({ messaging: true, comments: false });
-      // X: mentions only — DMs need dm.read + paid tier, never implemented
-      expect(inboxCapability('twitter')).toMatchObject({ messaging: true, comments: false });
-      expect(inboxCapability('tiktok')).toMatchObject({ messaging: false, comments: false });
+      expect(inboxCapability('telegram')).toMatchObject({ messaging: true, comments: false });
+      expect(inboxCapability('line')).toMatchObject({ messaging: true, comments: false });
+      // Research-backed: X/TikTok/Threads/YouTube/Bluesky/GBP do have inbox APIs
+      expect(inboxCapability('twitter')).toMatchObject({ messaging: true, comments: true });
+      expect(inboxCapability('tiktok')).toMatchObject({ messaging: true, comments: true });
+      expect(inboxCapability('threads')).toMatchObject({ messaging: false, comments: true });
+      expect(inboxCapability('youtube')).toMatchObject({ messaging: false, comments: true });
+      expect(inboxCapability('bluesky')).toMatchObject({ messaging: true, comments: false });
+      expect(inboxCapability('gbp')).toMatchObject({ messaging: false, comments: true });
       expect(inboxCapability('linkedin')).toMatchObject({ messaging: false, comments: false });
+      expect(inboxCapability('pinterest')).toMatchObject({ messaging: false, comments: false });
       expect(isBorrowable('facebook')).toBe(true);
-      expect(isBorrowable('tiktok')).toBe(false);
+      expect(isBorrowable('tiktok')).toBe(true);
+      expect(isBorrowable('threads')).toBe(true);
+      expect(isBorrowable('youtube')).toBe(true);
       expect(isBorrowable('linkedin_page')).toBe(false);
+      expect(isBorrowable('pinterest')).toBe(false);
+      expect(isBorrowable('mastodon')).toBe(false);
     });
 
     it('resolves the SSO caller Mixpost user id, null when never linked', async () => {

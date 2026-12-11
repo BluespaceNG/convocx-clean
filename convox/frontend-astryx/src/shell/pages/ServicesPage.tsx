@@ -69,12 +69,17 @@ const PROVIDERS: ProviderDef[] = [
   { id: 'sms', name: 'SMS', group: 'Direct / per-channel', messaging: true, comments: false, capabilityNote: 'Twilio' },
   { id: 'voice', name: 'Voice', group: 'Direct / per-channel', messaging: true, comments: false, capabilityNote: 'Voice calls' },
   { id: 'website', name: 'Website', group: 'Direct / per-channel', messaging: true, comments: false, capabilityNote: 'Live-chat widget' },
-  { id: 'twitter', name: 'Twitter / X', group: 'Direct / per-channel', messaging: true, comments: false, capabilityNote: 'Mentions only — X DMs need dm.read + paid tier' },
-  { id: 'tiktok', name: 'TikTok', group: 'Direct / per-channel', messaging: false, comments: false, capabilityNote: 'Publishing only' },
-  { id: 'linkedin', name: 'LinkedIn', group: 'Direct / per-channel', messaging: false, comments: false, capabilityNote: 'Publishing only' },
-  { id: 'linkedin_page', name: 'LinkedIn Page', group: 'Direct / per-channel', messaging: false, comments: false, capabilityNote: 'Publishing only' },
-  { id: 'youtube', name: 'YouTube', group: 'Publishing only', messaging: false, comments: false, capabilityNote: 'Comment publishing only' },
-  { id: 'pinterest', name: 'Pinterest', group: 'Publishing only', messaging: false, comments: false, capabilityNote: 'Publishing only' },
+  { id: 'twitter', name: 'Twitter / X', group: 'Direct / per-channel', messaging: true, comments: true, capabilityNote: 'Mentions + replies today; X DMs need dm.read + paid tier' },
+  { id: 'tiktok', name: 'TikTok', group: 'Direct / per-channel', messaging: true, comments: true, capabilityNote: 'Business Messaging API: DMs + comments (open beta, VBA + review)' },
+  { id: 'linkedin', name: 'LinkedIn', group: 'Direct / per-channel', messaging: false, comments: false, capabilityNote: 'Member DMs approved-partners only' },
+  { id: 'linkedin_page', name: 'LinkedIn Page', group: 'Direct / per-channel', messaging: false, comments: false, capabilityNote: 'Page messaging partner-only' },
+  { id: 'youtube', name: 'YouTube', group: 'Publishing only', messaging: false, comments: true, capabilityNote: 'commentThreads list + reply (youtube.force-ssl)' },
+  { id: 'pinterest', name: 'Pinterest', group: 'Publishing only', messaging: false, comments: false, capabilityNote: 'No comments/DM endpoints in v5' },
+  { id: 'line', name: 'LINE', group: 'Direct / per-channel', messaging: true, comments: false, capabilityNote: 'Messaging API: reply/push + webhooks' },
+  { id: 'threads', name: 'Threads', group: 'Social Platforms', messaging: false, comments: true, capabilityNote: 'Replies via reply API (no DMs)' },
+  { id: 'mastodon', name: 'Mastodon', group: 'Social Platforms', messaging: false, comments: false, capabilityNote: 'Direct conversations exist; no integration yet' },
+  { id: 'bluesky', name: 'Bluesky', group: 'Social Platforms', messaging: true, comments: false, capabilityNote: 'chat.bsky DMs via poller (roadmap)' },
+  { id: 'api', name: 'API', group: 'Direct / per-channel', messaging: true, comments: false, capabilityNote: 'REST + webhooks catch-all' },
 ];
 
 const GROUPS = ['Social Platforms', 'Email', 'Direct / per-channel', 'Publishing only'] as const;

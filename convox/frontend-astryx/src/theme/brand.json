@@ -205,14 +205,14 @@
       "whatsapp": "#25d366",
       "messenger": "#0084ff",
       "instagram": "#e4405f",
-      "email": "#6b6b80",
+      "email": "#6b7280",
       "sms": "#4399ff",
       "web": "#1db954",
       "telegram": "#29a9eb",
       "twitter": "#000000",
       "facebook": "#1877f2",
       "linkedin": "#0a66c2",
-      "line": "#00c300",
+      "line": "#06C755",
       "voice": "#f97316",
       "tiktok": "#fe2c55",
       "api": "#6366f1",
@@ -223,7 +223,10 @@
       "youtube": "#FF0000",
       "pinterest": "#BD081C",
       "linkedin_page": "#0a66c2",
-      "facebook_page": "#1877f2"
+      "facebook_page": "#1877f2",
+      "gmail": "#EA4335",
+      "outlook": "#0F6CBD",
+      "zoho": "#C8202F"
     }
   },
   "typography": {

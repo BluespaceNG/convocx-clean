@@ -64,6 +64,7 @@ type OauthReadiness =
 interface DisplayTile {
   syntheticId: string;
   backendId: string;
+  iconId?: string;
   name: string;
   description?: string;
   fields: ChannelPlatform['fields'];
@@ -288,9 +289,14 @@ export function ChannelsPage(_props: ChannelsPageProps) {
         setSaving(false);
         return;
       }
-      // email_custom reuses the backend `email` platform.
-      const backendId = selectedTile.syntheticId === 'email_custom' ? 'email' : selectedTile.backendId;
-      await api.createChannel({ name: selectedTile.name, platform: backendId, credentials });
+      // Email-family tiles all reuse the backend `email` platform; the tile
+      // id rides in metadata so replies route via the right provider path.
+      const emailFamily = ['email_custom', 'outlook', 'zoho', 'gmail'];
+      const backendId = emailFamily.includes(selectedTile.syntheticId) ? 'email' : selectedTile.backendId;
+      const creds = emailFamily.includes(selectedTile.syntheticId) && selectedTile.syntheticId !== 'gmail'
+        ? { ...credentials, emailProvider: selectedTile.syntheticId === 'email_custom' ? 'imap' : selectedTile.syntheticId }
+        : credentials;
+      await api.createChannel({ name: selectedTile.name, platform: backendId, credentials: creds });
       toast({ body: `${selectedTile.name} connected` });
       setConnectOpen(false);
       setSelectedPlatform(null);
@@ -367,17 +373,30 @@ export function ChannelsPage(_props: ChannelsPageProps) {
     const out: DisplayTile[] = [];
     const email = byId.get('email');
     if (email) {
+      // One tile per provider: OAuth tiles use the provider's own glyph
+      // (no shared Gmail `G`). Custom IMAP uses the neutral envelope.
       if (serviceCfg.gmail !== false) {
         out.push({
           syntheticId: 'gmail', backendId: 'email', name: 'Google Workspace',
           description: 'Gmail via Google — one click, no passwords.',
           fields: [], oauthKind: 'gmail', oauthLabel: 'Google',
+          iconId: 'gmail',
         });
       }
       out.push({
-        syntheticId: 'email_custom', backendId: 'email', name: 'Custom email (IMAP/SMTP)',
-        description: 'Any mailbox via IMAP/SMTP — manual credentials.',
-        fields: email.fields ?? [],
+        syntheticId: 'outlook', backendId: 'email', name: 'Outlook / Microsoft 365',
+        description: 'Microsoft 365 mailboxes — OAuth (configure in Services).',
+        fields: [], iconId: 'outlook',
+      });
+      out.push({
+        syntheticId: 'zoho', backendId: 'email', name: 'Zoho Mail',
+        description: 'Zoho mailboxes — app password or OAuth.',
+        fields: [], iconId: 'zoho',
+      });
+      out.push({
+        syntheticId: 'email_custom', backendId: 'email', name: 'Other email (IMAP/SMTP)',
+        description: 'Any other mailbox via IMAP/SMTP — manual credentials.',
+        fields: email.fields ?? [], iconId: 'email',
       });
     }
     const wa = byId.get('whatsapp');
@@ -877,10 +896,10 @@ export function ChannelsPage(_props: ChannelsPageProps) {
                 >
                   <span
                     className="ccx-channels__platform-logo"
-                    style={{ color: platformIcon(tile.backendId).color }}
+                    style={{ color: platformIcon(tile.iconId ?? tile.backendId).color }}
                     aria-hidden="true"
                   >
-                    {platformIcon(tile.backendId).icon}
+                    {platformIcon(tile.iconId ?? tile.backendId).icon}
                   </span>
                   <span className="ccx-channels__platform-name">{tile.name}</span>
                 </button>
