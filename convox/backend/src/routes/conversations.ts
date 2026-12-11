@@ -101,7 +101,7 @@ conversationsRouter.get('/inboxes', async (req: AuthenticatedRequest, res: Respo
     // LEGAL: inboxes are native channels. Kept for API compat.
     const pg = req.db ?? (req.app.locals.pg as Pool);
     const result = await pg.query(
-      'SELECT id, name, platform FROM channels WHERE account_id = $1 AND workspace_id = $2 AND is_active = true ORDER BY created_at DESC',
+      'SELECT id, name, platform FROM channels WHERE account_id = $1 AND workspace_id IS NOT DISTINCT FROM $2::uuid AND is_active = true ORDER BY created_at DESC',
       [req.auth!.accountId, req.auth!.workspaceId ?? null],
     );
     res.json({ inboxes: result.rows.map((r: { id: string; name: string; platform: string }) => ({ id: r.id, name: r.name, channel_type: r.platform })) });
