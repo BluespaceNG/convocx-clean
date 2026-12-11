@@ -172,7 +172,10 @@ export async function listConversations(
   params: ListConversationsParams = {},
 ): Promise<PaginatedResponse<Conversation>> {
   const { status, priority, assigned_to, channel_id, search, date_from, date_to, archived, starred, limit = 50, offset = 0 } = params;
-  const conditions: string[] = ['c.account_id = $1', 'c.workspace_id = $2'];
+  // IS NOT DISTINCT FROM: a user whose auth workspace is NULL (account-level
+// session, e.g. pre-workspace OAuth accounts) must see workspace-NULL
+// (account-level) conversations — plain `= NULL` never matches.
+const conditions: string[] = ['c.account_id = $1', 'c.workspace_id IS NOT DISTINCT FROM $2::uuid'];
   const values: unknown[] = [accountId, workspaceId];
   let paramIndex = 3;
 
@@ -312,7 +315,7 @@ export async function getConversation(
        ORDER BY m.created_at DESC
        LIMIT 1
      ) lm ON true
-     WHERE c.id::text = $1 AND c.account_id = $2 AND c.workspace_id = $3`,
+     WHERE c.id::text = $1 AND c.account_id = $2 AND c.workspace_id IS NOT DISTINCT FROM $3::uuid`,
     [id, accountId, workspaceId],
   );
 
@@ -334,7 +337,7 @@ export async function getMessages(
   const conditions: string[] = [
     'm.conversation_id::text = $1',
     'c.account_id = $2',
-    'c.workspace_id = $3',
+    'c.workspace_id IS NOT DISTINCT FROM $3::uuid',
   ];
   const values: unknown[] = [conversationId, accountId, workspaceId];
   let paramIndex = 4;
@@ -383,7 +386,7 @@ export async function sendMessage(
   userId: string,
 ): Promise<Message> {
   const convoCheck = await pg.query<{ id: string }>(
-    'SELECT id FROM conversations WHERE id::text = $1 AND account_id = $2 AND workspace_id = $3',
+    'SELECT id FROM conversations WHERE id::text = $1 AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $3::uuid',
     [conversationId, accountId, workspaceId],
   );
   if (convoCheck.rows.length === 0) {
@@ -461,7 +464,7 @@ export async function updateConversation(
   const result = await pg.query<ConversationRow>(
     `UPDATE conversations
      SET ${sets.join(', ')}
-     WHERE id::text = $1 AND account_id = $2 AND workspace_id = $3
+     WHERE id::text = $1 AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $3::uuid
      RETURNING *`,
     values,
   );
@@ -480,7 +483,7 @@ export async function seedConversationIfEmpty(
   userId: string,
 ): Promise<void> {
   const existing = await pg.query<{ count: string }>(
-    'SELECT COUNT(*)::int AS count FROM conversations WHERE account_id = $1 AND workspace_id = $2',
+    'SELECT COUNT(*)::int AS count FROM conversations WHERE account_id = $1 AND workspace_id IS NOT DISTINCT FROM $2::uuid',
     [accountId, workspaceId],
   );
   if (parseInt(existing.rows[0]?.count ?? '0', 10) > 0) return;
