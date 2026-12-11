@@ -64,8 +64,8 @@ export function InboxPage({ mode }: InboxPageProps) {
     focusSearch,
   };
 
-  // Column collapse (LibreDesk-style): collapse the queue or the details
-  // column to give the thread the full width. State is per-session.
+  // Column collapse (LibreDesk-style): collapse the queue or the single
+  // side pane to give the thread the full width. State is per-session.
   const [queueCollapsed, setQueueCollapsed] = useState(false);
   const [detailsCollapsed, setDetailsCollapsed] = useState(false);
 
@@ -125,32 +125,35 @@ export function InboxPage({ mode }: InboxPageProps) {
           type="button"
           className="ccx-inbox__collapse ccx-inbox__collapse--right"
           onClick={() => setDetailsCollapsed((v) => !v)}
-          aria-label={detailsCollapsed ? 'Show details' : 'Hide details'}
+          aria-label={detailsCollapsed ? 'Show side panel' : 'Hide side panel'}
           aria-expanded={!detailsCollapsed}
-          title={detailsCollapsed ? 'Show details' : 'Hide details'}
+          title={detailsCollapsed ? 'Show side panel' : 'Hide side panel'}
           data-testid="inbox-collapse-right"
         >
           {detailsCollapsed ? '«' : '»'}
         </button>
 
-        <ConversationDetails
-          conversation={selectedConversation}
-          team={inbox.team}
-          labels={inbox.labels}
-          currentUserId={null}
-          onStatusChange={handleStatusChange}
-          onAssign={handleAssign}
-          onToggleLabel={(label) => selectedId && (selectedConversation?.labels?.some((l) => l.id === label.id)
-            ? inbox.removeLabel(selectedId, label.id)
-            : inbox.assignLabel(selectedId, label))}
-          onToggleStar={() => selectedId && inbox.toggleStar(selectedId)}
-          onToggleArchive={() => selectedId && inbox.toggleArchive(selectedId)}
-        />
-
-        <ContactPanel
-          conversationId={selectedId}
-          onGoConversation={inbox.selectConversation}
-        />
+        {/* Single side pane (Chatwoot ContactPanel parity): contact
+            identity first, then conversation details — one scroll column. */}
+        <div className="ccx-inbox__side" data-testid="inbox-side">
+          <ContactPanel
+            conversationId={selectedId}
+            onGoConversation={inbox.selectConversation}
+          />
+          <ConversationDetails
+            conversation={selectedConversation}
+            team={inbox.team}
+            labels={inbox.labels}
+            currentUserId={null}
+            onStatusChange={handleStatusChange}
+            onAssign={handleAssign}
+            onToggleLabel={(label) => selectedId && (selectedConversation?.labels?.some((l) => l.id === label.id)
+              ? inbox.removeLabel(selectedId, label.id)
+              : inbox.assignLabel(selectedId, label))}
+            onToggleStar={() => selectedId && inbox.toggleStar(selectedId)}
+            onToggleArchive={() => selectedId && inbox.toggleArchive(selectedId)}
+          />
+        </div>
       </div>
 
       <CommandBar

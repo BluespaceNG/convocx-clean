@@ -29,15 +29,28 @@
   background: var(--color-background-canvas);
 }
 
-.ccx-inbox__details {
-  width: 300px;
+/* Single side pane (contact + details merged — Chatwoot parity).
+   One scroll column: ContactPanel renders first (identity → channels →
+   history → notes → macros), ConversationDetails below it. */
+.ccx-inbox__side {
+  width: 320px;
   flex-shrink: 0;
   border-left: 1px solid var(--color-border);
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
   background: var(--color-background-card);
   overflow-y: auto;
+  min-height: 0;
+}
+
+.ccx-inbox__details {
+  border-left: none;
+  width: auto;
+  overflow: visible;
+}
+
+.ccx-inbox__contact {
+  width: auto;
+  border-left: none;
+  overflow: visible;
 }
 
 /* ── Queue header + filters (LibreDesk density: 36px controls) ────── */
@@ -307,12 +320,33 @@
 }
 
 /* ── Composer ───────────────────────────────────────────── */
-/* ── Composer (Mixpost ConversationComposer: border-t, surface, 24/18) */
+/* ── Composer (Mixpost ConversationComposer: border-t, surface, 24/18).
+   Narrow-safe: padding shrinks, tools wrap, never overflows the thread. */
 .ccx-thread__composer {
   padding: 10px 24px 18px;
   border-top: 1px solid var(--color-border);
   background: var(--color-background-card);
   flex-shrink: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.ccx-thread__tabs {
+  flex-wrap: wrap;
+}
+
+.ccx-thread__composer-tools {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+@media (max-width: 1280px) {
+  .ccx-thread__composer {
+    padding: 8px 12px 12px;
+  }
+  .ccx-thread__body {
+    padding: 16px 12px;
+  }
 }
 
 /* AI toolbar above the composer (suggest reply + inline note). */
@@ -524,9 +558,26 @@
    Tablet (768–1024px): details column hides; queue + thread remain.
    Mobile (< 768px): single column — queue OR thread full-width via a
    drill-in class (see shell.css). Touch targets ≥ 44px. */
+@media (max-width: 1280px) {
+  /* Narrow screens: thread keeps priority; side pane collapses to rail */
+  .ccx-inbox__side {
+    width: 280px;
+  }
+}
+
 @media (max-width: 1024px) {
-  .ccx-inbox__details {
+  .ccx-inbox__side {
     display: none;
+  }
+  .ccx-inbox.details-collapsed .ccx-inbox__side {
+    display: flex;
+    flex-direction: column;
+    position: absolute;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    z-index: 20;
+    box-shadow: -8px 0 24px rgba(0, 0, 0, 0.12);
   }
 }
 
@@ -794,7 +845,7 @@
   border-inline-start: none;
 }
 
-.ccx-inbox.details-collapsed .ccx-inbox__details {
+.ccx-inbox.details-collapsed .ccx-inbox__side {
   display: none;
 }
 
@@ -1027,8 +1078,4 @@
   border: 1px dashed var(--color-note-dash) !important;
 }
 
-@media (max-width: 1280px) {
-  .ccx-inbox__contact {
-    display: none;
-  }
-}
+
