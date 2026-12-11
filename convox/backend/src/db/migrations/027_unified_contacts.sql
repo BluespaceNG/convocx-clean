@@ -16,6 +16,11 @@ CREATE TABLE IF NOT EXISTS contacts (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+-- Self-sufficient: E2E boots a minimal schema (001 only), so ensure the
+-- multi-tenant columns exist before indexing/using them.
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS account_id UUID REFERENCES accounts(id) ON DELETE CASCADE;
+CREATE INDEX IF NOT EXISTS idx_conversations_account_id ON conversations(account_id);
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS is_private BOOLEAN NOT NULL DEFAULT FALSE;
 CREATE INDEX IF NOT EXISTS idx_contacts_account ON contacts(account_id);
 CREATE INDEX IF NOT EXISTS idx_contacts_workspace ON contacts(workspace_id);
 CREATE INDEX IF NOT EXISTS idx_contacts_email ON contacts(account_id, email) WHERE email IS NOT NULL AND email <> '';
@@ -33,8 +38,6 @@ CREATE TABLE IF NOT EXISTS contact_identities (
 );
 CREATE INDEX IF NOT EXISTS idx_contact_identities_contact ON contact_identities(contact_id);
 
--- Private notes live on messages (LibreDesk parity: is_private flag).
-ALTER TABLE messages ADD COLUMN IF NOT EXISTS is_private BOOLEAN NOT NULL DEFAULT FALSE;
 
 -- Macros: saved reply + action bundle applied in one click (Chatwoot/LibreDesk parity).
 CREATE TABLE IF NOT EXISTS macros (
