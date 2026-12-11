@@ -108,7 +108,7 @@ describe('ChannelsPage (AllPost Social Accounts parity)', () => {
   it('card menu exposes Update, Re-authenticate, Copy ID and Delete', async () => {
     render(<Harness><ChannelsPage /></Harness>);
     await waitFor(() => expect(screen.getByTestId('channels-grid')).toBeTruthy(), { timeout: 3000 });
-    fireEvent.click(screen.getByTestId('channels-card-menu-ch-1'));
+    fireEvent.click(screen.getByTestId('channels-card-menu-ch-1').querySelector('button') ?? screen.getByTestId('channels-card-menu-ch-1'));
     expect(await screen.findByRole('menuitem', { name: 'Update' })).toBeTruthy();
     expect(screen.getByRole('menuitem', { name: 'Re-authenticate' })).toBeTruthy();
     expect(screen.getByRole('menuitem', { name: 'Copy ID' })).toBeTruthy();
@@ -257,7 +257,7 @@ describe('ChannelsPage (AllPost Social Accounts parity)', () => {
     vi.stubGlobal('fetch', withScopes);
     render(<Harness><ChannelsPage /></Harness>);
     await waitFor(() => expect(screen.getByTestId('channels-grid')).toBeTruthy(), { timeout: 3000 });
-    fireEvent.click(screen.getByTestId('channels-card-menu-ch-1'));
+    fireEvent.click(screen.getByTestId('channels-card-menu-ch-1').querySelector('button') ?? screen.getByTestId('channels-card-menu-ch-1'));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Update' }));
     const scopes = await screen.findByTestId('channels-granted-scopes');
     expect(scopes.textContent).toContain('pages_messaging');
@@ -290,7 +290,7 @@ describe('ChannelsPage (AllPost Social Accounts parity)', () => {
   it('delete confirms before calling the API', async () => {
     render(<Harness><ChannelsPage /></Harness>);
     await waitFor(() => expect(screen.getByTestId('channels-grid')).toBeTruthy(), { timeout: 3000 });
-    fireEvent.click(screen.getByTestId('channels-card-menu-ch-1'));
+    fireEvent.click(screen.getByTestId('channels-card-menu-ch-1').querySelector('button') ?? screen.getByTestId('channels-card-menu-ch-1'));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }));
     expect(await screen.findByTestId('channels-delete-confirm')).toBeTruthy();
     const deletesBefore = fetchMock.mock.calls.filter(([u, i]) => String(u).includes('/api/channels/ch-1') && (i?.method ?? 'GET') === 'DELETE').length;
@@ -834,7 +834,7 @@ describe('ChannelsPage Update dialog (credential fix flow)', () => {
   it('patches credentials with merge semantics for manual platforms', async () => {
     render(<Harness><ChannelsPage /></Harness>);
     await waitFor(() => expect(screen.getByTestId('channels-grid')).toBeTruthy(), { timeout: 3000 });
-    fireEvent.click(screen.getByTestId('channels-card-menu-ch-1'));
+    fireEvent.click(screen.getByTestId('channels-card-menu-ch-1').querySelector('button') ?? screen.getByTestId('channels-card-menu-ch-1'));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Update' }));
     // The Update dialog shows the platform's credential fields (empty = unchanged).
     expect(await screen.findByTestId('channels-update-botToken')).toBeTruthy();

@@ -677,56 +677,59 @@ export function ChannelsPage(_props: ChannelsPageProps) {
         <div className="ccx-channels__grid" data-testid="channels-grid">
           {visible.map((channel) => (
             <div className="ccx-channels__card" key={channel.id} data-testid="channels-card">
-              <DropdownMenu
-                menuWidth={230}
-                placement="end"
-                button={{
-                  label: 'Channel actions',
-                  isIconOnly: true,
-                  variant: 'ghost',
-                  icon: <DotsIcon />,
-                }}
-                data-testid={`channels-card-menu-${channel.id}`}
-              >
-                <DropdownMenuItem
-                  label="New conversation"
-                  icon={<ChatIcon />}
-                  onClick={() => {
-                    setComposeChannel(channel.id);
-                    setComposeOpen(true);
+              {/* Mixpost parity: card kebab top-right (⋮), profile avatar with
+                  provider badge bottom-right, name + provider chip underneath. */}
+              <div className="ccx-channels__card-menu" data-testid={`channels-card-menu-${channel.id}`}>
+                <DropdownMenu
+                  menuWidth={230}
+                  placement="end"
+                  button={{
+                    label: `Actions for ${channel.name}`,
+                    isIconOnly: true,
+                    variant: 'ghost',
+                    icon: <DotsIcon />,
                   }}
-                />
-                <DropdownMenuItem label="Analytics" icon={<ChartIcon />} onClick={() => navigate('#/reports')} />
-                <DropdownMenuDivider />
-                <DropdownMenuItem
-                  label="Update"
-                  icon={<PencilIcon />}
-                  onClick={() => {
-                    setRenaming(channel);
-                    setRenameValue(channel.name);
-                    setRenameCreds({});
-                  }}
-                />
-                <DropdownMenuItem
-                  label="Re-authenticate"
-                  icon={<RefreshIcon />}
-                  onClick={() => void reauthenticate(channel)}
-                />
-                <DropdownMenuDivider />
-                <DropdownMenuItem label="Usage in API" isDisabled />
-                <DropdownMenuItem
-                  label="Copy ID"
-                  icon={<CopyIcon />}
-                  onClick={() => void copy(channel.id, 'Channel ID')}
-                />
-                <DropdownMenuDivider />
-                <DropdownMenuItem
-                  label="Delete"
-                  variant="destructive"
-                  icon={<TrashIcon />}
-                  onClick={() => setDeleting(channel)}
-                />
-              </DropdownMenu>
+                >
+                  <DropdownMenuItem
+                    label="New conversation"
+                    icon={<ChatIcon />}
+                    onClick={() => {
+                      setComposeChannel(channel.id);
+                      setComposeOpen(true);
+                    }}
+                  />
+                  <DropdownMenuItem label="Analytics" icon={<ChartIcon />} onClick={() => navigate('#/reports')} />
+                  <DropdownMenuDivider />
+                  <DropdownMenuItem
+                    label="Update"
+                    icon={<PencilIcon />}
+                    onClick={() => {
+                      setRenaming(channel);
+                      setRenameValue(channel.name);
+                      setRenameCreds({});
+                    }}
+                  />
+                  <DropdownMenuItem
+                    label="Re-authenticate"
+                    icon={<RefreshIcon />}
+                    onClick={() => void reauthenticate(channel)}
+                  />
+                  <DropdownMenuDivider />
+                  <DropdownMenuItem label="Usage in API" isDisabled />
+                  <DropdownMenuItem
+                    label="Copy ID"
+                    icon={<CopyIcon />}
+                    onClick={() => void copy(channel.id, 'Channel ID')}
+                  />
+                  <DropdownMenuDivider />
+                  <DropdownMenuItem
+                    label="Delete"
+                    variant="destructive"
+                    icon={<TrashIcon />}
+                    onClick={() => setDeleting(channel)}
+                  />
+                </DropdownMenu>
+              </div>
               <div className="ccx-channels__avatar-wrap">
                 <span
                   className="ccx-channels__avatar"
@@ -735,16 +738,22 @@ export function ChannelsPage(_props: ChannelsPageProps) {
                 >
                   {channel.name.charAt(0).toUpperCase()}
                 </span>
+                {/* Provider glyph badge (Mixpost: small icon chip overlapping
+                    the avatar's bottom-right), not a platform initial. */}
                 <span
-                  className="ccx-channels__badge"
-                  style={{ background: platformVar(channel.platform) }}
+                  className="ccx-channels__badge ccx-channels__badge--provider"
+                  style={{ color: platformIcon(channel.platform).color }}
                   aria-hidden="true"
                 >
-                  {channel.platform.charAt(0).toUpperCase()}
+                  {platformIcon(channel.platform).icon}
                 </span>
               </div>
               <div className="ccx-channels__name" title={channel.name}>{channel.name}</div>
-              <div className="ccx-channels__chip">{channel.platform}</div>
+              <div className="ccx-channels__chip">
+                {channel.platform === 'facebook' ? 'Facebook Page'
+                  : channel.platform === 'instagram' ? 'Instagram'
+                  : channel.platform}
+              </div>
               {channel.connectionStatus !== 'connected' && (
                 <div className="ccx-channels__status" data-testid="channels-card-status">
                   {channel.connectionError || channel.connectionStatus}
@@ -829,12 +838,20 @@ export function ChannelsPage(_props: ChannelsPageProps) {
                       {(a.name || '?').slice(0, 1).toUpperCase()}
                     </span>
                   )}
-                  <span className="ccx-channels__badge" style={{ background: platformVar(a.provider) }} aria-hidden="true">
-                    {a.provider.charAt(0).toUpperCase()}
+                  <span
+                    className="ccx-channels__badge ccx-channels__badge--provider"
+                    style={{ color: platformIcon(a.provider).color }}
+                    aria-hidden="true"
+                  >
+                    {platformIcon(a.provider).icon}
                   </span>
                 </div>
                 <div className="ccx-channels__name" title={a.name}>{a.name}</div>
-                <div className="ccx-channels__chip">{a.provider}</div>
+                <div className="ccx-channels__chip">
+                  {a.provider === 'facebook_page' ? 'Facebook Page'
+                    : a.provider === 'instagram' ? 'Instagram'
+                    : a.provider}
+                </div>
                 {a.username && <div className="ccx-channels__sub">@{a.username}</div>}
                 {!a.authorized && (
                   <div className="ccx-channels__status" data-testid={`borrow-reauth-${a.uuid}`}>

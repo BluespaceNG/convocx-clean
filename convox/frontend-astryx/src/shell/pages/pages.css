@@ -132,6 +132,7 @@
   min-height: 148px;
 }
 
+.ccx-channels__card > .ccx-channels__card-menu,
 .ccx-channels__card > [data-testid^='channels-card-menu'] {
   position: absolute;
   top: 6px;
@@ -173,6 +174,16 @@
   color: var(--brand-white);
   border: 2px solid var(--color-background-card);
   box-sizing: content-box;
+}
+
+/* Provider-glyph badge (Mixpost: icon chip overlapping avatar corner). */
+.ccx-channels__badge--provider {
+  background: var(--color-background-card);
+}
+
+.ccx-channels__badge--provider svg {
+  width: 14px;
+  height: 14px;
 }
 
 .ccx-channels__name {
