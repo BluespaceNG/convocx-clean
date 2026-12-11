@@ -50,6 +50,10 @@ describe('metaGraph', () => {
       expect(url).toContain('instagram_basic');
       expect(url).toContain('instagram_manage_messages');
       expect(url).toContain('pages_show_list');
+      // Mixpost parity + IG DM delivery
+      expect(url).toContain('pages_manage_posts');
+      expect(url).toContain('instagram_content_publish');
+      expect(url).toContain('pages_messaging');
     });
   });
 

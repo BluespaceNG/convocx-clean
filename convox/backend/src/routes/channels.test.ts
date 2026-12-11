@@ -204,11 +204,11 @@ describe('GET /api/channels/platforms/list', () => {
     injectAuth(app);
   });
 
-  it('returns 200 with 11 platform definitions', async () => {
+  it('returns 200 with 18 platform definitions (Mixpost parity)', async () => {
     const res = await request(app).get('/api/channels/platforms/list');
 
     expect(res.status).toBe(200);
-    expect(res.body.platforms).toHaveLength(11);
+    expect(res.body.platforms).toHaveLength(18);
     expect(res.body.platforms[0]).toHaveProperty('id');
     expect(res.body.platforms[0]).toHaveProperty('name');
     expect(res.body.platforms[0]).toHaveProperty('fields');
@@ -466,7 +466,7 @@ describe('DELETE /api/channels/:id', () => {
     expect(res.body.error).toContain('not found');
   });
 
-  it('returns 200 with disconnected true on success', async () => {
+  it('returns 200 with deleted true and hard-deletes the row (Mixpost parity)', async () => {
     queryMock
       .mockResolvedValueOnce({ rows: [channelRow()] })
       .mockResolvedValueOnce({ rows: [] });
@@ -474,7 +474,9 @@ describe('DELETE /api/channels/:id', () => {
     const res = await request(app).delete('/api/channels/ch-1');
 
     expect(res.status).toBe(200);
-    expect(res.body.disconnected).toBe(true);
+    expect(res.body.deleted).toBe(true);
+    const deleteSql = String(queryMock.mock.calls[1]?.[0] ?? '');
+    expect(deleteSql).toContain('DELETE FROM channels');
   });
 
   it('returns 500 on DB error', async () => {
@@ -584,7 +586,7 @@ describe('GET /api/channels/allpost-accounts', () => {
     expect(fb.platform).toBe('facebook');
     expect(fb.manageable).toBe(true);
     expect(fb.manageUrl).toBe('https://app.allpost.co/in/accounts');
-    expect(yt.platform).toBe('email');
+    expect(yt.platform).toBe('youtube');
     expect(yt.authorized).toBe(false);
   });
 });

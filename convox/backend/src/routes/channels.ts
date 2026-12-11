@@ -457,11 +457,14 @@ channelsRouter.delete('/:id', async (req: AuthenticatedRequest, res: Response) =
       return;
     }
 
-    // LEGAL: external inbox removed. Soft-deactivate locally only.
+    // Mixpost parity: deleting an account removes the row (AccountDeleted
+    // event, conversations stay). We hard-delete so removed tiles never
+    // linger; conversations keep their history via channel_id SET NULL.
+    // LEGAL: local row only, no external provider call.
 
     await pg.query(
-      'UPDATE channels SET is_active = false, connection_status = $1, connection_error = $2, updated_at = NOW() WHERE id = $3 AND account_id = $4 AND workspace_id IS NOT DISTINCT FROM $5',
-      ['disconnected', 'Channel removed by user', req.params.id, auth.accountId, auth.workspaceId ?? null],
+      'DELETE FROM channels WHERE id = $1 AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $3',
+      [req.params.id, auth.accountId, auth.workspaceId ?? null],
     );
 
     // Fire-and-forget webhook (channel.deleted).
@@ -473,7 +476,7 @@ channelsRouter.delete('/:id', async (req: AuthenticatedRequest, res: Response) =
       { channelId: existing.rows[0].id, name: existing.rows[0].name, platform: existing.rows[0].platform },
     ).catch(() => {});
 
-    res.json({ disconnected: true });
+    res.json({ deleted: true });
   } catch (err) {
     logger.error({ err }, 'Failed to disconnect channel');
     res.status(500).json({ error: 'Failed to disconnect channel' });
@@ -724,12 +727,64 @@ channelsRouter.get('/platforms/list', async (_req: AuthenticatedRequest, res: Re
       {
         id: 'linkedin',
         name: 'LinkedIn',
-        description: 'LinkedIn Page messages',
+        description: 'LinkedIn profile + pages (matches Mixpost Linkedin + Linkedin Page)',
         icon: 'linkedin',
         fields: [
           { key: 'pageId', label: 'LinkedIn Page ID', type: 'text', required: true },
           { key: 'accessToken', label: 'Access Token', type: 'password', required: true },
         ],
+      },
+      {
+        id: 'linkedin_page',
+        name: 'LinkedIn Page',
+        description: 'Dedicated LinkedIn Page connection (Mixpost parity)',
+        icon: 'linkedin',
+        fields: [
+          { key: 'pageId', label: 'LinkedIn Page ID', type: 'text', required: true },
+          { key: 'accessToken', label: 'Access Token', type: 'password', required: true },
+        ],
+      },
+      {
+        id: 'facebook_group',
+        name: 'Facebook Group',
+        description: 'Facebook Group (Mixpost AddFacebookGroup parity)',
+        icon: 'facebook',
+        fields: [],
+      },
+      {
+        id: 'threads',
+        name: 'Threads',
+        description: 'Threads (Mixpost AddThreadsAccount parity)',
+        icon: 'threads',
+        fields: [],
+      },
+      {
+        id: 'mastodon',
+        name: 'Mastodon',
+        description: 'Mastodon instance (Mixpost AddMastodonAccount parity)',
+        icon: 'mastodon',
+        fields: [],
+      },
+      {
+        id: 'bluesky',
+        name: 'Bluesky',
+        description: 'Bluesky (borrowed from AllPost until native adapter lands)',
+        icon: 'chat',
+        fields: [],
+      },
+      {
+        id: 'youtube',
+        name: 'YouTube',
+        description: 'YouTube (Mixpost AddYoutubeAccount parity — Google service)',
+        icon: 'youtube',
+        fields: [],
+      },
+      {
+        id: 'pinterest',
+        name: 'Pinterest',
+        description: 'Pinterest (Mixpost AddPinterestAccount parity)',
+        icon: 'pinterest',
+        fields: [],
       },
     ],
   });

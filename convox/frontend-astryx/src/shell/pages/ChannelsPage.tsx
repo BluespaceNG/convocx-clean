@@ -128,8 +128,6 @@ export function ChannelsPage(_props: ChannelsPageProps) {
   const [filterGroup, setFilterGroup] = useState<string>('all'); // all | none | <group name>
   const [needsReauthOnly, setNeedsReauthOnly] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
-  /** Removed channels collapse by default (audit on demand, zero clutter). */
-  const [showRemoved, setShowRemoved] = useState(false);
   const [connectOpen, setConnectOpen] = useState(false);
   const [selectedPlatform, setSelectedPlatform] = useState<ChannelPlatform | null>(null);
   const [credentials, setCredentials] = useState<Record<string, string>>({});
@@ -247,15 +245,9 @@ export function ChannelsPage(_props: ChannelsPageProps) {
   }, [load, loadBorrowed]);
 
   const groupOf = (c: Channel): string => (c.platformMetadata?.group as string | undefined) ?? '';
-  /** User-removed tiles (soft-deleted): hidden behind the audit toggle. */
-  const isRemoved = (c: Channel): boolean =>
-    c.connectionStatus !== 'connected' &&
-    typeof (c as { connectionError?: unknown }).connectionError === 'string' &&
-    ((c as { connectionError?: string }).connectionError ?? '').startsWith('Channel removed by user');
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
     return channels.filter((c) => {
-      if (isRemoved(c)) return false;
       if (filterPlatform && c.platform !== filterPlatform) return false;
       if (filterGroup === 'none' && groupOf(c)) return false;
       if (filterGroup !== 'all' && filterGroup !== 'none' && groupOf(c) !== filterGroup) return false;
@@ -264,8 +256,6 @@ export function ChannelsPage(_props: ChannelsPageProps) {
       return c.name.toLowerCase().includes(q) || c.platform.toLowerCase().includes(q);
     });
   }, [channels, search, filterPlatform, filterGroup, needsReauthOnly]);
-
-  const removed = useMemo(() => channels.filter((c) => isRemoved(c)), [channels]);
 
   const groups = useMemo(() => {
     const counts = new Map<string, number>();
@@ -314,9 +304,12 @@ export function ChannelsPage(_props: ChannelsPageProps) {
   };
 
   const rename = async () => {
-    if (!renaming || !renameValue.trim()) return;
+    if (!renaming) return;
     try {
-      await api.updateChannel(renaming.id, { name: renameValue.trim(), credentials: Object.keys(renameCreds).length ? renameCreds : undefined });
+      const base = (renaming.name || '').split(' (')[0];
+      const suffix = renameValue.trim();
+      const composed = suffix ? `${base} (${suffix})` : base;
+      await api.updateChannel(renaming.id, { name: composed, credentials: Object.keys(renameCreds).length ? renameCreds : undefined });
       toast({ body: 'Channel updated' });
       setRenaming(null);
       void load();
@@ -673,7 +666,6 @@ export function ChannelsPage(_props: ChannelsPageProps) {
           No accounts connected yet — connect your first channel.
         </div>
       ) : (
-        <>
         <div className="ccx-channels__grid" data-testid="channels-grid">
           {visible.map((channel) => (
             <div className="ccx-channels__card" key={channel.id} data-testid="channels-card">
@@ -705,7 +697,8 @@ export function ChannelsPage(_props: ChannelsPageProps) {
                     icon={<PencilIcon />}
                     onClick={() => {
                       setRenaming(channel);
-                      setRenameValue(channel.name);
+                      const m = /\(([^)]+)\)\s*$/.exec(channel.name || '');
+                      setRenameValue(m ? m[1] : '');
                       setRenameCreds({});
                     }}
                   />
@@ -762,33 +755,6 @@ export function ChannelsPage(_props: ChannelsPageProps) {
             </div>
           ))}
         </div>
-        {removed.length > 0 && (
-          <div className="ccx-channels__removed" data-testid="channels-removed">
-            <button
-              type="button"
-              className="ccx-login__link"
-              onClick={() => setShowRemoved((v) => !v)}
-              data-testid="channels-removed-toggle"
-              aria-expanded={showRemoved}
-            >
-              {showRemoved ? 'Hide' : 'Show'} removed channels ({removed.length})
-            </button>
-            {showRemoved && (
-              <div className="ccx-channels__grid" data-testid="channels-removed-grid">
-                {removed.map((channel) => (
-                  <div className="ccx-channels__card ccx-channels__card--removed" key={channel.id} data-testid="channels-removed-card">
-                    <div className="ccx-channels__name" title={channel.name}>{channel.name}</div>
-                    <div className="ccx-channels__chip">{channel.platform}</div>
-                    <div className="ccx-channels__status" data-testid="channels-removed-status">
-                      {channel.connectionError || channel.connectionStatus}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-        </>
       )}
 
       {/* B-2 borrow: Connected via AllPost — one click, no re-auth. */}
@@ -993,7 +959,7 @@ export function ChannelsPage(_props: ChannelsPageProps) {
           content={
             <LayoutContent>
               <div className="ccx-channels__dialog-body">
-                <TextInput label="Channel name" value={renameValue} onChange={setRenameValue} />
+                <TextInput label="Channel suffix (shown after the profile name)" value={renameValue} onChange={setRenameValue} placeholder="e.g. Support" />
                 {renaming && Array.isArray((renaming.platformMetadata as Record<string, unknown> | null)?.grantedScopes) &&
                   ((renaming.platformMetadata as Record<string, unknown>).grantedScopes as string[]).length > 0 && (
                   <p className="ccx-channels__cred-desc" data-testid="channels-granted-scopes">

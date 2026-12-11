@@ -78,6 +78,16 @@
   --color-channel-voice: #f97316;
   --color-channel-tiktok: #fe2c55;
   --color-channel-api: #6366f1;
+  /* Mixpost parity providers */
+  --color-channel-facebook: #1877f2;
+  --color-channel-facebook_page: #1877f2;
+  --color-channel-facebook_group: #1877f2;
+  --color-channel-threads: #000000;
+  --color-channel-mastodon: #6364ff;
+  --color-channel-bluesky: #0285ff;
+  --color-channel-youtube: #FF0000;
+  --color-channel-pinterest: #BD081C;
+  --color-channel-linkedin_page: #0a66c2;
   
   /* Links (Mixpost link blue) */
   --color-link: #1a6ac9;

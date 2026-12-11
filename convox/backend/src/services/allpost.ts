@@ -252,32 +252,43 @@ export async function fetchAllpostSocialAccounts(
 }
 
 /** Mixpost provider strings → ConvoCX channel platform.
- * Pass-through when Mixpost already uses our platform name. */
+ * Pass-through when Mixpost already uses our platform name.
+ *
+ * Mixpost-first mapping (matches SocialProviders identifiers exactly):
+ * separate providers stay separate — facebook_group is NOT facebook,
+ * linkedin_page is NOT linkedin, threads is NOT instagram. Unknown future
+ * providers map to 'website' (generic manual channel) rather than null so
+ * borrowed rows never silently vanish from the grid. */
 export const MIXPOST_PROVIDER_TO_PLATFORM: Record<string, string> = {
   facebook_page: 'facebook',
   facebook: 'facebook',
   instagram: 'instagram',
-  facebook_group: 'facebook',
+  instagram_standalone: 'instagram',
+  facebook_group: 'facebook_group',
   twitter: 'twitter',
   tiktok: 'tiktok',
-  youtube: 'email',
+  youtube: 'youtube',
   linkedin: 'linkedin',
-  linkedin_page: 'linkedin',
-  pinterest: 'website',
-  mastodon: 'website',
-  bluesky: 'website',
-  threads: 'instagram',
-  google_business: 'website',
+  linkedin_page: 'linkedin_page',
+  pinterest: 'pinterest',
+  mastodon: 'mastodon',
+  bluesky: 'bluesky',
+  threads: 'threads',
+  threads_standalone: 'threads',
+  gbp: 'website',
 };
 
 const CONVOX_PLATFORMS = [
-  'email', 'telegram', 'facebook', 'instagram', 'twitter',
-  'whatsapp', 'tiktok', 'sms', 'voice', 'website', 'linkedin',
+  'email', 'telegram', 'facebook', 'facebook_group', 'instagram',
+  'twitter', 'whatsapp', 'tiktok', 'sms', 'voice', 'website', 'linkedin',
+  'linkedin_page', 'threads', 'mastodon', 'bluesky', 'youtube', 'pinterest',
 ] as const;
 
 export function mixpostProviderToPlatform(provider: string): string | null {
   if ((CONVOX_PLATFORMS as readonly string[]).includes(provider)) return provider;
-  return MIXPOST_PROVIDER_TO_PLATFORM[provider] ?? null;
+  const mapped = MIXPOST_PROVIDER_TO_PLATFORM[provider];
+  if (!mapped) return null;
+  return (CONVOX_PLATFORMS as readonly string[]).includes(mapped) ? mapped : 'website';
 }
 
 /** Resolve the SSO caller's Mixpost user id from their ConvoCX user id.
