@@ -171,8 +171,21 @@ conversationsRouter.get('/:id/messages', async (req: AuthenticatedRequest, res: 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const { body, content } = req.body;
+    const { body, content, isPrivate } = req.body as { body?: string; content?: string; isPrivate?: boolean };
     const messageBody = (body || content || '').trim();
+    if (isPrivate) {
+      // LibreDesk/Chatwoot parity: private note — stored locally with the
+      // is_private flag, never sent to any provider (no adapter call).
+      const pg = req.db ?? (req.app.locals.pg as Pool);
+      const accountId = req.auth!.accountId;
+      const message = await localSendMessage(pg, req.params.id, accountId, req.auth!.workspaceId ?? null, { body: messageBody, isPrivate: true }, req.auth!.userId);
+      const redis: RedisClientType = req.app.locals.redis;
+      const event = JSON.stringify({ type: 'new_message', message });
+      redis.publish(`conversation:${req.params.id}:messages`, event).catch((e) => logger.error({ err: e }, 'Redis publish failed'));
+      redis.publish(`account:${accountId}:updates`, event).catch((e) => logger.error({ err: e }, 'Redis account publish failed'));
+      res.status(201).json(message);
+      return;
+    }
 
     const pg = req.db ?? (req.app.locals.pg as Pool);
     const accountId = req.auth!.accountId;

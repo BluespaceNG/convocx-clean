@@ -5,10 +5,14 @@
 import type {
   Channel,
   ChannelPlatform,
+  ContactConversationRef,
+  ContactIdentity,
+  ContactNote,
   Conversation,
   ConversationStatus,
   Label,
   LoginResponse,
+  Macro,
   MeResponse,
   Message,
   MessageTemplate,
@@ -17,6 +21,7 @@ import type {
   TeamMember,
   PlanInfo,
   Campaign,
+  UnifiedContact,
   WhatsAppTemplate,
 } from './types';
 
@@ -193,11 +198,71 @@ export const api = {
     return request<PaginatedResponse<Message>>(`/api/conversations/${encodeURIComponent(id)}/messages`);
   },
 
-  sendMessage(id: string, body: string): Promise<Message> {
+  sendMessage(id: string, body: string, opts?: { isPrivate?: boolean }): Promise<Message> {
     return request<Message>(`/api/conversations/${encodeURIComponent(id)}/messages`, {
+      method: 'POST',
+      body: JSON.stringify({ body, ...(opts?.isPrivate ? { isPrivate: true } : {}) }),
+    });
+  },
+
+  // ── Unified contacts (one person, many channels) ──────────────────
+  listContacts(search?: string): Promise<{ contacts: UnifiedContact[] }> {
+    const suffix = search ? `?search=${encodeURIComponent(search)}` : '';
+    return request<{ contacts: UnifiedContact[] }>(`/api/contacts${suffix}`);
+  },
+
+  contactForConversation(id: string): Promise<{
+    contact: UnifiedContact;
+    identities: ContactIdentity[];
+    conversations: ContactConversationRef[];
+    notes: ContactNote[];
+  }> {
+    return request(`/api/contacts/for-conversation/${encodeURIComponent(id)}`);
+  },
+
+  linkContacts(targetContactId: string, sourceContactId: string): Promise<{ contact: UnifiedContact }> {
+    return request('/api/contacts/link', {
+      method: 'POST',
+      body: JSON.stringify({ targetContactId, sourceContactId }),
+    });
+  },
+
+  updateContact(id: string, patch: { name?: string; email?: string | null; phone?: string | null }): Promise<{ contact: UnifiedContact }> {
+    return request(`/api/contacts/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
+  },
+
+  listContactNotes(id: string): Promise<{ notes: ContactNote[] }> {
+    return request(`/api/contacts/${encodeURIComponent(id)}/notes`);
+  },
+
+  addContactNote(id: string, body: string): Promise<{ note: ContactNote }> {
+    return request(`/api/contacts/${encodeURIComponent(id)}/notes`, {
       method: 'POST',
       body: JSON.stringify({ body }),
     });
+  },
+
+  // ── Macros (one-click reply + actions) ────────────────────────────
+  listMacros(): Promise<{ macros: Macro[] }> {
+    return request('/api/macros');
+  },
+
+  createMacro(payload: { name: string; replyBody?: string; actions?: Array<Record<string, unknown>> }): Promise<{ macro: Macro }> {
+    return request('/api/macros', { method: 'POST', body: JSON.stringify(payload) });
+  },
+
+  runMacro(id: string, conversationId: string): Promise<{ reply: string; actions: unknown }> {
+    return request(`/api/macros/${encodeURIComponent(id)}/run`, {
+      method: 'POST',
+      body: JSON.stringify({ conversationId }),
+    });
+  },
+
+  deleteMacro(id: string): Promise<{ deleted: boolean }> {
+    return request(`/api/macros/${encodeURIComponent(id)}`, { method: 'DELETE' });
   },
 
   updateConversation(id: string, patch: {

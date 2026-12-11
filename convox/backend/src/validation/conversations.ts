@@ -14,6 +14,7 @@ export const sendMessageSchema = z.object({
   body: z.string().max(10000).optional(),
   content: z.string().max(10000).optional(),
   attachments: z.array(attachmentSchema).max(MAX_ATTACHMENTS).optional(),
+  isPrivate: z.boolean().optional(),
 }).refine(
   (data) =>
     (data.body !== undefined && data.body.trim().length > 0) ||

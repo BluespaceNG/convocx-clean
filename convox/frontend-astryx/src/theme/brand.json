@@ -227,6 +227,13 @@
       "gmail": "#EA4335",
       "outlook": "#0F6CBD",
       "zoho": "#C8202F"
+    },
+    "note": {
+      "$doc": "Private-note amber wash (Chatwoot/LibreDesk private-note parity).",
+      "bg": "#fff8e1",
+      "border": "#f0d060",
+      "fg": "#7a5c00",
+      "dash": "#e0b800"
     }
   },
   "typography": {

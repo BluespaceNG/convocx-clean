@@ -94,7 +94,8 @@ interface ThreadProps {
   onToggleArchive?: () => void;
 }
 
-export function ConversationThread({ conversation, messages, loading, sending, onSend, onBack, canSend, onToggleStar, onToggleArchive }: ThreadProps) {
+
+export function ConversationThread({ conversation, messages, loading, sending, onSend, onBack, canSend, onToggleStar, onToggleArchive, privateNote, onPrivateNoteChange }: ThreadProps & { privateNote: boolean; onPrivateNoteChange: (v: boolean) => void }) {
   const listRef = useRef<HTMLDivElement>(null);
   const [draft, setDraft] = useState('');
   const [suggesting, setSuggesting] = useState(false);
@@ -286,9 +287,9 @@ export function ConversationThread({ conversation, messages, loading, sending, o
                         so Astryx upgrades can't silently regress it. */}
                     <ChatMessageBubble
                       variant={m.direction === 'outbound' ? 'filled' : 'ghost'}
-                      className={m.direction === 'outbound' ? 'ccx-msg-outbound' : 'ccx-msg-inbound'}
+                      className={`${m.direction === 'outbound' ? 'ccx-msg-outbound' : 'ccx-msg-inbound'}${m.is_private ? ' ccx-msg-private' : ''}`}
                       width={m.direction === 'outbound' ? '100%' : undefined}
-                      name={m.direction === 'outbound' ? 'You' : senderInfo.name ?? displayName}
+                      name={m.is_private ? `Private note · ${senderInfo.name ?? 'Agent'}` : m.direction === 'outbound' ? 'You' : senderInfo.name ?? displayName}
                       metadata={
                         <ChatMessageMetadata
                           timestamp={formatTime(m.created_at)}
@@ -307,6 +308,28 @@ export function ConversationThread({ conversation, messages, loading, sending, o
       </div>
 
       <div className="ccx-thread__composer" data-testid="inbox-composer">
+        <div className="ccx-thread__tabs" role="tablist" aria-label="Reply mode">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={!privateNote}
+            className={!privateNote ? 'is-active' : ''}
+            onClick={() => onPrivateNoteChange(false)}
+            data-testid="composer-tab-reply"
+          >
+            Reply
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={privateNote}
+            className={privateNote ? 'is-active is-private' : 'is-private'}
+            onClick={() => onPrivateNoteChange(true)}
+            data-testid="composer-tab-note"
+          >
+            Private note
+          </button>
+        </div>
         <div className="ccx-thread__composer-tools">
           <Button
             label={suggesting ? 'Thinking…' : 'AI suggest reply'}

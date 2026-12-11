@@ -41,6 +41,13 @@ function mockApi() {
     '/api/teams/members': { members: [] },
     '/api/conversations/conv-1/messages': empty([]),
     '/api/conversations/conv-1/read': { id: 'conv-1' },
+    '/api/contacts/for-conversation/conv-1': {
+      contact: { id: 'ct-1', name: 'Jane Doe', email: 'jane@example.com', phone: null, channels: ['email'], identities: 1, conversations: 1, last_activity_at: new Date().toISOString() },
+      identities: [{ channel_id: null, source_id: 'jane@example.com', provider: 'email', channel_name: 'Email', channel_platform: 'email' }],
+      conversations: [{ id: 'conv-1', subject: 'Hello', channel_name: 'Email', channel_platform: 'email', last_message_at: new Date().toISOString(), status: 'open' }],
+      notes: [],
+    },
+    '/api/macros': { macros: [] },
   };
   return vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
@@ -196,17 +203,21 @@ describe('ConvoCX Astryx app (CON-845)', () => {
     expect(screen.getByTestId('login-session-expired').textContent).toMatch(/session expired/i);
   });
 
-  it('renders the three-pane inbox shell once authenticated, light default', async () => {
+  it('renders the four-pane inbox shell once authenticated, light default', async () => {
     render(<AuthenticatedHarness initialMode="light" />);
     await waitFor(() => expect(screen.getByTestId('inbox-queue')).toBeTruthy(), { timeout: 3000 });
     expect(screen.getByTestId('inbox-thread')).toBeTruthy();
     expect(screen.getByTestId('inbox-details')).toBeTruthy();
-    // Select the seeded conversation to expose the composer (wait for the
-    // async conversation fetch so the row is present before clicking).
+    // Select the seeded conversation to expose the composer + contact pane.
     const row = await waitFor(() => screen.getByTestId('inbox-queue-row'), { timeout: 3000 });
     fireEvent.click(row);
     await waitFor(() => expect(screen.getByTestId('inbox-composer')).toBeTruthy(), { timeout: 3000 });
     expect(screen.getByTestId('inbox-shortcuts')).toBeTruthy();
+    expect(screen.getByTestId('inbox-contact')).toBeTruthy();
+    expect(await screen.findByTestId('contact-name')).toBeTruthy();
+    // Reply / Private note tabs (LibreDesk parity).
+    expect(screen.getByTestId('composer-tab-reply')).toBeTruthy();
+    expect(screen.getByTestId('composer-tab-note')).toBeTruthy();
     // Light default: dark toggle is exposed (PRD D8).
     expect(screen.getByRole('button', { name: 'Switch to dark' })).toBeTruthy();
   });

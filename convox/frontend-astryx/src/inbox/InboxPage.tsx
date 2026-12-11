@@ -8,6 +8,7 @@ import { useInbox } from './useInbox';
 import { ConversationQueue } from './ConversationQueue';
 import { ConversationThread } from './ConversationThread';
 import { ConversationDetails } from './ConversationDetails';
+import { ContactPanel } from './ContactPanel';
 import { CommandBar } from './CommandBar';
 import { Notifications } from './Notifications';
 import './inbox.css';
@@ -25,6 +26,7 @@ export function InboxPage({ mode }: InboxPageProps) {
   const [sending, setSending] = useState(false);
 
   const { selectedId, selectedConversation } = inbox;
+  const [privateNote, setPrivateNote] = useState(false);
 
   const focusSearch = useCallback(() => {
     document.querySelector<HTMLInputElement>('[data-testid="inbox-queue"] input[type="text"]')?.focus();
@@ -34,11 +36,12 @@ export function InboxPage({ mode }: InboxPageProps) {
     if (!body.trim()) return;
     setSending(true);
     try {
-      await inbox.sendMessage(body);
+      await inbox.sendMessage(body, privateNote ? { isPrivate: true } : undefined);
+      if (privateNote) setPrivateNote(false);
     } finally {
       setSending(false);
     }
-  }, [inbox]);
+  }, [inbox, privateNote]);
 
   const handleAssign = useCallback((userId: string | null) => {
     if (!selectedId) return;
@@ -110,6 +113,8 @@ export function InboxPage({ mode }: InboxPageProps) {
           loading={inbox.messagesLoading}
           sending={sending}
           onSend={handleSend}
+          privateNote={privateNote}
+          onPrivateNoteChange={setPrivateNote}
           onBack={() => inbox.selectConversation(null)}
           canSend={!!token}
           onToggleStar={() => selectedId && inbox.toggleStar(selectedId)}
@@ -140,6 +145,11 @@ export function InboxPage({ mode }: InboxPageProps) {
             : inbox.assignLabel(selectedId, label))}
           onToggleStar={() => selectedId && inbox.toggleStar(selectedId)}
           onToggleArchive={() => selectedId && inbox.toggleArchive(selectedId)}
+        />
+
+        <ContactPanel
+          conversationId={selectedId}
+          onGoConversation={inbox.selectConversation}
         />
       </div>
 

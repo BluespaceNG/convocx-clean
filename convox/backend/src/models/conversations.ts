@@ -74,6 +74,7 @@ export interface Message {
   delivered_at: string | null;
   read_at?: string | null;
   created_at: string;
+  is_private?: boolean;
 }
 
 export interface OutboundAttachment {
@@ -111,6 +112,8 @@ export interface SendMessagePayload {
   body: string;
   html_body?: string;
   direction?: MessageDirection;
+  /** LibreDesk parity: internal note, never sent to the provider. */
+  isPrivate?: boolean;
 }
 
 export interface UpdateConversationPayload {

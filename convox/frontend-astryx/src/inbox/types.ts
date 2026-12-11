@@ -58,6 +58,7 @@ export interface Message {
   html_body: string | null;
   metadata: Record<string, unknown>;
   sender_data: Record<string, unknown>;
+  is_private?: boolean;
   attachments?: MessageAttachment[];
   delivered_at: string | null;
   read_at?: string | null;
@@ -212,4 +213,53 @@ export interface SuperAdminUser {
   role: string;
   accountName?: string | null;
   createdAt: string;
+}
+
+export interface UnifiedContact {
+  id: string;
+  name: string;
+  email?: string | null;
+  phone?: string | null;
+  avatar_url?: string | null;
+  channels: string[];
+  identities: number;
+  conversations: number;
+  last_activity_at?: string | null;
+}
+
+export interface ContactIdentity {
+  channel_id: string | null;
+  source_id: string;
+  provider: string;
+  channel_name?: string | null;
+  channel_platform?: string | null;
+}
+
+export interface ContactConversationRef {
+  id: string;
+  subject?: string | null;
+  channel_name?: string | null;
+  channel_platform?: string | null;
+  last_message_at?: string | null;
+  status: string;
+}
+
+export interface ContactNote {
+  id: string;
+  body: string;
+  author_id?: string | null;
+  created_at: string;
+}
+
+export interface ContactDetail extends Omit<UnifiedContact, 'identities' | 'conversations'> {
+  identities: ContactIdentity[];
+  conversations: ContactConversationRef[];
+  notes: ContactNote[];
+}
+
+export interface Macro {
+  id: string;
+  name: string;
+  replyBody: string;
+  actions: Array<Record<string, unknown>>;
 }
