@@ -66,34 +66,40 @@ export function WorkspaceSettingsPage(_props: WorkspaceSettingsPageProps) {
   };
 
   return (
-    <div className="ccx-wssettings">
-      <aside className="ccx-wssettings__nav" data-testid="ws-settings-nav">
-        {SECTIONS.map((g) => (
-          <div className="ccx-wssettings__group" key={g.group}>
-            <span className="ccx-wssettings__group-label">{g.group}</span>
-            {g.items.map((item) => (
-              <button
-                key={item.key}
-                type="button"
-                className={`ccx-wssettings__item${section === item.key ? ' is-active' : ''}`}
-                onClick={() => go(item.key)}
-                data-testid={`ws-nav-${item.key}`}
-              >
-                {item.label}
-              </button>
-            ))}
-          </div>
-        ))}
-      </aside>
-      <div className="ccx-wssettings__content">
-        {section === 'settings' && <SettingsSection />}
-        {section === 'team' && <TeamSection />}
-        {section === 'subscription' && <SubscriptionSection />}
-        {section === 'usage' && <UsageSection />}
-        {section === 'receipts' && <ReceiptsSection />}
-        {section === 'security' && <SecuritySection />}
+    <div className="ccx-wssettings ccx-page">
+      <div className="ccx-page__header" data-testid="ccx-wssettings-page-header">
+        <div className="ccx-page__title-wrap">
+          <h1 className="ccx-page__title">Workspace Settings</h1>
+          <p className="ccx-page__desc">Workspace name, avatar and members.</p>
+        </div>
       </div>
+    <aside className="ccx-wssettings__nav" data-testid="ws-settings-nav">
+      {SECTIONS.map((g) => (
+        <div className="ccx-wssettings__group" key={g.group}>
+          <span className="ccx-wssettings__group-label">{g.group}</span>
+          {g.items.map((item) => (
+            <button
+              key={item.key}
+              type="button"
+              className={`ccx-wssettings__item${section === item.key ? ' is-active' : ''}`}
+              onClick={() => go(item.key)}
+              data-testid={`ws-nav-${item.key}`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      ))}
+    </aside>
+    <div className="ccx-wssettings__content">
+      {section === 'settings' && <SettingsSection />}
+      {section === 'team' && <TeamSection />}
+      {section === 'subscription' && <SubscriptionSection />}
+      {section === 'usage' && <UsageSection />}
+      {section === 'receipts' && <ReceiptsSection />}
+      {section === 'security' && <SecuritySection />}
     </div>
+  </div>
   );
 }
 
@@ -109,12 +115,12 @@ function SettingsSection() {
 
   const load = useCallback(async () => {
     try {
-      const acc = await api.getAccount();
-      setAccount(acc.account);
-      setName(String((acc.account as { accountName?: string }).accountName ?? ''));
-      setAvatar(((acc.account as { avatarUrl?: string }).avatarUrl) ?? null);
+    const acc = await api.getAccount();
+    setAccount(acc.account);
+    setName(String((acc.account as { accountName?: string }).accountName ?? ''));
+    setAvatar(((acc.account as { avatarUrl?: string }).avatarUrl) ?? null);
     } catch (err: unknown) {
-      toast({ body: err instanceof Error ? err.message : 'Failed to load workspace', type: 'error' });
+    toast({ body: err instanceof Error ? err.message : 'Failed to load workspace', type: 'error' });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -126,26 +132,26 @@ function SettingsSection() {
   /** Resize the chosen image to 256px (square) and return a data URL. */
   const pickAvatar = async (file: File) => {
     try {
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result));
-        reader.onerror = () => reject(new Error('Could not read the file'));
-        reader.readAsDataURL(file);
-      });
-      const img = new Image();
-      img.src = dataUrl;
-      await img.decode();
-      const canvas = document.createElement('canvas');
-      canvas.width = 256;
-      canvas.height = 256;
-      const ctx2d = canvas.getContext('2d');
-      if (!ctx2d) throw new Error('Canvas unavailable');
-      const side = Math.min(img.width, img.height);
-      ctx2d.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, 256, 256);
-      setAvatar(canvas.toDataURL('image/png'));
-      setDirty(true);
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(new Error('Could not read the file'));
+      reader.readAsDataURL(file);
+    });
+    const img = new Image();
+    img.src = dataUrl;
+    await img.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 256;
+    const ctx2d = canvas.getContext('2d');
+    if (!ctx2d) throw new Error('Canvas unavailable');
+    const side = Math.min(img.width, img.height);
+    ctx2d.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, 256, 256);
+    setAvatar(canvas.toDataURL('image/png'));
+    setDirty(true);
     } catch (err: unknown) {
-      toast({ body: err instanceof Error ? err.message : 'Avatar failed', type: 'error' });
+    toast({ body: err instanceof Error ? err.message : 'Avatar failed', type: 'error' });
     }
   };
 
@@ -154,75 +160,75 @@ function SettingsSection() {
     if (!trimmed) return;
     setSaving(true);
     try {
-      const { token } = await api.renameWorkspace(trimmed, avatar);
-      setToken(token);
-      toast({ body: 'Workspace updated' });
-      setTimeout(() => window.location.reload(), 500);
+    const { token } = await api.renameWorkspace(trimmed, avatar);
+    setToken(token);
+    toast({ body: 'Workspace updated' });
+    setTimeout(() => window.location.reload(), 500);
     } catch (err: unknown) {
-      toast({ body: err instanceof Error ? err.message : 'Save failed', type: 'error' });
+    toast({ body: err instanceof Error ? err.message : 'Save failed', type: 'error' });
     } finally {
-      setSaving(false);
+    setSaving(false);
     }
   };
 
   const copyId = async () => {
     try {
-      await navigator.clipboard.writeText(String((account as { accountId?: string })?.accountId ?? ''));
-      toast({ body: 'Workspace ID copied' });
+    await navigator.clipboard.writeText(String((account as { accountId?: string })?.accountId ?? ''));
+    toast({ body: 'Workspace ID copied' });
     } catch {
-      toast({ body: 'Clipboard unavailable', type: 'error' });
+    toast({ body: 'Clipboard unavailable', type: 'error' });
     }
   };
 
   return (
-    <>
-      <section className="ccx-wssettings__card" data-testid="ws-settings-details">
-      <h2 className="ccx-templates__wa-title">Details</h2>
-      <p className="ccx-channels__cred-desc">You can change basic information.</p>
-      <div className="ccx-wssettings__detail-row">
-        <span className="ccx-wssettings__detail-label">Avatar</span>
-        {avatar ? (
-          <img className="ccx-wssettings__avatar" src={avatar} alt="Workspace avatar" data-testid="ws-settings-avatar" />
-        ) : (
-          <span className="ccx-wssettings__avatar">{(name || 'W').charAt(0).toUpperCase()}</span>
+  <>
+    <section className="ccx-wssettings__card" data-testid="ws-settings-details">
+    <h2 className="ccx-templates__wa-title">Details</h2>
+    <p className="ccx-channels__cred-desc">You can change basic information.</p>
+    <div className="ccx-wssettings__detail-row">
+      <span className="ccx-wssettings__detail-label">Avatar</span>
+      {avatar ? (
+        <img className="ccx-wssettings__avatar" src={avatar} alt="Workspace avatar" data-testid="ws-settings-avatar" />
+      ) : (
+        <span className="ccx-wssettings__avatar">{(name || 'W').charAt(0).toUpperCase()}</span>
+      )}
+      <span className="ccx-wssettings__avatar-actions">
+        <Button label="Replace" variant="ghost" size="sm" onClick={() => fileRef.current?.click()} data-testid="ws-avatar-replace" />
+        {avatar && (
+          <Button label="Remove" variant="ghost" size="sm" onClick={() => { setAvatar(null); setDirty(true); }} data-testid="ws-avatar-remove" />
         )}
-        <span className="ccx-wssettings__avatar-actions">
-          <Button label="Replace" variant="ghost" size="sm" onClick={() => fileRef.current?.click()} data-testid="ws-avatar-replace" />
-          {avatar && (
-            <Button label="Remove" variant="ghost" size="sm" onClick={() => { setAvatar(null); setDirty(true); }} data-testid="ws-avatar-remove" />
-          )}
-        </span>
-        <span className="ccx-channels__cred-desc">A square image works best. JPG, PNG, GIF or WebP, up to 5 MB.</span>
-        <input
-          ref={fileRef}
-          type="file"
-          accept="image/*"
-          hidden
-          onChange={(e) => {
-            const f = e.target.files?.[0];
-            if (f) void pickAvatar(f);
-            e.target.value = '';
-          }}
-          data-testid="ws-avatar-input"
-        />
+      </span>
+      <span className="ccx-channels__cred-desc">A square image works best. JPG, PNG, GIF or WebP, up to 5 MB.</span>
+      <input
+        ref={fileRef}
+        type="file"
+        accept="image/*"
+        hidden
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) void pickAvatar(f);
+          e.target.value = '';
+        }}
+        data-testid="ws-avatar-input"
+      />
+    </div>
+    <div className="ccx-wssettings__detail-row">
+      <span className="ccx-wssettings__detail-label">Name</span>
+      <div style={{ flex: 1, maxWidth: 380 }}>
+        <TextInput label="" value={name} onChange={setName} data-testid="ws-settings-name" />
       </div>
-      <div className="ccx-wssettings__detail-row">
-        <span className="ccx-wssettings__detail-label">Name</span>
-        <div style={{ flex: 1, maxWidth: 380 }}>
-          <TextInput label="" value={name} onChange={setName} data-testid="ws-settings-name" />
-        </div>
-      </div>
-      <Button label="Save" variant="primary" isDisabled={saving || (!name.trim() && !dirty)} onClick={() => void save()} data-testid="ws-settings-save" />
-      </section>
+    </div>
+    <Button label="Save" variant="primary" isDisabled={saving || (!name.trim() && !dirty)} onClick={() => void save()} data-testid="ws-settings-save" />
+    </section>
 
-      <section className="ccx-wssettings__card" data-testid="ws-settings-api">
-        <h2 className="ccx-templates__wa-title">Usage in API</h2>
-        <div className="ccx-wssettings__api-row">
-          <code>{String((account as { accountId?: string })?.accountId ?? '')}</code>
-          <Button label="Copy workspace ID" variant="ghost" size="sm" onClick={() => void copyId()} data-testid="ws-settings-copy-id" />
-        </div>
-      </section>
-    </>
+    <section className="ccx-wssettings__card" data-testid="ws-settings-api">
+      <h2 className="ccx-templates__wa-title">Usage in API</h2>
+      <div className="ccx-wssettings__api-row">
+        <code>{String((account as { accountId?: string })?.accountId ?? '')}</code>
+        <Button label="Copy workspace ID" variant="ghost" size="sm" onClick={() => void copyId()} data-testid="ws-settings-copy-id" />
+      </div>
+    </section>
+  </>
   );
 }
 
@@ -239,12 +245,12 @@ function TeamSection() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const { members: rows } = await api.listTeamMembers();
-      setMembers(rows ?? []);
+    const { members: rows } = await api.listTeamMembers();
+    setMembers(rows ?? []);
     } catch (err: unknown) {
-      toast({ body: err instanceof Error ? err.message : 'Failed to load members', type: 'error' });
+    toast({ body: err instanceof Error ? err.message : 'Failed to load members', type: 'error' });
     } finally {
-      setLoading(false);
+    setLoading(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -257,73 +263,73 @@ function TeamSection() {
     if (!inviteEmail.trim()) return;
     setInviting(true);
     try {
-      await api.inviteMember({ email: inviteEmail.trim(), role: inviteRole });
-      toast({ body: 'Invite sent' });
-      setInviteOpen(false);
-      setInviteEmail('');
-      void load();
+    await api.inviteMember({ email: inviteEmail.trim(), role: inviteRole });
+    toast({ body: 'Invite sent' });
+    setInviteOpen(false);
+    setInviteEmail('');
+    void load();
     } catch (err: unknown) {
-      toast({ body: err instanceof Error ? err.message : 'Invite failed', type: 'error' });
+    toast({ body: err instanceof Error ? err.message : 'Invite failed', type: 'error' });
     } finally {
-      setInviting(false);
+    setInviting(false);
     }
   };
 
   return (
-    <section className="ccx-wssettings__card" data-testid="ws-team">
-      <div className="ccx-wssettings__card-head">
-        <div>
-          <h2 className="ccx-templates__wa-title">Members</h2>
-          <p className="ccx-channels__cred-desc">Invite new members by email to join your workspace.</p>
-        </div>
-        <Button label="Invite member" variant="ghost" className="ccx-wssettings__invite-btn" onClick={() => setInviteOpen(true)} data-testid="ws-team-invite" />
+  <section className="ccx-wssettings__card" data-testid="ws-team">
+    <div className="ccx-wssettings__card-head">
+      <div>
+        <h2 className="ccx-templates__wa-title">Members</h2>
+        <p className="ccx-channels__cred-desc">Invite new members by email to join your workspace.</p>
       </div>
-      {loading ? (
-        <div className="ccx-channels__state">Loading members…</div>
-      ) : (
-        <table className="ccx-webhooks__table" data-testid="ws-team-table">
-          <thead>
-            <tr><th>Name</th><th>Email</th><th>Role</th><th>Can approve</th><th>Joined At</th></tr>
-          </thead>
-          <tbody>
-            {members.map((m) => (
-              <tr key={m.id} data-testid="ws-team-row">
-                <td>{m.displayName}</td>
-                <td>{m.email}</td>
-                <td><span className={`ccx-wssettings__role${m.role.includes('admin') ? ' ccx-wssettings__role--admin' : ''}`}>{m.role.includes('admin') ? 'Admin' : 'Member'}</span></td>
-                <td><span className={`ccx-wssettings__approve${m.role.includes('admin') ? '' : ' ccx-wssettings__approve--no'}`}>{m.role.includes('admin') ? 'Yes' : 'No'}</span></td>
-                <td>{m.createdAt ? new Date(m.createdAt).toLocaleDateString() : '—'}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
+      <Button label="Invite member" variant="ghost" className="ccx-wssettings__invite-btn" onClick={() => setInviteOpen(true)} data-testid="ws-team-invite" />
+    </div>
+    {loading ? (
+      <div className="ccx-channels__state">Loading members…</div>
+    ) : (
+      <table className="ccx-webhooks__table" data-testid="ws-team-table">
+        <thead>
+          <tr><th>Name</th><th>Email</th><th>Role</th><th>Can approve</th><th>Joined At</th></tr>
+        </thead>
+        <tbody>
+          {members.map((m) => (
+            <tr key={m.id} data-testid="ws-team-row">
+              <td>{m.displayName}</td>
+              <td>{m.email}</td>
+              <td><span className={`ccx-wssettings__role${m.role.includes('admin') ? ' ccx-wssettings__role--admin' : ''}`}>{m.role.includes('admin') ? 'Admin' : 'Member'}</span></td>
+              <td><span className={`ccx-wssettings__approve${m.role.includes('admin') ? '' : ' ccx-wssettings__approve--no'}`}>{m.role.includes('admin') ? 'Yes' : 'No'}</span></td>
+              <td>{m.createdAt ? new Date(m.createdAt).toLocaleDateString() : '—'}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    )}
 
-      <Dialog isOpen={inviteOpen} onOpenChange={setInviteOpen} width={460}>
-        <Layout
-          header={<DialogHeader title="Invite member" onOpenChange={() => setInviteOpen(false)} />}
-          content={
-            <LayoutContent>
-              <div className="ccx-templates__editor">
-                <TextInput label="Email" placeholder="Enter email address" value={inviteEmail} onChange={setInviteEmail} data-testid="ws-invite-email" />
-                <label className="ccx-notifications__pref" data-testid="ws-invite-role-admin">
-                  <input type="radio" name="invite-role" checked={inviteRole === 'admin'} onChange={() => setInviteRole('admin')} />
-                  <span className="ccx-notifications__pref-text"><strong>Admin</strong><span>Can access and edit everything.</span></span>
-                </label>
-                <label className="ccx-notifications__pref" data-testid="ws-invite-role-member">
-                  <input type="radio" name="invite-role" checked={inviteRole === 'agent'} onChange={() => setInviteRole('agent')} />
-                  <span className="ccx-notifications__pref-text"><strong>Member</strong><span>Can access and work conversations, but cannot change workspace configuration.</span></span>
-                </label>
-                <div className="ccx-channels__cred-actions">
-                  <Button label="Cancel" variant="ghost" onClick={() => setInviteOpen(false)} />
-                  <Button label="Invite" variant="primary" isDisabled={inviting || !inviteEmail.trim()} onClick={() => void invite()} data-testid="ws-invite-submit" />
-                </div>
+    <Dialog isOpen={inviteOpen} onOpenChange={setInviteOpen} width={460}>
+      <Layout
+        header={<DialogHeader title="Invite member" onOpenChange={() => setInviteOpen(false)} />}
+        content={
+          <LayoutContent>
+            <div className="ccx-templates__editor">
+              <TextInput label="Email" placeholder="Enter email address" value={inviteEmail} onChange={setInviteEmail} data-testid="ws-invite-email" />
+              <label className="ccx-notifications__pref" data-testid="ws-invite-role-admin">
+                <input type="radio" name="invite-role" checked={inviteRole === 'admin'} onChange={() => setInviteRole('admin')} />
+                <span className="ccx-notifications__pref-text"><strong>Admin</strong><span>Can access and edit everything.</span></span>
+              </label>
+              <label className="ccx-notifications__pref" data-testid="ws-invite-role-member">
+                <input type="radio" name="invite-role" checked={inviteRole === 'agent'} onChange={() => setInviteRole('agent')} />
+                <span className="ccx-notifications__pref-text"><strong>Member</strong><span>Can access and work conversations, but cannot change workspace configuration.</span></span>
+              </label>
+              <div className="ccx-channels__cred-actions">
+                <Button label="Cancel" variant="ghost" onClick={() => setInviteOpen(false)} />
+                <Button label="Invite" variant="primary" isDisabled={inviting || !inviteEmail.trim()} onClick={() => void invite()} data-testid="ws-invite-submit" />
               </div>
-            </LayoutContent>
-          }
-        />
-      </Dialog>
-    </section>
+            </div>
+          </LayoutContent>
+        }
+      />
+    </Dialog>
+  </section>
   );
 }
 
@@ -338,12 +344,12 @@ function SubscriptionSection() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const acc = await api.getAccount();
-      setAccount(acc.account as unknown as Record<string, unknown>);
+    const acc = await api.getAccount();
+    setAccount(acc.account as unknown as Record<string, unknown>);
     } catch (err: unknown) {
-      toast({ body: err instanceof Error ? err.message : 'Failed to load subscription', type: 'error' });
+    toast({ body: err instanceof Error ? err.message : 'Failed to load subscription', type: 'error' });
     } finally {
-      setLoading(false);
+    setLoading(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -360,81 +366,81 @@ function SubscriptionSection() {
   const downgrade = async () => {
     setCancelling(true);
     try {
-      await api.cancelSubscription();
-      toast({ body: 'Subscription cancelled — active until the end of the billing period' });
-      void load();
+    await api.cancelSubscription();
+    toast({ body: 'Subscription cancelled — active until the end of the billing period' });
+    void load();
     } catch (err: unknown) {
-      toast({ body: err instanceof Error ? err.message : 'Cancel failed', type: 'error' });
+    toast({ body: err instanceof Error ? err.message : 'Cancel failed', type: 'error' });
     } finally {
-      setCancelling(false);
-      setConfirmCancel(false);
+    setCancelling(false);
+    setConfirmCancel(false);
     }
   };
 
   return (
-    <>
-      <section className="ccx-wssettings__card" data-testid="ws-subscription-current">
-        <h2 className="ccx-templates__wa-title">Current plan</h2>
-        {loading ? (
-          <div className="ccx-channels__state">Loading…</div>
-        ) : hasSubscription ? (
-          <>
-            <div className="ccx-wssettings__plan-name">{planNames[plan.tier ?? ''] ?? plan.tier}</div>
-            <div className="ccx-wssettings__plan-price">{planPrices[plan.tier ?? '']} monthly</div>
-            <span className="ccx-wssettings__badge-active">Active</span>
-            <div className="ccx-wssettings__plan-actions">
-              <Button label="Change subscription plan" variant="primary" onClick={() => { window.location.hash = '#/billing'; }} data-testid="ws-subscription-change" />
-              <Button label="Downgrade to free plan" variant="ghost" className="ccx-wssettings__downgrade" onClick={() => setConfirmCancel(true)} data-testid="ws-subscription-downgrade" />
-            </div>
-          </>
-        ) : (
-          <>
-            <p className="ccx-channels__cred-desc">It looks like you don't have an active subscription.</p>
-            <Button label="Subscribe" variant="primary" onClick={() => { window.location.hash = '#/billing'; }} data-testid="ws-subscription-subscribe" />
-          </>
-        )}
-      </section>
-
-      {hasSubscription && (
-        <section className="ccx-wssettings__card" data-testid="ws-subscription-payment">
-          <h2 className="ccx-templates__wa-title">Payment Method</h2>
-          <p className="ccx-channels__cred-desc">
-            Cards are managed by Paystack. Use the secure checkout to update your card — the subscription keeps running on the new card.
-          </p>
-          <Button
-            label="Update payment method"
-            variant="primary"
-            onClick={() => { window.location.hash = '#/billing'; }}
-            data-testid="ws-subscription-update-payment"
-          />
-        </section>
+  <>
+    <section className="ccx-wssettings__card" data-testid="ws-subscription-current">
+      <h2 className="ccx-templates__wa-title">Current plan</h2>
+      {loading ? (
+        <div className="ccx-channels__state">Loading…</div>
+      ) : hasSubscription ? (
+        <>
+          <div className="ccx-wssettings__plan-name">{planNames[plan.tier ?? ''] ?? plan.tier}</div>
+          <div className="ccx-wssettings__plan-price">{planPrices[plan.tier ?? '']} monthly</div>
+          <span className="ccx-wssettings__badge-active">Active</span>
+          <div className="ccx-wssettings__plan-actions">
+            <Button label="Change subscription plan" variant="primary" onClick={() => { window.location.hash = '#/billing'; }} data-testid="ws-subscription-change" />
+            <Button label="Downgrade to free plan" variant="ghost" className="ccx-wssettings__downgrade" onClick={() => setConfirmCancel(true)} data-testid="ws-subscription-downgrade" />
+          </div>
+        </>
+      ) : (
+        <>
+          <p className="ccx-channels__cred-desc">It looks like you don't have an active subscription.</p>
+          <Button label="Subscribe" variant="primary" onClick={() => { window.location.hash = '#/billing'; }} data-testid="ws-subscription-subscribe" />
+        </>
       )}
+    </section>
 
-      <section className="ccx-wssettings__card" data-testid="ws-subscription-cancel">
-        <h2 className="ccx-templates__wa-title">Cancel subscription</h2>
-        <p className="ccx-channels__cred-desc">You can cancel your subscription at any time. It stays active until the end of the current billing period.</p>
-        {hasSubscription && (
-          <Button label="Cancel subscription" variant="destructive" onClick={() => setConfirmCancel(true)} data-testid="ws-subscription-cancel" />
-        )}
-      </section>
-
-      <Dialog isOpen={confirmCancel} onOpenChange={(o) => !o && setConfirmCancel(false)}>
-        <Layout
-          header={<DialogHeader title="Cancel subscription?" onOpenChange={() => setConfirmCancel(false)} />}
-          content={
-            <LayoutContent>
-              <div className="ccx-channels__dialog-body">
-                <p className="ccx-channels__cred-desc">The subscription stays active until the end of the current billing period, then the workspace moves to the free Starter plan.</p>
-                <div className="ccx-channels__cred-actions">
-                  <Button label="Keep subscription" variant="ghost" onClick={() => setConfirmCancel(false)} />
-                  <Button label="Cancel subscription" variant="destructive" isDisabled={cancelling} onClick={() => void downgrade()} data-testid="ws-subscription-cancel-confirm" />
-                </div>
-              </div>
-            </LayoutContent>
-          }
+    {hasSubscription && (
+      <section className="ccx-wssettings__card" data-testid="ws-subscription-payment">
+        <h2 className="ccx-templates__wa-title">Payment Method</h2>
+        <p className="ccx-channels__cred-desc">
+          Cards are managed by Paystack. Use the secure checkout to update your card — the subscription keeps running on the new card.
+        </p>
+        <Button
+          label="Update payment method"
+          variant="primary"
+          onClick={() => { window.location.hash = '#/billing'; }}
+          data-testid="ws-subscription-update-payment"
         />
-      </Dialog>
-    </>
+      </section>
+    )}
+
+    <section className="ccx-wssettings__card" data-testid="ws-subscription-cancel">
+      <h2 className="ccx-templates__wa-title">Cancel subscription</h2>
+        <p className="ccx-channels__cred-desc">You can cancel your subscription at any time. It stays active until the end of the current billing period.</p>
+      {hasSubscription && (
+        <Button label="Cancel subscription" variant="destructive" onClick={() => setConfirmCancel(true)} data-testid="ws-subscription-cancel" />
+      )}
+    </section>
+
+    <Dialog isOpen={confirmCancel} onOpenChange={(o) => !o && setConfirmCancel(false)}>
+      <Layout
+        header={<DialogHeader title="Cancel subscription?" onOpenChange={() => setConfirmCancel(false)} />}
+        content={
+          <LayoutContent>
+            <div className="ccx-channels__dialog-body">
+              <p className="ccx-channels__cred-desc">The subscription stays active until the end of the current billing period, then the workspace moves to the free Starter plan.</p>
+              <div className="ccx-channels__cred-actions">
+                <Button label="Keep subscription" variant="ghost" onClick={() => setConfirmCancel(false)} />
+                <Button label="Cancel subscription" variant="destructive" isDisabled={cancelling} onClick={() => void downgrade()} data-testid="ws-subscription-cancel-confirm" />
+              </div>
+            </div>
+          </LayoutContent>
+        }
+      />
+    </Dialog>
+  </>
   );
 }
 
@@ -446,13 +452,13 @@ function UsageSection() {
 
   useEffect(() => {
     void (async () => {
-      try {
-        const l = await api.getAccountLimits();
-        setLimits(l as unknown as Record<string, { used: number; limit: number | null }>);
-        setPlan(String((l as { plan?: string }).plan ?? ''));
-      } catch (err: unknown) {
-        toast({ body: err instanceof Error ? err.message : 'Failed to load usage', type: 'error' });
-      }
+    try {
+      const l = await api.getAccountLimits();
+      setLimits(l as unknown as Record<string, { used: number; limit: number | null }>);
+      setPlan(String((l as { plan?: string }).plan ?? ''));
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Failed to load usage', type: 'error' });
+    }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -464,55 +470,55 @@ function UsageSection() {
   ] : [];
 
   return (
-    <section className="ccx-wssettings__card" data-testid="ws-usage">
-      <h2 className="ccx-templates__wa-title">Usage</h2>
-      <p className="ccx-channels__cred-desc">How much of each plan resource this workspace is currently using.</p>
-      {!limits ? (
-        <div className="ccx-channels__state">Loading usage…</div>
-      ) : rows.every((r) => r.limit === null) ? (
+  <section className="ccx-wssettings__card" data-testid="ws-usage">
+    <h2 className="ccx-templates__wa-title">Usage</h2>
+    <p className="ccx-channels__cred-desc">How much of each plan resource this workspace is currently using.</p>
+    {!limits ? (
+      <div className="ccx-channels__state">Loading usage…</div>
+    ) : rows.every((r) => r.limit === null) ? (
         <p className="ccx-channels__cred-desc" data-testid="ws-usage-unlimited">
-          {plan ? `The ${plan} plan has no hard usage limits — everything is unlimited while your subscription is active.` : 'No usage limits on this plan.'}
-        </p>
-      ) : (
-        <div className="ccx-usage__rows" data-testid="ws-usage-rows">
-          {rows.map((r) => {
-            const pct = r.limit ? Math.min(100, Math.round((r.used / r.limit) * 100)) : 0;
-            return (
-              <div className="ccx-usage__row" key={r.label} data-testid="ws-usage-row">
-                <div className="ccx-usage__row-head">
-                  <strong>{r.label}</strong>
-                  <span>{r.used} / {r.limit == null ? '∞' : `${r.limit}${r.label.includes('hannels') ? ' channels' : r.label.includes('embers') ? ' members' : ' conversations'}`}</span>
-                </div>
-                <span className="ccx-channels__cred-desc">{r.hint}</span>
-                <div className="ccx-usage__bar">
-                  <div className="ccx-usage__bar-fill" style={{ width: `${pct}%` }} />
-                </div>
+        {plan ? `The ${plan} plan has no hard usage limits — everything is unlimited while your subscription is active.` : 'No usage limits on this plan.'}
+      </p>
+    ) : (
+      <div className="ccx-usage__rows" data-testid="ws-usage-rows">
+        {rows.map((r) => {
+          const pct = r.limit ? Math.min(100, Math.round((r.used / r.limit) * 100)) : 0;
+          return (
+            <div className="ccx-usage__row" key={r.label} data-testid="ws-usage-row">
+              <div className="ccx-usage__row-head">
+                <strong>{r.label}</strong>
+                <span>{r.used} / {r.limit == null ? '∞' : `${r.limit}${r.label.includes('hannels') ? ' channels' : r.label.includes('embers') ? ' members' : ' conversations'}`}</span>
               </div>
-            );
-          })}
-        </div>
-      )}
-    </section>
+              <span className="ccx-channels__cred-desc">{r.hint}</span>
+              <div className="ccx-usage__bar">
+                <div className="ccx-usage__bar-fill" style={{ width: `${pct}%` }} />
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    )}
+  </section>
   );
 }
 
 /* ── Receipts: honest empty table until payment history lands ─────────── */
 function ReceiptsSection() {
   return (
-    <section className="ccx-wssettings__card" data-testid="ws-receipts">
-      <table className="ccx-webhooks__table">
-        <thead>
-          <tr><th>Invoice Number</th><th>Billing date</th><th>Amount</th><th aria-label="Download" /></tr>
-        </thead>
-        <tbody>
-          <tr>
-            <td colSpan={4} className="ccx-wssettings__empty" data-testid="ws-receipts-empty">
-              There are no results. Receipts appear here after your first payment.
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </section>
+  <section className="ccx-wssettings__card" data-testid="ws-receipts">
+    <table className="ccx-webhooks__table">
+      <thead>
+        <tr><th>Invoice Number</th><th>Billing date</th><th>Amount</th><th aria-label="Download" /></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td colSpan={4} className="ccx-wssettings__empty" data-testid="ws-receipts-empty">
+            There are no results. Receipts appear here after your first payment.
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
   );
 }
 
@@ -526,66 +532,66 @@ function SecuritySection() {
 
   useEffect(() => {
     void (async () => {
-      try {
-        const acc = await api.getAccount();
-        setWsName(String(acc.account.accountName ?? ''));
-      } catch { /* header still shows the name */ }
+    try {
+      const acc = await api.getAccount();
+      setWsName(String(acc.account.accountName ?? ''));
+    } catch { /* header still shows the name */ }
     })();
   }, []);
 
   const destroy = async () => {
     setDeleting(true);
     try {
-      await api.deleteWorkspace();
-      toast({ body: `${wsName} deleted` });
-      setConfirmOpen(false);
-      setToken(null);
-      window.location.hash = '#/inbox';
-      window.location.reload();
+    await api.deleteWorkspace();
+    toast({ body: `${wsName} deleted` });
+    setConfirmOpen(false);
+    setToken(null);
+    window.location.hash = '#/inbox';
+    window.location.reload();
     } catch (err: unknown) {
-      toast({ body: err instanceof Error ? err.message : 'Delete failed', type: 'error' });
-      setConfirmOpen(false);
+    toast({ body: err instanceof Error ? err.message : 'Delete failed', type: 'error' });
+    setConfirmOpen(false);
     } finally {
-      setDeleting(false);
+    setDeleting(false);
     }
   };
 
   return (
-    <section className="ccx-wssettings__card" data-testid="ws-security">
-      <h2 className="ccx-templates__wa-title">Delete workspace</h2>
-      <p className="ccx-channels__cred-desc">Deleting this workspace will delete all data.</p>
-      <Button label="Delete workspace" variant="destructive" onClick={() => setConfirmOpen(true)} data-testid="ws-security-delete" />
+  <section className="ccx-wssettings__card" data-testid="ws-security">
+    <h2 className="ccx-templates__wa-title">Delete workspace</h2>
+    <p className="ccx-channels__cred-desc">Deleting this workspace will delete all data.</p>
+    <Button label="Delete workspace" variant="destructive" onClick={() => setConfirmOpen(true)} data-testid="ws-security-delete" />
 
-      <Dialog isOpen={confirmOpen} onOpenChange={(o) => !o && setConfirmOpen(false)}>
-        <Layout
-          header={<DialogHeader title={`Delete ${wsName}?`} onOpenChange={() => setConfirmOpen(false)} />}
-          content={
-            <LayoutContent>
-              <div className="ccx-channels__dialog-body">
-                <p className="ccx-channels__cred-desc">
-                  This permanently deletes the workspace and everything in it: channels, conversations, templates and campaigns. This cannot be undone.
-                </p>
-                <TextInput
-                  label={`Type "${wsName}" to confirm`}
-                  value={confirmText}
-                  onChange={setConfirmText}
-                  data-testid="ws-security-confirm-input"
+    <Dialog isOpen={confirmOpen} onOpenChange={(o) => !o && setConfirmOpen(false)}>
+      <Layout
+        header={<DialogHeader title={`Delete ${wsName}?`} onOpenChange={() => setConfirmOpen(false)} />}
+        content={
+          <LayoutContent>
+            <div className="ccx-channels__dialog-body">
+              <p className="ccx-channels__cred-desc">
+                This permanently deletes the workspace and everything in it: channels, conversations, templates and campaigns. This cannot be undone.
+              </p>
+              <TextInput
+                label={`Type "${wsName}" to confirm`}
+                value={confirmText}
+                onChange={setConfirmText}
+                data-testid="ws-security-confirm-input"
+              />
+              <div className="ccx-channels__cred-actions">
+                <Button label="Keep workspace" variant="ghost" onClick={() => setConfirmOpen(false)} />
+                <Button
+                  label="Delete forever"
+                  variant="destructive"
+                  isDisabled={deleting || confirmText.trim() !== wsName}
+                  onClick={() => void destroy()}
+                  data-testid="ws-security-delete-confirm"
                 />
-                <div className="ccx-channels__cred-actions">
-                  <Button label="Keep workspace" variant="ghost" onClick={() => setConfirmOpen(false)} />
-                  <Button
-                    label="Delete forever"
-                    variant="destructive"
-                    isDisabled={deleting || confirmText.trim() !== wsName}
-                    onClick={() => void destroy()}
-                    data-testid="ws-security-delete-confirm"
-                  />
-                </div>
               </div>
-            </LayoutContent>
-          }
-        />
-      </Dialog>
-    </section>
+            </div>
+          </LayoutContent>
+        }
+      />
+    </Dialog>
+  </section>
   );
 }

@@ -50,7 +50,7 @@ function LineChart({ points, testId }: { points: { day: string; count: number }[
   const path = points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${i * step} ${h - (p.count / max) * (h - 20) - 10}`).join(' ');
   return (
     <svg viewBox={`0 0 ${w} ${h}`} style={{ width: '100%', height: 140 }} data-testid={testId}>
-      <path d={path} fill="none" stroke="var(--color-primary-500)" strokeWidth="2" />
+        <path d={path} fill="none" stroke="var(--color-primary-500)" strokeWidth="2" />
     </svg>
   );
 }
@@ -64,7 +64,14 @@ export function EnterpriseConsolePage(_props: EnterpriseConsolePageProps) {
   const [section, setSection] = useState('dashboard');
 
   return (
-    <div className="ccx-adminconsole" data-testid="enterprise-console">
+    <div className="ccx-adminconsole ccx-page" data-testid="enterprise-console">
+    <div className="ccx-page__header" data-testid="ccx-adminconsole-page-header">
+      <div className="ccx-page__title-wrap">
+        <h1 className="ccx-page__title">Enterprise Console</h1>
+        <p className="ccx-page__desc">Platform overview for operators.</p>
+      </div>
+    </div>
+
       <aside className="ccx-wssettings__nav">
         {SECTIONS.map((g, gi) => (
           <div className="ccx-wssettings__group" key={g.group ?? gi}>

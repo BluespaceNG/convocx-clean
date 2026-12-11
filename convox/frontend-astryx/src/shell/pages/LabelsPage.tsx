@@ -155,125 +155,131 @@ export function LabelsPage(_props: LabelsPageProps) {
   };
 
   return (
-    <div className="ccx-labels">
-      <div className="ccx-labels__toolbar">
-        <div className="ccx-labels__tabs" data-testid="labels-tabs">
-          <button type="button" className={tab === 'label' ? 'is-active' : ''} onClick={() => setTab('label')} data-testid="labels-tab-label">Labels</button>
-          <button type="button" className={tab === 'tag' ? 'is-active' : ''} onClick={() => setTab('tag')} data-testid="labels-tab-tag">Tags</button>
-        </div>
-        <Button
-          label={tab === 'tag' ? 'New tag' : 'New label'}
-          icon={<PlusIcon />}
-          variant="primary"
-          onClick={openCreate}
-          data-testid="labels-new"
-        />
-        <div className="ccx-labels__toolbar-end">
-          <div className="ccx-channels__search">
-            <SearchIcon />
-            <input
-              placeholder="Search labels"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              data-testid="labels-search"
-            />
-          </div>
+    <div className="ccx-labels ccx-page">
+      <div className="ccx-page__header" data-testid="ccx-labels-page-header">
+        <div className="ccx-page__title-wrap">
+          <h1 className="ccx-page__title">Tags & Labels</h1>
+          <p className="ccx-page__desc">Organise conversations with labels.</p>
         </div>
       </div>
-
-      {loading ? (
-        <div className="ccx-channels__state" data-testid="labels-loading">Loading labels…</div>
-      ) : error ? (
-        <div className="ccx-channels__state ccx-channels__state--error" data-testid="labels-error">
-          {error}
-          <Button label="Retry" variant="ghost" onClick={() => void load()} />
+    <div className="ccx-labels__toolbar">
+      <div className="ccx-labels__tabs" data-testid="labels-tabs">
+        <button type="button" className={tab === 'label' ? 'is-active' : ''} onClick={() => setTab('label')} data-testid="labels-tab-label">Labels</button>
+        <button type="button" className={tab === 'tag' ? 'is-active' : ''} onClick={() => setTab('tag')} data-testid="labels-tab-tag">Tags</button>
+      </div>
+      <Button
+        label={tab === 'tag' ? 'New tag' : 'New label'}
+        icon={<PlusIcon />}
+        variant="primary"
+        onClick={openCreate}
+        data-testid="labels-new"
+      />
+      <div className="ccx-labels__toolbar-end">
+        <div className="ccx-channels__search">
+          <SearchIcon />
+          <input
+            placeholder="Search labels"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            data-testid="labels-search"
+          />
         </div>
-      ) : visible.length === 0 ? (
-        <div className="ccx-channels__state" data-testid="labels-empty">
-          {search ? 'No labels match your search.' : 'No labels yet — create your first one.'}
-        </div>
-      ) : (
-        <div className="ccx-labels__list" data-testid="labels-list">
-          {visible.map((label) => (
-            <div className="ccx-labels__row" key={label.id} data-testid="labels-row">
-              <span className="ccx-labels__dot" style={{ background: label.color }} aria-hidden="true" />
-              <span className="ccx-labels__name">{label.name}</span>
-              <span className="ccx-labels__swatch" style={{ background: label.color }}>
-                {label.name.charAt(0).toUpperCase()}
-              </span>
-              <span className="ccx-labels__usage" title="Conversations using this label">
-                {usage[label.id] ?? 0} conversation{((usage[label.id] ?? 0) === 1) ? '' : 's'}
-              </span>
-              <span className="ccx-labels__row-actions">
-                <Button label={`Edit ${label.name}`} isIconOnly variant="ghost" icon={<PencilIcon />} onClick={() => openEdit(label)} data-testid={`labels-edit-${label.id}`} />
-                <Button label={`Delete ${label.name}`} isIconOnly variant="ghost" icon={<TrashIcon />} onClick={() => setDeleting(label)} data-testid={`labels-delete-${label.id}`} />
-              </span>
-            </div>
-          ))}
-        </div>
-      )}
-
-      <Dialog isOpen={editorOpen} onOpenChange={setEditorOpen} width={420}>
-        <Layout
-          header={<DialogHeader title={editingId ? (tab === 'tag' ? 'Edit tag' : 'Edit label') : tab === 'tag' ? 'New tag' : 'New label'} onOpenChange={setEditorOpen} />}
-          content={
-            <LayoutContent>
-              <div className="ccx-labels__editor">
-                <TextInput label="Label name" value={draftName} onChange={setDraftName} data-testid="labels-name-input" />
-                {tab === 'tag' ? (
-                  <span className="ccx-channels__cred-desc">Tags are plain keyword chips — no colour, searchable from the queue.</span>
-                ) : (
-                <>
-                <div className="ccx-labels__field-label">Colour</div>
-                <div className="ccx-labels__palette" data-testid="labels-palette">
-                  {PALETTE.map((color, index) => (
-                    <button
-                      key={color + String(index)}
-                      type="button"
-                      className={`ccx-labels__swatch-btn${draftColor === color ? ' is-selected' : ''}`}
-                      style={{ background: color }}
-                      onClick={() => setDraftColor(color)}
-                      aria-label={`Colour ${color}`}
-                      data-testid={`labels-color-${index}`}
-                    />
-                  ))}
-                </div>
-                </>
-                )}
-                <div className="ccx-labels__preview">
-                  <span className="ccx-labels__dot" style={{ background: draftColor }} />
-                  <span className="ccx-labels__chip" style={{ background: draftColor }}>
-                    {draftName || 'Label preview'}
-                  </span>
-                </div>
-                <div className="ccx-channels__cred-actions">
-                  <Button label="Cancel" variant="ghost" onClick={() => setEditorOpen(false)} />
-                  <Button label={editingId ? 'Save' : 'Create'} variant="primary" isDisabled={saving} onClick={() => void save()} data-testid="labels-save" />
-                </div>
-              </div>
-            </LayoutContent>
-          }
-        />
-      </Dialog>
-
-      <Dialog isOpen={deleting != null} onOpenChange={(o) => !o && setDeleting(null)}>
-        <Layout
-          header={<DialogHeader title={`Delete ${deleting?.name ?? 'label'}?`} onOpenChange={() => setDeleting(null)} />}
-          content={
-            <LayoutContent>
-              <div className="ccx-channels__dialog-body">
-                <p className="ccx-channels__cred-desc">
-                  This removes the label from your workspace. Conversations keep their history.
-                </p>
-                <div className="ccx-channels__cred-actions">
-                  <Button label="Cancel" variant="ghost" onClick={() => setDeleting(null)} />
-                  <Button label="Delete" variant="destructive" onClick={() => void destroy()} data-testid="labels-delete-confirm" />
-                </div>
-              </div>
-            </LayoutContent>
-          }
-        />
-      </Dialog>
+      </div>
     </div>
+
+    {loading ? (
+      <div className="ccx-channels__state" data-testid="labels-loading">Loading labels…</div>
+    ) : error ? (
+      <div className="ccx-channels__state ccx-channels__state--error" data-testid="labels-error">
+        {error}
+        <Button label="Retry" variant="ghost" onClick={() => void load()} />
+      </div>
+    ) : visible.length === 0 ? (
+      <div className="ccx-channels__state" data-testid="labels-empty">
+        {search ? 'No labels match your search.' : 'No labels yet — create your first one.'}
+      </div>
+    ) : (
+      <div className="ccx-labels__list" data-testid="labels-list">
+        {visible.map((label) => (
+          <div className="ccx-labels__row" key={label.id} data-testid="labels-row">
+            <span className="ccx-labels__dot" style={{ background: label.color }} aria-hidden="true" />
+            <span className="ccx-labels__name">{label.name}</span>
+            <span className="ccx-labels__swatch" style={{ background: label.color }}>
+              {label.name.charAt(0).toUpperCase()}
+            </span>
+            <span className="ccx-labels__usage" title="Conversations using this label">
+              {usage[label.id] ?? 0} conversation{((usage[label.id] ?? 0) === 1) ? '' : 's'}
+            </span>
+            <span className="ccx-labels__row-actions">
+              <Button label={`Edit ${label.name}`} isIconOnly variant="ghost" icon={<PencilIcon />} onClick={() => openEdit(label)} data-testid={`labels-edit-${label.id}`} />
+              <Button label={`Delete ${label.name}`} isIconOnly variant="ghost" icon={<TrashIcon />} onClick={() => setDeleting(label)} data-testid={`labels-delete-${label.id}`} />
+            </span>
+          </div>
+        ))}
+      </div>
+    )}
+
+    <Dialog isOpen={editorOpen} onOpenChange={setEditorOpen} width={420}>
+      <Layout
+        header={<DialogHeader title={editingId ? (tab === 'tag' ? 'Edit tag' : 'Edit label') : tab === 'tag' ? 'New tag' : 'New label'} onOpenChange={setEditorOpen} />}
+        content={
+          <LayoutContent>
+            <div className="ccx-labels__editor">
+              <TextInput label="Label name" value={draftName} onChange={setDraftName} data-testid="labels-name-input" />
+              {tab === 'tag' ? (
+                <span className="ccx-channels__cred-desc">Tags are plain keyword chips — no colour, searchable from the queue.</span>
+              ) : (
+              <>
+              <div className="ccx-labels__field-label">Colour</div>
+              <div className="ccx-labels__palette" data-testid="labels-palette">
+                {PALETTE.map((color, index) => (
+                  <button
+                    key={color + String(index)}
+                    type="button"
+                    className={`ccx-labels__swatch-btn${draftColor === color ? ' is-selected' : ''}`}
+                    style={{ background: color }}
+                    onClick={() => setDraftColor(color)}
+                    aria-label={`Colour ${color}`}
+                    data-testid={`labels-color-${index}`}
+                  />
+                ))}
+              </div>
+              </>
+              )}
+              <div className="ccx-labels__preview">
+                <span className="ccx-labels__dot" style={{ background: draftColor }} />
+                <span className="ccx-labels__chip" style={{ background: draftColor }}>
+                  {draftName || 'Label preview'}
+                </span>
+              </div>
+              <div className="ccx-channels__cred-actions">
+                <Button label="Cancel" variant="ghost" onClick={() => setEditorOpen(false)} />
+                <Button label={editingId ? 'Save' : 'Create'} variant="primary" isDisabled={saving} onClick={() => void save()} data-testid="labels-save" />
+              </div>
+            </div>
+          </LayoutContent>
+        }
+      />
+    </Dialog>
+
+    <Dialog isOpen={deleting != null} onOpenChange={(o) => !o && setDeleting(null)}>
+      <Layout
+        header={<DialogHeader title={`Delete ${deleting?.name ?? 'label'}?`} onOpenChange={() => setDeleting(null)} />}
+        content={
+          <LayoutContent>
+            <div className="ccx-channels__dialog-body">
+              <p className="ccx-channels__cred-desc">
+                This removes the label from your workspace. Conversations keep their history.
+              </p>
+              <div className="ccx-channels__cred-actions">
+                <Button label="Cancel" variant="ghost" onClick={() => setDeleting(null)} />
+                <Button label="Delete" variant="destructive" onClick={() => void destroy()} data-testid="labels-delete-confirm" />
+              </div>
+            </div>
+          </LayoutContent>
+        }
+      />
+    </Dialog>
+  </div>
   );
 }

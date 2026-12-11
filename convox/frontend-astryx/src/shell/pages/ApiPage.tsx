@@ -100,64 +100,70 @@ export function ApiPage(_props: ApiPageProps) {
   };
 
   return (
-    <div className="ccx-templates">
-      <div className="ccx-notifications">
-        <section className="ccx-notifications__feed">
-          <h2 className="ccx-templates__wa-title">Access tokens</h2>
-          <p className="ccx-channels__cred-desc">Saved on this device for this UI phase.</p>
-          <div className="ccx-api__create">
-            <input
-              className="ccx-channels__search-input-inline ccx-api__name-input"
-              placeholder="Token name (e.g. Reporting script)"
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              data-testid="api-token-name"
-            />
-            <Button label="Generate token" variant="primary" onClick={create} data-testid="api-token-generate" />
+    <div className="ccx-templates ccx-page">
+      <div className="ccx-page__header" data-testid="ccx-templates-page-header">
+        <div className="ccx-page__title-wrap">
+          <h1 className="ccx-page__title">API</h1>
+          <p className="ccx-page__desc">Personal tokens and API access for this workspace.</p>
+        </div>
+      </div>
+    <div className="ccx-notifications">
+      <section className="ccx-notifications__feed">
+        <h2 className="ccx-templates__wa-title">Access tokens</h2>
+        <p className="ccx-channels__cred-desc">Saved on this device for this UI phase.</p>
+        <div className="ccx-api__create">
+          <input
+            className="ccx-channels__search-input-inline ccx-api__name-input"
+            placeholder="Token name (e.g. Reporting script)"
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+            data-testid="api-token-name"
+          />
+          <Button label="Generate token" variant="primary" onClick={create} data-testid="api-token-generate" />
+        </div>
+        {revealed && (
+          <div className="ccx-api__reveal" data-testid="api-token-reveal">
+            <code>{tokens.find((t) => t.id === revealed)?.token}</code>
+            <span>Copy it now — it is only shown once.</span>
           </div>
-          {revealed && (
-            <div className="ccx-api__reveal" data-testid="api-token-reveal">
-              <code>{tokens.find((t) => t.id === revealed)?.token}</code>
-              <span>Copy it now — it is only shown once.</span>
-            </div>
-          )}
-          {tokens.length === 0 ? (
-            <div className="ccx-channels__state" data-testid="api-empty">No tokens yet.</div>
-          ) : (
-            <div className="ccx-templates__list" data-testid="api-token-list">
-              {tokens.map((t) => (
-                <div className="ccx-templates__row" key={t.id} data-testid="api-token-row">
-                  <div className="ccx-templates__row-main">
-                    <span className="ccx-templates__name">{t.name}</span>
-                    <span className="ccx-templates__body-preview">
-                      {t.token.slice(0, 8)}…{t.token.slice(-4)}
-                    </span>
-                    <span className="ccx-templates__wa-meta">Created {new Date(t.created_at).toLocaleDateString()}</span>
-                  </div>
-                  <span className="ccx-templates__row-actions">
-                    <Button label={`Copy ${t.name}`} variant="ghost" size="sm" onClick={() => void copy(t)} data-testid={`api-token-copy-${t.id}`} />
-                    <Button label={`Revoke ${t.name}`} variant="ghost" size="sm" onClick={() => revoke(t.id)} data-testid={`api-token-revoke-${t.id}`} />
+        )}
+        {tokens.length === 0 ? (
+          <div className="ccx-channels__state" data-testid="api-empty">No tokens yet.</div>
+        ) : (
+          <div className="ccx-templates__list" data-testid="api-token-list">
+            {tokens.map((t) => (
+              <div className="ccx-templates__row" key={t.id} data-testid="api-token-row">
+                <div className="ccx-templates__row-main">
+                  <span className="ccx-templates__name">{t.name}</span>
+                  <span className="ccx-templates__body-preview">
+                    {t.token.slice(0, 8)}…{t.token.slice(-4)}
                   </span>
+                  <span className="ccx-templates__wa-meta">Created {new Date(t.created_at).toLocaleDateString()}</span>
                 </div>
-              ))}
-            </div>
-          )}
-        </section>
-
-        <section className="ccx-notifications__prefs">
-          <h2 className="ccx-templates__wa-title">REST endpoints</h2>
-          <p className="ccx-channels__cred-desc">All requests carry <code>Authorization: Bearer &lt;token&gt;</code>.</p>
-          <div className="ccx-api__endpoints" data-testid="api-endpoints">
-            {ENDPOINTS.map((e) => (
-              <div className="ccx-api__endpoint" key={e.method + e.path}>
-                <span className={`ccx-api__method ccx-api__method--${e.method.toLowerCase()}`}>{e.method}</span>
-                <code className="ccx-api__path">{e.path}</code>
-                <span className="ccx-api__desc">{e.desc}</span>
+                <span className="ccx-templates__row-actions">
+                  <Button label={`Copy ${t.name}`} variant="ghost" size="sm" onClick={() => void copy(t)} data-testid={`api-token-copy-${t.id}`} />
+                  <Button label={`Revoke ${t.name}`} variant="ghost" size="sm" onClick={() => revoke(t.id)} data-testid={`api-token-revoke-${t.id}`} />
+                </span>
               </div>
             ))}
           </div>
-        </section>
-      </div>
+        )}
+      </section>
+
+      <section className="ccx-notifications__prefs">
+        <h2 className="ccx-templates__wa-title">REST endpoints</h2>
+        <p className="ccx-channels__cred-desc">All requests carry <code>Authorization: Bearer &lt;token&gt;</code>.</p>
+        <div className="ccx-api__endpoints" data-testid="api-endpoints">
+          {ENDPOINTS.map((e) => (
+            <div className="ccx-api__endpoint" key={e.method + e.path}>
+              <span className={`ccx-api__method ccx-api__method--${e.method.toLowerCase()}`}>{e.method}</span>
+              <code className="ccx-api__path">{e.path}</code>
+              <span className="ccx-api__desc">{e.desc}</span>
+            </div>
+          ))}
+        </div>
+      </section>
     </div>
+  </div>
   );
 }

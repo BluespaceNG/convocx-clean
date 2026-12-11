@@ -96,48 +96,54 @@ export function MySettingsPage(_props: MySettingsPageProps) {
   };
 
   return (
-    <div className="ccx-templates">
-      <section className="ccx-wssettings__card" data-testid="my-profile">
-        <h2 className="ccx-templates__wa-title">Profile</h2>
+    <div className="ccx-templates ccx-page">
+      <div className="ccx-page__header" data-testid="ccx-templates-page-header">
+        <div className="ccx-page__title-wrap">
+          <h1 className="ccx-page__title">My Settings</h1>
+          <p className="ccx-page__desc">Your profile and password.</p>
+        </div>
+      </div>
+    <section className="ccx-wssettings__card" data-testid="my-profile">
+      <h2 className="ccx-templates__wa-title">Profile</h2>
         <p className="ccx-channels__cred-desc">Your personal details — separate from workspace settings.</p>
-        <div className="ccx-wssettings__detail-row">
-          <span className="ccx-wssettings__detail-label">Avatar</span>
-          {avatar ? (
-            <img className="ccx-wssettings__avatar" src={avatar} alt="Your avatar" data-testid="my-avatar" />
-          ) : (
-            <span className="ccx-wssettings__avatar">{(name || 'U').charAt(0).toUpperCase()}</span>
-          )}
-          <span className="ccx-wssettings__avatar-actions">
-            <Button label="Replace" variant="ghost" size="sm" onClick={() => fileRef.current?.click()} data-testid="my-avatar-replace" />
-          </span>
-          <span className="ccx-channels__cred-desc">A square image works best — up to 5 MB.</span>
-          <input
-            ref={fileRef}
-            type="file"
-            accept="image/*"
-            hidden
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) void pickAvatar(f);
-              e.target.value = '';
-            }}
-          />
+      <div className="ccx-wssettings__detail-row">
+        <span className="ccx-wssettings__detail-label">Avatar</span>
+        {avatar ? (
+          <img className="ccx-wssettings__avatar" src={avatar} alt="Your avatar" data-testid="my-avatar" />
+        ) : (
+          <span className="ccx-wssettings__avatar">{(name || 'U').charAt(0).toUpperCase()}</span>
+        )}
+        <span className="ccx-wssettings__avatar-actions">
+          <Button label="Replace" variant="ghost" size="sm" onClick={() => fileRef.current?.click()} data-testid="my-avatar-replace" />
+        </span>
+        <span className="ccx-channels__cred-desc">A square image works best — up to 5 MB.</span>
+        <input
+          ref={fileRef}
+          type="file"
+          accept="image/*"
+          hidden
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f) void pickAvatar(f);
+            e.target.value = '';
+          }}
+        />
+      </div>
+      <div className="ccx-wssettings__detail-row">
+        <span className="ccx-wssettings__detail-label">Name</span>
+        <div style={{ flex: 1, maxWidth: 380 }}>
+          <TextInput label="" value={name} onChange={(v) => { setName(v); setDirty(true); }} data-testid="my-name-input" />
         </div>
-        <div className="ccx-wssettings__detail-row">
-          <span className="ccx-wssettings__detail-label">Name</span>
-          <div style={{ flex: 1, maxWidth: 380 }}>
-            <TextInput label="" value={name} onChange={(v) => { setName(v); setDirty(true); }} data-testid="my-name-input" />
-          </div>
-        </div>
-        <Button label="Save" variant="primary" isDisabled={saving || (!dirty && !name.trim())} onClick={() => void save()} data-testid="my-profile-save" />
-      </section>
+      </div>
+      <Button label="Save" variant="primary" isDisabled={saving || (!dirty && !name.trim())} onClick={() => void save()} data-testid="my-profile-save" />
+    </section>
 
-      <section className="ccx-wssettings__card" data-testid="my-security">
-        <h2 className="ccx-templates__wa-title">Password</h2>
-        <TextInput label="Current password" type="password" value={currentPassword} onChange={setCurrentPassword} data-testid="my-pw-current" />
-        <TextInput label="New password" type="password" placeholder="At least 8 characters" value={newPassword} onChange={setNewPassword} data-testid="my-pw-new" />
-        <Button label="Change password" variant="primary" isDisabled={changingPw || !currentPassword || newPassword.length < 8} onClick={() => void changePassword()} data-testid="my-pw-save" />
-      </section>
-    </div>
+    <section className="ccx-wssettings__card" data-testid="my-security">
+      <h2 className="ccx-templates__wa-title">Password</h2>
+      <TextInput label="Current password" type="password" value={currentPassword} onChange={setCurrentPassword} data-testid="my-pw-current" />
+      <TextInput label="New password" type="password" placeholder="At least 8 characters" value={newPassword} onChange={setNewPassword} data-testid="my-pw-new" />
+      <Button label="Change password" variant="primary" isDisabled={changingPw || !currentPassword || newPassword.length < 8} onClick={() => void changePassword()} data-testid="my-pw-save" />
+    </section>
+  </div>
   );
 }

@@ -321,292 +321,298 @@ export function TemplatesPage(_props: TemplatesPageProps) {
   };
 
   return (
-    <div className="ccx-templates">
-      <div className="ccx-templates__tabs" data-testid="templates-tabs">
-        <button type="button" className={tab === 'templates' ? 'is-active' : ''} onClick={() => setTab('templates')} data-testid="templates-tab-templates">Message Templates</button>
-        <button type="button" className={tab === 'canned' ? 'is-active' : ''} onClick={() => setTab('canned')} data-testid="templates-tab-canned">Canned Responses</button>
-        <button type="button" className={tab === 'whatsapp' ? 'is-active' : ''} onClick={() => setTab('whatsapp')} data-testid="templates-tab-whatsapp">WhatsApp</button>
+    <div className="ccx-templates ccx-page">
+      <div className="ccx-page__header" data-testid="ccx-templates-page-header">
+        <div className="ccx-page__title-wrap">
+          <h1 className="ccx-page__title">Message Templates</h1>
+          <p className="ccx-page__desc">WhatsApp templates and saved content.</p>
+        </div>
       </div>
+    <div className="ccx-templates__tabs" data-testid="templates-tabs">
+      <button type="button" className={tab === 'templates' ? 'is-active' : ''} onClick={() => setTab('templates')} data-testid="templates-tab-templates">Message Templates</button>
+      <button type="button" className={tab === 'canned' ? 'is-active' : ''} onClick={() => setTab('canned')} data-testid="templates-tab-canned">Canned Responses</button>
+      <button type="button" className={tab === 'whatsapp' ? 'is-active' : ''} onClick={() => setTab('whatsapp')} data-testid="templates-tab-whatsapp">WhatsApp</button>
+    </div>
 
-      {tab === 'canned' && <CannedPage />}
+    {tab === 'canned' && <CannedPage />}
 
-      {tab !== 'canned' && (
-      <>
-      <div className="ccx-channels__toolbar" style={{ display: tab === 'templates' ? 'flex' : 'none' }}>
-        <Button label="New template" icon={<PlusIcon />} variant="primary" onClick={openCreate} data-testid="templates-new" />
+    {tab !== 'canned' && (
+    <>
+    <div className="ccx-channels__toolbar" style={{ display: tab === 'templates' ? 'flex' : 'none' }}>
+      <Button label="New template" icon={<PlusIcon />} variant="primary" onClick={openCreate} data-testid="templates-new" />
+    </div>
+
+    {loading ? (
+      <div className="ccx-channels__state" data-testid="templates-loading">Loading templates…</div>
+    ) : error ? (
+      <div className="ccx-channels__state ccx-channels__state--error" data-testid="templates-error">
+        {error}
+        <Button label="Retry" variant="ghost" onClick={() => void load()} />
       </div>
+    ) : (
+      <div className="ccx-templates__grid" data-testid="templates-groups" style={{ display: tab === 'templates' ? 'grid' : 'none' }}>
+        {templates.map((t) => (
+          <div className="ccx-templates__card" key={t.id} data-testid="templates-row">
+            <div className="ccx-templates__card-head">
+              <span className="ccx-templates__name">{t.name}</span>
+              <span className="ccx-templates__row-actions">
+                <Button label={`Edit ${t.name}`} isIconOnly variant="ghost" icon={<PencilIcon />} onClick={() => openEdit(t)} data-testid={`templates-edit-${t.id}`} />
+                <Button label={`Delete ${t.name}`} isIconOnly variant="ghost" icon={<TrashIcon />} onClick={() => setDeleting(t)} data-testid={`templates-delete-${t.id}`} />
+              </span>
+            </div>
+            <div className="ccx-templates__card-body">{previewText(t.body)}</div>
+            <div className="ccx-templates__card-actions">
+              <span className={`ccx-templates__platform ccx-templates__platform--${t.platform}`}>{t.category || 'General'}</span>
+              <Button label={`Use ${t.name}`} variant="primary" size="sm" onClick={() => void useTemplate(t)} data-testid={`templates-use-${t.id}`} />
+            </div>
+          </div>
+        ))}
+        {templates.length === 0 && (
+          <div className="ccx-channels__state" data-testid="templates-empty">
+            No templates yet — create your first one for replies, broadcasts and canned responses.
+          </div>
+        )}
+      </div>
+    )}
 
-      {loading ? (
-        <div className="ccx-channels__state" data-testid="templates-loading">Loading templates…</div>
-      ) : error ? (
-        <div className="ccx-channels__state ccx-channels__state--error" data-testid="templates-error">
-          {error}
-          <Button label="Retry" variant="ghost" onClick={() => void load()} />
+    {/* ── WhatsApp templates (Meta Cloud API) ─────────────────────────── */}
+    <div className="ccx-templates__wa" data-testid="templates-wa-section" style={{ display: tab === 'whatsapp' ? 'block' : 'none' }}>
+      <div className="ccx-templates__wa-head">
+        <h2 className="ccx-templates__wa-title">WhatsApp templates (Meta)</h2>
+        <p className="ccx-channels__cred-desc">
+          Create template messages for conversations outside the 24-hour reply window. Submissions go to Meta for review — the approval status below updates straight from Meta, so you never need to visit Meta Business Manager.
+        </p>
+      </div>
+      {waChannels.length === 0 ? (
+        <div className="ccx-channels__state" data-testid="templates-wa-nochannel">
+          Connect a WhatsApp channel in Channels to manage its templates here.
         </div>
       ) : (
-        <div className="ccx-templates__grid" data-testid="templates-groups" style={{ display: tab === 'templates' ? 'grid' : 'none' }}>
-          {templates.map((t) => (
-            <div className="ccx-templates__card" key={t.id} data-testid="templates-row">
-              <div className="ccx-templates__card-head">
-                <span className="ccx-templates__name">{t.name}</span>
-                <span className="ccx-templates__row-actions">
-                  <Button label={`Edit ${t.name}`} isIconOnly variant="ghost" icon={<PencilIcon />} onClick={() => openEdit(t)} data-testid={`templates-edit-${t.id}`} />
-                  <Button label={`Delete ${t.name}`} isIconOnly variant="ghost" icon={<TrashIcon />} onClick={() => setDeleting(t)} data-testid={`templates-delete-${t.id}`} />
-                </span>
-              </div>
-              <div className="ccx-templates__card-body">{previewText(t.body)}</div>
-              <div className="ccx-templates__card-actions">
-                <span className={`ccx-templates__platform ccx-templates__platform--${t.platform}`}>{t.category || 'General'}</span>
-                <Button label={`Use ${t.name}`} variant="primary" size="sm" onClick={() => void useTemplate(t)} data-testid={`templates-use-${t.id}`} />
-              </div>
+        <>
+          <div className="ccx-templates__wa-toolbar">
+            <div className="ccx-channels__search">
+              <select
+                className="ccx-templates__wa-select"
+                value={waChannelId}
+                onChange={(e) => setWaChannelId(e.target.value)}
+                data-testid="templates-wa-channel"
+              >
+                {waChannels.map((c) => (
+                  <option key={c.id} value={c.id}>{c.name}</option>
+                ))}
+              </select>
             </div>
-          ))}
-          {templates.length === 0 && (
-            <div className="ccx-channels__state" data-testid="templates-empty">
-              No templates yet — create your first one for replies, broadcasts and canned responses.
+            <div className="ccx-templates__row-actions">
+              <Button
+                label={waSyncing ? 'Syncing…' : 'Sync from Meta'}
+                variant="ghost"
+                isDisabled={waSyncing || !waChannelId}
+                onClick={() => void syncWa()}
+                data-testid="templates-wa-sync"
+              />
+              <Button
+                label="New WhatsApp template"
+                icon={<PlusIcon />}
+                variant="primary"
+                onClick={() => setWaEditorOpen(true)}
+                data-testid="templates-wa-new"
+              />
             </div>
-          )}
-        </div>
-      )}
-
-      {/* ── WhatsApp templates (Meta Cloud API) ─────────────────────────── */}
-      <div className="ccx-templates__wa" data-testid="templates-wa-section" style={{ display: tab === 'whatsapp' ? 'block' : 'none' }}>
-        <div className="ccx-templates__wa-head">
-          <h2 className="ccx-templates__wa-title">WhatsApp templates (Meta)</h2>
-          <p className="ccx-channels__cred-desc">
-            Create template messages for conversations outside the 24-hour reply window. Submissions go to Meta for review — the approval status below updates straight from Meta, so you never need to visit Meta Business Manager.
-          </p>
-        </div>
-        {waChannels.length === 0 ? (
-          <div className="ccx-channels__state" data-testid="templates-wa-nochannel">
-            Connect a WhatsApp channel in Channels to manage its templates here.
           </div>
-        ) : (
-          <>
-            <div className="ccx-templates__wa-toolbar">
-              <div className="ccx-channels__search">
-                <select
-                  className="ccx-templates__wa-select"
-                  value={waChannelId}
-                  onChange={(e) => setWaChannelId(e.target.value)}
-                  data-testid="templates-wa-channel"
-                >
-                  {waChannels.map((c) => (
-                    <option key={c.id} value={c.id}>{c.name}</option>
-                  ))}
-                </select>
-              </div>
-              <div className="ccx-templates__row-actions">
-                <Button
-                  label={waSyncing ? 'Syncing…' : 'Sync from Meta'}
-                  variant="ghost"
-                  isDisabled={waSyncing || !waChannelId}
-                  onClick={() => void syncWa()}
-                  data-testid="templates-wa-sync"
-                />
-                <Button
-                  label="New WhatsApp template"
-                  icon={<PlusIcon />}
-                  variant="primary"
-                  onClick={() => setWaEditorOpen(true)}
-                  data-testid="templates-wa-new"
-                />
-              </div>
+          {waLoading ? (
+            <div className="ccx-channels__state" data-testid="templates-wa-loading">Loading templates from Meta…</div>
+          ) : waError ? (
+            <div className="ccx-channels__state ccx-channels__state--error" data-testid="templates-wa-error">
+              {waError}
+              <Button label="Retry" variant="ghost" onClick={() => void loadWaTemplates(waChannelId)} />
             </div>
-            {waLoading ? (
-              <div className="ccx-channels__state" data-testid="templates-wa-loading">Loading templates from Meta…</div>
-            ) : waError ? (
-              <div className="ccx-channels__state ccx-channels__state--error" data-testid="templates-wa-error">
-                {waError}
-                <Button label="Retry" variant="ghost" onClick={() => void loadWaTemplates(waChannelId)} />
-              </div>
-            ) : waTemplates.length === 0 ? (
-              <div className="ccx-channels__state" data-testid="templates-wa-empty">
-                No WhatsApp templates on this number yet — create one and Meta will review it.
-              </div>
-            ) : (
-              <div className="ccx-templates__list" data-testid="templates-wa-list">
-                {waTemplates.map((t) => (
-                  <div className="ccx-templates__row" key={t.id} data-testid="templates-wa-row">
-                    <div className="ccx-templates__row-main">
-                      <div className="ccx-templates__wa-rowhead">
-                        <span className="ccx-templates__name">{t.name}</span>
-                        <span className={`ccx-templates__wa-status ccx-templates__wa-status--${WA_STATUS_CLASS[t.status] ?? 'pending'}`} data-testid={`templates-wa-status-${t.name}`}>
-                          {t.status}
-                        </span>
-                      </div>
-                      <span className="ccx-templates__body-preview" data-testid={`templates-wa-preview-${t.name}`}>
-                        {previewText(waBodyText(t))}
-                      </span>
-                      <span className="ccx-templates__wa-meta">
-                        {t.category || '—'} · {t.language || '—'}
+          ) : waTemplates.length === 0 ? (
+            <div className="ccx-channels__state" data-testid="templates-wa-empty">
+              No WhatsApp templates on this number yet — create one and Meta will review it.
+            </div>
+          ) : (
+            <div className="ccx-templates__list" data-testid="templates-wa-list">
+              {waTemplates.map((t) => (
+                <div className="ccx-templates__row" key={t.id} data-testid="templates-wa-row">
+                  <div className="ccx-templates__row-main">
+                    <div className="ccx-templates__wa-rowhead">
+                      <span className="ccx-templates__name">{t.name}</span>
+                      <span className={`ccx-templates__wa-status ccx-templates__wa-status--${WA_STATUS_CLASS[t.status] ?? 'pending'}`} data-testid={`templates-wa-status-${t.name}`}>
+                        {t.status}
                       </span>
                     </div>
-                    <span className="ccx-labels__row-actions">
-                      <Button
-                        label={`Delete ${t.name}`}
-                        isIconOnly
-                        variant="ghost"
-                        icon={<TrashIcon />}
-                        onClick={() => setWaDeleting(t)}
-                        data-testid={`templates-wa-delete-${t.name}`}
-                      />
+                    <span className="ccx-templates__body-preview" data-testid={`templates-wa-preview-${t.name}`}>
+                      {previewText(waBodyText(t))}
+                    </span>
+                    <span className="ccx-templates__wa-meta">
+                      {t.category || '—'} · {t.language || '—'}
+                    </span>
+                  </div>
+                  <span className="ccx-labels__row-actions">
+                    <Button
+                      label={`Delete ${t.name}`}
+                      isIconOnly
+                      variant="ghost"
+                      icon={<TrashIcon />}
+                      onClick={() => setWaDeleting(t)}
+                      data-testid={`templates-wa-delete-${t.name}`}
+                    />
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+
+    </>
+    )}
+
+    {/* ── Message template editor ─────────────────────────────────────── */}
+    <Dialog isOpen={editorOpen} onOpenChange={setEditorOpen} width={640}>
+      <Layout
+        header={<DialogHeader title={editingId ? 'Edit template' : 'New template'} onOpenChange={setEditorOpen} />}
+        content={
+          <LayoutContent>
+            <div className="ccx-templates__editor">
+              <div className="ccx-templates__editor-row">
+                <TextInput label="Template name" value={draftName} onChange={setDraftName} data-testid="templates-name-input" />
+                <TextInput label="Category" value={draftCategory} onChange={setDraftCategory} data-testid="templates-category-input" />
+              </div>
+              <div className="ccx-templates__editor-row">
+                <label className="ccx-templates__field">
+                  <span className="ccx-templates__field-label">Platform</span>
+                  <select
+                    className="ccx-templates__wa-select"
+                    value={draftPlatform}
+                    onChange={(e) => setDraftPlatform(e.target.value)}
+                    data-testid="templates-platform-input"
+                  >
+                    {PLATFORMS.map((p) => (
+                      <option key={p.value} value={p.value}>{p.label}</option>
+                    ))}
+                  </select>
+                </label>
+                {draftPlatform === 'email' && (
+                  <TextInput label="Email subject" value={draftSubject} onChange={setDraftSubject} data-testid="templates-subject-input" />
+                )}
+              </div>
+              <div className="ccx-templates__field">
+                <span className="ccx-templates__field-label">Body — click a token to insert</span>
+                <TextArea
+                  label=""
+                  value={draftBody}
+                  onChange={(v) => setDraftBody(v)}
+                  data-testid="templates-body-input"
+                />
+              </div>
+              <div className="ccx-templates__tokens" data-testid="templates-token-tray">
+                {TOKEN_GROUPS.map((g) => (
+                  <div className="ccx-templates__tokens-group" key={g.group}>
+                    <span className="ccx-templates__tokens-group-label">{g.group}</span>
+                    <span className="ccx-templates__tokens-chips">
+                      {g.tokens.map((tk) => (
+                        <button
+                          key={tk}
+                          type="button"
+                          className="ccx-templates__token-chip"
+                          onClick={() => insertToken(tk)}
+                          data-testid={`templates-token-${tk}`}
+                        >
+                          {`{{${tk}}}`}
+                        </button>
+                      ))}
                     </span>
                   </div>
                 ))}
               </div>
-            )}
-          </>
-        )}
-      </div>
-
-      </>
-      )}
-
-      {/* ── Message template editor ─────────────────────────────────────── */}
-      <Dialog isOpen={editorOpen} onOpenChange={setEditorOpen} width={640}>
-        <Layout
-          header={<DialogHeader title={editingId ? 'Edit template' : 'New template'} onOpenChange={setEditorOpen} />}
-          content={
-            <LayoutContent>
-              <div className="ccx-templates__editor">
-                <div className="ccx-templates__editor-row">
-                  <TextInput label="Template name" value={draftName} onChange={setDraftName} data-testid="templates-name-input" />
-                  <TextInput label="Category" value={draftCategory} onChange={setDraftCategory} data-testid="templates-category-input" />
-                </div>
-                <div className="ccx-templates__editor-row">
-                  <label className="ccx-templates__field">
-                    <span className="ccx-templates__field-label">Platform</span>
-                    <select
-                      className="ccx-templates__wa-select"
-                      value={draftPlatform}
-                      onChange={(e) => setDraftPlatform(e.target.value)}
-                      data-testid="templates-platform-input"
-                    >
-                      {PLATFORMS.map((p) => (
-                        <option key={p.value} value={p.value}>{p.label}</option>
-                      ))}
-                    </select>
-                  </label>
-                  {draftPlatform === 'email' && (
-                    <TextInput label="Email subject" value={draftSubject} onChange={setDraftSubject} data-testid="templates-subject-input" />
-                  )}
-                </div>
-                <div className="ccx-templates__field">
-                  <span className="ccx-templates__field-label">Body — click a token to insert</span>
-                  <TextArea
-                    label=""
-                    value={draftBody}
-                    onChange={(v) => setDraftBody(v)}
-                    data-testid="templates-body-input"
-                  />
-                </div>
-                <div className="ccx-templates__tokens" data-testid="templates-token-tray">
-                  {TOKEN_GROUPS.map((g) => (
-                    <div className="ccx-templates__tokens-group" key={g.group}>
-                      <span className="ccx-templates__tokens-group-label">{g.group}</span>
-                      <span className="ccx-templates__tokens-chips">
-                        {g.tokens.map((tk) => (
-                          <button
-                            key={tk}
-                            type="button"
-                            className="ccx-templates__token-chip"
-                            onClick={() => insertToken(tk)}
-                            data-testid={`templates-token-${tk}`}
-                          >
-                            {`{{${tk}}}`}
-                          </button>
-                        ))}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-                <div className="ccx-channels__cred-actions">
-                  <Button label="Cancel" variant="ghost" onClick={() => setEditorOpen(false)} />
-                  <Button label={editingId ? 'Save' : 'Create'} variant="primary" isDisabled={saving} onClick={() => void save()} data-testid="templates-save" />
-                </div>
+              <div className="ccx-channels__cred-actions">
+                <Button label="Cancel" variant="ghost" onClick={() => setEditorOpen(false)} />
+                <Button label={editingId ? 'Save' : 'Create'} variant="primary" isDisabled={saving} onClick={() => void save()} data-testid="templates-save" />
               </div>
-            </LayoutContent>
-          }
-        />
-      </Dialog>
+            </div>
+          </LayoutContent>
+        }
+      />
+    </Dialog>
 
-      <Dialog isOpen={deleting != null} onOpenChange={(o) => !o && setDeleting(null)}>
-        <Layout
-          header={<DialogHeader title={`Delete ${deleting?.name ?? 'template'}?`} onOpenChange={() => setDeleting(null)} />}
-          content={
-            <LayoutContent>
-              <div className="ccx-channels__dialog-body">
-                <p className="ccx-channels__cred-desc">
-                  This removes the template. Campaigns that already used it keep their sent content.
-                </p>
-                <div className="ccx-channels__cred-actions">
-                  <Button label="Cancel" variant="ghost" onClick={() => setDeleting(null)} />
-                  <Button label="Delete" variant="destructive" onClick={() => void destroy()} data-testid="templates-delete-confirm" />
-                </div>
+    <Dialog isOpen={deleting != null} onOpenChange={(o) => !o && setDeleting(null)}>
+      <Layout
+        header={<DialogHeader title={`Delete ${deleting?.name ?? 'template'}?`} onOpenChange={() => setDeleting(null)} />}
+        content={
+          <LayoutContent>
+            <div className="ccx-channels__dialog-body">
+              <p className="ccx-channels__cred-desc">
+                This removes the template. Campaigns that already used it keep their sent content.
+              </p>
+              <div className="ccx-channels__cred-actions">
+                <Button label="Cancel" variant="ghost" onClick={() => setDeleting(null)} />
+                <Button label="Delete" variant="destructive" onClick={() => void destroy()} data-testid="templates-delete-confirm" />
               </div>
-            </LayoutContent>
-          }
-        />
-      </Dialog>
+            </div>
+          </LayoutContent>
+        }
+      />
+    </Dialog>
 
-      {/* ── WhatsApp template editor ────────────────────────────────────── */}
-      <Dialog isOpen={waEditorOpen} onOpenChange={setWaEditorOpen} width={560}>
-        <Layout
-          header={<DialogHeader title="New WhatsApp template" onOpenChange={setWaEditorOpen} />}
-          content={
-            <LayoutContent>
-              <div className="ccx-templates__editor">
-                <p className="ccx-channels__cred-desc">Meta reviews every template. Use `{'{{1}}'}`-style placeholders for variables.</p>
-                <div className="ccx-templates__editor-row">
-                  <TextInput label="Template name" value={waName} onChange={setWaName} data-testid="templates-wa-name-input" />
-                  <label className="ccx-templates__field">
-                    <span className="ccx-templates__field-label">Category</span>
-                    <select className="ccx-templates__wa-select" value={waCategory} onChange={(e) => setWaCategory(e.target.value)} data-testid="templates-wa-category-input">
-                      {WA_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
-                    </select>
-                  </label>
-                  <label className="ccx-templates__field">
-                    <span className="ccx-templates__field-label">Language</span>
-                    <select className="ccx-templates__wa-select" value={waLanguage} onChange={(e) => setWaLanguage(e.target.value)} data-testid="templates-wa-language-input">
-                      {WA_LANGUAGES.map((l) => <option key={l} value={l}>{l}</option>)}
-                    </select>
-                  </label>
-                </div>
-                <TextInput label="Header (optional)" value={waHeader} onChange={setWaHeader} data-testid="templates-wa-header-input" />
-                <div className="ccx-templates__field">
-                  <span className="ccx-templates__field-label">Body</span>
-                  <TextArea label="" value={waBody} onChange={(v) => setWaBody(v)} data-testid="templates-wa-body-input" />
-                </div>
-                <TextInput label="Footer (optional)" value={waFooter} onChange={setWaFooter} data-testid="templates-wa-footer-input" />
-                <div className="ccx-channels__cred-actions">
-                  <Button label="Cancel" variant="ghost" onClick={() => setWaEditorOpen(false)} />
-                  <Button label="Submit to Meta" variant="primary" isDisabled={waSaving} onClick={() => void saveWa()} data-testid="templates-wa-save" />
-                </div>
+    {/* ── WhatsApp template editor ────────────────────────────────────── */}
+    <Dialog isOpen={waEditorOpen} onOpenChange={setWaEditorOpen} width={560}>
+      <Layout
+        header={<DialogHeader title="New WhatsApp template" onOpenChange={setWaEditorOpen} />}
+        content={
+          <LayoutContent>
+            <div className="ccx-templates__editor">
+              <p className="ccx-channels__cred-desc">Meta reviews every template. Use `{'{{1}}'}`-style placeholders for variables.</p>
+              <div className="ccx-templates__editor-row">
+                <TextInput label="Template name" value={waName} onChange={setWaName} data-testid="templates-wa-name-input" />
+                <label className="ccx-templates__field">
+                  <span className="ccx-templates__field-label">Category</span>
+                  <select className="ccx-templates__wa-select" value={waCategory} onChange={(e) => setWaCategory(e.target.value)} data-testid="templates-wa-category-input">
+                    {WA_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+                  </select>
+                </label>
+                <label className="ccx-templates__field">
+                  <span className="ccx-templates__field-label">Language</span>
+                  <select className="ccx-templates__wa-select" value={waLanguage} onChange={(e) => setWaLanguage(e.target.value)} data-testid="templates-wa-language-input">
+                    {WA_LANGUAGES.map((l) => <option key={l} value={l}>{l}</option>)}
+                  </select>
+                </label>
               </div>
-            </LayoutContent>
-          }
-        />
-      </Dialog>
+              <TextInput label="Header (optional)" value={waHeader} onChange={setWaHeader} data-testid="templates-wa-header-input" />
+              <div className="ccx-templates__field">
+                <span className="ccx-templates__field-label">Body</span>
+                <TextArea label="" value={waBody} onChange={(v) => setWaBody(v)} data-testid="templates-wa-body-input" />
+              </div>
+              <TextInput label="Footer (optional)" value={waFooter} onChange={setWaFooter} data-testid="templates-wa-footer-input" />
+              <div className="ccx-channels__cred-actions">
+                <Button label="Cancel" variant="ghost" onClick={() => setWaEditorOpen(false)} />
+                <Button label="Submit to Meta" variant="primary" isDisabled={waSaving} onClick={() => void saveWa()} data-testid="templates-wa-save" />
+              </div>
+            </div>
+          </LayoutContent>
+        }
+      />
+    </Dialog>
 
-      <Dialog isOpen={waDeleting != null} onOpenChange={(o) => !o && setWaDeleting(null)}>
-        <Layout
-          header={<DialogHeader title={`Delete ${waDeleting?.name ?? 'template'}?`} onOpenChange={() => setWaDeleting(null)} />}
-          content={
-            <LayoutContent>
-              <div className="ccx-channels__dialog-body">
-                <p className="ccx-channels__cred-desc">
-                  This removes the template from Meta. It can no longer be used to start new conversations.
-                </p>
-                <div className="ccx-channels__cred-actions">
-                  <Button label="Cancel" variant="ghost" onClick={() => setWaDeleting(null)} />
-                  <Button label="Delete" variant="destructive" onClick={() => void destroyWa()} data-testid="templates-wa-delete-confirm" />
-                </div>
+    <Dialog isOpen={waDeleting != null} onOpenChange={(o) => !o && setWaDeleting(null)}>
+      <Layout
+        header={<DialogHeader title={`Delete ${waDeleting?.name ?? 'template'}?`} onOpenChange={() => setWaDeleting(null)} />}
+        content={
+          <LayoutContent>
+            <div className="ccx-channels__dialog-body">
+              <p className="ccx-channels__cred-desc">
+                This removes the template from Meta. It can no longer be used to start new conversations.
+              </p>
+              <div className="ccx-channels__cred-actions">
+                <Button label="Cancel" variant="ghost" onClick={() => setWaDeleting(null)} />
+                <Button label="Delete" variant="destructive" onClick={() => void destroyWa()} data-testid="templates-wa-delete-confirm" />
               </div>
-            </LayoutContent>
-          }
-        />
-      </Dialog>
-    </div>
+            </div>
+          </LayoutContent>
+        }
+      />
+    </Dialog>
+  </div>
   );
 }

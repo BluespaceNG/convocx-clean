@@ -202,141 +202,147 @@ export function BrandVoicePage(_props: BrandVoicePageProps) {
   };
 
   return (
-    <div className="ccx-templates">
-      {loading ? (
-        <div className="ccx-channels__state" data-testid="brandvoice-loading">Loading brand voice…</div>
-      ) : (
-        <>
-          <section className="ccx-brandvoice__section" data-testid="brandvoice-identity">
-            <h2 className="ccx-templates__wa-title">Identity</h2>
-            <div className="ccx-brandvoice__field">
-              <span className="ccx-templates__field-label">Business Name</span>
-              <TextInput label="" placeholder="e.g. Acme Corp" value={voice.businessName ?? ''} onChange={(v) => patch({ businessName: v })} data-testid="brandvoice-name" />
-            </div>
-            <div className="ccx-brandvoice__field">
-              <span className="ccx-templates__field-label">Mission</span>
-              <TextArea label="" placeholder="What does your business do and why?" value={voice.mission ?? ''} onChange={(v) => patch({ mission: v })} data-testid="brandvoice-mission" />
-            </div>
-            <div className="ccx-brandvoice__field">
-              <span className="ccx-templates__field-label">Industry</span>
-              <TextInput label="" placeholder="e.g. SaaS, Fashion, Healthcare" value={voice.industry ?? ''} onChange={(v) => patch({ industry: v })} data-testid="brandvoice-industry" />
-            </div>
-            <div className="ccx-brandvoice__field">
-              <span className="ccx-templates__field-label">Personality</span>
-              <TextArea label="" placeholder="Describe your brand as if it were a person" value={voice.personality ?? ''} onChange={(v) => patch({ personality: v })} data-testid="brandvoice-personality" />
-            </div>
-          </section>
-
-          <section className="ccx-brandvoice__section" data-testid="brandvoice-audience">
-            <h2 className="ccx-templates__wa-title">Audience &amp; Topics</h2>
-            <TagInput label="Target Audience" placeholder="Add audience segment and press Enter" tags={voice.targetAudience} onChange={(tags) => patch({ targetAudience: tags })} testId="brandvoice-audience" />
-            <TagInput label="Preferred Topics" placeholder="Add topic and press Enter" tags={voice.preferredTopics} onChange={(tags) => patch({ preferredTopics: tags })} testId="brandvoice-topics" />
-            <TagInput label="Topics to Avoid" placeholder="Add topic to avoid and press Enter" tags={voice.topicsToAvoid} onChange={(tags) => patch({ topicsToAvoid: tags })} testId="brandvoice-avoid" />
-          </section>
-
-          <section className="ccx-brandvoice__section" data-testid="brandvoice-tone">
-            <h2 className="ccx-templates__wa-title">Tone &amp; Style</h2>
-            {SLIDERS.map((s) => (
-              <div className="ccx-brandvoice__field" key={s.key}>
-                <span className="ccx-templates__field-label">{s.label}</span>
-                <span className="ccx-channels__cred-desc">{s.hint}</span>
-                <input
-                  type="range"
-                  min={0}
-                  max={10}
-                  value={voice[s.key]}
-                  onChange={(e) => patch({ [s.key]: Number(e.target.value) } as Partial<BrandVoice>)}
-                  className="ccx-brandvoice__slider"
-                  data-testid={`brandvoice-${s.key}`}
-                />
-                <span className="ccx-brandvoice__slider-value">{toneLabel(voice[s.key])}</span>
-              </div>
-            ))}
-          </section>
-
-          <section className="ccx-brandvoice__section" data-testid="brandvoice-style2">
-            <label className="ccx-brandvoice__field" data-testid="brandvoice-emoji">
-              <span className="ccx-templates__field-label">Emoji Usage</span>
-              <select className="ccx-templates__wa-select" value={voice.emojiUsage} onChange={(e) => patch({ emojiUsage: e.target.value })}>
-                {['Rare', 'Occasional', 'Frequent'].map((v) => <option key={v} value={v}>{v}</option>)}
-              </select>
-            </label>
-            <label className="ccx-brandvoice__field" data-testid="brandvoice-hashtag">
-              <span className="ccx-templates__field-label">Hashtag Strategy</span>
-              <select className="ccx-templates__wa-select" value={voice.hashtagStrategy} onChange={(e) => patch({ hashtagStrategy: e.target.value })}>
-                {['Generic', 'Branded', 'Trending', 'None'].map((v) => <option key={v} value={v}>{v}</option>)}
-              </select>
-            </label>
-            <TagInput label="Words to Avoid" placeholder="Add word and press Enter" tags={voice.wordsToAvoid} onChange={(tags) => patch({ wordsToAvoid: tags })} testId="brandvoice-avoidwords" />
-            <TagInput label="Preferred CTAs" placeholder="Add CTA and press Enter" tags={voice.preferredCtas} onChange={(tags) => patch({ preferredCtas: tags })} testId="brandvoice-ctas" />
-          </section>
-
-          <section className="ccx-brandvoice__section" data-testid="brandvoice-examples">
-            <h2 className="ccx-templates__wa-title">Example Posts</h2>
-            <p className="ccx-channels__cred-desc">Paste real posts that represent your ideal voice.</p>
-            {voice.examplePosts.map((post, i) => (
-              <div className="ccx-brandvoice__example" key={i} data-testid={`brandvoice-example-${i}`}>
-                <div className="ccx-brandvoice__example-head">
-                  <span className="ccx-templates__field-label">Example Post {i + 1}</span>
-                  <button
-                    type="button"
-                    aria-label={`Delete example ${i + 1}`}
-                    onClick={() => patch({ examplePosts: voice.examplePosts.filter((_, j) => j !== i) })}
-                    data-testid={`brandvoice-example-delete-${i}`}
-                  >
-                    🗑
-                  </button>
-                </div>
-                <TextArea
-                  label=""
-                  value={post}
-                  onChange={(v) => patch({ examplePosts: voice.examplePosts.map((p, j) => (j === i ? v : p)) })}
-                />
-              </div>
-            ))}
-            <Button
-              label="Add Example Post"
-              variant="ghost"
-              onClick={() => patch({ examplePosts: [...voice.examplePosts, ''] })}
-              data-testid="brandvoice-example-add"
-            />
-          </section>
-
-          <section className="ccx-brandvoice__section" data-testid="brandvoice-test">
-            <h2 className="ccx-templates__wa-title">Test Your Brand Voice</h2>
-            <p className="ccx-channels__cred-desc">Try generating content to see how your brand voice settings affect the output. Make sure you have saved your settings before testing.</p>
-            <div className="ccx-brandvoice__test-row">
-              <input
-                className="ccx-api__name-input"
-                placeholder="Ask AI to write a sample message…"
-                value={testPrompt}
-                onChange={(e) => setTestPrompt(e.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void runTest(); } }}
-                data-testid="brandvoice-test-prompt"
-              />
-              <Button label={testing ? 'Writing…' : 'Write'} variant="primary" isDisabled={testing} onClick={() => void runTest()} data-testid="brandvoice-test-run" />
-            </div>
-            {testOutput && (
-              <div className="ccx-brandvoice__test-output" data-testid="brandvoice-test-output">{testOutput}</div>
-            )}
-          </section>
-
-          <div className="ccx-brandvoice__footer">
-            <div className="ccx-brandvoice__footer-left">
-              <Button label="Save" variant="primary" isDisabled={saving || !dirty} onClick={() => void save()} data-testid="brandvoice-save" />
-              <Button label="Reset" variant="ghost" onClick={() => void load()} data-testid="brandvoice-reset" />
-            </div>
-            <Button
-              label={autocompleting ? 'Drafting…' : 'Autocomplete with AI'}
-              variant="ghost"
-              className="ccx-brandvoice__autocomplete"
-              isDisabled={autocompleting || !voice.businessName}
-              onClick={() => void autocomplete()}
-              data-testid="brandvoice-autocomplete"
-            />
+    <div className="ccx-templates ccx-page">
+      <div className="ccx-page__header" data-testid="ccx-templates-page-header">
+        <div className="ccx-page__title-wrap">
+          <h1 className="ccx-page__title">Brand Voice</h1>
+          <p className="ccx-page__desc">Tone examples the AI follows when drafting.</p>
+        </div>
+      </div>
+    {loading ? (
+      <div className="ccx-channels__state" data-testid="brandvoice-loading">Loading brand voice…</div>
+    ) : (
+      <>
+        <section className="ccx-brandvoice__section" data-testid="brandvoice-identity">
+          <h2 className="ccx-templates__wa-title">Identity</h2>
+          <div className="ccx-brandvoice__field">
+            <span className="ccx-templates__field-label">Business Name</span>
+            <TextInput label="" placeholder="e.g. Acme Corp" value={voice.businessName ?? ''} onChange={(v) => patch({ businessName: v })} data-testid="brandvoice-name" />
           </div>
-        </>
-      )}
-    </div>
+          <div className="ccx-brandvoice__field">
+            <span className="ccx-templates__field-label">Mission</span>
+            <TextArea label="" placeholder="What does your business do and why?" value={voice.mission ?? ''} onChange={(v) => patch({ mission: v })} data-testid="brandvoice-mission" />
+          </div>
+          <div className="ccx-brandvoice__field">
+            <span className="ccx-templates__field-label">Industry</span>
+            <TextInput label="" placeholder="e.g. SaaS, Fashion, Healthcare" value={voice.industry ?? ''} onChange={(v) => patch({ industry: v })} data-testid="brandvoice-industry" />
+          </div>
+          <div className="ccx-brandvoice__field">
+            <span className="ccx-templates__field-label">Personality</span>
+            <TextArea label="" placeholder="Describe your brand as if it were a person" value={voice.personality ?? ''} onChange={(v) => patch({ personality: v })} data-testid="brandvoice-personality" />
+          </div>
+        </section>
+
+        <section className="ccx-brandvoice__section" data-testid="brandvoice-audience">
+          <h2 className="ccx-templates__wa-title">Audience &amp; Topics</h2>
+          <TagInput label="Target Audience" placeholder="Add audience segment and press Enter" tags={voice.targetAudience} onChange={(tags) => patch({ targetAudience: tags })} testId="brandvoice-audience" />
+          <TagInput label="Preferred Topics" placeholder="Add topic and press Enter" tags={voice.preferredTopics} onChange={(tags) => patch({ preferredTopics: tags })} testId="brandvoice-topics" />
+          <TagInput label="Topics to Avoid" placeholder="Add topic to avoid and press Enter" tags={voice.topicsToAvoid} onChange={(tags) => patch({ topicsToAvoid: tags })} testId="brandvoice-avoid" />
+        </section>
+
+        <section className="ccx-brandvoice__section" data-testid="brandvoice-tone">
+          <h2 className="ccx-templates__wa-title">Tone &amp; Style</h2>
+          {SLIDERS.map((s) => (
+            <div className="ccx-brandvoice__field" key={s.key}>
+              <span className="ccx-templates__field-label">{s.label}</span>
+              <span className="ccx-channels__cred-desc">{s.hint}</span>
+              <input
+                type="range"
+                min={0}
+                max={10}
+                value={voice[s.key]}
+                onChange={(e) => patch({ [s.key]: Number(e.target.value) } as Partial<BrandVoice>)}
+                className="ccx-brandvoice__slider"
+                data-testid={`brandvoice-${s.key}`}
+              />
+              <span className="ccx-brandvoice__slider-value">{toneLabel(voice[s.key])}</span>
+            </div>
+          ))}
+        </section>
+
+        <section className="ccx-brandvoice__section" data-testid="brandvoice-style2">
+          <label className="ccx-brandvoice__field" data-testid="brandvoice-emoji">
+            <span className="ccx-templates__field-label">Emoji Usage</span>
+            <select className="ccx-templates__wa-select" value={voice.emojiUsage} onChange={(e) => patch({ emojiUsage: e.target.value })}>
+              {['Rare', 'Occasional', 'Frequent'].map((v) => <option key={v} value={v}>{v}</option>)}
+            </select>
+          </label>
+          <label className="ccx-brandvoice__field" data-testid="brandvoice-hashtag">
+            <span className="ccx-templates__field-label">Hashtag Strategy</span>
+            <select className="ccx-templates__wa-select" value={voice.hashtagStrategy} onChange={(e) => patch({ hashtagStrategy: e.target.value })}>
+              {['Generic', 'Branded', 'Trending', 'None'].map((v) => <option key={v} value={v}>{v}</option>)}
+            </select>
+          </label>
+          <TagInput label="Words to Avoid" placeholder="Add word and press Enter" tags={voice.wordsToAvoid} onChange={(tags) => patch({ wordsToAvoid: tags })} testId="brandvoice-avoidwords" />
+          <TagInput label="Preferred CTAs" placeholder="Add CTA and press Enter" tags={voice.preferredCtas} onChange={(tags) => patch({ preferredCtas: tags })} testId="brandvoice-ctas" />
+        </section>
+
+        <section className="ccx-brandvoice__section" data-testid="brandvoice-examples">
+          <h2 className="ccx-templates__wa-title">Example Posts</h2>
+          <p className="ccx-channels__cred-desc">Paste real posts that represent your ideal voice.</p>
+          {voice.examplePosts.map((post, i) => (
+            <div className="ccx-brandvoice__example" key={i} data-testid={`brandvoice-example-${i}`}>
+              <div className="ccx-brandvoice__example-head">
+                <span className="ccx-templates__field-label">Example Post {i + 1}</span>
+                <button
+                  type="button"
+                  aria-label={`Delete example ${i + 1}`}
+                  onClick={() => patch({ examplePosts: voice.examplePosts.filter((_, j) => j !== i) })}
+                  data-testid={`brandvoice-example-delete-${i}`}
+                >
+                  🗑
+                </button>
+              </div>
+              <TextArea
+                label=""
+                value={post}
+                onChange={(v) => patch({ examplePosts: voice.examplePosts.map((p, j) => (j === i ? v : p)) })}
+              />
+            </div>
+          ))}
+          <Button
+            label="Add Example Post"
+            variant="ghost"
+            onClick={() => patch({ examplePosts: [...voice.examplePosts, ''] })}
+            data-testid="brandvoice-example-add"
+          />
+        </section>
+
+        <section className="ccx-brandvoice__section" data-testid="brandvoice-test">
+          <h2 className="ccx-templates__wa-title">Test Your Brand Voice</h2>
+          <p className="ccx-channels__cred-desc">Try generating content to see how your brand voice settings affect the output. Make sure you have saved your settings before testing.</p>
+          <div className="ccx-brandvoice__test-row">
+            <input
+              className="ccx-api__name-input"
+              placeholder="Ask AI to write a sample message…"
+              value={testPrompt}
+              onChange={(e) => setTestPrompt(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void runTest(); } }}
+              data-testid="brandvoice-test-prompt"
+            />
+            <Button label={testing ? 'Writing…' : 'Write'} variant="primary" isDisabled={testing} onClick={() => void runTest()} data-testid="brandvoice-test-run" />
+          </div>
+          {testOutput && (
+            <div className="ccx-brandvoice__test-output" data-testid="brandvoice-test-output">{testOutput}</div>
+          )}
+        </section>
+
+        <div className="ccx-brandvoice__footer">
+          <div className="ccx-brandvoice__footer-left">
+            <Button label="Save" variant="primary" isDisabled={saving || !dirty} onClick={() => void save()} data-testid="brandvoice-save" />
+            <Button label="Reset" variant="ghost" onClick={() => void load()} data-testid="brandvoice-reset" />
+          </div>
+          <Button
+            label={autocompleting ? 'Drafting…' : 'Autocomplete with AI'}
+            variant="ghost"
+            className="ccx-brandvoice__autocomplete"
+            isDisabled={autocompleting || !voice.businessName}
+            onClick={() => void autocomplete()}
+            data-testid="brandvoice-autocomplete"
+          />
+        </div>
+      </>
+    )}
+  </div>
   );
 }

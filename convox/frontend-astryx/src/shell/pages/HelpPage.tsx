@@ -41,31 +41,37 @@ const GUIDES: { title: string; body: ReactNode; link?: { label: string; href: st
 
 export function HelpPage(_props: HelpPageProps) {
   return (
-    <div className="ccx-templates">
-      <div className="ccx-help" data-testid="help-content">
-        <h2 className="ccx-templates__wa-title">Help Centre</h2>
-        <p className="ccx-channels__cred-desc">
-          Guides for the things teams actually ask. Anything else — support is one message away.
-        </p>
-        <div className="ccx-help__grid">
-          {GUIDES.map((g) => (
-            <div className="ccx-help__card" key={g.title} data-testid="help-card">
-              <h3 className="ccx-help__card-title">{g.title}</h3>
-              <p className="ccx-help__card-body">{g.body}</p>
-              {g.link && (
-                <a className="ccx-help__link" href={g.link.href}>{g.link.label} →</a>
-              )}
-            </div>
-          ))}
-        </div>
-        <div className="ccx-help__contact" data-testid="help-contact">
-          <h3 className="ccx-help__card-title">Still stuck?</h3>
-          <p className="ccx-help__card-body">
-            Email <a className="ccx-help__link" href="mailto:support@bluespace.ng">support@bluespace.ng</a> or start a chat
-            from any conversation view. Production status and release notes ship with every deploy.
-          </p>
+    <div className="ccx-templates ccx-page">
+      <div className="ccx-page__header" data-testid="ccx-templates-page-header">
+        <div className="ccx-page__title-wrap">
+          <h1 className="ccx-page__title">Help Centre</h1>
+          <p className="ccx-page__desc">Guides for the things teams actually ask.</p>
         </div>
       </div>
+    <div className="ccx-help" data-testid="help-content">
+      <h2 className="ccx-templates__wa-title">Help Centre</h2>
+        <p className="ccx-channels__cred-desc">
+        Guides for the things teams actually ask. Anything else — support is one message away.
+      </p>
+      <div className="ccx-help__grid">
+        {GUIDES.map((g) => (
+          <div className="ccx-help__card" key={g.title} data-testid="help-card">
+            <h3 className="ccx-help__card-title">{g.title}</h3>
+            <p className="ccx-help__card-body">{g.body}</p>
+            {g.link && (
+              <a className="ccx-help__link" href={g.link.href}>{g.link.label} →</a>
+            )}
+          </div>
+        ))}
+      </div>
+      <div className="ccx-help__contact" data-testid="help-contact">
+        <h3 className="ccx-help__card-title">Still stuck?</h3>
+        <p className="ccx-help__card-body">
+          Email <a className="ccx-help__link" href="mailto:support@bluespace.ng">support@bluespace.ng</a> or start a chat
+          from any conversation view. Production status and release notes ship with every deploy.
+        </p>
+      </div>
     </div>
+  </div>
   );
 }

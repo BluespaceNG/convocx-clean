@@ -82,85 +82,91 @@ export function ReportsPage(_props: ReportsPageProps) {
   }, [conversations]);
 
   return (
-    <div className="ccx-reports">
-      {loading ? (
-        <div className="ccx-channels__state" data-testid="reports-loading">Loading report data…</div>
-      ) : error ? (
-        <div className="ccx-channels__state ccx-channels__state--error" data-testid="reports-error">
-          {error}
-          <Button label="Retry" variant="ghost" onClick={() => void load()} />
+    <div className="ccx-reports ccx-page">
+      <div className="ccx-page__header" data-testid="ccx-reports-page-header">
+        <div className="ccx-page__title-wrap">
+          <h1 className="ccx-page__title">Reports</h1>
+          <p className="ccx-page__desc">Volume, response times and CSAT.</p>
         </div>
-      ) : (
-        <>
-          <div className="ccx-reports__cards" data-testid="reports-cards">
-            <div className="ccx-services__card ccx-reports__card">
-              <div className="ccx-reports__card-num">{stats.total}</div>
-              <div className="ccx-reports__card-label">Conversations</div>
-            </div>
-            <div className="ccx-services__card ccx-reports__card">
-              <div className="ccx-reports__card-num">{stats.open}</div>
-              <div className="ccx-reports__card-label">Open</div>
-            </div>
-            <div className="ccx-services__card ccx-reports__card">
-              <div className="ccx-reports__card-num">{stats.resolved}</div>
-              <div className="ccx-reports__card-label">Resolved</div>
-            </div>
-            <div className="ccx-services__card ccx-reports__card">
-              <div className="ccx-reports__card-num">{stats.resolutionRate}%</div>
-              <div className="ccx-reports__card-label">Resolution rate</div>
-            </div>
-            <div className="ccx-services__card ccx-reports__card">
-              <div className="ccx-reports__card-num">{stats.unassigned}</div>
-              <div className="ccx-reports__card-label">Unassigned</div>
-            </div>
-          </div>
-
-          <div className="ccx-services__card ccx-reports__chart-card" data-testid="reports-volume">
-            <h4 className="ccx-services__card-title">Conversations — last 14 days</h4>
-            <div className="ccx-reports__chart">
-              {stats.days.map((d) => (
-                <div className="ccx-reports__bar-col" key={d.iso} title={`${d.label}: ${d.count}`}>
-                  <div
-                    className="ccx-reports__bar"
-                    style={{ height: `${Math.max(4, Math.round((d.count / stats.maxDay) * 100))}%` }}
-                  />
-                  <span className="ccx-reports__bar-label">{d.label.split(' ')[0]}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <div className="ccx-reports__splits" data-testid="reports-splits">
-            <div className="ccx-services__card">
-              <h4 className="ccx-services__card-title">By status</h4>
-              {stats.statusRows.map(([status, count]) => (
-                <div className="ccx-reports__split-row" key={status}>
-                  <span className="ccx-reports__split-name">{status}</span>
-                  <span className="ccx-reports__split-bar">
-                    <span style={{ width: `${Math.round((count / stats.total) * 100)}%` }} />
-                  </span>
-                  <span className="ccx-reports__split-count">{count}</span>
-                </div>
-              ))}
-            </div>
-            <div className="ccx-services__card">
-              <h4 className="ccx-services__card-title">By channel</h4>
-              {stats.channelRows.map(([channel, count]) => (
-                <div className="ccx-reports__split-row" key={channel}>
-                  <span className="ccx-reports__split-name">{channel}</span>
-                  <span className="ccx-reports__split-bar">
-                    <span style={{ width: `${Math.round((count / stats.total) * 100)}%` }} />
-                  </span>
-                  <span className="ccx-reports__split-count">{count}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-        </>
-      )}
-      <div className="ccx-reports__csat" data-testid="reports-csat">
-        <CsatPage />
       </div>
+    {loading ? (
+      <div className="ccx-channels__state" data-testid="reports-loading">Loading report data…</div>
+    ) : error ? (
+      <div className="ccx-channels__state ccx-channels__state--error" data-testid="reports-error">
+        {error}
+        <Button label="Retry" variant="ghost" onClick={() => void load()} />
+      </div>
+    ) : (
+      <>
+        <div className="ccx-reports__cards" data-testid="reports-cards">
+          <div className="ccx-services__card ccx-reports__card">
+            <div className="ccx-reports__card-num">{stats.total}</div>
+            <div className="ccx-reports__card-label">Conversations</div>
+          </div>
+          <div className="ccx-services__card ccx-reports__card">
+            <div className="ccx-reports__card-num">{stats.open}</div>
+            <div className="ccx-reports__card-label">Open</div>
+          </div>
+          <div className="ccx-services__card ccx-reports__card">
+            <div className="ccx-reports__card-num">{stats.resolved}</div>
+            <div className="ccx-reports__card-label">Resolved</div>
+          </div>
+          <div className="ccx-services__card ccx-reports__card">
+            <div className="ccx-reports__card-num">{stats.resolutionRate}%</div>
+            <div className="ccx-reports__card-label">Resolution rate</div>
+          </div>
+          <div className="ccx-services__card ccx-reports__card">
+            <div className="ccx-reports__card-num">{stats.unassigned}</div>
+            <div className="ccx-reports__card-label">Unassigned</div>
+          </div>
+        </div>
+
+        <div className="ccx-services__card ccx-reports__chart-card" data-testid="reports-volume">
+          <h4 className="ccx-services__card-title">Conversations — last 14 days</h4>
+          <div className="ccx-reports__chart">
+            {stats.days.map((d) => (
+              <div className="ccx-reports__bar-col" key={d.iso} title={`${d.label}: ${d.count}`}>
+                <div
+                  className="ccx-reports__bar"
+                  style={{ height: `${Math.max(4, Math.round((d.count / stats.maxDay) * 100))}%` }}
+                />
+                <span className="ccx-reports__bar-label">{d.label.split(' ')[0]}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="ccx-reports__splits" data-testid="reports-splits">
+          <div className="ccx-services__card">
+            <h4 className="ccx-services__card-title">By status</h4>
+            {stats.statusRows.map(([status, count]) => (
+              <div className="ccx-reports__split-row" key={status}>
+                <span className="ccx-reports__split-name">{status}</span>
+                <span className="ccx-reports__split-bar">
+                  <span style={{ width: `${Math.round((count / stats.total) * 100)}%` }} />
+                </span>
+                <span className="ccx-reports__split-count">{count}</span>
+              </div>
+            ))}
+          </div>
+          <div className="ccx-services__card">
+            <h4 className="ccx-services__card-title">By channel</h4>
+            {stats.channelRows.map(([channel, count]) => (
+              <div className="ccx-reports__split-row" key={channel}>
+                <span className="ccx-reports__split-name">{channel}</span>
+                <span className="ccx-reports__split-bar">
+                  <span style={{ width: `${Math.round((count / stats.total) * 100)}%` }} />
+                </span>
+                <span className="ccx-reports__split-count">{count}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </>
+    )}
+    <div className="ccx-reports__csat" data-testid="reports-csat">
+      <CsatPage />
     </div>
+  </div>
   );
 }

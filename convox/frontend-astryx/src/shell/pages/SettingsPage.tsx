@@ -74,83 +74,89 @@ export function SettingsPage(_props: SettingsPageProps) {
   const boolSetting = (key: string) => settings[key] === true;
 
   return (
-    <div className="ccx-settings">
-      {loading ? (
-        <div className="ccx-channels__state" data-testid="settings-loading">Loading settings…</div>
-      ) : error ? (
-        <div className="ccx-channels__state ccx-channels__state--error" data-testid="settings-error">
-          {error}
-          <Button label="Retry" variant="ghost" onClick={() => void load()} />
+    <div className="ccx-settings ccx-page">
+      <div className="ccx-page__header" data-testid="ccx-settings-page-header">
+        <div className="ccx-page__title-wrap">
+          <h1 className="ccx-page__title">Settings</h1>
+          <p className="ccx-page__desc">Workspace preferences.</p>
         </div>
-      ) : (
-        <>
-          <div className="ccx-services__card" data-testid="settings-profile">
-            <h4 className="ccx-services__card-title">Profile</h4>
-            <div className="ccx-settings__grid">
-              <TextInput label="Display name" value={user?.displayName ?? ''} onChange={() => undefined} isDisabled data-testid="settings-name" />
-              <TextInput label="Email" value={user?.email ?? ''} onChange={() => undefined} isDisabled data-testid="settings-email" />
-              <TextInput label="Workspace" value={account?.accountName ?? ''} onChange={() => undefined} isDisabled data-testid="settings-workspace" />
-            </div>
-            <p className="ccx-channels__cred-desc">
-              Profile changes currently go through the account API — edit is read-only in this phase.
-            </p>
+      </div>
+    {loading ? (
+      <div className="ccx-channels__state" data-testid="settings-loading">Loading settings…</div>
+    ) : error ? (
+      <div className="ccx-channels__state ccx-channels__state--error" data-testid="settings-error">
+        {error}
+        <Button label="Retry" variant="ghost" onClick={() => void load()} />
+      </div>
+    ) : (
+      <>
+        <div className="ccx-services__card" data-testid="settings-profile">
+          <h4 className="ccx-services__card-title">Profile</h4>
+          <div className="ccx-settings__grid">
+            <TextInput label="Display name" value={user?.displayName ?? ''} onChange={() => undefined} isDisabled data-testid="settings-name" />
+            <TextInput label="Email" value={user?.email ?? ''} onChange={() => undefined} isDisabled data-testid="settings-email" />
+            <TextInput label="Workspace" value={account?.accountName ?? ''} onChange={() => undefined} isDisabled data-testid="settings-workspace" />
           </div>
+          <p className="ccx-channels__cred-desc">
+            Profile changes currently go through the account API — edit is read-only in this phase.
+          </p>
+        </div>
 
-          <div className="ccx-services__card" data-testid="settings-limits">
-            <h4 className="ccx-services__card-title">Plan &amp; usage</h4>
+        <div className="ccx-services__card" data-testid="settings-limits">
+          <h4 className="ccx-services__card-title">Plan &amp; usage</h4>
+          <div className="ccx-settings__rows">
+            <div className="ccx-settings__row">
+              <span className="ccx-services__label">Plan</span>
+              <span className="ccx-settings__value">{account?.plan?.tier ?? 'starter'}</span>
+            </div>
+            <div className="ccx-settings__row">
+              <span className="ccx-services__label">Role</span>
+              <span className="ccx-settings__value">{account?.roleLabel ?? user?.role ?? '—'}</span>
+            </div>
+            <div className="ccx-settings__row">
+              <span className="ccx-services__label">Channel limit</span>
+              <span className="ccx-settings__value">{account?.limits?.channels ?? '—'}</span>
+            </div>
+            <div className="ccx-settings__row">
+              <span className="ccx-services__label">Conversations / day</span>
+              <span className="ccx-settings__value">{account?.limits?.conversationsPerDay ?? '—'}</span>
+            </div>
+            {account?.trial?.daysLeft != null && (
+              <div className="ccx-settings__row">
+                <span className="ccx-services__label">Trial</span>
+                <span className="ccx-settings__value">{account.trial.daysLeft} days left</span>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {isAdmin && (
+          <div className="ccx-services__card" data-testid="settings-admin">
+            <h4 className="ccx-services__card-title">Workspace administration</h4>
             <div className="ccx-settings__rows">
-              <div className="ccx-settings__row">
-                <span className="ccx-services__label">Plan</span>
-                <span className="ccx-settings__value">{account?.plan?.tier ?? 'starter'}</span>
-              </div>
-              <div className="ccx-settings__row">
-                <span className="ccx-services__label">Role</span>
-                <span className="ccx-settings__value">{account?.roleLabel ?? user?.role ?? '—'}</span>
-              </div>
-              <div className="ccx-settings__row">
-                <span className="ccx-services__label">Channel limit</span>
-                <span className="ccx-settings__value">{account?.limits?.channels ?? '—'}</span>
-              </div>
-              <div className="ccx-settings__row">
-                <span className="ccx-services__label">Conversations / day</span>
-                <span className="ccx-settings__value">{account?.limits?.conversationsPerDay ?? '—'}</span>
-              </div>
-              {account?.trial?.daysLeft != null && (
-                <div className="ccx-settings__row">
-                  <span className="ccx-services__label">Trial</span>
-                  <span className="ccx-settings__value">{account.trial.daysLeft} days left</span>
+              {[
+                { key: 'enforce_2fa', label: 'Enforce two-factor authentication' },
+                { key: 'maintenance_mode', label: 'Maintenance mode' },
+                { key: 'email_notifications', label: 'Email notifications' },
+              ].map(({ key, label }) => (
+                <div className="ccx-settings__row" key={key}>
+                  <span className="ccx-services__label">{label}</span>
+                  <label className="ccx-services__check">
+                    <input
+                      type="checkbox"
+                      checked={boolSetting(key)}
+                      onChange={(e) => void savePlatformSetting(key, e.target.checked)}
+                      data-testid={`settings-${key}`}
+                    />
+                  </label>
                 </div>
-              )}
+              ))}
             </div>
+            <p className="ccx-channels__cred-desc">Saved straight to platform settings (live).</p>
           </div>
-
-          {isAdmin && (
-            <div className="ccx-services__card" data-testid="settings-admin">
-              <h4 className="ccx-services__card-title">Workspace administration</h4>
-              <div className="ccx-settings__rows">
-                {[
-                  { key: 'enforce_2fa', label: 'Enforce two-factor authentication' },
-                  { key: 'maintenance_mode', label: 'Maintenance mode' },
-                  { key: 'email_notifications', label: 'Email notifications' },
-                ].map(({ key, label }) => (
-                  <div className="ccx-settings__row" key={key}>
-                    <span className="ccx-services__label">{label}</span>
-                    <label className="ccx-services__check">
-                      <input
-                        type="checkbox"
-                        checked={boolSetting(key)}
-                        onChange={(e) => void savePlatformSetting(key, e.target.checked)}
-                        data-testid={`settings-${key}`}
-                      />
-                    </label>
-                  </div>
-                ))}
-              </div>
-              <p className="ccx-channels__cred-desc">Saved straight to platform settings (live).</p>
-            </div>
-          )}
-        </>
-      )}
-    </div>
+        )}
+      </>
+    )}
+  </div>
   );
 }

@@ -97,58 +97,64 @@ export function NotificationsPage(_props: NotificationsPageProps) {
   };
 
   return (
-    <div className="ccx-templates">
-      <div className="ccx-notifications">
-        <section className="ccx-notifications__feed">
-          <h2 className="ccx-templates__wa-title">Recent activity</h2>
-          {loading ? (
-            <div className="ccx-channels__state" data-testid="notifications-loading">Loading activity…</div>
-          ) : error ? (
-            <div className="ccx-channels__state ccx-channels__state--error" data-testid="notifications-error">
-              {error}
-              <Button label="Retry" variant="ghost" onClick={() => void load()} />
-            </div>
-          ) : conversations.length === 0 ? (
-            <div className="ccx-channels__state" data-testid="notifications-empty">No activity yet.</div>
-          ) : (
-            <div className="ccx-notifications__list" data-testid="notifications-feed">
-              {conversations.map((c) => {
-                const p = (c.participant_data ?? {}) as { name?: string; email?: string };
-                const who = p.name || p.email || 'Someone';
-                return (
-                  <div className="ccx-notifications__row" key={c.id} data-testid="notifications-row">
-                    <span className={`ccx-status ccx-status--${c.status}`}>{c.status}</span>
-                    <span className="ccx-notifications__text">
-                      <strong>{who}</strong> · {c.subject || c.channel_name || 'Conversation'} updated
-                    </span>
-                    <span className="ccx-notifications__time">{relTime(c.updated_at ?? c.created_at)}</span>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
-
-        <section className="ccx-notifications__prefs">
-          <h2 className="ccx-templates__wa-title">Notification preferences</h2>
-          <p className="ccx-channels__cred-desc">Saved on this device.</p>
-          <div data-testid="notifications-prefs">
-            {PREF_ROWS.map((row) => (
-              <label className="ccx-notifications__pref" key={row.key} data-testid={`notifications-pref-${row.key}`}>
-                <input
-                  type="checkbox"
-                  checked={prefs[row.key]}
-                  onChange={() => toggle(row.key)}
-                />
-                <span className="ccx-notifications__pref-text">
-                  <strong>{row.label}</strong>
-                  <span>{row.desc}</span>
-                </span>
-              </label>
-            ))}
-          </div>
-        </section>
+    <div className="ccx-templates ccx-page">
+      <div className="ccx-page__header" data-testid="ccx-templates-page-header">
+        <div className="ccx-page__title-wrap">
+          <h1 className="ccx-page__title">Notifications</h1>
+          <p className="ccx-page__desc">What happened while you were away.</p>
+        </div>
       </div>
+    <div className="ccx-notifications">
+      <section className="ccx-notifications__feed">
+        <h2 className="ccx-templates__wa-title">Recent activity</h2>
+        {loading ? (
+          <div className="ccx-channels__state" data-testid="notifications-loading">Loading activity…</div>
+        ) : error ? (
+          <div className="ccx-channels__state ccx-channels__state--error" data-testid="notifications-error">
+            {error}
+            <Button label="Retry" variant="ghost" onClick={() => void load()} />
+          </div>
+        ) : conversations.length === 0 ? (
+          <div className="ccx-channels__state" data-testid="notifications-empty">No activity yet.</div>
+        ) : (
+          <div className="ccx-notifications__list" data-testid="notifications-feed">
+            {conversations.map((c) => {
+              const p = (c.participant_data ?? {}) as { name?: string; email?: string };
+              const who = p.name || p.email || 'Someone';
+              return (
+                <div className="ccx-notifications__row" key={c.id} data-testid="notifications-row">
+                  <span className={`ccx-status ccx-status--${c.status}`}>{c.status}</span>
+                  <span className="ccx-notifications__text">
+                    <strong>{who}</strong> · {c.subject || c.channel_name || 'Conversation'} updated
+                  </span>
+                  <span className="ccx-notifications__time">{relTime(c.updated_at ?? c.created_at)}</span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      <section className="ccx-notifications__prefs">
+        <h2 className="ccx-templates__wa-title">Notification preferences</h2>
+        <p className="ccx-channels__cred-desc">Saved on this device.</p>
+        <div data-testid="notifications-prefs">
+          {PREF_ROWS.map((row) => (
+            <label className="ccx-notifications__pref" key={row.key} data-testid={`notifications-pref-${row.key}`}>
+              <input
+                type="checkbox"
+                checked={prefs[row.key]}
+                onChange={() => toggle(row.key)}
+              />
+              <span className="ccx-notifications__pref-text">
+                <strong>{row.label}</strong>
+                <span>{row.desc}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+      </section>
     </div>
+  </div>
   );
 }

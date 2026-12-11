@@ -125,119 +125,125 @@ export function KnowledgePage(_props: KnowledgePageProps) {
   };
 
   return (
-    <div className="ccx-templates">
-      <div className="ccx-channels__toolbar">
-        <Button
-          label="New article"
-          variant="primary"
-          onClick={() => {
-            setEditingId(null);
-            setDraftTitle('');
-            setDraftCategory('General');
-            setDraftBody('');
-            setEditorOpen(true);
-          }}
-          data-testid="knowledge-new"
-        />
-        <div className="ccx-channels__toolbar-end">
-          <div className="ccx-channels__search">
-            <input placeholder="Search articles" value={search} onChange={(e) => setSearch(e.target.value)} data-testid="knowledge-search" />
-          </div>
+    <div className="ccx-templates ccx-page">
+      <div className="ccx-page__header" data-testid="ccx-templates-page-header">
+        <div className="ccx-page__title-wrap">
+          <h1 className="ccx-page__title">Knowledge Base</h1>
+          <p className="ccx-page__desc">Articles the AI and agents answer from.</p>
         </div>
       </div>
-
-      {grouped.length === 0 ? (
-        <div className="ccx-channels__state" data-testid="knowledge-empty">
-          {search ? 'No articles match your search.' : 'No articles yet.'}
+    <div className="ccx-channels__toolbar">
+      <Button
+        label="New article"
+        variant="primary"
+        onClick={() => {
+          setEditingId(null);
+          setDraftTitle('');
+          setDraftCategory('General');
+          setDraftBody('');
+          setEditorOpen(true);
+        }}
+        data-testid="knowledge-new"
+      />
+      <div className="ccx-channels__toolbar-end">
+        <div className="ccx-channels__search">
+          <input placeholder="Search articles" value={search} onChange={(e) => setSearch(e.target.value)} data-testid="knowledge-search" />
         </div>
-      ) : (
-        <div data-testid="knowledge-list">
-          {grouped.map(([category, items]) => (
-            <div className="ccx-templates__group" key={category}>
-              <div className="ccx-templates__group-head">
-                <span className="ccx-templates__group-name">{category}</span>
-                <span className="ccx-templates__group-count">{items.length}</span>
-              </div>
-              <div className="ccx-templates__list">
-                {items.map((a) => (
-                  <div className="ccx-templates__row" key={a.id} data-testid="knowledge-row">
-                    <div className="ccx-templates__row-main">
-                      <span className="ccx-templates__name">{a.title}</span>
-                      <span className="ccx-templates__body-preview">{a.body}</span>
-                    </div>
-                    <span className="ccx-templates__row-actions">
-                      <Button
-                        label={`Edit ${a.title}`}
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => {
-                          setEditingId(a.id);
-                          setDraftTitle(a.title);
-                          setDraftCategory(a.category);
-                          setDraftBody(a.body);
-                          setEditorOpen(true);
-                        }}
-                        data-testid={`knowledge-edit-${a.id}`}
-                      />
-                      <Button label={`Delete ${a.title}`} variant="ghost" size="sm" onClick={() => setDeleting(a)} data-testid={`knowledge-delete-${a.id}`} />
-                    </span>
+      </div>
+    </div>
+
+    {grouped.length === 0 ? (
+      <div className="ccx-channels__state" data-testid="knowledge-empty">
+        {search ? 'No articles match your search.' : 'No articles yet.'}
+      </div>
+    ) : (
+      <div data-testid="knowledge-list">
+        {grouped.map(([category, items]) => (
+          <div className="ccx-templates__group" key={category}>
+            <div className="ccx-templates__group-head">
+              <span className="ccx-templates__group-name">{category}</span>
+              <span className="ccx-templates__group-count">{items.length}</span>
+            </div>
+            <div className="ccx-templates__list">
+              {items.map((a) => (
+                <div className="ccx-templates__row" key={a.id} data-testid="knowledge-row">
+                  <div className="ccx-templates__row-main">
+                    <span className="ccx-templates__name">{a.title}</span>
+                    <span className="ccx-templates__body-preview">{a.body}</span>
                   </div>
-                ))}
+                  <span className="ccx-templates__row-actions">
+                    <Button
+                      label={`Edit ${a.title}`}
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        setEditingId(a.id);
+                        setDraftTitle(a.title);
+                        setDraftCategory(a.category);
+                        setDraftBody(a.body);
+                        setEditorOpen(true);
+                      }}
+                      data-testid={`knowledge-edit-${a.id}`}
+                    />
+                    <Button label={`Delete ${a.title}`} variant="ghost" size="sm" onClick={() => setDeleting(a)} data-testid={`knowledge-delete-${a.id}`} />
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    )}
+
+    <Dialog isOpen={editorOpen} onOpenChange={setEditorOpen} width={560}>
+      <Layout
+        header={<DialogHeader title={editingId ? 'Edit article' : 'New article'} onOpenChange={setEditorOpen} />}
+        content={
+          <LayoutContent>
+            <div className="ccx-templates__editor">
+              <div className="ccx-templates__editor-row">
+                <TextInput label="Title" value={draftTitle} onChange={setDraftTitle} data-testid="knowledge-title-input" />
+                <TextInput label="Category" value={draftCategory} onChange={setDraftCategory} data-testid="knowledge-category-input" />
+              </div>
+              <div className="ccx-templates__field">
+                <span className="ccx-templates__field-label">Content</span>
+                <TextArea label="" value={draftBody} onChange={(v) => setDraftBody(v)} data-testid="knowledge-body-input" />
+              </div>
+              <div className="ccx-channels__cred-actions">
+                <Button label="Cancel" variant="ghost" onClick={() => setEditorOpen(false)} />
+                <Button label={editingId ? 'Save' : 'Create'} variant="primary" isDisabled={saving} onClick={() => void save()} data-testid="knowledge-save" />
               </div>
             </div>
-          ))}
-        </div>
-      )}
+          </LayoutContent>
+        }
+      />
+    </Dialog>
 
-      <Dialog isOpen={editorOpen} onOpenChange={setEditorOpen} width={560}>
-        <Layout
-          header={<DialogHeader title={editingId ? 'Edit article' : 'New article'} onOpenChange={setEditorOpen} />}
-          content={
-            <LayoutContent>
-              <div className="ccx-templates__editor">
-                <div className="ccx-templates__editor-row">
-                  <TextInput label="Title" value={draftTitle} onChange={setDraftTitle} data-testid="knowledge-title-input" />
-                  <TextInput label="Category" value={draftCategory} onChange={setDraftCategory} data-testid="knowledge-category-input" />
-                </div>
-                <div className="ccx-templates__field">
-                  <span className="ccx-templates__field-label">Content</span>
-                  <TextArea label="" value={draftBody} onChange={(v) => setDraftBody(v)} data-testid="knowledge-body-input" />
-                </div>
-                <div className="ccx-channels__cred-actions">
-                  <Button label="Cancel" variant="ghost" onClick={() => setEditorOpen(false)} />
-                  <Button label={editingId ? 'Save' : 'Create'} variant="primary" isDisabled={saving} onClick={() => void save()} data-testid="knowledge-save" />
-                </div>
+    <Dialog isOpen={deleting != null} onOpenChange={(o) => !o && setDeleting(null)}>
+      <Layout
+        header={<DialogHeader title={`Delete ${deleting?.title ?? 'article'}?`} onOpenChange={() => setDeleting(null)} />}
+        content={
+          <LayoutContent>
+            <div className="ccx-channels__dialog-body">
+              <p className="ccx-channels__cred-desc">This removes the article from the knowledge base.</p>
+              <div className="ccx-channels__cred-actions">
+                <Button label="Cancel" variant="ghost" onClick={() => { setDeleting(null); persist(articles.filter((a) => a.id !== deleting?.id)); }} data-testid="knowledge-delete-confirm-cancel" />
+                <Button
+                  label="Delete"
+                  variant="destructive"
+                  onClick={() => {
+                    persist(articles.filter((a) => a.id !== deleting?.id));
+                    toast({ body: `${deleting?.title} deleted` });
+                    setDeleting(null);
+                  }}
+                  data-testid="knowledge-delete-confirm"
+                />
               </div>
-            </LayoutContent>
-          }
-        />
-      </Dialog>
-
-      <Dialog isOpen={deleting != null} onOpenChange={(o) => !o && setDeleting(null)}>
-        <Layout
-          header={<DialogHeader title={`Delete ${deleting?.title ?? 'article'}?`} onOpenChange={() => setDeleting(null)} />}
-          content={
-            <LayoutContent>
-              <div className="ccx-channels__dialog-body">
-                <p className="ccx-channels__cred-desc">This removes the article from the knowledge base.</p>
-                <div className="ccx-channels__cred-actions">
-                  <Button label="Cancel" variant="ghost" onClick={() => { setDeleting(null); persist(articles.filter((a) => a.id !== deleting?.id)); }} data-testid="knowledge-delete-confirm-cancel" />
-                  <Button
-                    label="Delete"
-                    variant="destructive"
-                    onClick={() => {
-                      persist(articles.filter((a) => a.id !== deleting?.id));
-                      toast({ body: `${deleting?.title} deleted` });
-                      setDeleting(null);
-                    }}
-                    data-testid="knowledge-delete-confirm"
-                  />
-                </div>
-              </div>
-            </LayoutContent>
-          }
-        />
-      </Dialog>
-    </div>
+            </div>
+          </LayoutContent>
+        }
+      />
+    </Dialog>
+  </div>
   );
 }

@@ -125,7 +125,13 @@ export function ContactsPage(_props: ContactsPageProps) {
   };
 
   return (
-    <div className={`ccx-contacts${listCollapsed ? ' list-collapsed' : ''}${detailCollapsed ? ' detail-collapsed' : ''}`}>
+    <div className={`ccx-contacts ccx-page${listCollapsed ? ' list-collapsed' : ''}${detailCollapsed ? ' detail-collapsed' : ''}`}>
+      <div className="ccx-page__header" data-testid="ccx-contacts-page-header">
+        <div className="ccx-page__title-wrap">
+          <h1 className="ccx-page__title">Contacts &amp; CRM</h1>
+          <p className="ccx-page__desc">People and companies in your inbox.</p>
+        </div>
+      </div>
       <div className="ccx-contacts__list" data-testid="contacts-list">
         <div className="ccx-contacts__list-head">
           <div className="ccx-channels__search">
