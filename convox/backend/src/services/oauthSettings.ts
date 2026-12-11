@@ -19,7 +19,6 @@
  */
 import type { Pool } from 'pg';
 import { config } from '../config';
-import { logger } from '../config/logger';
 
 /** Short TTL so admin saves take effect quickly without a DB hit per request. */
 const CACHE_TTL_MS = 15_000;

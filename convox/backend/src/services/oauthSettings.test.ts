@@ -32,7 +32,6 @@ const { configMock } = vi.hoisted(() => ({
 }));
 
 vi.mock('../config', () => ({ config: configMock }));
-vi.mock('../config/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 
 import { hydrateOAuthConfig, resetOAuthSettingsCacheForTests } from './oauthSettings';
 
