@@ -10,6 +10,8 @@ import type { Pool as PgPool } from 'pg';
 import { listConversations as localListConversations, getConversation as localGetConversation, updateConversation as localUpdateConversation, markConversationRead as localMarkConversationRead, sendMessage as localSendMessage, getMessages as localGetMessages } from '../services/conversations';
 import { sendEmailReply } from '../services/emailIngest';
 import { sendWhatsAppReply } from '../services/whatsappIngest';
+import { sendInstagramMessage, sendMessengerMessage } from '../services/metaGraph';
+import { decryptCredentials } from '../utils/crypto';
 import type { Conversation } from '../models/conversations';
 import { validate } from '../validation';
 import { sendMessageSchema, updateConversationSchema } from '../validation/conversations';
@@ -251,6 +253,63 @@ conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (re
         ).catch(() => {});
 
         res.status(202).json({ ...message, bridgeStatus: 'queued' });
+        return;
+      }
+
+      // Meta (Messenger / Instagram DM, FR-3.2.2/3.2.3): reply via the Send
+      // API with the channel's page token. Recipient is the thread's PSID /
+      // IGSID — stored as the trailing segment of external_id
+      // (meta:{pageId}:{senderId}) by the webhook ingest.
+      if (channel.rows[0].platform === 'facebook' || channel.rows[0].platform === 'instagram') {
+        const meta = channel.rows[0].platform_metadata as { pageId?: string; instagramAccountId?: string | null } | null;
+        let pageAccessToken: string | undefined;
+        try {
+          const decrypted = decryptCredentials(channel.rows[0].credentials as Record<string, unknown>) as Record<string, string | undefined>;
+          pageAccessToken = typeof decrypted.pageAccessToken === 'string' ? decrypted.pageAccessToken : undefined;
+        } catch {
+          pageAccessToken = undefined;
+        }
+        if (!pageAccessToken) {
+          res.status(422).json({
+            error: 'This Meta channel is not connected via OAuth — reconnect it from Channels.',
+            code: 'META_OAUTH_REQUIRED',
+          });
+          return;
+        }
+        const convoExt = String(localConvo.external_id ?? '');
+        const recipientId = convoExt.startsWith('meta:') ? convoExt.split(':')[2] : '';
+        if (!recipientId) {
+          res.status(422).json({ error: 'This conversation has no Meta recipient id yet.' });
+          return;
+        }
+        const sent = channel.rows[0].platform === 'instagram'
+          ? await sendInstagramMessage(meta?.instagramAccountId || meta?.pageId || '', pageAccessToken, recipientId, messageBody)
+          : await sendMessengerMessage(pageAccessToken, recipientId, messageBody);
+        if (sent.error) {
+          res.status(502).json({ error: sent.error, code: 'META_SEND_FAILED' });
+          return;
+        }
+        const message = await localSendMessage(pg, localConvo.id, accountId, workspaceId, { body: messageBody }, req.auth!.userId);
+        if (sent.messageId) {
+          await pg.query('UPDATE messages SET external_id = $1 WHERE id = $2', [sent.messageId, message.id]);
+        }
+        const redis: RedisClientType = req.app.locals.redis;
+        const event = JSON.stringify({ type: 'new_message', message });
+        const convoUpdate = JSON.stringify({
+          type: 'conversation_updated',
+          conversation: { id: localConvo.id, last_message_preview: message.body?.slice(0, 120), last_message_at: message.created_at },
+        });
+        redis.publish(`conversation:${localConvo.id}:messages`, event).catch((e) => logger.error({ err: e }, 'Redis publish failed'));
+        redis.publish(`account:${accountId}:updates`, event).catch((e) => logger.error({ err: e }, 'Redis account publish failed'));
+        redis.publish(`conversation:${localConvo.id}:updates`, convoUpdate).catch((e) => logger.error({ err: e }, 'Redis convo update publish failed'));
+        void dispatchWebhook(
+          (req.app.locals.pg as PgPool),
+          accountId,
+          workspaceId,
+          'message.sent',
+          { conversationId: localConvo.id, messageId: message.id, channelPlatform: channel.rows[0].platform, body: messageBody },
+        ).catch(() => {});
+        res.status(201).json(message);
         return;
       }
 
