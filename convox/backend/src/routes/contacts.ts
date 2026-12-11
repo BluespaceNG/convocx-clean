@@ -46,7 +46,7 @@ contactsRouter.get('/', async (req: AuthenticatedRequest, res: Response) => {
        LEFT JOIN channels ch ON ch.id = ci.channel_id
        LEFT JOIN conversations c ON c.channel_id = ci.channel_id
          AND (c.external_id LIKE 'mixpost:%' OR c.external_id LIKE 'meta:%' OR c.external_id LIKE 'whatsapp:%' OR c.external_id LIKE 'x:%')
-       WHERE ct.account_id = $1 AND ct.workspace_id IS NOT DISTINCT FROM $2
+       WHERE ct.workspace_id = $2 AND (ct.account_id = $1 OR ct.account_id IS NULL)
        GROUP BY ct.id
        ORDER BY MAX(c.last_message_at) DESC NULLS LAST, ct.name ASC
        LIMIT 200`,
@@ -114,7 +114,7 @@ contactsRouter.post('/link', validate(linkSchema), async (req: AuthenticatedRequ
   const pg: Pool = req.app.locals.pg as Pool;
   try {
     const { targetContactId, sourceContactId } = req.body as { targetContactId: string; sourceContactId: string };
-    const merged = await mergeContacts(pg, auth.accountId, targetContactId, sourceContactId);
+    const merged = await mergeContacts(pg, auth.accountId, auth.workspaceId ?? null, targetContactId, sourceContactId);
     if (!merged) {
       res.status(404).json({ error: 'One of the contacts was not found in this workspace' });
       return;
@@ -134,13 +134,13 @@ contactsRouter.patch('/:id', validate(contactPatchSchema), async (req: Authentic
   try {
     const { name, email, phone } = req.body as { name?: string; email?: string | null; phone?: string | null };
     const sets: string[] = ['updated_at = NOW()'];
-    const values: unknown[] = [req.params.id, auth.accountId];
+    const values: unknown[] = [req.params.id, auth.accountId, auth.workspaceId ?? null];
     let i = 3;
     if (name !== undefined) { sets.push(`name = $${i++}`); values.push(name.slice(0, 255)); }
     if (email !== undefined) { sets.push(`email = $${i++}`); values.push(email); }
     if (phone !== undefined) { sets.push(`phone = $${i++}`); values.push(phone); }
     const { rows } = await pg.query(
-      `UPDATE contacts SET ${sets.join(', ')} WHERE id = $1 AND account_id = $2 RETURNING *`,
+      `UPDATE contacts SET ${sets.join(', ')} WHERE id = $1 AND workspace_id = $3 RETURNING *`,
       values,
     );
     if (!rows[0]) {
@@ -160,7 +160,7 @@ contactsRouter.get('/:id/notes', async (req: AuthenticatedRequest, res: Response
   const auth = req.auth!;
   const pg: Pool = req.app.locals.pg as Pool;
   try {
-    const own = await pg.query('SELECT 1 FROM contacts WHERE id = $1 AND account_id = $2', [req.params.id, auth.accountId]);
+    const own = await pg.query('SELECT 1 FROM contacts WHERE id = $1 AND workspace_id = $3', [req.params.id, auth.accountId]);
     if (!own.rows[0]) {
       res.status(404).json({ error: 'Contact not found' });
       return;
@@ -181,7 +181,7 @@ contactsRouter.post('/:id/notes', validate(noteSchema), async (req: Authenticate
   const auth = req.auth!;
   const pg: Pool = req.app.locals.pg as Pool;
   try {
-    const own = await pg.query('SELECT 1 FROM contacts WHERE id = $1 AND account_id = $2', [req.params.id, auth.accountId]);
+    const own = await pg.query('SELECT 1 FROM contacts WHERE id = $1 AND workspace_id = $3', [req.params.id, auth.accountId]);
     if (!own.rows[0]) {
       res.status(404).json({ error: 'Contact not found' });
       return;

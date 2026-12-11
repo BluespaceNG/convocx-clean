@@ -12,13 +12,13 @@ import { logger } from '../config/logger';
 
 export interface ContactRow {
   id: string;
-  account_id: string;
-  workspace_id: string | null;
+  account_id: string | null;
+  workspace_id: string;
   name: string;
   email: string | null;
   phone: string | null;
   avatar_url: string | null;
-  additional_attributes: Record<string, unknown>;
+  additional_attributes?: Record<string, unknown>;
   custom_attributes: Record<string, unknown>;
 }
 
@@ -88,9 +88,9 @@ export async function resolveContactForConversation(
     const linked = await pg.query<ContactRow>(
       `SELECT ct.* FROM contacts ct
        JOIN contact_identities ci ON ci.contact_id = ct.id
-       WHERE ct.account_id = $1 AND ci.channel_id IS NOT DISTINCT FROM $2 AND ci.source_id = $3
+       WHERE ct.workspace_id = $4 AND (ct.account_id = $1 OR ct.account_id IS NULL) AND ci.channel_id IS NOT DISTINCT FROM $2 AND ci.source_id = $3
        LIMIT 1`,
-      [accountId, identity.channelId, identity.sourceId],
+      [accountId, identity.channelId, identity.sourceId, workspaceId],
     );
     if (linked.rows[0]) return linked.rows[0];
   }
@@ -99,8 +99,8 @@ export async function resolveContactForConversation(
   const person = personOf(participant);
   if (person.email) {
     const byEmail = await pg.query<ContactRow>(
-      'SELECT * FROM contacts WHERE account_id = $1 AND LOWER(email) = $2 LIMIT 1',
-      [accountId, person.email],
+      'SELECT * FROM contacts WHERE (account_id = $1 OR (account_id IS NULL AND workspace_id = $3)) AND LOWER(email) = $2 LIMIT 1',
+      [accountId, person.email, workspaceId],
     );
     if (byEmail.rows[0]) {
       await linkIdentity(pg, byEmail.rows[0].id, identity);
@@ -109,8 +109,8 @@ export async function resolveContactForConversation(
   }
   if (person.phone) {
     const byPhone = await pg.query<ContactRow>(
-      'SELECT * FROM contacts WHERE account_id = $1 AND phone = $2 LIMIT 1',
-      [accountId, person.phone],
+      'SELECT * FROM contacts WHERE (account_id = $1 OR (account_id IS NULL AND workspace_id = $3)) AND phone = $2 LIMIT 1',
+      [accountId, person.phone, workspaceId],
     );
     if (byPhone.rows[0]) {
       await linkIdentity(pg, byPhone.rows[0].id, identity);
@@ -118,11 +118,16 @@ export async function resolveContactForConversation(
     }
   }
 
-  // 4. Create.
+  // 4. Create (workspace falls back to the conversation's channel workspace).
+  const convoWs = await pg.query<{ workspace_id: string | null }>(
+    'SELECT workspace_id FROM conversations WHERE id = $1', [conversationId],
+  );
+  const wsId = workspaceId ?? convoWs.rows[0]?.workspace_id ?? null;
+  if (!wsId) return null;
   const created = await pg.query<ContactRow>(
     `INSERT INTO contacts (account_id, workspace_id, name, email, phone)
      VALUES ($1, $2, $3, $4, $5) RETURNING *`,
-    [accountId, workspaceId, person.name.slice(0, 255), person.email, person.phone],
+    [accountId, wsId, person.name.slice(0, 255), person.email, person.phone],
   );
   const contact = created.rows[0];
   await linkIdentity(pg, contact.id, identity);
@@ -143,10 +148,10 @@ async function linkIdentity(pg: Pool, contactId: string, identity: ContactIdenti
 }
 
 /** Manual merge: move all identities from source contact to target, delete source. */
-export async function mergeContacts(pg: Pool, accountId: string, targetId: string, sourceId: string): Promise<ContactRow | null> {
+export async function mergeContacts(pg: Pool, accountId: string, workspaceId: string | null, targetId: string, sourceId: string): Promise<ContactRow | null> {
   if (targetId === sourceId) return null;
-  const target = await pg.query<ContactRow>('SELECT * FROM contacts WHERE id = $1 AND account_id = $2', [targetId, accountId]);
-  const source = await pg.query<ContactRow>('SELECT * FROM contacts WHERE id = $1 AND account_id = $2', [sourceId, accountId]);
+  const target = await pg.query<ContactRow>('SELECT * FROM contacts WHERE id = $1 AND workspace_id = $3 AND (account_id = $2 OR account_id IS NULL)', [targetId, accountId, workspaceId]);
+  const source = await pg.query<ContactRow>('SELECT * FROM contacts WHERE id = $1 AND workspace_id = $3 AND (account_id = $2 OR account_id IS NULL)', [sourceId, accountId, workspaceId]);
   if (!target.rows[0] || !source.rows[0]) return null;
   await pg.query('UPDATE contact_identities SET contact_id = $1 WHERE contact_id = $2', [targetId, sourceId]);
   await pg.query('UPDATE contact_notes SET contact_id = $1 WHERE contact_id = $2', [targetId, sourceId]);
