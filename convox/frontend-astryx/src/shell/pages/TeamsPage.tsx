@@ -104,105 +104,111 @@ export function TeamsPage(_props: TeamsPageProps) {
   };
 
   return (
-    <div className="ccx-teams">
-      <div className="ccx-labels__toolbar">
-        <Button
-          label="Invite member"
-          icon={<PlusIcon />}
-          variant="primary"
-          onClick={() => setInviteOpen(true)}
-          data-testid="teams-invite"
-        />
-        <div className="ccx-labels__toolbar-end">
-          <div className="ccx-channels__search">
-            <SearchIcon />
-            <input
-              placeholder="Search members"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              data-testid="teams-search"
-            />
-          </div>
+    <div className="ccx-teams ccx-page">
+      <div className="ccx-page__header" data-testid="ccx-teams-page-header">
+        <div className="ccx-page__title-wrap">
+          <h1 className="ccx-page__title">Teams</h1>
+          <p className="ccx-page__desc">Members, roles and invitations.</p>
         </div>
       </div>
-
-      {loading ? (
-        <div className="ccx-channels__state" data-testid="teams-loading">Loading team…</div>
-      ) : error ? (
-        <div className="ccx-channels__state ccx-channels__state--error" data-testid="teams-error">
-          {error}
-          <Button label="Retry" variant="ghost" onClick={() => void load()} />
+    <div className="ccx-labels__toolbar">
+      <Button
+        label="Invite member"
+        icon={<PlusIcon />}
+        variant="primary"
+        onClick={() => setInviteOpen(true)}
+        data-testid="teams-invite"
+      />
+      <div className="ccx-labels__toolbar-end">
+        <div className="ccx-channels__search">
+          <SearchIcon />
+          <input
+            placeholder="Search members"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            data-testid="teams-search"
+          />
         </div>
-      ) : (
-        <>
-          <div className="ccx-labels__list" data-testid="teams-members">
-            {visible.map((m) => (
-              <div className="ccx-teams__row" key={m.id} data-testid="teams-member">
-                <span className="ccx-teams__avatar" style={{ background: `var(--color-channel-api, var(--color-neutral-300))` }} aria-hidden="true">
-                  {m.displayName.charAt(0).toUpperCase()}
-                </span>
-                <span className="ccx-teams__name">{m.displayName}</span>
-                <span className="ccx-teams__email">{m.email}</span>
-                <span className={`ccx-teams__role ccx-teams__role--${roleTone(m.role)}`}>{roleName(m.role)}</span>
-              </div>
-            ))}
-            {visible.length === 0 && (
-              <div className="ccx-channels__state">No members match your search.</div>
-            )}
-          </div>
-
-          {invites.length > 0 && (
-            <div className="ccx-teams__invites">
-              <h4 className="ccx-teams__invites-title">Pending invites</h4>
-              <div className="ccx-labels__list">
-                {invites.map((inv) => (
-                  <div className="ccx-teams__row" key={inv.id} data-testid="teams-invite">
-                    <span className="ccx-teams__avatar ccx-teams__avatar--pending" aria-hidden="true">@</span>
-                    <span className="ccx-teams__name">{inv.email}</span>
-                    <span className={`ccx-teams__role ccx-teams__role--${roleTone(inv.role)}`}>{roleName(inv.role)}</span>
-                    <span className="ccx-teams__expires">
-                      expires {new Date(inv.expiresAt).toLocaleDateString()}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </>
-      )}
-
-      <div className={`ccx-teams__invite-modal${inviteOpen ? ' is-open' : ''}`} data-testid="teams-invite-dialog" role="dialog" aria-modal="true" aria-label="Invite member">
-        {inviteOpen && (
-          <>
-            <button type="button" className="ccx-teams__invite-backdrop" aria-label="Close" onClick={() => setInviteOpen(false)} />
-            <div className="ccx-teams__invite-panel">
-              <h3 className="ccx-teams__invite-title">Invite member</h3>
-              <TextInput
-                label="Email address"
-                placeholder="teammate@company.com"
-                value={inviteEmail}
-                onChange={setInviteEmail}
-                data-testid="teams-invite-email"
-              />
-              <div className="ccx-teams__invite-role">
-                <span className="ccx-services__label">Role</span>
-                <label className="ccx-services__check">
-                  <input type="radio" name="invite-role" checked={inviteRole === 'agent'} onChange={() => setInviteRole('agent')} />
-                  <span>Agent</span>
-                </label>
-                <label className="ccx-services__check">
-                  <input type="radio" name="invite-role" checked={inviteRole === 'admin'} onChange={() => setInviteRole('admin')} />
-                  <span>Admin</span>
-                </label>
-              </div>
-              <div className="ccx-channels__cred-actions">
-                <Button label="Cancel" variant="ghost" onClick={() => setInviteOpen(false)} />
-                <Button label="Send invite" variant="primary" isDisabled={inviting} onClick={() => void invite()} data-testid="teams-invite-send" />
-              </div>
-            </div>
-          </>
-        )}
       </div>
     </div>
+
+    {loading ? (
+      <div className="ccx-channels__state" data-testid="teams-loading">Loading team…</div>
+    ) : error ? (
+      <div className="ccx-channels__state ccx-channels__state--error" data-testid="teams-error">
+        {error}
+        <Button label="Retry" variant="ghost" onClick={() => void load()} />
+      </div>
+    ) : (
+      <>
+        <div className="ccx-labels__list" data-testid="teams-members">
+          {visible.map((m) => (
+            <div className="ccx-teams__row" key={m.id} data-testid="teams-member">
+              <span className="ccx-teams__avatar" style={{ background: `var(--color-channel-api, var(--color-neutral-300))` }} aria-hidden="true">
+                {m.displayName.charAt(0).toUpperCase()}
+              </span>
+              <span className="ccx-teams__name">{m.displayName}</span>
+              <span className="ccx-teams__email">{m.email}</span>
+              <span className={`ccx-teams__role ccx-teams__role--${roleTone(m.role)}`}>{roleName(m.role)}</span>
+            </div>
+          ))}
+          {visible.length === 0 && (
+            <div className="ccx-channels__state">No members match your search.</div>
+          )}
+        </div>
+
+        {invites.length > 0 && (
+          <div className="ccx-teams__invites">
+            <h4 className="ccx-teams__invites-title">Pending invites</h4>
+            <div className="ccx-labels__list">
+              {invites.map((inv) => (
+                <div className="ccx-teams__row" key={inv.id} data-testid="teams-invite">
+                  <span className="ccx-teams__avatar ccx-teams__avatar--pending" aria-hidden="true">@</span>
+                  <span className="ccx-teams__name">{inv.email}</span>
+                  <span className={`ccx-teams__role ccx-teams__role--${roleTone(inv.role)}`}>{roleName(inv.role)}</span>
+                  <span className="ccx-teams__expires">
+                    expires {new Date(inv.expiresAt).toLocaleDateString()}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </>
+    )}
+
+    <div className={`ccx-teams__invite-modal${inviteOpen ? ' is-open' : ''}`} data-testid="teams-invite-dialog" role="dialog" aria-modal="true" aria-label="Invite member">
+      {inviteOpen && (
+        <>
+          <button type="button" className="ccx-teams__invite-backdrop" aria-label="Close" onClick={() => setInviteOpen(false)} />
+          <div className="ccx-teams__invite-panel">
+            <h3 className="ccx-teams__invite-title">Invite member</h3>
+            <TextInput
+              label="Email address"
+              placeholder="teammate@company.com"
+              value={inviteEmail}
+              onChange={setInviteEmail}
+              data-testid="teams-invite-email"
+            />
+            <div className="ccx-teams__invite-role">
+              <span className="ccx-services__label">Role</span>
+              <label className="ccx-services__check">
+                <input type="radio" name="invite-role" checked={inviteRole === 'agent'} onChange={() => setInviteRole('agent')} />
+                <span>Agent</span>
+              </label>
+              <label className="ccx-services__check">
+                <input type="radio" name="invite-role" checked={inviteRole === 'admin'} onChange={() => setInviteRole('admin')} />
+                <span>Admin</span>
+              </label>
+            </div>
+            <div className="ccx-channels__cred-actions">
+              <Button label="Cancel" variant="ghost" onClick={() => setInviteOpen(false)} />
+              <Button label="Send invite" variant="primary" isDisabled={inviting} onClick={() => void invite()} data-testid="teams-invite-send" />
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  </div>
   );
 }

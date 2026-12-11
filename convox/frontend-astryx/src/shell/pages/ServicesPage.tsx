@@ -171,198 +171,204 @@ export function ServicesPage(_props: ServicesPageProps) {
   }));
 
   return (
-    <div className="ccx-services">
-      <aside className="ccx-services__nav" data-testid="services-nav">
-        {grouped.map(({ group, providers }) => (
-          <div key={group} className="ccx-services__group">
-            <div className="ccx-services__group-label">{group}</div>
-            {providers.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                className={`ccx-services__item${p.id === selectedId ? ' is-active' : ''}`}
-                onClick={() => {
-                  setSelectedId(p.id);
-                  setShowSecret(false);
-                }}
-                data-testid={`services-item-${p.id}`}
-              >
-                <span
-                  className="ccx-services__item-badge"
-                  style={{ background: `var(--color-channel-${p.id}, var(--color-neutral-200))` }}
-                  aria-hidden="true"
-                >
-                  {p.name.charAt(0).toUpperCase()}
-                </span>
-                {p.name}
-              </button>
-            ))}
-          </div>
-        ))}
-      </aside>
-
-    <section className="ccx-services__panel" data-testid="services-panel">
-      {loading ? (
-        <div className="ccx-services__state">Loading services…</div>
-      ) : error ? (
-        <div className="ccx-services__state ccx-services__state--error">
-          {error}
-          <Button label="Retry" variant="ghost" onClick={() => void load()} />
+    <div className="ccx-services ccx-page">
+      <div className="ccx-page__header" data-testid="ccx-services-page-header">
+        <div className="ccx-page__title-wrap">
+          <h1 className="ccx-page__title">Services</h1>
+          <p className="ccx-page__desc">Provider OAuth configuration for admins.</p>
         </div>
-      ) : (
-        <>
-          <div className="ccx-services__provider-head">
-            <span
-              className="ccx-services__provider-badge"
-              style={{ background: `var(--color-channel-${provider.id}, var(--color-neutral-200))` }}
-              aria-hidden="true"
+      </div>
+    <aside className="ccx-services__nav" data-testid="services-nav">
+      {grouped.map(({ group, providers }) => (
+        <div key={group} className="ccx-services__group">
+          <div className="ccx-services__group-label">{group}</div>
+          {providers.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              className={`ccx-services__item${p.id === selectedId ? ' is-active' : ''}`}
+              onClick={() => {
+                setSelectedId(p.id);
+                setShowSecret(false);
+              }}
+              data-testid={`services-item-${p.id}`}
             >
-              {provider.name.charAt(0).toUpperCase()}
-            </span>
-            <h3 className="ccx-services__provider-name">{provider.name}</h3>
-          </div>
+              <span
+                className="ccx-services__item-badge"
+                style={{ background: `var(--color-channel-${p.id}, var(--color-neutral-200))` }}
+                aria-hidden="true"
+              >
+                {p.name.charAt(0).toUpperCase()}
+              </span>
+              {p.name}
+            </button>
+          ))}
+        </div>
+      ))}
+    </aside>
 
-          {provider.oauth ? (
-            <>
-              <div className="ccx-services__card">
-                <p className="ccx-services__guide">
-                  Follow the{' '}
-                  {provider.docsUrl ? (
-                    <a href={provider.docsUrl} target="_blank" rel="noreferrer">provider setup guide</a>
-                  ) : (
-                    'provider setup guide'
-                  )}{' '}
-                  to create an app and get your App ID and secret.
-                </p>
+  <section className="ccx-services__panel" data-testid="services-panel">
+    {loading ? (
+      <div className="ccx-services__state">Loading services…</div>
+    ) : error ? (
+      <div className="ccx-services__state ccx-services__state--error">
+        {error}
+        <Button label="Retry" variant="ghost" onClick={() => void load()} />
+      </div>
+    ) : (
+      <>
+        <div className="ccx-services__provider-head">
+          <span
+            className="ccx-services__provider-badge"
+            style={{ background: `var(--color-channel-${provider.id}, var(--color-neutral-200))` }}
+            aria-hidden="true"
+          >
+            {provider.name.charAt(0).toUpperCase()}
+          </span>
+          <h3 className="ccx-services__provider-name">{provider.name}</h3>
+        </div>
 
-                <div className="ccx-services__fields">
-                  <div className="ccx-services__field-row">
-                    <label className="ccx-services__label" htmlFor={`svc-${provider.id}-appid`}>
-                      App ID <span className="ccx-services__req">*</span>
-                    </label>
-                    <div className="ccx-services__field">
-                      <input
-                        id={`svc-${provider.id}-appid`}
-                        className="ccx-input"
-                        value={draft.appId}
-                        onChange={(e) => setField({ appId: e.target.value })}
-                        data-testid={`services-${provider.id}-appid`}
-                      />
-                    </div>
-                  </div>
+        {provider.oauth ? (
+          <>
+            <div className="ccx-services__card">
+              <p className="ccx-services__guide">
+                Follow the{' '}
+                {provider.docsUrl ? (
+                  <a href={provider.docsUrl} target="_blank" rel="noreferrer">provider setup guide</a>
+                ) : (
+                  'provider setup guide'
+                )}{' '}
+                to create an app and get your App ID and secret.
+              </p>
 
-                  <div className="ccx-services__field-row">
-                    <label className="ccx-services__label" htmlFor={`svc-${provider.id}-secret`}>
-                      App secret <span className="ccx-services__req">*</span>
-                    </label>
-                    <div className="ccx-services__field ccx-services__field--secret">
-                      <input
-                        id={`svc-${provider.id}-secret`}
-                        className="ccx-input"
-                        type={showSecret ? 'text' : 'password'}
-                        value={draft.appSecret}
-                        onChange={(e) => setField({ appSecret: e.target.value })}
-                        data-testid={`services-${provider.id}-secret`}
-                      />
-                      <button
-                        type="button"
-                        className="ccx-services__eye"
-                        onClick={() => setShowSecret((v) => !v)}
-                        aria-label={showSecret ? 'Hide app secret' : 'Show app secret'}
-                      >
-                        {showSecret ? <EyeSlashIcon /> : <EyeIcon />}
-                      </button>
-                    </div>
-                  </div>
-
-                  {provider.oauth.apiVersions && (
-                    <div className="ccx-services__field-row">
-                      <label className="ccx-services__label" htmlFor={`svc-${provider.id}-version`}>
-                        API Version
-                      </label>
-                      <div className="ccx-services__field">
-                        <select
-                          id={`svc-${provider.id}-version`}
-                          className="ccx-input"
-                          value={draft.apiVersion}
-                          onChange={(e) => setField({ apiVersion: e.target.value })}
-                          data-testid={`services-${provider.id}-version`}
-                        >
-                          <option value="">Select version</option>
-                          {provider.oauth.apiVersions.map((v) => (
-                            <option key={v} value={v}>{v}</option>
-                          ))}
-                        </select>
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="ccx-services__field-row">
-                    <span className="ccx-services__label">Status</span>
-                    <div className="ccx-services__field">
-                      <label className="ccx-services__check">
-                        <input
-                          type="checkbox"
-                          checked={draft.active}
-                          onChange={(e) => setField({ active: e.target.checked })}
-                          data-testid={`services-${provider.id}-active`}
-                        />
-                        <span>Active</span>
-                      </label>
-                    </div>
-                  </div>
-
-                  <div className="ccx-services__field-row">
-                    <span className="ccx-services__label">Webhooks</span>
-                    <div className="ccx-services__field">
-                      <label className="ccx-services__check">
-                        <input
-                          type="checkbox"
-                          checked={draft.webhooks}
-                          onChange={(e) => setField({ webhooks: e.target.checked })}
-                          data-testid={`services-${provider.id}-webhooks`}
-                        />
-                        <span>Enable webhooks</span>
-                      </label>
-                    </div>
+              <div className="ccx-services__fields">
+                <div className="ccx-services__field-row">
+                  <label className="ccx-services__label" htmlFor={`svc-${provider.id}-appid`}>
+                    App ID <span className="ccx-services__req">*</span>
+                  </label>
+                  <div className="ccx-services__field">
+                    <input
+                      id={`svc-${provider.id}-appid`}
+                      className="ccx-input"
+                      value={draft.appId}
+                      onChange={(e) => setField({ appId: e.target.value })}
+                      data-testid={`services-${provider.id}-appid`}
+                    />
                   </div>
                 </div>
 
-                <Button
-                  label="Save"
-                  variant="primary"
-                  isDisabled={saving}
-                  onClick={() => void save()}
-                  data-testid={`services-${provider.id}-save`}
-                />
+                <div className="ccx-services__field-row">
+                  <label className="ccx-services__label" htmlFor={`svc-${provider.id}-secret`}>
+                    App secret <span className="ccx-services__req">*</span>
+                  </label>
+                  <div className="ccx-services__field ccx-services__field--secret">
+                    <input
+                      id={`svc-${provider.id}-secret`}
+                      className="ccx-input"
+                      type={showSecret ? 'text' : 'password'}
+                      value={draft.appSecret}
+                      onChange={(e) => setField({ appSecret: e.target.value })}
+                      data-testid={`services-${provider.id}-secret`}
+                    />
+                    <button
+                      type="button"
+                      className="ccx-services__eye"
+                      onClick={() => setShowSecret((v) => !v)}
+                      aria-label={showSecret ? 'Hide app secret' : 'Show app secret'}
+                    >
+                      {showSecret ? <EyeSlashIcon /> : <EyeIcon />}
+                    </button>
+                  </div>
+                </div>
+
+                {provider.oauth.apiVersions && (
+                  <div className="ccx-services__field-row">
+                    <label className="ccx-services__label" htmlFor={`svc-${provider.id}-version`}>
+                      API Version
+                    </label>
+                    <div className="ccx-services__field">
+                      <select
+                        id={`svc-${provider.id}-version`}
+                        className="ccx-input"
+                        value={draft.apiVersion}
+                        onChange={(e) => setField({ apiVersion: e.target.value })}
+                        data-testid={`services-${provider.id}-version`}
+                      >
+                        <option value="">Select version</option>
+                        {provider.oauth.apiVersions.map((v) => (
+                          <option key={v} value={v}>{v}</option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                )}
+
+                <div className="ccx-services__field-row">
+                  <span className="ccx-services__label">Status</span>
+                  <div className="ccx-services__field">
+                    <label className="ccx-services__check">
+                      <input
+                        type="checkbox"
+                        checked={draft.active}
+                        onChange={(e) => setField({ active: e.target.checked })}
+                        data-testid={`services-${provider.id}-active`}
+                      />
+                      <span>Active</span>
+                    </label>
+                  </div>
+                </div>
+
+                <div className="ccx-services__field-row">
+                  <span className="ccx-services__label">Webhooks</span>
+                  <div className="ccx-services__field">
+                    <label className="ccx-services__check">
+                      <input
+                        type="checkbox"
+                        checked={draft.webhooks}
+                        onChange={(e) => setField({ webhooks: e.target.checked })}
+                        data-testid={`services-${provider.id}-webhooks`}
+                      />
+                      <span>Enable webhooks</span>
+                    </label>
+                  </div>
+                </div>
               </div>
 
-              {callbackUrl && (
-                <div className="ccx-services__card" data-testid="services-callbacks">
-                  <h4 className="ccx-services__card-title">Callback URLs</h4>
-                  <div className="ccx-services__callback">
-                    <div className="ccx-services__callback-label">{provider.oauth.callbackLabel}</div>
-                    <div className="ccx-services__callback-row">
-                      <input className="ccx-input" readOnly value={callbackUrl} data-testid={`services-${provider.id}-callback`} />
-                      <Button label="Copy callback URL" isIconOnly variant="ghost" icon={<CopyIcon />} onClick={() => void copy(callbackUrl)} />
-                    </div>
+              <Button
+                label="Save"
+                variant="primary"
+                isDisabled={saving}
+                onClick={() => void save()}
+                data-testid={`services-${provider.id}-save`}
+              />
+            </div>
+
+            {callbackUrl && (
+              <div className="ccx-services__card" data-testid="services-callbacks">
+                <h4 className="ccx-services__card-title">Callback URLs</h4>
+                <div className="ccx-services__callback">
+                  <div className="ccx-services__callback-label">{provider.oauth.callbackLabel}</div>
+                  <div className="ccx-services__callback-row">
+                    <input className="ccx-input" readOnly value={callbackUrl} data-testid={`services-${provider.id}-callback`} />
+                    <Button label="Copy callback URL" isIconOnly variant="ghost" icon={<CopyIcon />} onClick={() => void copy(callbackUrl)} />
                   </div>
                 </div>
-              )}
-            </>
-          ) : (
-            <div className="ccx-services__card" data-testid={`services-perchannel-${provider.id}`}>
-              <h4 className="ccx-services__card-title">Per-channel setup</h4>
-              <p className="ccx-services__guide">
-                {provider.name} connects per channel — set its credentials when you add the channel in{' '}
-                <a href="#/channels">Channels</a>. There is no app-level configuration.
-              </p>
-              <Button label="Go to Channels" variant="primary" onClick={() => { window.location.hash = '#/channels'; }} />
-            </div>
-          )}
-        </>
-      )}
-    </section>
-    </div>
+              </div>
+            )}
+          </>
+        ) : (
+          <div className="ccx-services__card" data-testid={`services-perchannel-${provider.id}`}>
+            <h4 className="ccx-services__card-title">Per-channel setup</h4>
+            <p className="ccx-services__guide">
+              {provider.name} connects per channel — set its credentials when you add the channel in{' '}
+              <a href="#/channels">Channels</a>. There is no app-level configuration.
+            </p>
+            <Button label="Go to Channels" variant="primary" onClick={() => { window.location.hash = '#/channels'; }} />
+          </div>
+        )}
+      </>
+    )}
+  </section>
+  </div>
   );
 }

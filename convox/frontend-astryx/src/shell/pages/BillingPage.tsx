@@ -113,92 +113,98 @@ export function BillingPage(_props: BillingPageProps) {
     currency === 'NGN' ? `₦${amount.toLocaleString()}` : `${currency} ${amount.toLocaleString()}`;
 
   return (
-    <div className="ccx-billing">
-      {loading ? (
-        <div className="ccx-channels__state" data-testid="billing-loading">Loading billing…</div>
-      ) : error ? (
-        <div className="ccx-channels__state ccx-channels__state--error" data-testid="billing-error">
-          {error}
-          <Button label="Retry" variant="ghost" onClick={() => void load()} />
+    <div className="ccx-billing ccx-page">
+      <div className="ccx-page__header" data-testid="ccx-billing-page-header">
+        <div className="ccx-page__title-wrap">
+          <h1 className="ccx-page__title">Billing</h1>
+          <p className="ccx-page__desc">Plans, current subscription and checkout.</p>
         </div>
-      ) : (
-        <>
-          <div className="ccx-services__card ccx-billing__current" data-testid="billing-current">
-            <div>
-              <h4 className="ccx-services__card-title">
-                Current plan: <span className="ccx-billing__plan-name">{currentTier}</span>
-              </h4>
-              {trialDaysLeft > 0 && (
-                <div className="ccx-billing__trial" data-testid="billing-trial">
-                  Trial — {trialDaysLeft} day{trialDaysLeft === 1 ? '' : 's'} left
-                </div>
-              )}
-            </div>
-            {currentTier !== 'starter' && (
-              <Button
-                label="Cancel subscription"
-                variant="destructive"
-                isDisabled={busyTier === currentTier}
-                onClick={() => void cancel()}
-                data-testid="billing-cancel"
-              />
+      </div>
+    {loading ? (
+      <div className="ccx-channels__state" data-testid="billing-loading">Loading billing…</div>
+    ) : error ? (
+      <div className="ccx-channels__state ccx-channels__state--error" data-testid="billing-error">
+        {error}
+        <Button label="Retry" variant="ghost" onClick={() => void load()} />
+      </div>
+    ) : (
+      <>
+        <div className="ccx-services__card ccx-billing__current" data-testid="billing-current">
+          <div>
+            <h4 className="ccx-services__card-title">
+              Current plan: <span className="ccx-billing__plan-name">{currentTier}</span>
+            </h4>
+            {trialDaysLeft > 0 && (
+              <div className="ccx-billing__trial" data-testid="billing-trial">
+                Trial — {trialDaysLeft} day{trialDaysLeft === 1 ? '' : 's'} left
+              </div>
             )}
           </div>
-
-          <div className="ccx-billing__cycle" data-testid="billing-cycle">
+          {currentTier !== 'starter' && (
             <Button
-              label="Monthly"
-              size="sm"
-              variant={cycle === 'monthly' ? 'primary' : 'ghost'}
-              onClick={() => setCycle('monthly')}
+              label="Cancel subscription"
+              variant="destructive"
+              isDisabled={busyTier === currentTier}
+              onClick={() => void cancel()}
+              data-testid="billing-cancel"
             />
-            <Button
-              label="Annual (2 months free)"
-              size="sm"
-              variant={cycle === 'annual' ? 'primary' : 'ghost'}
-              onClick={() => setCycle('annual')}
-            />
-          </div>
+          )}
+        </div>
 
-          <div className="ccx-billing__plans" data-testid="billing-plans">
-            {plans.map((plan) => {
-              const isCurrent = plan.tier === currentTier;
-              const amount = cycle === 'monthly' ? plan.monthly : plan.annual;
-              return (
-                <div className={`ccx-billing__plan${isCurrent ? ' is-current' : ''}`} key={plan.tier} data-testid={`billing-plan-${plan.tier}`}>
-                  <div className="ccx-billing__plan-head">
-                    <span className="ccx-billing__plan-title">{plan.name}</span>
-                    {isCurrent && <span className="ccx-billing__plan-current">Current</span>}
-                  </div>
-                  <div className="ccx-billing__plan-price">
-                    {money(amount, plan.currency)}
-                    <span className="ccx-billing__plan-period">/{cycle === 'monthly' ? 'mo' : 'yr'}</span>
-                  </div>
-                  <div className="ccx-billing__plan-limits">
-                    {LIMIT_ROWS.map(({ key, label }) => {
-                      const v = (plan.limits as Record<string, number | undefined>)[key];
-                      if (v == null) return null;
-                      return (
-                        <div className="ccx-billing__limit" key={key}>
-                          <CheckIcon />
-                          <span>{v === Infinity || v <= 0 ? `${label}: unlimited` : `${label}: ${v}`}</span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                  <Button
-                    label={isCurrent ? 'Current plan' : plan.tier === 'starter' ? 'Downgrade' : 'Upgrade'}
-                    variant={isCurrent ? 'ghost' : 'primary'}
-                    isDisabled={isCurrent || busyTier === plan.tier}
-                    onClick={() => void checkout(plan.tier)}
-                    data-testid={`billing-checkout-${plan.tier}`}
-                  />
+        <div className="ccx-billing__cycle" data-testid="billing-cycle">
+          <Button
+            label="Monthly"
+            size="sm"
+            variant={cycle === 'monthly' ? 'primary' : 'ghost'}
+            onClick={() => setCycle('monthly')}
+          />
+          <Button
+            label="Annual (2 months free)"
+            size="sm"
+            variant={cycle === 'annual' ? 'primary' : 'ghost'}
+            onClick={() => setCycle('annual')}
+          />
+        </div>
+
+        <div className="ccx-billing__plans" data-testid="billing-plans">
+          {plans.map((plan) => {
+            const isCurrent = plan.tier === currentTier;
+            const amount = cycle === 'monthly' ? plan.monthly : plan.annual;
+            return (
+              <div className={`ccx-billing__plan${isCurrent ? ' is-current' : ''}`} key={plan.tier} data-testid={`billing-plan-${plan.tier}`}>
+                <div className="ccx-billing__plan-head">
+                  <span className="ccx-billing__plan-title">{plan.name}</span>
+                  {isCurrent && <span className="ccx-billing__plan-current">Current</span>}
                 </div>
-              );
-            })}
-          </div>
-        </>
-      )}
-    </div>
+                <div className="ccx-billing__plan-price">
+                  {money(amount, plan.currency)}
+                  <span className="ccx-billing__plan-period">/{cycle === 'monthly' ? 'mo' : 'yr'}</span>
+                </div>
+                <div className="ccx-billing__plan-limits">
+                  {LIMIT_ROWS.map(({ key, label }) => {
+                    const v = (plan.limits as Record<string, number | undefined>)[key];
+                    if (v == null) return null;
+                    return (
+                      <div className="ccx-billing__limit" key={key}>
+                        <CheckIcon />
+                        <span>{v === Infinity || v <= 0 ? `${label}: unlimited` : `${label}: ${v}`}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+                <Button
+                  label={isCurrent ? 'Current plan' : plan.tier === 'starter' ? 'Downgrade' : 'Upgrade'}
+                  variant={isCurrent ? 'ghost' : 'primary'}
+                  isDisabled={isCurrent || busyTier === plan.tier}
+                  onClick={() => void checkout(plan.tier)}
+                  data-testid={`billing-checkout-${plan.tier}`}
+                />
+              </div>
+            );
+          })}
+        </div>
+      </>
+    )}
+  </div>
   );
 }

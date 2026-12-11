@@ -37,7 +37,14 @@ export function AdminConsolePage(_props: AdminConsolePageProps) {
   const go = (key: string) => setSection(key);
 
   return (
-    <div className="ccx-adminconsole" data-testid="admin-console">
+    <div className="ccx-adminconsole ccx-page" data-testid="admin-console">
+    <div className="ccx-page__header" data-testid="ccx-adminconsole-page-header">
+      <div className="ccx-page__title-wrap">
+        <h1 className="ccx-page__title">Admin Console</h1>
+        <p className="ccx-page__desc">System status, users, workspaces and webhooks.</p>
+      </div>
+    </div>
+
       <aside className="ccx-wssettings__nav">
         {SECTIONS.map((g, gi) => (
           <div className="ccx-wssettings__group" key={g.group ?? gi}>
@@ -334,7 +341,7 @@ function SuperAdminsSection() {
   return (
     <section className="ccx-wssettings__card" data-testid="admin-superadmins">
       <h2 className="ccx-templates__wa-title">Super admin stages</h2>
-      <p className="ccx-channels__cred-desc">Stage 1 may impersonate; stage 2 has platform control without impersonation. You cannot change your own stage or revoke the last super admin.</p>
+        <p className="ccx-channels__cred-desc">Stage 1 may impersonate; stage 2 has platform control without impersonation. You cannot change your own stage or revoke the last super admin.</p>
       {superAdmins.length === 0 ? (
         <div className="ccx-channels__state">No super admins yet.</div>
       ) : (
@@ -404,7 +411,7 @@ function UsersSection() {
   return (
     <section className="ccx-wssettings__card" data-testid="admin-users">
       <h2 className="ccx-templates__wa-title">Platform users</h2>
-      <p className="ccx-channels__cred-desc">Impersonation signs you in as the user for 1 hour; every action is audited against your super admin id.</p>
+        <p className="ccx-channels__cred-desc">Impersonation signs you in as the user for 1 hour; every action is audited against your super admin id.</p>
       <input
         className="ccx-api__name-input"
         placeholder="Search by email or account…"

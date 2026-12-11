@@ -192,105 +192,111 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
   };
 
   return (
-    <div className="ccx-templates">
-      <p className="ccx-channels__cred-desc" style={{ maxWidth: 720 }}>
-        Integrations differ from Channels: channels move conversations (WhatsApp, email, …), integrations connect your business tools so ConvoCX can react to orders, payments and custom events.
-      </p>
-
-      {loading ? (
-        <div className="ccx-channels__state" data-testid="integrations-loading">Loading integrations…</div>
-      ) : error ? (
-        <div className="ccx-channels__state ccx-channels__state--error" data-testid="integrations-error">
-          {error}
-          <Button label="Retry" variant="ghost" onClick={() => void load()} />
+    <div className="ccx-templates ccx-page">
+      <div className="ccx-page__header" data-testid="ccx-templates-page-header">
+        <div className="ccx-page__title-wrap">
+          <h1 className="ccx-page__title">Integrations</h1>
+          <p className="ccx-page__desc">Business tools ConvoCX reacts to.</p>
         </div>
-      ) : (
-        GROUPS.map((group) => (
-          <div className="ccx-templates__group" key={group} data-testid={`integrations-group-${group}`}>
-            <div className="ccx-templates__group-head">
-              <span className="ccx-templates__group-name">{group}</span>
-            </div>
-            <div className="ccx-channels__grid" data-testid="integrations-grid">
-              {INTEGRATIONS.filter((d) => d.group === group).map((def) => {
-                const cfg = configOf(def.id);
-                return (
-                  <button
-                    key={def.id}
-                    type="button"
-                    className="ccx-channels__card"
-                    onClick={() => void open(def)}
-                    data-testid={`integrations-card-${def.id}`}
-                  >
-                    <span className="ccx-channels__avatar-wrap">
-                      <span className="ccx-channels__avatar" style={{ background: 'var(--color-primary-500)' }}>
-                        {def.name.charAt(0)}
-                      </span>
-                    </span>
-                    <span className="ccx-channels__name">{def.name}</span>
-                    <span className="ccx-templates__body-preview">{def.description}</span>
-                    <span className="ccx-integrations__status-row">
-                      <span className={`ccx-integrations__status${cfg?.configured ? ' ccx-integrations__status--on' : ''}`} data-testid={`integrations-status-${def.id}`}>
-                        {cfg?.configured ? 'Connected' : 'Not connected'}
-                      </span>
-                      {def.recommended && <span className="ccx-integrations__rec">Recommended</span>}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        ))
-      )}
+      </div>
+    <p className="ccx-channels__cred-desc" style={{ maxWidth: 720 }}>
+      Integrations differ from Channels: channels move conversations (WhatsApp, email, …), integrations connect your business tools so ConvoCX can react to orders, payments and custom events.
+    </p>
 
-      <Dialog isOpen={selected != null} onOpenChange={(o) => !o && setSelected(null)} width={520}>
-        <Layout
-          header={<DialogHeader title={selected?.name ?? ''} onOpenChange={() => setSelected(null)} />}
-          content={
-            <LayoutContent>
-              <div className="ccx-templates__editor">
-                {selected?.description && <p className="ccx-channels__cred-desc">{selected.description}</p>}
-                {selected?.webhook && (
-                  <div className="ccx-integrations__webhook" data-testid="integrations-webhook">
-                    <span className="ccx-templates__field-label">Webhook endpoint — point the provider here</span>
-                    <div className="ccx-integrations__webhook-row">
-                      <code>{selected ? webhookUrl(selected.id) : ''}</code>
-                      <Button label="Copy URL" variant="ghost" size="sm" onClick={() => void copy(selected ? webhookUrl(selected.id) : '')} />
+    {loading ? (
+      <div className="ccx-channels__state" data-testid="integrations-loading">Loading integrations…</div>
+    ) : error ? (
+      <div className="ccx-channels__state ccx-channels__state--error" data-testid="integrations-error">
+        {error}
+        <Button label="Retry" variant="ghost" onClick={() => void load()} />
+      </div>
+    ) : (
+      GROUPS.map((group) => (
+        <div className="ccx-templates__group" key={group} data-testid={`integrations-group-${group}`}>
+          <div className="ccx-templates__group-head">
+            <span className="ccx-templates__group-name">{group}</span>
+          </div>
+          <div className="ccx-channels__grid" data-testid="integrations-grid">
+            {INTEGRATIONS.filter((d) => d.group === group).map((def) => {
+              const cfg = configOf(def.id);
+              return (
+                <button
+                  key={def.id}
+                  type="button"
+                  className="ccx-channels__card"
+                  onClick={() => void open(def)}
+                  data-testid={`integrations-card-${def.id}`}
+                >
+                  <span className="ccx-channels__avatar-wrap">
+                    <span className="ccx-channels__avatar" style={{ background: 'var(--color-primary-500)' }}>
+                      {def.name.charAt(0)}
+                    </span>
+                  </span>
+                  <span className="ccx-channels__name">{def.name}</span>
+                  <span className="ccx-templates__body-preview">{def.description}</span>
+                  <span className="ccx-integrations__status-row">
+                    <span className={`ccx-integrations__status${cfg?.configured ? ' ccx-integrations__status--on' : ''}`} data-testid={`integrations-status-${def.id}`}>
+                      {cfg?.configured ? 'Connected' : 'Not connected'}
+                    </span>
+                    {def.recommended && <span className="ccx-integrations__rec">Recommended</span>}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ))
+    )}
+
+    <Dialog isOpen={selected != null} onOpenChange={(o) => !o && setSelected(null)} width={520}>
+      <Layout
+        header={<DialogHeader title={selected?.name ?? ''} onOpenChange={() => setSelected(null)} />}
+        content={
+          <LayoutContent>
+            <div className="ccx-templates__editor">
+              {selected?.description && <p className="ccx-channels__cred-desc">{selected.description}</p>}
+              {selected?.webhook && (
+                <div className="ccx-integrations__webhook" data-testid="integrations-webhook">
+                  <span className="ccx-templates__field-label">Webhook endpoint — point the provider here</span>
+                  <div className="ccx-integrations__webhook-row">
+                    <code>{selected ? webhookUrl(selected.id) : ''}</code>
+                    <Button label="Copy URL" variant="ghost" size="sm" onClick={() => void copy(selected ? webhookUrl(selected.id) : '')} />
+                  </div>
+                </div>
+              )}
+              {(selected?.fields ?? []).map((f) => (
+                <TextInput
+                  key={f.key}
+                  label={f.label}
+                  type={f.type === 'password' ? 'password' : 'text'}
+                  value={draft[f.key] ?? ''}
+                  onChange={(v) => setDraft((prev) => ({ ...prev, [f.key]: v }))}
+                  data-testid={`integrations-field-${f.key}`}
+                />
+              ))}
+              {events.length > 0 && (
+                <div className="ccx-integrations__events" data-testid="integrations-events">
+                  <span className="ccx-templates__field-label">Recent deliveries</span>
+                  {events.slice(0, 5).map((e) => (
+                    <div className="ccx-integrations__event" key={e.id}>
+                      <code>{(e.payload ?? '').slice(0, 60) || '(empty payload)'}</code>
+                      <span>{new Date(e.created_at).toLocaleString()}</span>
                     </div>
-                  </div>
-                )}
-                {(selected?.fields ?? []).map((f) => (
-                  <TextInput
-                    key={f.key}
-                    label={f.label}
-                    type={f.type === 'password' ? 'password' : 'text'}
-                    value={draft[f.key] ?? ''}
-                    onChange={(v) => setDraft((prev) => ({ ...prev, [f.key]: v }))}
-                    data-testid={`integrations-field-${f.key}`}
-                  />
-                ))}
-                {events.length > 0 && (
-                  <div className="ccx-integrations__events" data-testid="integrations-events">
-                    <span className="ccx-templates__field-label">Recent deliveries</span>
-                    {events.slice(0, 5).map((e) => (
-                      <div className="ccx-integrations__event" key={e.id}>
-                        <code>{(e.payload ?? '').slice(0, 60) || '(empty payload)'}</code>
-                        <span>{new Date(e.created_at).toLocaleString()}</span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-                  <div className="ccx-channels__cred-actions">
-                    {configOf(selected?.id ?? '')?.configured ? (
-                      <Button label="Disconnect" variant="ghost" onClick={() => void disconnect()} data-testid="integrations-disconnect" />
-                    ) : null}
-                    <Button label="Cancel" variant="ghost" onClick={() => setSelected(null)} />
-                    <Button label={configOf(selected?.id ?? '')?.configured ? 'Save' : 'Connect'} variant="primary" isDisabled={saving} onClick={() => void save()} data-testid="integrations-save" />
-                  </div>
-              </div>
-            </LayoutContent>
-          }
-        />
-      </Dialog>
-    </div>
+                  ))}
+                </div>
+              )}
+                <div className="ccx-channels__cred-actions">
+                  {configOf(selected?.id ?? '')?.configured ? (
+                    <Button label="Disconnect" variant="ghost" onClick={() => void disconnect()} data-testid="integrations-disconnect" />
+                  ) : null}
+                  <Button label="Cancel" variant="ghost" onClick={() => setSelected(null)} />
+                  <Button label={configOf(selected?.id ?? '')?.configured ? 'Save' : 'Connect'} variant="primary" isDisabled={saving} onClick={() => void save()} data-testid="integrations-save" />
+                </div>
+            </div>
+          </LayoutContent>
+        }
+      />
+    </Dialog>
+  </div>
   );
 }

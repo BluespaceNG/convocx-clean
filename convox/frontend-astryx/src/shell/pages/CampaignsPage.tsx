@@ -144,121 +144,127 @@ export function CampaignsPage(_props: CampaignsPageProps) {
   };
 
   return (
-    <div className="ccx-templates">
-      <div className="ccx-channels__toolbar">
-        <Button
-          label="New campaign"
-          icon={<MegaphoneIcon />}
-          variant="primary"
-          onClick={() => setCreateOpen(true)}
-          data-testid="campaigns-new"
-        />
+    <div className="ccx-templates ccx-page">
+      <div className="ccx-page__header" data-testid="ccx-templates-page-header">
+        <div className="ccx-page__title-wrap">
+          <h1 className="ccx-page__title">Campaigns</h1>
+          <p className="ccx-page__desc">Broadcasts and scheduled sends.</p>
+        </div>
       </div>
+    <div className="ccx-channels__toolbar">
+      <Button
+        label="New campaign"
+        icon={<MegaphoneIcon />}
+        variant="primary"
+        onClick={() => setCreateOpen(true)}
+        data-testid="campaigns-new"
+      />
+    </div>
 
-      {loading ? (
-        <div className="ccx-channels__state" data-testid="campaigns-loading">Loading campaigns…</div>
-      ) : error ? (
-        <div className="ccx-channels__state ccx-channels__state--error" data-testid="campaigns-error">
-          {error}
-          <Button label="Retry" variant="ghost" onClick={() => void load()} />
-        </div>
-      ) : campaigns.length === 0 ? (
-        <div className="ccx-channels__state" data-testid="campaigns-empty">
-          No campaigns yet — create one to broadcast a template message to a segment.
-        </div>
-      ) : (
-        <div className="ccx-templates__list" data-testid="campaigns-list">
-          {campaigns.map((c) => (
-            <div className="ccx-templates__row" key={c.id} data-testid="campaigns-row">
-              <div className="ccx-templates__row-main">
-                <div className="ccx-templates__wa-rowhead">
-                  <span className="ccx-templates__name">{c.name}</span>
-                  <span className={`ccx-templates__wa-status ccx-templates__wa-status--${STATUS_CLASS[c.status] ?? 'pending'}`} data-testid={`campaigns-status-${c.id}`}>
-                    {c.status}
-                  </span>
-                </div>
-                <span className="ccx-templates__body-preview">{c.body}</span>
-                <span className="ccx-templates__wa-meta">
-                  {c.channel_name || 'Channel removed'} · {c.segment_name ? `Segment: ${c.segment_name}` : 'All conversations'}
-                  {c.template_name ? ` · Template: ${c.template_name}` : ''}
+    {loading ? (
+      <div className="ccx-channels__state" data-testid="campaigns-loading">Loading campaigns…</div>
+    ) : error ? (
+      <div className="ccx-channels__state ccx-channels__state--error" data-testid="campaigns-error">
+        {error}
+        <Button label="Retry" variant="ghost" onClick={() => void load()} />
+      </div>
+    ) : campaigns.length === 0 ? (
+      <div className="ccx-channels__state" data-testid="campaigns-empty">
+        No campaigns yet — create one to broadcast a template message to a segment.
+      </div>
+    ) : (
+      <div className="ccx-templates__list" data-testid="campaigns-list">
+        {campaigns.map((c) => (
+          <div className="ccx-templates__row" key={c.id} data-testid="campaigns-row">
+            <div className="ccx-templates__row-main">
+              <div className="ccx-templates__wa-rowhead">
+                <span className="ccx-templates__name">{c.name}</span>
+                <span className={`ccx-templates__wa-status ccx-templates__wa-status--${STATUS_CLASS[c.status] ?? 'pending'}`} data-testid={`campaigns-status-${c.id}`}>
+                  {c.status}
                 </span>
               </div>
-              <div className="ccx-templates__row-actions">
-                {c.total > 0 && (
-                  <span className="ccx-templates__wa-meta" data-testid={`campaigns-tally-${c.id}`}>
-                    {c.sent}/{c.total} sent{c.failed ? ` · ${c.failed} failed` : ''}
-                  </span>
-                )}
-                <Button
-                  label={c.status === 'sent' ? 'Send again' : `Send campaign`}
-                  variant={c.status === 'sent' ? 'ghost' : 'primary'}
-                  size="sm"
-                  isDisabled={sendingId === c.id}
-                  onClick={() => void send(c)}
-                  data-testid={`campaigns-send-${c.id}`}
-                />
+              <span className="ccx-templates__body-preview">{c.body}</span>
+              <span className="ccx-templates__wa-meta">
+                {c.channel_name || 'Channel removed'} · {c.segment_name ? `Segment: ${c.segment_name}` : 'All conversations'}
+                {c.template_name ? ` · Template: ${c.template_name}` : ''}
+              </span>
+            </div>
+            <div className="ccx-templates__row-actions">
+              {c.total > 0 && (
+                <span className="ccx-templates__wa-meta" data-testid={`campaigns-tally-${c.id}`}>
+                  {c.sent}/{c.total} sent{c.failed ? ` · ${c.failed} failed` : ''}
+                </span>
+              )}
+              <Button
+                label={c.status === 'sent' ? 'Send again' : `Send campaign`}
+                variant={c.status === 'sent' ? 'ghost' : 'primary'}
+                size="sm"
+                isDisabled={sendingId === c.id}
+                onClick={() => void send(c)}
+                data-testid={`campaigns-send-${c.id}`}
+              />
+            </div>
+          </div>
+        ))}
+      </div>
+    )}
+
+    <Dialog isOpen={createOpen} onOpenChange={setCreateOpen} width={560}>
+      <Layout
+        header={<DialogHeader title="New campaign" onOpenChange={setCreateOpen} />}
+        content={
+          <LayoutContent>
+            <div className="ccx-templates__editor">
+              <p className="ccx-channels__cred-desc">
+                The broadcast uses the channel's own send path (WhatsApp Cloud API, Gmail, …) and only reaches conversations on that channel.
+              </p>
+              <div className="ccx-templates__editor-row">
+                <TextInput label="Campaign name" value={draftName} onChange={setDraftName} data-testid="campaigns-name-input" />
+                <label className="ccx-templates__field">
+                  <span className="ccx-templates__field-label">Channel</span>
+                  <select className="ccx-templates__wa-select" value={draftChannel} onChange={(e) => setDraftChannel(e.target.value)} data-testid="campaigns-channel-input">
+                    {channels.length === 0 && <option value="">No channels connected</option>}
+                    {channels.map((c) => (
+                      <option key={c.id} value={c.id}>{c.name} ({c.platform})</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              <div className="ccx-templates__editor-row">
+                <label className="ccx-templates__field">
+                  <span className="ccx-templates__field-label">Segment (tag group)</span>
+                  <select className="ccx-templates__wa-select" value={draftSegment} onChange={(e) => setDraftSegment(e.target.value)} data-testid="campaigns-segment-input">
+                    <option value="">All conversations on the channel</option>
+                    {labels.map((l) => (
+                      <option key={l.id} value={l.id}>{l.name}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="ccx-templates__field">
+                  <span className="ccx-templates__field-label">Template</span>
+                  <select className="ccx-templates__wa-select" value={draftTemplate} onChange={(e) => setDraftTemplate(e.target.value)} data-testid="campaigns-template-input">
+                    <option value="">Write a new message</option>
+                    {templates.map((t) => (
+                      <option key={t.id} value={t.id}>{t.name}</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              {!draftTemplate && (
+                <div className="ccx-templates__field">
+                  <span className="ccx-templates__field-label">Message body</span>
+                  <TextArea label="" value={draftBody} onChange={(v) => setDraftBody(v)} data-testid="campaigns-body-input" />
+                </div>
+              )}
+              <div className="ccx-channels__cred-actions">
+                <Button label="Cancel" variant="ghost" onClick={() => setCreateOpen(false)} />
+                <Button label="Create campaign" variant="primary" isDisabled={saving} onClick={() => void create()} data-testid="campaigns-save" />
               </div>
             </div>
-          ))}
-        </div>
-      )}
-
-      <Dialog isOpen={createOpen} onOpenChange={setCreateOpen} width={560}>
-        <Layout
-          header={<DialogHeader title="New campaign" onOpenChange={setCreateOpen} />}
-          content={
-            <LayoutContent>
-              <div className="ccx-templates__editor">
-                <p className="ccx-channels__cred-desc">
-                  The broadcast uses the channel's own send path (WhatsApp Cloud API, Gmail, …) and only reaches conversations on that channel.
-                </p>
-                <div className="ccx-templates__editor-row">
-                  <TextInput label="Campaign name" value={draftName} onChange={setDraftName} data-testid="campaigns-name-input" />
-                  <label className="ccx-templates__field">
-                    <span className="ccx-templates__field-label">Channel</span>
-                    <select className="ccx-templates__wa-select" value={draftChannel} onChange={(e) => setDraftChannel(e.target.value)} data-testid="campaigns-channel-input">
-                      {channels.length === 0 && <option value="">No channels connected</option>}
-                      {channels.map((c) => (
-                        <option key={c.id} value={c.id}>{c.name} ({c.platform})</option>
-                      ))}
-                    </select>
-                  </label>
-                </div>
-                <div className="ccx-templates__editor-row">
-                  <label className="ccx-templates__field">
-                    <span className="ccx-templates__field-label">Segment (tag group)</span>
-                    <select className="ccx-templates__wa-select" value={draftSegment} onChange={(e) => setDraftSegment(e.target.value)} data-testid="campaigns-segment-input">
-                      <option value="">All conversations on the channel</option>
-                      {labels.map((l) => (
-                        <option key={l.id} value={l.id}>{l.name}</option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="ccx-templates__field">
-                    <span className="ccx-templates__field-label">Template</span>
-                    <select className="ccx-templates__wa-select" value={draftTemplate} onChange={(e) => setDraftTemplate(e.target.value)} data-testid="campaigns-template-input">
-                      <option value="">Write a new message</option>
-                      {templates.map((t) => (
-                        <option key={t.id} value={t.id}>{t.name}</option>
-                      ))}
-                    </select>
-                  </label>
-                </div>
-                {!draftTemplate && (
-                  <div className="ccx-templates__field">
-                    <span className="ccx-templates__field-label">Message body</span>
-                    <TextArea label="" value={draftBody} onChange={(v) => setDraftBody(v)} data-testid="campaigns-body-input" />
-                  </div>
-                )}
-                <div className="ccx-channels__cred-actions">
-                  <Button label="Cancel" variant="ghost" onClick={() => setCreateOpen(false)} />
-                  <Button label="Create campaign" variant="primary" isDisabled={saving} onClick={() => void create()} data-testid="campaigns-save" />
-                </div>
-              </div>
-            </LayoutContent>
-          }
-        />
-      </Dialog>
-    </div>
+          </LayoutContent>
+        }
+      />
+    </Dialog>
+  </div>
   );
 }
