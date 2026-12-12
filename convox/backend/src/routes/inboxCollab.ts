@@ -16,12 +16,13 @@ import { logger } from '../config/logger';
 
 export const inboxCollabRouter: Router = Router();
 
-// @ts-expect-error TS2769 — Express v5 router overload incompatibility
-inboxCollabRouter.use(authMiddleware(true));
+// NOTE: auth is per-route, NOT router-level — this router mounts at '/api',
+// so a router-level gate would 401 every public endpoint (register, login,
+// webhooks) that happens to pass through it.
 
 // ── Attachment proxy (object store) ─────────────────────────────────────
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
-inboxCollabRouter.get('/attachments/*key', async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+inboxCollabRouter.get('/attachments/*key', authMiddleware(true), async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   const key = (req.params as { key?: string }).key ?? '';
   if (!key || key.includes('..')) {
     res.status(400).json({ error: 'Invalid attachment key' });
@@ -44,7 +45,7 @@ inboxCollabRouter.get('/attachments/*key', async (req: AuthenticatedRequest, res
 
 // ── Typing / collision broadcast ────────────────────────────────────────
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
-inboxCollabRouter.post('/conversations/:id/typing', async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+inboxCollabRouter.post('/conversations/:id/typing', authMiddleware(true), async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   const redis = (req.app.locals as { redis?: RedisClientType }).redis;
   const accountId = req.auth!.accountId;
   const displayName = (req.body as { displayName?: string }).displayName ?? req.auth!.userEmail;
