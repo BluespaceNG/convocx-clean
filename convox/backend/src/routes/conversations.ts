@@ -701,12 +701,15 @@ conversationsRouter.post('/:id/messages/:messageId/reaction', async (req: Authen
         'SELECT platform, credentials, platform_metadata FROM channels WHERE id = $1',
         [channel.channel_id],
       );
-      if (ch.rows[0]?.platform === 'facebook') {
+      if (ch.rows[0]?.platform === 'facebook' || ch.rows[0]?.platform === 'instagram') {
         try {
           const decrypted = decryptCredentials(ch.rows[0].credentials as Record<string, unknown>) as Record<string, string>;
           const recipientId = String(channel.external_id ?? '').split(':')[2] ?? '';
           if (decrypted.pageAccessToken && recipientId) {
-            const r = await sendMetaReaction(ch.rows[0].platform_metadata?.pageId as string ?? '', decrypted.pageAccessToken, recipientId, message.rows[0].external_id, emoji ? String(emoji) : '');
+            const pageId = ch.rows[0].platform === 'instagram'
+              ? (ch.rows[0].platform_metadata?.instagramAccountId as string ?? ch.rows[0].platform_metadata?.pageId as string ?? '')
+              : (ch.rows[0].platform_metadata?.pageId as string ?? '');
+            const r = await sendMetaReaction(pageId, decrypted.pageAccessToken, recipientId, message.rows[0].external_id, emoji ? String(emoji) : '');
             if (!r.ok) logger.warn({ err: r.error }, 'Provider reaction failed (stored locally)');
           }
         } catch (err) {
