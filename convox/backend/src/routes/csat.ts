@@ -11,7 +11,6 @@ import type { Pool } from 'pg';
 import { authMiddleware } from '../middleware/auth';
 import { AuthenticatedRequest } from '../middleware/types';
 import { recordCsatResponse, getCsatStatus, csatSummary } from '../services/csat';
-import type { RedisClientType } from 'redis';
 
 export const csatRouter: Router = Router();
 
