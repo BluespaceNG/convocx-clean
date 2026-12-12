@@ -22,8 +22,9 @@ export const inboxCollabRouter: Router = Router();
 
 // ── Attachment proxy (object store) ─────────────────────────────────────
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
-inboxCollabRouter.get('/attachments/*key', authMiddleware(true), async (req: AuthenticatedRequest, res: Response): Promise<void> => {
-  const key = (req.params as { key?: string }).key ?? '';
+inboxCollabRouter.get('/attachments/*', authMiddleware(true), async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+  // Express 4 wildcard: the matched path lands in params[0].
+  const key = ((req.params as unknown as Record<string, string>)[0] ?? '').replace(/^\//, '');
   if (!key || key.includes('..')) {
     res.status(400).json({ error: 'Invalid attachment key' });
     return;
