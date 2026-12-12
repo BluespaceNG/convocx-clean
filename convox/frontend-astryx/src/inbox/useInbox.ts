@@ -125,6 +125,10 @@ export function useInbox(token: string | null) {
     opts?: {
       isPrivate?: boolean;
       attachments?: Array<{ filename: string; contentType: string; dataBase64: string }>;
+      subject?: string;
+      cc?: string;
+      bcc?: string;
+      template?: { name: string; language?: string };
     },
   ) => {
     if (!selectedId) return null;

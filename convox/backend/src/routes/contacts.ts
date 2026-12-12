@@ -153,7 +153,8 @@ contactsRouter.patch('/:id', validate(contactPatchSchema), async (req: Authentic
     };
     const sets: string[] = ['updated_at = NOW()'];
     const values: unknown[] = [req.params.id, auth.accountId, auth.workspaceId ?? null];
-    let i = 3;
+    // $1=id, $2=accountId, $3=workspaceId — the first settable field is $4.
+    let i = 4;
     if (name !== undefined) { sets.push(`name = $${i++}`); values.push(name.slice(0, 255)); }
     if (email !== undefined) { sets.push(`email = $${i++}`); values.push(email); }
     if (phone !== undefined) { sets.push(`phone = $${i++}`); values.push(phone); }

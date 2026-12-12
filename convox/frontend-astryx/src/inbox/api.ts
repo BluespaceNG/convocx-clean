@@ -217,6 +217,12 @@ export const api = {
   sendMessage(id: string, body: string, opts?: {
     isPrivate?: boolean;
     attachments?: Array<{ filename: string; contentType: string; dataBase64: string }>;
+    /** Email: subject override + cc/bcc (Chatwoot email parity). */
+    subject?: string;
+    cc?: string;
+    bcc?: string;
+    /** WhatsApp: send via an approved template instead of free text. */
+    template?: { name: string; language?: string };
   }): Promise<Message> {
     return request<Message>(`/api/conversations/${encodeURIComponent(id)}/messages`, {
       method: 'POST',
@@ -224,6 +230,10 @@ export const api = {
         body,
         ...(opts?.isPrivate ? { isPrivate: true } : {}),
         ...(opts?.attachments?.length ? { attachments: opts.attachments } : {}),
+        ...(opts?.subject ? { subject: opts.subject } : {}),
+        ...(opts?.cc ? { cc: opts.cc } : {}),
+        ...(opts?.bcc ? { bcc: opts.bcc } : {}),
+        ...(opts?.template ? { template: opts.template } : {}),
       }),
     });
   },
@@ -529,7 +539,8 @@ export const api = {
 
   whatsappEmbeddedConnect(payload: {
     wabaId: string;
-    systemUserAccessToken: string;
+    /** Optional: backend falls back to its system-user token. */
+    systemUserAccessToken?: string;
     phoneNumberId?: string;
     phoneNumber?: string;
     businessName?: string;

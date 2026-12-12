@@ -88,7 +88,7 @@ interface ThreadProps {
   messages: Message[];
   loading: boolean;
   sending: boolean;
-  onSend: (body: string, attachments?: Array<{ filename: string; contentType: string; dataBase64: string }>) => void;
+  onSend: (body: string, extras?: { attachments?: Array<{ filename: string; contentType: string; dataBase64: string }>; subject?: string; cc?: string; bcc?: string; template?: { name: string; language?: string } }) => void;
   onBack?: () => void;
   canSend: boolean;
   onToggleStar?: () => void;
@@ -113,6 +113,12 @@ export function ConversationThread({ conversation, messages, loading, sending, o
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [recording, setRecording] = useState(false);
   const [reactionFor, setReactionFor] = useState<string | null>(null);
+  const [subject, setSubject] = useState('');
+  const [cc, setCc] = useState('');
+  const [bcc, setBcc] = useState('');
+  const [templateName, setTemplateName] = useState('');
+  const [templates, setTemplates] = useState<Array<{ name: string; language?: string; status?: string }>>([]);
+  const [templatesOpen, setTemplatesOpen] = useState(false);
   const [canned, setCanned] = useState<Array<{ id: string; name: string; body: string }>>([]);
   const taRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -124,6 +130,17 @@ export function ConversationThread({ conversation, messages, loading, sending, o
       listRef.current.scrollTop = listRef.current.scrollHeight;
     }
   }, [messages.length, conversation?.id]);
+
+  // WhatsApp templates load when a WhatsApp thread opens.
+  useEffect(() => {
+    if (conversation?.channel_platform === 'whatsapp' && conversation.channel_id) {
+      api.listWhatsAppTemplates(conversation.channel_id)
+        .then((r) => setTemplates((r.templates ?? []) as Array<{ name: string; language?: string; status?: string }>))
+        .catch(() => setTemplates([]));
+    } else {
+      setTemplates([]);
+    }
+  }, [conversation?.id, conversation?.channel_platform, conversation?.channel_id]);
 
   // Canned responses (Chatwoot '/'-triggered CannedResponse picker).
   useEffect(() => {
@@ -140,6 +157,11 @@ export function ConversationThread({ conversation, messages, loading, sending, o
     setSummaryOpen(false);
     setAttachments([]);
     setEmojiOpen(false);
+    setSubject('');
+    setCc('');
+    setBcc('');
+    setTemplateName('');
+    setTemplatesOpen(false);
   }, [conversation?.id]);
 
   // ── Composer helpers (Chatwoot rich-text parity) ────────────────────
@@ -195,16 +217,25 @@ export function ConversationThread({ conversation, messages, loading, sending, o
   };
 
   const submit = () => {
-    if (!draft.trim() && attachments.length === 0) return;
+    const isEmail = conversation?.channel_platform === 'email';
+    const isWhatsApp = conversation?.channel_platform === 'whatsapp';
+    if (!draft.trim() && attachments.length === 0 && !(isWhatsApp && templateName)) return;
     onSend(
       draft.trim(),
-      attachments.length
-        ? attachments.map((a) => ({ filename: a.filename, contentType: a.contentType, dataBase64: a.dataBase64 }))
-        : undefined,
+      {
+        ...(attachments.length
+          ? { attachments: attachments.map((a) => ({ filename: a.filename, contentType: a.contentType, dataBase64: a.dataBase64 })) }
+          : {}),
+        ...(isEmail && subject.trim() ? { subject: subject.trim() } : {}),
+        ...(isEmail && cc.trim() ? { cc: cc.trim() } : {}),
+        ...(isEmail && bcc.trim() ? { bcc: bcc.trim() } : {}),
+        ...(isWhatsApp && templateName ? { template: { name: templateName, language: 'en_US' } } : {}),
+      },
     );
     setDraft('');
     setAttachments([]);
     setEmojiOpen(false);
+    setTemplateName('');
   };
 
   const addFiles = (files: FileList | null) => {
@@ -534,6 +565,39 @@ export function ConversationThread({ conversation, messages, loading, sending, o
             Private note
           </button>
         </div>
+        {conversation?.channel_platform === 'email' && !privateNote && (
+          <div className="ccx-composer__email-fields" data-testid="composer-email-fields">
+            <input className="ccx-composer__field" placeholder="Subject" value={subject} onChange={(e) => setSubject(e.target.value)} data-testid="composer-subject" />
+            <div className="ccx-composer__email-row">
+              <input className="ccx-composer__field" placeholder="Cc" value={cc} onChange={(e) => setCc(e.target.value)} data-testid="composer-cc" />
+              <input className="ccx-composer__field" placeholder="Bcc" value={bcc} onChange={(e) => setBcc(e.target.value)} data-testid="composer-bcc" />
+            </div>
+          </div>
+        )}
+        {conversation?.channel_platform === 'whatsapp' && !privateNote && templates.length > 0 && (
+          <div className="ccx-composer__wa-templates" data-testid="composer-wa-templates">
+            <button type="button" className="ccx-composer__tool" onClick={() => setTemplatesOpen((v) => !v)} data-testid="composer-template-toggle">
+              📋 Templates ({templates.length})
+            </button>
+            {templateName && <span className="ccx-composer__tpl-active">{templateName}</span>}
+            {templatesOpen && (
+              <div className="ccx-composer__tpl-pop">
+                {templates.map((tpl) => (
+                  <button
+                    key={tpl.name}
+                    type="button"
+                    className="ccx-composer__canned-item"
+                    onClick={() => { setTemplateName(tpl.name); setTemplatesOpen(false); }}
+                    data-testid={`composer-tpl-${tpl.name}`}
+                  >
+                    <span className="ccx-composer__canned-name">{tpl.name}</span>
+                    <span className="ccx-composer__canned-body">{tpl.status ?? 'approved'} · {tpl.language ?? 'en_US'}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
         {cannedMatches.length > 0 && (
           <div className="ccx-composer__canned" data-testid="composer-canned">
             {cannedMatches.map((c) => (
@@ -640,7 +704,7 @@ export function ConversationThread({ conversation, messages, loading, sending, o
               label={privateNote ? 'Add note' : 'Send'}
               variant="primary"
               size="sm"
-              isDisabled={!canSend || sending || (!draft.trim() && attachments.length === 0)}
+              isDisabled={!canSend || sending || (!draft.trim() && attachments.length === 0 && !(conversation?.channel_platform === 'whatsapp' && templateName))}
               onClick={() => submit()}
               data-testid="composer-send"
             />
