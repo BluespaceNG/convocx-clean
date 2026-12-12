@@ -42,6 +42,7 @@ export interface CsatPageProps {
 export function CsatPage(_props: CsatPageProps) {
   const [config, setConfig] = useState<CsatConfig>(readConfig);
   const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [rollup, setRollup] = useState<{ total: number; average: number | null; buckets: number[] } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [saveState, setSaveState] = useState<'idle' | 'saved'>('idle');
@@ -50,8 +51,12 @@ export function CsatPage(_props: CsatPageProps) {
     setLoading(true);
     setError(null);
     try {
-      const page = await api.listConversations({ status: 'resolved', limit: 50 });
+      const [page, summary] = await Promise.all([
+        api.listConversations({ status: 'resolved', limit: 50 }),
+        fetch('/api/csat').then((r) => (r.ok ? r.json() : { total: 0, average: null, buckets: [0, 0, 0, 0, 0] })),
+      ]);
       setConversations(page.data ?? []);
+      setRollup(summary as { total: number; average: number | null; buckets: number[] });
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to load ratings');
     } finally {
@@ -65,6 +70,10 @@ export function CsatPage(_props: CsatPageProps) {
   }, []);
 
   const stats = useMemo(() => {
+    if (rollup) {
+      return { rated: rollup.total, total: conversations.length, avg: rollup.average ?? 0, buckets: rollup.buckets };
+    }
+
     // Rated conversations carry a csat rating on the conversation record when
     // the survey ran; unrated ones still count toward the coverage number.
     const rated = conversations.filter((c) => {

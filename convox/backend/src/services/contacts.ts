@@ -88,7 +88,7 @@ export async function resolveContactForConversation(
     const linked = await pg.query<ContactRow>(
       `SELECT ct.* FROM contacts ct
        JOIN contact_identities ci ON ci.contact_id = ct.id
-       WHERE ct.workspace_id = $4 AND (ct.account_id = $1 OR ct.account_id IS NULL) AND ci.channel_id IS NOT DISTINCT FROM $2 AND ci.source_id = $3
+       WHERE (ct.workspace_id IS NOT DISTINCT FROM $4::uuid OR ct.account_id = $1) AND ci.channel_id IS NOT DISTINCT FROM $2 AND ci.source_id = $3
        LIMIT 1`,
       [accountId, identity.channelId, identity.sourceId, workspaceId],
     );

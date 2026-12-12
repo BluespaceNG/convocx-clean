@@ -1953,3 +1953,89 @@
   border-radius: 10px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
 }
+
+/* ── Public CSAT survey page (customer-facing link) ───────────────────── */
+.ccx-csat-page {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--color-background-body);
+  padding: 24px;
+}
+
+.ccx-csat__card {
+  max-width: 460px;
+  width: 100%;
+  background: var(--color-background-card);
+  border: 1px solid var(--color-border);
+  border-radius: 14px;
+  padding: 32px;
+  text-align: center;
+}
+
+.ccx-csat__brand {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-primary-500);
+  margin-bottom: 12px;
+}
+
+.ccx-csat__card h1 {
+  font-size: 20px;
+  font-weight: 700;
+  margin: 0 0 8px;
+}
+
+.ccx-csat__card p {
+  color: var(--color-text-secondary);
+  font-size: 14px;
+  margin: 0 0 18px;
+}
+
+.ccx-csat__faces {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.ccx-csat__face {
+  width: 52px;
+  height: 52px;
+  font-size: 26px;
+  border-radius: 50%;
+  border: 2px solid var(--color-border);
+  background: var(--color-background-card);
+  cursor: pointer;
+  transition: transform 120ms ease, border-color 120ms ease;
+}
+
+.ccx-csat__face:hover { transform: scale(1.08); }
+
+.ccx-csat__face.is-active {
+  border-color: var(--color-primary-500);
+  background: color-mix(in srgb, var(--color-primary-500) 12%, var(--color-background-card));
+}
+
+.ccx-csat__feedback {
+  width: 100%;
+  min-height: 70px;
+  resize: vertical;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-background-card);
+  color: var(--color-text-primary);
+  font: inherit;
+  font-size: 13px;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+}
+
+.ccx-csat__error {
+  color: var(--color-error);
+  font-size: 12.5px;
+  margin-top: 10px !important;
+}

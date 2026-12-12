@@ -60,7 +60,7 @@ contactsRouter.get('/', async (req: AuthenticatedRequest, res: Response) => {
        LEFT JOIN channels ch ON ch.id = ci.channel_id
        LEFT JOIN conversations c ON c.channel_id = ci.channel_id
          AND (c.external_id LIKE 'mixpost:%' OR c.external_id LIKE 'meta:%' OR c.external_id LIKE 'whatsapp:%' OR c.external_id LIKE 'x:%')
-       WHERE ct.workspace_id = $2 AND (ct.account_id = $1 OR ct.account_id IS NULL)
+       WHERE (ct.workspace_id IS NOT DISTINCT FROM $2::uuid OR ct.account_id = $1)
        GROUP BY ct.id
        ORDER BY MAX(c.last_message_at) DESC NULLS LAST, ct.name ASC
        LIMIT 200`,

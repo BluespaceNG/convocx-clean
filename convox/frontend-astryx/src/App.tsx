@@ -8,6 +8,7 @@
 import { useAuth } from './inbox/auth';
 import { LoginGate } from './inbox/LoginGate';
 import { Shell } from './shell/AppShell';
+import { CsatSurveyPage } from './shell/pages/CsatSurveyPage';
 import type { ThemeMode } from './inbox/InboxPage';
 
 export type { ThemeMode };
@@ -19,6 +20,13 @@ interface AppProps {
 
 export function App({ mode, onToggleMode }: AppProps) {
   const { token } = useAuth();
+
+  // Public CSAT survey (customer-facing link from the resolve flow) — no auth.
+  const hash = window.location.hash ?? '';
+  const csatMatch = /^#\/csat\/([0-9a-fA-F-]{10,})$/.exec(hash);
+  if (csatMatch) {
+    return <CsatSurveyPage conversationId={csatMatch[1]} />;
+  }
 
   if (!token) {
     return <LoginGate />;

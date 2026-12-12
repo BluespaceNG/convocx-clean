@@ -36,6 +36,7 @@ import { deployRouter } from './routes/deploy';
 import { internalRouter } from './routes/internal';
 import { rbacRouter } from './routes/rbac';
 import { inboxCollabRouter } from './routes/inboxCollab';
+import { csatRouter } from './routes/csat';
 import { createPostgresPool } from './db/postgres';
 import { createRedisClient } from './db/redis';
 import { pollAllEmailChannels } from './services/emailIngest';
@@ -97,6 +98,7 @@ app.use(oauthSettingsMiddleware as unknown as RequestHandler);
 
 app.use('/api/metrics', metricsRouter);
 app.use('/api', inboxCollabRouter);
+app.use('/api/csat', csatRouter);
 app.use('/api/health', healthRouter);
 app.use('/api/auth', authRouter);
 app.use('/api/plans', plansRouter);
