@@ -11,6 +11,7 @@ import {
 } from '@astryxdesign/core';
 import type { Conversation } from './types';
 import type { InboxFilters } from './useInbox';
+import { platformIcon } from '../brand/platformIcons';
 
 const CHANNELS: Array<{ id: string; label: string }> = [
   { id: 'whatsapp', label: 'WhatsApp' },
@@ -214,9 +215,12 @@ export function ConversationQueue({
                 {showSubject && <div className="ccx-queue__row-subject">{subject}</div>}
                 <div className="ccx-queue__row-preview">
                   <span
-                    className="ccx-channel-dot"
-                    style={{ background: `var(--color-channel-${c.channel_platform ?? 'web'}, #1db954)` }}
-                  />
+                    className="ccx-channel-glyph"
+                    style={{ color: platformIcon(c.channel_platform ?? 'website').color }}
+                    title={channelLabel(c.channel_platform)}
+                  >
+                    {platformIcon(c.channel_platform ?? 'website').icon}
+                  </span>
                   <span className="ccx-queue__row-preview-text">
                     {preview || channelLabel(c.channel_platform) || 'No messages yet'}
                     {c.assigned_to_name ? ` · ${c.assigned_to_name}` : ''}
