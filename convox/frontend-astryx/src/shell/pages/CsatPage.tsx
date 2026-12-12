@@ -53,7 +53,7 @@ export function CsatPage(_props: CsatPageProps) {
     try {
       const [page, summary] = await Promise.all([
         api.listConversations({ status: 'resolved', limit: 50 }),
-        fetch('/api/csat').then((r) => (r.ok ? r.json() : { total: 0, average: null, buckets: [0, 0, 0, 0, 0] })),
+        api.csatSummary()
       ]);
       setConversations(page.data ?? []);
       setRollup(summary as { total: number; average: number | null; buckets: number[] });

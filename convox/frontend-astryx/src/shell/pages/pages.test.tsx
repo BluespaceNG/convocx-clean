@@ -525,6 +525,7 @@ function pageMockApi() {
     const url = String(input);
     const method = (init?.method ?? 'GET').toUpperCase();
     const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
+    if (url === '/api/csat') return json({ total: 0, average: null, buckets: [0, 0, 0, 0, 0] });
     if (url.startsWith('/api/templates/') && method === 'DELETE') return json({ deleted: true });
     if (url.startsWith('/api/templates') && method === 'POST') {
       const body = JSON.parse(String(init?.body ?? '{}'));
