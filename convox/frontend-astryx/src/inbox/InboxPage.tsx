@@ -32,11 +32,11 @@ export function InboxPage({ mode }: InboxPageProps) {
     document.querySelector<HTMLInputElement>('[data-testid="inbox-queue"] input[type="text"]')?.focus();
   }, []);
 
-  const handleSend = useCallback(async (body: string) => {
-    if (!body.trim()) return;
+  const handleSend = useCallback(async (body: string, attachments?: Array<{ filename: string; contentType: string; dataBase64: string }>) => {
+    if (!body.trim() && !(attachments && attachments.length)) return;
     setSending(true);
     try {
-      await inbox.sendMessage(body, privateNote ? { isPrivate: true } : undefined);
+      await inbox.sendMessage(body, privateNote ? { isPrivate: true, attachments } : { attachments });
       if (privateNote) setPrivateNote(false);
     } finally {
       setSending(false);
@@ -147,6 +147,7 @@ export function InboxPage({ mode }: InboxPageProps) {
             currentUserId={null}
             onStatusChange={handleStatusChange}
             onAssign={handleAssign}
+            onPriorityChange={(p) => selectedId && inbox.updateConversation(selectedId, { priority: p ?? undefined })}
             onToggleLabel={(label) => selectedId && (selectedConversation?.labels?.some((l) => l.id === label.id)
               ? inbox.removeLabel(selectedId, label.id)
               : inbox.assignLabel(selectedId, label))}

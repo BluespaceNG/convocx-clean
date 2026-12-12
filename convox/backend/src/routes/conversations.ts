@@ -174,13 +174,31 @@ conversationsRouter.get('/:id/messages', async (req: AuthenticatedRequest, res: 
 conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { body, content, isPrivate } = req.body as { body?: string; content?: string; isPrivate?: boolean };
+    const rawAttachments = (req.body as { attachments?: Array<{ filename?: string; contentType?: string; dataBase64?: string }> }).attachments;
+    // Chatwoot parity: base64 attachments persist with the message as data
+    // URLs under metadata.attachments (text still goes to the provider).
+    const attachments = (rawAttachments ?? [])
+      .filter((a): a is { filename: string; contentType: string; dataBase64: string } =>
+        Boolean(a) && typeof a.dataBase64 === 'string' && a.dataBase64.length > 0 && typeof a.contentType === 'string')
+      .map((a) => {
+        const extension = (a.filename ?? '').includes('.') ? (a.filename ?? '').split('.').pop() : undefined;
+        return {
+          fileType: a.contentType?.startsWith('image/') ? 'image'
+            : a.contentType?.startsWith('audio/') ? 'audio'
+            : a.contentType?.startsWith('video/') ? 'video' : 'file',
+          dataUrl: `data:${a.contentType};base64,${a.dataBase64}`,
+          name: a.filename,
+          extension,
+          fileSize: Math.round((a.dataBase64.length * 3) / 4),
+        };
+      });
     const messageBody = (body || content || '').trim();
     if (isPrivate) {
       // LibreDesk/Chatwoot parity: private note — stored locally with the
       // is_private flag, never sent to any provider (no adapter call).
       const pg = req.db ?? (req.app.locals.pg as Pool);
       const accountId = req.auth!.accountId;
-      const message = await localSendMessage(pg, req.params.id, accountId, req.auth!.workspaceId ?? null, { body: messageBody, isPrivate: true }, req.auth!.userId);
+      const message = await localSendMessage(pg, req.params.id, accountId, req.auth!.workspaceId ?? null, { body: messageBody, isPrivate: true, attachments }, req.auth!.userId);
       const redis: RedisClientType = req.app.locals.redis;
       const event = JSON.stringify({ type: 'new_message', message });
       redis.publish(`conversation:${req.params.id}:messages`, event).catch((e) => logger.error({ err: e }, 'Redis publish failed'));
@@ -228,7 +246,7 @@ conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (re
           });
           return;
         }
-        const message = await localSendMessage(pg, localConvo.id, accountId, workspaceId, { body: messageBody }, req.auth!.userId);
+        const message = await localSendMessage(pg, localConvo.id, accountId, workspaceId, { body: messageBody, attachments }, req.auth!.userId);
         await pg.query('UPDATE messages SET metadata = metadata || $1 WHERE id = $2', [
           JSON.stringify({ borrowed: true, mixpostAccountUuid: borrowedMeta.mixpostAccountUuid, bridgeStatus: 'queued' }),
           message.id,
@@ -289,7 +307,7 @@ conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (re
           res.status(502).json({ error: sent.error, code: 'META_SEND_FAILED' });
           return;
         }
-        const message = await localSendMessage(pg, localConvo.id, accountId, workspaceId, { body: messageBody }, req.auth!.userId);
+        const message = await localSendMessage(pg, localConvo.id, accountId, workspaceId, { body: messageBody, attachments }, req.auth!.userId);
         if (sent.messageId) {
           await pg.query('UPDATE messages SET external_id = $1 WHERE id = $2', [sent.messageId, message.id]);
         }
@@ -310,6 +328,17 @@ conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (re
           { conversationId: localConvo.id, messageId: message.id, channelPlatform: channel.rows[0].platform, body: messageBody },
         ).catch(() => {});
         res.status(201).json(message);
+        return;
+      }
+
+      // Provider channels need a text caption for provider delivery; the
+      // attachments still persist locally with the message. Local-only
+      // channels (website widget, private notes) accept attachments alone.
+      if (['facebook', 'instagram', 'twitter', 'tiktok', 'whatsapp', 'email'].includes(channel.rows[0].platform) && !messageBody) {
+        res.status(422).json({
+          error: 'Add a short text caption — attachments to this channel deliver alongside text.',
+          code: 'ATTACHMENTS_TEXT_REQUIRED',
+        });
         return;
       }
 
@@ -334,7 +363,7 @@ conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (re
           { to, body: messageBody },
         );
 
-        const message = await localSendMessage(pg, localConvo.id, accountId, workspaceId, { body: messageBody }, req.auth!.userId);
+        const message = await localSendMessage(pg, localConvo.id, accountId, workspaceId, { body: messageBody, attachments }, req.auth!.userId);
         if (reply.gmailMessageId) {
           await pg.query('UPDATE messages SET external_id = $1, metadata = metadata || $2 WHERE id = $3', [
             reply.gmailMessageId,
@@ -382,7 +411,7 @@ conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (re
           res.status(502).json({ error: sent.error });
           return;
         }
-        const message = await localSendMessage(pg, localConvo.id, accountId, workspaceId, { body: messageBody }, req.auth!.userId);
+        const message = await localSendMessage(pg, localConvo.id, accountId, workspaceId, { body: messageBody, attachments }, req.auth!.userId);
         await pg.query('UPDATE messages SET external_id = $1 WHERE id = $2', [sent.eventId ?? null, message.id]);
         const redis: RedisClientType = req.app.locals.redis;
         const event = JSON.stringify({ type: 'new_message', message });
@@ -414,7 +443,7 @@ conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (re
           res.status(502).json({ error: sent.error });
           return;
         }
-        const message = await localSendMessage(pg, localConvo.id, accountId, workspaceId, { body: messageBody }, req.auth!.userId);
+        const message = await localSendMessage(pg, localConvo.id, accountId, workspaceId, { body: messageBody, attachments }, req.auth!.userId);
         const redis: RedisClientType = req.app.locals.redis;
         const event = JSON.stringify({ type: 'new_message', message });
         redis.publish(`conversation:${localConvo.id}:messages`, event).catch((e) => logger.error({ err: e }, 'Redis publish failed'));
@@ -465,7 +494,7 @@ conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (re
           return;
         }
 
-        const message = await localSendMessage(pg, localConvo.id, accountId, workspaceId, { body: messageBody }, req.auth!.userId);
+        const message = await localSendMessage(pg, localConvo.id, accountId, workspaceId, { body: messageBody, attachments }, req.auth!.userId);
         if (reply.messageId) {
           await pg.query('UPDATE messages SET external_id = $1, metadata = metadata || $2 WHERE id = $3', [
             reply.messageId,
@@ -498,7 +527,7 @@ conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (re
       }
 
       // Non-email local channel: persist the outbound message locally.
-      const message = await localSendMessage(pg, localConvo.id, accountId, workspaceId, { body: messageBody }, req.auth!.userId);
+      const message = await localSendMessage(pg, localConvo.id, accountId, workspaceId, { body: messageBody, attachments }, req.auth!.userId);
       // Fire-and-forget webhook (message.sent).
       void dispatchWebhook(
         (req.app.locals.pg as PgPool),

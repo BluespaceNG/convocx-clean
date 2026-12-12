@@ -1201,3 +1201,411 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+
+/* ── Chatwoot bubbles: blue right-aligned replies, yellow private notes ── */
+.ccx-msg-outbound.ccx-msg-outbound:not(.ccx-msg-private) {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  margin-inline-start: auto;
+  max-width: min(75%, 560px);
+  border-radius: 14px;
+  border-end-end-radius: 4px;
+  background: var(--color-primary-500);
+  color: var(--text-on-primary);
+  padding: 12px 16px;
+}
+
+.ccx-msg-outbound.ccx-msg-outbound:not(.ccx-msg-private) .ccx-composer__none,
+.ccx-msg-outbound.ccx-msg-outbound:not(.ccx-msg-private) * {
+  color: inherit;
+}
+
+.ccx-msg-outbound.ccx-msg-outbound:not(.ccx-msg-private) a {
+  color: var(--text-on-primary);
+  text-decoration: underline;
+}
+
+/* Private note: yellow card, right-aligned (Chatwoot note parity) */
+.ccx-msg-private.ccx-msg-private {
+  margin-inline-start: auto;
+  max-width: min(75%, 560px);
+  border-radius: 12px;
+  padding: 12px 16px !important;
+}
+
+/* Attachment renderers inside bubbles */
+.ccx-msg__attachments {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+  min-width: 220px;
+}
+
+.ccx-msg__attachment-img {
+  max-width: 260px;
+  max-height: 220px;
+  border-radius: 8px;
+  display: block;
+}
+
+.ccx-msg__attachment-audio {
+  width: 240px;
+  height: 36px;
+}
+
+.ccx-msg__attachment-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  text-decoration: underline;
+}
+
+/* ── Contact card header (Chatwoot ContactInfo parity) ────────────────── */
+.ccx-contact__card {
+  padding: 0 16px 14px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.ccx-contact__head {
+  border-bottom: none;
+  padding: 16px 0 6px;
+  justify-content: center;
+}
+
+.ccx-contact__namerow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ccx-contact__name {
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.ccx-contact__crm-link {
+  display: inline-flex;
+  color: var(--color-text-muted);
+  padding: 3px;
+  border-radius: 4px;
+}
+
+.ccx-contact__crm-link:hover {
+  color: var(--color-primary-500);
+  background: var(--color-background-muted);
+}
+
+.ccx-contact__titleline {
+  font-size: 12.5px;
+  color: var(--color-text-secondary);
+  margin-top: 2px;
+}
+
+.ccx-contact__social {
+  display: flex;
+  gap: 10px;
+  margin: 8px 0 2px;
+  flex-wrap: wrap;
+}
+
+.ccx-contact__social-icon {
+  display: inline-flex;
+  width: 20px;
+  height: 20px;
+  overflow: hidden;
+}
+
+.ccx-contact__social-icon svg {
+  width: 18px;
+  height: 18px;
+}
+
+.ccx-contact__facts {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 10px;
+}
+
+.ccx-contact__fact {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  font-size: 12.5px;
+}
+
+.ccx-contact__fact-icon {
+  display: inline-flex;
+  color: var(--color-text-muted);
+  flex-shrink: 0;
+}
+
+.ccx-contact__fact-value {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--color-text-primary);
+}
+
+.ccx-contact__fact-copy {
+  border: 0;
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  padding: 2px;
+  border-radius: 4px;
+  display: inline-flex;
+}
+
+.ccx-contact__fact-copy:hover {
+  color: var(--color-primary-500);
+  background: var(--color-background-muted);
+}
+
+/* Action icon row: message · edit · merge · delete */
+.ccx-contact__actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.ccx-contact__action {
+  width: 34px;
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  border: 1px solid var(--color-border);
+  background: var(--color-background-card);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+
+.ccx-contact__action:hover {
+  background: var(--color-background-muted);
+  color: var(--color-text-primary);
+}
+
+.ccx-contact__action.is-primary {
+  background: var(--color-primary-500);
+  border-color: var(--color-primary-500);
+  color: var(--text-on-primary);
+}
+
+.ccx-contact__action.is-primary:hover {
+  background: var(--color-primary-600, var(--color-primary-500));
+  color: var(--text-on-primary);
+}
+
+.ccx-contact__action.is-danger:hover {
+  background: color-mix(in srgb, var(--color-error) 10%, transparent);
+  border-color: var(--color-error);
+  color: var(--color-error);
+}
+
+.ccx-contact__action.is-active {
+  border-color: var(--color-primary-500);
+  color: var(--color-primary-500);
+}
+
+.ccx-contact__confirm {
+  margin-top: 10px;
+  padding: 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  font-size: 12.5px;
+  color: var(--color-text-secondary);
+  background: var(--color-background-muted);
+}
+
+.ccx-contact__confirm p {
+  margin: 0 0 8px;
+}
+
+.ccx-contact__social-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+/* ── Composer: formatting toolbar, emoji, tools, yellow note mode ─────── */
+.ccx-composer__fmt {
+  display: flex;
+  gap: 2px;
+}
+
+.ccx-composer__fmt-btn {
+  border: 0;
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 5px;
+}
+
+.ccx-composer__fmt-btn:hover {
+  background: var(--color-background-muted);
+  color: var(--color-text-primary);
+}
+
+.ccx-composer__fmt-btn--bold > .ccx-uiicon,
+.ccx-composer__fmt-btn--bold svg {
+  font-weight: 700;
+}
+
+.ccx-composer__input {
+  width: 100%;
+  min-height: 64px;
+  max-height: 200px;
+  resize: vertical;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-background-card);
+  color: var(--color-text-primary);
+  font: inherit;
+  font-size: 13.5px;
+  line-height: 1.55;
+  padding: 10px 12px;
+}
+
+.ccx-composer__input:focus {
+  outline: 2px solid color-mix(in srgb, var(--color-primary-500) 35%, transparent);
+  outline-offset: -1px;
+}
+
+.ccx-composer__input:disabled {
+  background: var(--color-background-muted);
+  color: var(--color-text-muted);
+}
+
+.ccx-composer__tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ccx-composer__tool {
+  border: 0;
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  width: 30px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.ccx-composer__tool:hover {
+  background: var(--color-background-muted);
+  color: var(--color-text-primary);
+}
+
+.ccx-composer__tool.is-recording {
+  color: var(--text-on-primary);
+  background: var(--color-error);
+  animation: ccx-pulse 1.2s infinite;
+}
+
+@keyframes ccx-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.6; }
+}
+
+.ccx-composer__tool--ai {
+  width: auto;
+  padding: 0 8px;
+  color: var(--color-primary-500);
+}
+
+.ccx-composer__emoji-wrap {
+  position: relative;
+}
+
+.ccx-composer__emoji {
+  position: absolute;
+  bottom: 36px;
+  left: 0;
+  z-index: 30;
+  display: grid;
+  grid-template-columns: repeat(6, 32px);
+  gap: 2px;
+  padding: 8px;
+  background: var(--color-background-card);
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+}
+
+.ccx-composer__emoji-item {
+  border: 0;
+  background: transparent;
+  font-size: 17px;
+  cursor: pointer;
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+}
+
+.ccx-composer__emoji-item:hover {
+  background: var(--color-background-muted);
+}
+
+.ccx-composer__drawer {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 0;
+}
+
+.ccx-composer__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  padding: 4px 8px;
+  font-size: 12px;
+  background: var(--color-background-muted);
+}
+
+.ccx-composer__chip img {
+  width: 28px;
+  height: 28px;
+  object-fit: cover;
+  border-radius: 4px;
+}
+
+.ccx-composer__chip button {
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  color: var(--color-text-muted);
+  font-size: 14px;
+  line-height: 1;
+}
+
+.ccx-composer__chip button:hover {
+  color: var(--color-error);
+}
+
+/* Private-note mode: whole composer tinted yellow (Chatwoot note parity) */
+.ccx-composer--note .ccx-composer__input {
+  background: var(--color-note-bg);
+  border-color: var(--color-note-dash);
+  color: var(--color-text-primary);
+}

@@ -1,11 +1,14 @@
 // ConvoCX unified inbox — contact panel (4th pane, Chatwoot ContactPanel parity).
-// The unified person behind the selected conversation: profile, channels,
-// cross-channel conversation history, contact notes, link/unlink, macros.
+// Header per the Chatwoot reference: profile photo, name (+ CRM record link),
+// title/company line, linked social icons, email/phone/company/location rows
+// with copy buttons, and the action icon row: message · edit · merge · delete.
+// Sections below: linked channels, history, notes, macros.
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Avatar, Button, TextInput, useToast } from '@astryxdesign/core';
 import { api } from './api';
 import { platformIcon } from '../brand/platformIcons';
+import { uiIcon } from '../brand/uiIcons';
 import type { ContactDetail, Macro } from './types';
 
 interface ContactPanelProps {
@@ -15,18 +18,33 @@ interface ContactPanelProps {
   onContactResolved?: (contactId: string) => void;
 }
 
+/** Split a social input into handle + link (accepts bare handles or URLs). */
+function normalizeSocial(value: string, base: string): string {
+  const v = value.trim();
+  if (!v) return '';
+  if (/^https?:\/\//i.test(v)) return v;
+  return `https://${base}/${v.replace(/^@/, '')}`;
+}
+
 export function ContactPanel({ conversationId, onGoConversation }: ContactPanelProps) {
   const toast = useToast();
   const [detail, setDetail] = useState<ContactDetail | null>(null);
   const [loading, setLoading] = useState(false);
   const [noteBody, setNoteBody] = useState('');
   const [editing, setEditing] = useState(false);
+  const [merging, setMerging] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [editName, setEditName] = useState('');
   const [editEmail, setEditEmail] = useState('');
   const [editPhone, setEditPhone] = useState('');
+  const [editTitle, setEditTitle] = useState('');
+  const [editCompany, setEditCompany] = useState('');
+  const [editLocation, setEditLocation] = useState('');
+  const [editSocial, setEditSocial] = useState({ facebook: '', twitter: '', linkedin: '', github: '' });
   const [linkId, setLinkId] = useState('');
   const [macros, setMacros] = useState<Macro[]>([]);
   const [macroName, setMacroName] = useState('');
+  const composerInputRef = useRef<HTMLTextAreaElement | null>(null);
 
   const load = useCallback(async () => {
     if (!conversationId) {
@@ -36,10 +54,30 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
     setLoading(true);
     try {
       const res = await api.contactForConversation(conversationId);
-      setDetail({ ...res.contact, identities: res.identities, conversations: res.conversations, notes: res.notes });
+      const attrs = ((res.contact as unknown as { additional_attributes?: Record<string, unknown> }).additional_attributes ?? {}) as Record<string, unknown>;
+      const social = (attrs.social ?? {}) as { facebook?: string; twitter?: string; linkedin?: string; github?: string };
+      setDetail({
+        ...res.contact,
+        title: (attrs.title as string | undefined) ?? null,
+        company: (attrs.company as string | undefined) ?? null,
+        location: (attrs.location as string | undefined) ?? null,
+        social,
+        identities: res.identities,
+        conversations: res.conversations,
+        notes: res.notes,
+      });
       setEditName(res.contact.name ?? '');
       setEditEmail(res.contact.email ?? '');
       setEditPhone(res.contact.phone ?? '');
+      setEditTitle((attrs.title as string | undefined) ?? '');
+      setEditCompany((attrs.company as string | undefined) ?? '');
+      setEditLocation((attrs.location as string | undefined) ?? '');
+      setEditSocial({
+        facebook: social.facebook?.replace(/^https?:\/\/[^/]+\//, '') ?? '',
+        twitter: social.twitter?.replace(/^https?:\/\/[^/]+\//, '') ?? '',
+        linkedin: social.linkedin?.replace(/^https?:\/\/[^/]+\//, '') ?? '',
+        github: social.github?.replace(/^https?:\/\/[^/]+\//, '') ?? '',
+      });
     } catch {
       setDetail(null);
     } finally {
@@ -71,13 +109,30 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
         name: editName.trim() || detail.name,
         email: editEmail.trim() || null,
         phone: editPhone.trim() || null,
+        title: editTitle.trim() || null,
+        company: editCompany.trim() || null,
+        location: editLocation.trim() || null,
+        socialLinks: {
+          facebook: normalizeSocial(editSocial.facebook, 'facebook.com') || undefined,
+          twitter: normalizeSocial(editSocial.twitter, 'x.com') || undefined,
+          linkedin: normalizeSocial(editSocial.linkedin, 'linkedin.com/in') || undefined,
+          github: normalizeSocial(editSocial.github, 'github.com') || undefined,
+        },
       });
       setDetail((d) => {
         if (!d) return d;
         const { identities, conversations, ...rest } = res.contact as unknown as Record<string, unknown>;
         void identities;
         void conversations;
-        return { ...d, ...(rest as Partial<typeof d>) };
+        const attrs = ((rest as { additional_attributes?: Record<string, unknown> }).additional_attributes ?? {}) as Record<string, unknown>;
+        return {
+          ...d,
+          ...(rest as Partial<typeof d>),
+          title: (attrs.title as string | undefined) ?? null,
+          company: (attrs.company as string | undefined) ?? null,
+          location: (attrs.location as string | undefined) ?? null,
+          social: (attrs.social ?? {}) as typeof d.social,
+        };
       });
       setEditing(false);
       toast({ body: 'Contact updated' });
@@ -92,6 +147,7 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
       const res = await api.linkContacts(detail.id, linkId.trim());
       toast({ body: 'Contacts linked — one person now' });
       setLinkId('');
+      setMerging(false);
       setDetail((prev) => {
         if (!prev) return prev;
         const { identities, conversations, ...rest } = res.contact as unknown as Record<string, unknown>;
@@ -102,6 +158,18 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
       void load();
     } catch (err: unknown) {
       toast({ body: err instanceof Error ? err.message : 'Could not link contacts', type: 'error' });
+    }
+  };
+
+  const deleteContact = async () => {
+    if (!detail) return;
+    try {
+      await api.deleteContact(detail.id);
+      setDeleting(false);
+      toast({ body: 'Contact card deleted' });
+      void load();
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not delete contact', type: 'error' });
     }
   };
 
@@ -128,9 +196,35 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
     }
   };
 
+  const copy = async (value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      toast({ body: 'Copied' });
+    } catch {
+      toast({ body: 'Copy failed', type: 'error' });
+    }
+  };
+
+  const focusComposer = () => {
+    composerInputRef.current = document.querySelector<HTMLTextAreaElement>('[data-testid="inbox-composer"] textarea');
+    composerInputRef.current?.focus();
+    composerInputRef.current?.scrollIntoView({ block: 'nearest' });
+  };
+
   if (!conversationId) {
     return <div className="ccx-inbox__contact" data-testid="inbox-contact" />;
   }
+
+  const socialEntries: Array<{ key: string; href: string }> = detail?.social
+    ? ([
+        ['facebook', detail.social.facebook],
+        ['twitter', detail.social.twitter],
+        ['linkedin', detail.social.linkedin],
+        ['github', detail.social.github],
+      ] as const)
+        .filter(([, href]) => Boolean(href))
+        .map(([key, href]) => ({ key, href: href as string }))
+    : [];
 
   return (
     <div className="ccx-inbox__contact" data-testid="inbox-contact">
@@ -138,30 +232,171 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
       {!loading && !detail && <div className="ccx-contact__state">No contact yet.</div>}
       {detail && (
         <>
-          {/* Identity header (Chatwoot ContactInfo parity) */}
-          <div className="ccx-contact__head">
-            <Avatar name={detail.name || 'Unknown'} size="lg" />
-            <div className="ccx-contact__id">
+          {/* ── Contact card (Chatwoot ContactInfo parity) ─────────────── */}
+          <div className="ccx-contact__card">
+            <div className="ccx-contact__head">
+              <Avatar name={detail.name || 'Unknown'} size="lg" src={detail.avatar_url ?? undefined} />
+            </div>
+            <div className="ccx-contact__namerow">
               <div className="ccx-contact__name" data-testid="contact-name">{detail.name}</div>
-              {detail.email && <div className="ccx-contact__line" data-testid="contact-email">{detail.email}</div>}
-              {detail.phone && <div className="ccx-contact__line">{detail.phone}</div>}
-              {!editing && (
-                <Button label="Edit" variant="ghost" size="sm" onClick={() => setEditing(true)} data-testid="contact-edit" />
+              <a
+                className="ccx-contact__crm-link"
+                href={`#/contacts?contact=${encodeURIComponent(detail.id)}`}
+                title="Open CRM record"
+                aria-label="Open CRM record"
+                data-testid="contact-crm-link"
+              >
+                {uiIcon('external', 14)}
+              </a>
+            </div>
+            {(detail.title || detail.company) && (
+              <div className="ccx-contact__titleline" data-testid="contact-titleline">
+                {[detail.title, detail.company].filter(Boolean).join(' · ')}
+              </div>
+            )}
+
+            {/* Linked social platforms (identities + stored social links) */}
+            {(detail.identities.length > 0 || socialEntries.length > 0) && (
+              <div className="ccx-contact__social" data-testid="contact-social">
+                {socialEntries.map((s) => (
+                  <a key={s.key} href={s.href} target="_blank" rel="noreferrer" className="ccx-contact__social-icon" title={s.key}>
+                    {platformIcon(s.key).icon}
+                  </a>
+                ))}
+                {detail.identities.slice(0, 6).map((idn, i) => {
+                  const p = platformIcon(idn.channel_platform ?? idn.provider);
+                  return (
+                    <span key={`idn-${i}`} className="ccx-contact__social-icon" title={`${idn.channel_name ?? idn.provider} · ${idn.source_id.slice(0, 24)}`}>
+                      {p.icon}
+                    </span>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Contact facts with icons + copy */}
+            <div className="ccx-contact__facts">
+              {detail.email && (
+                <div className="ccx-contact__fact">
+                  <span className="ccx-contact__fact-icon">{uiIcon('mail', 15)}</span>
+                  <span className="ccx-contact__fact-value" data-testid="contact-email">{detail.email}</span>
+                  <button type="button" className="ccx-contact__fact-copy" onClick={() => void copy(detail.email!)} aria-label="Copy email">
+                    {uiIcon('copy', 13)}
+                  </button>
+                </div>
+              )}
+              {detail.phone && (
+                <div className="ccx-contact__fact">
+                  <span className="ccx-contact__fact-icon">{uiIcon('phone', 15)}</span>
+                  <span className="ccx-contact__fact-value">{detail.phone}</span>
+                  <button type="button" className="ccx-contact__fact-copy" onClick={() => void copy(detail.phone!)} aria-label="Copy phone">
+                    {uiIcon('copy', 13)}
+                  </button>
+                </div>
+              )}
+              {detail.company && (
+                <div className="ccx-contact__fact">
+                  <span className="ccx-contact__fact-icon">{uiIcon('building', 15)}</span>
+                  <span className="ccx-contact__fact-value">{detail.company}</span>
+                </div>
+              )}
+              {detail.location && (
+                <div className="ccx-contact__fact">
+                  <span className="ccx-contact__fact-icon">{uiIcon('location', 15)}</span>
+                  <span className="ccx-contact__fact-value">{detail.location}</span>
+                </div>
+              )}
+              {!detail.email && !detail.phone && !detail.company && !detail.location && (
+                <div className="ccx-contact__empty">Add email, phone, company or location via edit.</div>
               )}
             </div>
-          </div>
 
-          {editing && (
-            <div className="ccx-contact__edit" data-testid="contact-edit-form">
-              <TextInput label="Name" value={editName} onChange={setEditName} />
-              <TextInput label="Email" value={editEmail} onChange={setEditEmail} />
-              <TextInput label="Phone" value={editPhone} onChange={setEditPhone} />
-              <div className="ccx-contact__row">
-                <Button label="Save" variant="primary" size="sm" onClick={() => void saveEdit()} data-testid="contact-save" />
-                <Button label="Cancel" variant="ghost" size="sm" onClick={() => setEditing(false)} />
-              </div>
+            {/* Action icon row: message · edit · merge · delete (Chatwoot) */}
+            <div className="ccx-contact__actions" data-testid="contact-actions">
+              <button
+                type="button"
+                className="ccx-contact__action is-primary"
+                onClick={focusComposer}
+                title="Message — focus the composer"
+                aria-label="Message"
+                data-testid="contact-action-message"
+              >
+                {uiIcon('message', 16)}
+              </button>
+              <button
+                type="button"
+                className={`ccx-contact__action${editing ? ' is-active' : ''}`}
+                onClick={() => { setEditing((v) => !v); setMerging(false); }}
+                title="Edit contact"
+                aria-label="Edit contact"
+                data-testid="contact-action-edit"
+              >
+                {uiIcon('edit', 16)}
+              </button>
+              <button
+                type="button"
+                className={`ccx-contact__action${merging ? ' is-active' : ''}`}
+                onClick={() => { setMerging((v) => !v); setEditing(false); }}
+                title="Merge another contact into this person"
+                aria-label="Merge contact"
+                data-testid="contact-action-merge"
+              >
+                {uiIcon('merge', 16)}
+              </button>
+              <button
+                type="button"
+                className="ccx-contact__action is-danger"
+                onClick={() => setDeleting(true)}
+                title="Delete contact card"
+                aria-label="Delete contact"
+                data-testid="contact-action-delete"
+              >
+                {uiIcon('trash', 16)}
+              </button>
             </div>
-          )}
+
+            {deleting && (
+              <div className="ccx-contact__confirm" data-testid="contact-delete-confirm">
+                <p>Delete this contact card? Identities and notes go with it; new messages recreate the card.</p>
+                <div className="ccx-contact__row">
+                  <Button label="Delete" variant="destructive" size="sm" onClick={() => void deleteContact()} data-testid="contact-delete-yes" />
+                  <Button label="Cancel" variant="ghost" size="sm" onClick={() => setDeleting(false)} />
+                </div>
+              </div>
+            )}
+
+            {editing && (
+              <div className="ccx-contact__edit" data-testid="contact-edit-form">
+                <TextInput label="Name" value={editName} onChange={setEditName} />
+                <TextInput label="Email" value={editEmail} onChange={setEditEmail} />
+                <TextInput label="Phone" value={editPhone} onChange={setEditPhone} />
+                <TextInput label="Job title" value={editTitle} onChange={setEditTitle} placeholder="e.g. Founder, CEO" />
+                <TextInput label="Company" value={editCompany} onChange={setEditCompany} />
+                <TextInput label="Location" value={editLocation} onChange={setEditLocation} placeholder="City, Country" />
+                <div className="ccx-contact__social-grid">
+                  <TextInput label="Facebook" value={editSocial.facebook} onChange={(v) => setEditSocial((s) => ({ ...s, facebook: v }))} placeholder="handle or URL" />
+                  <TextInput label="Twitter / X" value={editSocial.twitter} onChange={(v) => setEditSocial((s) => ({ ...s, twitter: v }))} placeholder="handle or URL" />
+                  <TextInput label="LinkedIn" value={editSocial.linkedin} onChange={(v) => setEditSocial((s) => ({ ...s, linkedin: v }))} placeholder="handle or URL" />
+                  <TextInput label="GitHub" value={editSocial.github} onChange={(v) => setEditSocial((s) => ({ ...s, github: v }))} placeholder="handle or URL" />
+                </div>
+                <div className="ccx-contact__row">
+                  <Button label="Save" variant="primary" size="sm" onClick={() => void saveEdit()} data-testid="contact-save" />
+                  <Button label="Cancel" variant="ghost" size="sm" onClick={() => setEditing(false)} />
+                </div>
+              </div>
+            )}
+
+            {merging && (
+              <div className="ccx-contact__edit" data-testid="contact-merge-form">
+                <TextInput label="Other contact ID" value={linkId} onChange={setLinkId} placeholder="Paste contact id from Contacts & CRM" />
+                <div className="ccx-contact__row">
+                  <Button label="Merge" variant="primary" size="sm" onClick={() => void linkContact()} data-testid="contact-link" isDisabled={!linkId.trim()} />
+                  <Button label="Cancel" variant="ghost" size="sm" onClick={() => setMerging(false)} />
+                </div>
+                <p className="ccx-contact__hint">Linking merges both cards into this person — conversations stay put.</p>
+              </div>
+            )}
+          </div>
 
           {/* Channels (one person, many channels — Chatwoot inboxes parity) */}
           <div className="ccx-contact__section" data-testid="contact-channels">
@@ -181,16 +416,6 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
                 </span>
               </div>
             ))}
-          </div>
-
-          {/* Manual link (merge two contact cards into one person) */}
-          <div className="ccx-contact__section">
-            <h4>Link contact</h4>
-            <div className="ccx-contact__row">
-              <TextInput label="Other contact ID" value={linkId} onChange={setLinkId} placeholder="Paste contact id" />
-              <Button label="Link" variant="ghost" size="sm" onClick={() => void linkContact()} data-testid="contact-link" isDisabled={!linkId.trim()} />
-            </div>
-            <p className="ccx-contact__hint">Find IDs in Contacts &amp; CRM. Linking merges both cards into this person — conversations stay put.</p>
           </div>
 
           {/* Cross-channel history (Chatwoot PreviousConversation parity) */}

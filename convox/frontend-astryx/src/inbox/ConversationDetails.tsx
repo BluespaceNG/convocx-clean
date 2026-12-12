@@ -17,6 +17,7 @@ interface DetailsProps {
   currentUserId: string | null;
   onStatusChange: (status: ConversationStatus) => void;
   onAssign: (userId: string | null) => void;
+  onPriorityChange?: (priority: 'low' | 'normal' | 'high' | 'urgent' | null) => void;
   onToggleLabel: (label: Label) => void;
   onToggleStar: () => void;
   onToggleArchive: () => void;
@@ -29,6 +30,7 @@ export function ConversationDetails({
   currentUserId,
   onStatusChange,
   onAssign,
+  onPriorityChange,
   onToggleLabel,
   onToggleStar,
   onToggleArchive,
@@ -45,8 +47,25 @@ export function ConversationDetails({
 
   return (
     <div className="ccx-inbox__details" data-testid="inbox-details">
-      <div className="ccx-details__section">
-        <h4>Conversation</h4>
+      {/* Chatwoot "Conversation Actions" section header */}
+      <div className="ccx-details__section" data-testid="details-actions">
+        <h4>Conversation Actions</h4>
+        <div className="ccx-details__field">
+          <span className="k">Assigned Agent</span>
+          <Selector
+            label="Assignee"
+            isLabelHidden
+            placeholder={isAssignedToMe ? 'You' : 'Unassigned'}
+            value={conversation.assigned_to ?? ''}
+            hasClear
+            onChange={(v) => onAssign(v === '' ? null : v)}
+            options={[
+              { value: '', label: 'Unassigned' },
+              ...team.map((m) => ({ value: m.id, label: m.displayName })),
+            ]}
+            size="sm"
+          />
+        </div>
         <div className="ccx-details__field">
           <span className="k">Status</span>
           <Selector
@@ -59,17 +78,19 @@ export function ConversationDetails({
           />
         </div>
         <div className="ccx-details__field">
-          <span className="k">Assign</span>
+          <span className="k">Priority</span>
           <Selector
-            label="Assignee"
+            label="Priority"
             isLabelHidden
-            placeholder={isAssignedToMe ? 'You' : 'Unassigned'}
-            value={conversation.assigned_to ?? ''}
+            placeholder="Normal"
+            value={conversation.priority ?? ''}
             hasClear
-            onChange={(v) => onAssign(v === '' ? null : v)}
+            onChange={(v) => onPriorityChange?.(v === '' ? null : (v as 'low' | 'normal' | 'high' | 'urgent'))}
             options={[
-              { value: '', label: 'Unassigned' },
-              ...team.map((m) => ({ value: m.id, label: m.displayName })),
+              { value: 'low', label: 'Low' },
+              { value: 'normal', label: 'Medium' },
+              { value: 'high', label: 'High' },
+              { value: 'urgent', label: 'Urgent' },
             ]}
             size="sm"
           />
@@ -87,7 +108,7 @@ export function ConversationDetails({
       <Divider />
 
       <div className="ccx-details__section">
-        <h4>Labels</h4>
+        <h4>Conversation Labels</h4>
         {labels.length === 0 ? (
           <div className="ccx-details__empty">No labels in this workspace yet.</div>
         ) : (

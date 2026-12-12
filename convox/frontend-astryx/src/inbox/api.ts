@@ -198,10 +198,17 @@ export const api = {
     return request<PaginatedResponse<Message>>(`/api/conversations/${encodeURIComponent(id)}/messages`);
   },
 
-  sendMessage(id: string, body: string, opts?: { isPrivate?: boolean }): Promise<Message> {
+  sendMessage(id: string, body: string, opts?: {
+    isPrivate?: boolean;
+    attachments?: Array<{ filename: string; contentType: string; dataBase64: string }>;
+  }): Promise<Message> {
     return request<Message>(`/api/conversations/${encodeURIComponent(id)}/messages`, {
       method: 'POST',
-      body: JSON.stringify({ body, ...(opts?.isPrivate ? { isPrivate: true } : {}) }),
+      body: JSON.stringify({
+        body,
+        ...(opts?.isPrivate ? { isPrivate: true } : {}),
+        ...(opts?.attachments?.length ? { attachments: opts.attachments } : {}),
+      }),
     });
   },
 
@@ -227,11 +234,19 @@ export const api = {
     });
   },
 
-  updateContact(id: string, patch: { name?: string; email?: string | null; phone?: string | null }): Promise<{ contact: UnifiedContact }> {
+  updateContact(id: string, patch: {
+    name?: string; email?: string | null; phone?: string | null;
+    title?: string | null; company?: string | null; location?: string | null; avatarUrl?: string | null;
+    socialLinks?: { facebook?: string; twitter?: string; linkedin?: string; github?: string };
+  }): Promise<{ contact: UnifiedContact }> {
     return request(`/api/contacts/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: JSON.stringify(patch),
     });
+  },
+
+  deleteContact(id: string): Promise<{ deleted: boolean }> {
+    return request(`/api/contacts/${encodeURIComponent(id)}`, { method: 'DELETE' });
   },
 
   listContactNotes(id: string): Promise<{ notes: ContactNote[] }> {
