@@ -234,6 +234,9 @@ export async function ingestWhatsAppEvent(
       redis.publish(`conversation:${conversationId}:messages`, msgEvent),
       redis.publish(`conversation:${conversationId}:updates`, convoEvent),
       redis.publish(`account:${channel.account_id}:updates`, convoEvent),
+      // Account-channel new_message: clients without a conversation
+      // subscription still append the message live.
+      redis.publish(`account:${channel.account_id}:updates`, msgEvent),
     ].map((p) => Promise.resolve(p).catch((e) => logger.error({ err: e }, 'WhatsApp webhook Redis publish failed'))));
   }
   return { conversationId, messageId, created: true };

@@ -169,7 +169,7 @@ contactsRouter.patch('/:id', validate(contactPatchSchema), async (req: Authentic
       }));
     }
     const { rows } = await pg.query(
-      `UPDATE contacts SET ${sets.join(', ')} WHERE id = $1 AND workspace_id IS NOT DISTINCT FROM $3::uuid RETURNING *`,
+      `UPDATE contacts SET ${sets.join(', ')} WHERE id = $1 AND (workspace_id IS NOT DISTINCT FROM $3::uuid OR account_id = $2) RETURNING *`,
       values,
     );
     if (!rows[0]) {

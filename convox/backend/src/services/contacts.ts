@@ -150,8 +150,8 @@ async function linkIdentity(pg: Pool, contactId: string, identity: ContactIdenti
 /** Manual merge: move all identities from source contact to target, delete source. */
 export async function mergeContacts(pg: Pool, accountId: string, workspaceId: string | null, targetId: string, sourceId: string): Promise<ContactRow | null> {
   if (targetId === sourceId) return null;
-  const target = await pg.query<ContactRow>('SELECT * FROM contacts WHERE id = $1 AND workspace_id IS NOT DISTINCT FROM $3::uuid AND (account_id = $2 OR account_id IS NULL)', [targetId, accountId, workspaceId]);
-  const source = await pg.query<ContactRow>('SELECT * FROM contacts WHERE id = $1 AND workspace_id IS NOT DISTINCT FROM $3::uuid AND (account_id = $2 OR account_id IS NULL)', [sourceId, accountId, workspaceId]);
+  const target = await pg.query<ContactRow>('SELECT * FROM contacts WHERE id = $1 AND (workspace_id IS NOT DISTINCT FROM $3::uuid OR account_id = $2)', [targetId, accountId, workspaceId]);
+  const source = await pg.query<ContactRow>('SELECT * FROM contacts WHERE id = $1 AND (workspace_id IS NOT DISTINCT FROM $3::uuid OR account_id = $2)', [sourceId, accountId, workspaceId]);
   if (!target.rows[0] || !source.rows[0]) return null;
   await pg.query('UPDATE contact_identities SET contact_id = $1 WHERE contact_id = $2', [targetId, sourceId]);
   await pg.query('UPDATE contact_notes SET contact_id = $1 WHERE contact_id = $2', [targetId, sourceId]);

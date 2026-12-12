@@ -29,4 +29,5 @@ export const updateConversationSchema = z.object({
   assigned_to: z.string().uuid().nullable().optional(),
   is_archived: z.boolean().optional(),
   is_starred: z.boolean().optional(),
+  is_pinned: z.boolean().optional(),
 });

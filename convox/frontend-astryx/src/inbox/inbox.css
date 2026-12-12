@@ -1860,3 +1860,37 @@
 .ccx-msg__react-pop button:hover {
   background: var(--color-background-muted);
 }
+
+/* ── Pin to top (queue rows) ──────────────────────────────────────────── */
+.ccx-queue__row-top-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ccx-queue__pin-btn {
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  font-size: 11px;
+  line-height: 1;
+  padding: 2px;
+  border-radius: 4px;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.ccx-queue__row:hover .ccx-queue__pin-btn,
+.ccx-queue__pin-btn.is-pinned,
+.ccx-queue__pin-btn:focus-visible {
+  opacity: 1;
+}
+
+.ccx-queue__pin-btn:hover {
+  background: var(--color-background-muted);
+}
+
+.ccx-queue__pin-flag {
+  margin-inline-end: 4px;
+  font-size: 10px;
+}
