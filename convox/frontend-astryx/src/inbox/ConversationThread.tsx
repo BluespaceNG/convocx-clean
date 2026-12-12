@@ -162,6 +162,13 @@ export function ConversationThread({ conversation, messages, loading, sending, o
     setBcc('');
     setTemplateName('');
     setTemplatesOpen(false);
+    // Email: prefill the subject with the ongoing conversation's subject
+    // (still editable — Chatwoot reply parity).
+    setSubject(
+      conversation?.channel_platform === 'email'
+        ? (conversation.subject ?? '').replace(/^(Re:\s*)+/i, '')
+        : '',
+    );
   }, [conversation?.id]);
 
   // ── Composer helpers (Chatwoot rich-text parity) ────────────────────

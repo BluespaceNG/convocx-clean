@@ -15,6 +15,10 @@ import { logger } from '../config/logger';
 
 const FILER_URL = process.env.S3_FILER_URL || 'http://192.168.1.92:8888';
 const BUCKET = process.env.S3_BUCKET || 'convox-attachments';
+// SeaweedFS S3 API keeps buckets under /buckets/<name> on the filer — the
+// same data plane the S3 browser lists. Writing to /<name> would be
+// invisible to S3 tooling (and vice versa).
+const bucketPath = () => `/buckets/${BUCKET}`;
 
 export function objectStoreConfigured(): boolean {
   return Boolean(process.env.S3_FILER_URL || process.env.S3_BUCKET);
@@ -40,7 +44,7 @@ export function kindForContentType(contentType: string): FileKind {
 
 /** Store raw bytes; returns the proxied URL. Throws when storage fails. */
 export async function putAttachment(key: string, body: Buffer, contentType: string): Promise<void> {
-  const res = await fetch(`${FILER_URL}/${BUCKET}/${key}`, {
+  const res = await fetch(`${FILER_URL}${bucketPath()}/${key}`, {
     method: 'PUT',
     headers: { 'Content-Type': contentType },
     body: new Uint8Array(body),
@@ -52,7 +56,7 @@ export async function putAttachment(key: string, body: Buffer, contentType: stri
 }
 
 export async function getAttachment(key: string): Promise<{ body: Buffer; contentType: string } | null> {
-  const res = await fetch(`${FILER_URL}/${BUCKET}/${key}`, { signal: AbortSignal.timeout(15_000) });
+  const res = await fetch(`${FILER_URL}${bucketPath()}/${key}`, { signal: AbortSignal.timeout(15_000) });
   if (!res.ok) return null;
   const body = Buffer.from(await res.arrayBuffer());
   return { body, contentType: res.headers.get('Content-Type') ?? 'application/octet-stream' };
