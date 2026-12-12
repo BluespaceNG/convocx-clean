@@ -676,7 +676,6 @@ conversationsRouter.post('/:id/archive', async (req: AuthenticatedRequest, res: 
 conversationsRouter.post('/:id/messages/:messageId/reaction', async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   try {
     const pg = req.db ?? (req.app.locals.pg as Pool);
-    const accountId = req.auth!.accountId;
     const { emoji } = req.body as { emoji?: string | null };
     const message = await pg.query<{ id: string; external_id: string | null; metadata: Record<string, unknown>; conversation_id: string }>(
       'SELECT id, external_id, metadata, conversation_id FROM messages WHERE id::text = $1 AND conversation_id::text = $2 LIMIT 1',

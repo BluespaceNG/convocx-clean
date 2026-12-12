@@ -7,8 +7,7 @@
  * - POST /api/conversations/:id/typing — typing/collision events broadcast
  *   over the existing WebSocket channels (`conversation:{id}:typing`).
  */
-import { Router, Request, Response } from 'express';
-import type { Pool } from 'pg';
+import { Router, Response } from 'express';
 import { authMiddleware } from '../middleware/auth';
 import { AuthenticatedRequest } from '../middleware/types';
 import { getAttachment } from '../services/objectStore';
