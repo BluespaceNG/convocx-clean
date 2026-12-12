@@ -44,6 +44,7 @@ export async function putAttachment(key: string, body: Buffer, contentType: stri
     method: 'PUT',
     headers: { 'Content-Type': contentType },
     body: new Uint8Array(body),
+    signal: AbortSignal.timeout(15_000),
   });
   if (!res.ok) {
     throw new Error(`Object store PUT failed: ${res.status}`);
@@ -51,7 +52,7 @@ export async function putAttachment(key: string, body: Buffer, contentType: stri
 }
 
 export async function getAttachment(key: string): Promise<{ body: Buffer; contentType: string } | null> {
-  const res = await fetch(`${FILER_URL}/${BUCKET}/${key}`);
+  const res = await fetch(`${FILER_URL}/${BUCKET}/${key}`, { signal: AbortSignal.timeout(15_000) });
   if (!res.ok) return null;
   const body = Buffer.from(await res.arrayBuffer());
   return { body, contentType: res.headers.get('Content-Type') ?? 'application/octet-stream' };

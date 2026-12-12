@@ -102,7 +102,7 @@ interface ThreadProps {
 export function ConversationThread({ conversation, messages, loading, sending, onSend, onBack, canSend, onToggleStar, onToggleArchive, privateNote, onPrivateNoteChange, typingUsers = [], onReact }: ThreadProps & { privateNote: boolean; onPrivateNoteChange: (v: boolean) => void }) {
   const listRef = useRef<HTMLDivElement>(null);
   const [draft, setDraft] = useState('');
-  const [suggesting, setSuggesting] = useState(false);
+  const [, setSuggesting] = useState(false);
   const [suggestError, setSuggestError] = useState<string | null>(null);
   const [summary, setSummary] = useState<string | null>(null);
   const [summarising, setSummarising] = useState(false);
@@ -533,18 +533,6 @@ export function ConversationThread({ conversation, messages, loading, sending, o
           >
             Private note
           </button>
-        </div>
-        <div className="ccx-thread__composer-tools">
-          <Button
-            label={suggesting ? 'Thinking…' : 'AI suggest reply'}
-            icon={<SparkIcon />}
-            variant="ghost"
-            size="sm"
-            isDisabled={!canSend || suggesting || sending}
-            onClick={() => void suggestReply()}
-            data-testid="thread-ai-suggest"
-          />
-          {suggestError && <span className="ccx-thread__composer-note">{suggestError}</span>}
         </div>
         {cannedMatches.length > 0 && (
           <div className="ccx-composer__canned" data-testid="composer-canned">

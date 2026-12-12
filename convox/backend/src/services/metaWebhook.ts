@@ -125,13 +125,15 @@ export function parseMetaWebhookEvents(payload: unknown): MetaIngestEvent[] {
       }
 
       if (item.message?.is_echo) continue;
-      if (item.message?.mid && typeof item.message.text === 'string') {
+      // Attachment-only messages have no text field — accept them too.
+      const hasAttachments = (item.message?.attachments ?? []).some((a) => typeof a.payload?.url === 'string');
+      if (item.message?.mid && (typeof item.message.text === 'string' || hasAttachments)) {
         out.push({
           kind: 'message',
           senderId,
           pageId,
           messageId: item.message.mid,
-          text: item.message.text,
+          text: item.message.text ?? '',
           attachments: (item.message.attachments ?? [])
             .filter((a) => typeof a.payload?.url === 'string')
             .map((a) => ({ type: a.type ?? 'file', payloadUrl: a.payload!.url! })),
