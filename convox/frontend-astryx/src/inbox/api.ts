@@ -618,6 +618,10 @@ export const api = {
     return request(`/api/templates/${encodeURIComponent(id)}`, { method: 'DELETE' });
   },
 
+  csatSummary(): Promise<{ total: number; average: number | null; buckets: number[] }> {
+    return request<{ total: number; average: number | null; buckets: number[] }>('/api/csat');
+  },
+
   // ── WhatsApp templates (Meta Cloud API, with Meta approval status) ─────
   listWhatsAppTemplates(channelId: string): Promise<{
     templates: WhatsAppTemplate[];
