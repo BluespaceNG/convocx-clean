@@ -634,19 +634,50 @@ conversationsRouter.patch('/:id', validate(updateConversationSchema), async (req
     const pg = req.db ?? (req.app.locals.pg as Pool);
     const accountId = req.auth!.accountId;
     const workspaceId = req.auth!.workspaceId ?? null;
-    const { status, priority, assigned_to, is_archived, is_starred } = req.body;
+    const { status, priority, assigned_to, is_archived, is_starred, is_pinned } = req.body;
 
+    const previous = await localGetConversation(pg, req.params.id, accountId, workspaceId);
     const updated = await localUpdateConversation(pg, req.params.id, accountId, workspaceId, {
       status,
       priority,
       assigned_to,
       is_archived,
       is_starred,
+      is_pinned,
     });
 
     if (!updated) {
       res.status(404).json({ error: 'Conversation not found' });
       return;
+    }
+
+    // CSAT (Chatwoot parity): resolving a conversation sends the survey to
+    // the customer through the channel (provider delivery best-effort).
+    if (status === 'resolved' && previous && previous.status !== 'resolved') {
+      try {
+        const appPool = (req.app.locals.pg as Pool);
+        const channel = await appPool.query<{
+          id: string; platform: string; credentials: Record<string, unknown>; platform_metadata: Record<string, unknown>;
+        }>('SELECT id, platform, credentials, platform_metadata FROM channels WHERE id = $1', [updated.channel_id]);
+        if (channel.rows[0] && ['facebook', 'instagram', 'whatsapp', 'email'].includes(channel.rows[0].platform)) {
+          const { sendCsatSurvey } = await import('../services/csat');
+          const redis: RedisClientType = req.app.locals.redis;
+          void sendCsatSurvey(appPool, redis, {
+            conversationId: updated.id,
+            channelId: channel.rows[0].id,
+            platform: channel.rows[0].platform,
+            credentials: channel.rows[0].credentials,
+            platformMetadata: channel.rows[0].platform_metadata,
+            accountId,
+            workspaceId,
+            participant: (updated.participant_data ?? {}) as Record<string, unknown>,
+            externalId: updated.external_id ?? null,
+            subject: updated.subject ?? null,
+          }).catch((e) => logger.warn({ err: e }, 'CSAT survey send failed'));
+        }
+      } catch (e) {
+        logger.warn({ err: e }, 'CSAT survey hook failed');
+      }
     }
 
     res.json(updated);
