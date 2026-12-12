@@ -135,6 +135,8 @@ export function ChannelsPage(_props: ChannelsPageProps) {
   const [selectedTile, setSelectedTile] = useState<DisplayTile | null>(null);
   const [embeddedCfg, setEmbeddedCfg] = useState<EmbeddedConfig | null>(null);
   const [embeddedBusy, setEmbeddedBusy] = useState(false);
+  const [waManualOpen, setWaManualOpen] = useState(false);
+  const [waPhoneId, setWaPhoneId] = useState('');
   const [renaming, setRenaming] = useState<Channel | null>(null);
   const [renameValue, setRenameValue] = useState('');
   /** Credential patch for the Update dialog (merge semantics on the API). */
@@ -517,14 +519,16 @@ export function ChannelsPage(_props: ChannelsPageProps) {
       const data = ev.data as { event?: string; waba_id?: string; phone_number_id?: string; error?: unknown } | undefined;
       if (!data || data.event !== 'WA_EMBEDDED_SIGNUP') return;
       window.removeEventListener('message', onMessage);
-      if (!data.waba_id) {
-        toast({ body: 'WhatsApp signup did not return a WABA — try again.', type: 'error' });
+      if (!data.waba_id && !data.phone_number_id) {
+        toast({ body: 'WhatsApp signup did not return its session — finish manually below.', type: 'error' });
         setEmbeddedBusy(false);
+        setWaPhoneId('');
+        setWaManualOpen(true);
         return;
       }
       void api
         .whatsappEmbeddedConnect({
-          wabaId: data.waba_id,
+          wabaId: data.waba_id ?? '',
           phoneNumberId: data.phone_number_id,
           channelName: 'WhatsApp',
           voice,
@@ -545,6 +549,11 @@ export function ChannelsPage(_props: ChannelsPageProps) {
         clearInterval(poll);
         window.removeEventListener('message', onMessage);
         setEmbeddedBusy(false);
+        // Session missed (popup finished outside our window): offer the
+        // manual finish — paste just the Phone number ID from WhatsApp
+        // Manager → API Setup; the backend resolves the WABA + token.
+        setWaPhoneId('');
+        setWaManualOpen(true);
       }
     }, 1000);
   }, [load, toast]);
@@ -964,6 +973,51 @@ export function ChannelsPage(_props: ChannelsPageProps) {
 
 
       {/* Rename */}
+      <Dialog
+        isOpen={waManualOpen}
+        onOpenChange={(o) => !o && setWaManualOpen(false)}
+      >
+        <DialogHeader title="Finish connecting WhatsApp" onOpenChange={() => setWaManualOpen(false)} />
+        <div className="ccx-channels__form">
+          <p className="ccx-contact__hint">
+            The signup popup closed without sending its session. Open
+            <strong> WhatsApp Manager → API Setup</strong>, copy the <strong>Phone number ID</strong> and paste it — the backend resolves the WABA and token automatically.
+          </p>
+          <label className="ccx-services__label" htmlFor="wa-pnid">Phone number ID</label>
+          <input
+            id="wa-pnid"
+            className="ccx-input"
+            value={waPhoneId}
+            onChange={(e) => setWaPhoneId(e.target.value)}
+            placeholder="e.g. 123456789012345"
+            data-testid="wa-manual-pnid"
+          />
+          <div className="ccx-contact__row">
+            <Button
+              label="Connect"
+              variant="primary"
+              size="sm"
+              isDisabled={!waPhoneId.trim()}
+              onClick={() => {
+                setEmbeddedBusy(true);
+                void api
+                  .whatsappEmbeddedConnect({ wabaId: '', phoneNumberId: waPhoneId.trim(), channelName: 'WhatsApp' })
+                  .then(() => {
+                    toast({ body: 'WhatsApp channel connected' });
+                    setWaManualOpen(false);
+                    void load();
+                  })
+                  .catch((err: unknown) => {
+                    toast({ body: err instanceof Error ? err.message : 'WhatsApp connect failed', type: 'error' });
+                  })
+                  .finally(() => setEmbeddedBusy(false));
+              }}
+              data-testid="wa-manual-connect"
+            />
+            <Button label="Cancel" variant="ghost" size="sm" onClick={() => setWaManualOpen(false)} />
+          </div>
+        </div>
+      </Dialog>
       <Dialog isOpen={renaming != null} onOpenChange={(o) => !o && setRenaming(null)}>
         <Layout
           header={<DialogHeader title="Update channel" onOpenChange={() => setRenaming(null)} />}

@@ -68,8 +68,25 @@ whatsappOAuthRouter.post('/whatsapp/embedded/connect', authMiddleware(true), asy
       channelName?: string;
     };
 
-    if (!wabaId) {
-      res.status(422).json({ error: 'wabaId is required' });
+    // WABA id: the popup session provides it; when only the phone number id
+    // is known (manual finish after a popup session was missed), resolve the
+    // WABA from the phone number via Graph.
+    let wabaIdResolved = wabaId;
+    if (!wabaIdResolved && phoneNumberId) {
+      try {
+        const token = systemUserAccessToken || process.env.WHATSAPP_SYSTEM_USER_TOKEN || '';
+        const res = await fetch(`https://graph.facebook.com/${'v21.0'}/${phoneNumberId}?fields=whatsapp_business_account,display_phone_number&access_token=${encodeURIComponent(token)}`);
+        const json = (await res.json().catch(() => ({}))) as { whatsapp_business_account?: { id?: string }; display_phone_number?: string };
+        wabaIdResolved = json.whatsapp_business_account?.id;
+        if (!phoneNumber && json.display_phone_number) {
+          (req.body as { phoneNumber?: string }).phoneNumber = json.display_phone_number;
+        }
+      } catch {
+        // discovery failed — fall through to validation below
+      }
+    }
+    if (!wabaIdResolved) {
+      res.status(422).json({ error: 'wabaId or phoneNumberId is required' });
       return;
     }
     // Token: the popup session flow omits it — the backend holds a system
@@ -83,7 +100,7 @@ whatsappOAuthRouter.post('/whatsapp/embedded/connect', authMiddleware(true), asy
     // Validate the WABA token against the Graph API (hard-fail on definitive
     // rejection; proceed on network failure and store the channel as
     // unverified for the user to retry via reconnect).
-    const waba = await validateWhatsAppWaba(wabaId, systemToken);
+    const waba = await validateWhatsAppWaba(wabaIdResolved, systemToken);
     if (!waba.valid && waba.reachable) {
       res.status(422).json({ error: waba.error || 'WABA token is invalid', code: 'WHATSAPP_WABA_INVALID' });
       return;
@@ -93,7 +110,7 @@ whatsappOAuthRouter.post('/whatsapp/embedded/connect', authMiddleware(true), asy
     let resolvedPhoneNumberId = phoneNumberId;
     let resolvedPhoneNumber = phoneNumber;
     if (!resolvedPhoneNumberId) {
-      const numbers = await listWhatsAppPhoneNumbers(wabaId, systemToken);
+      const numbers = await listWhatsAppPhoneNumbers(wabaIdResolved, systemToken);
       if (numbers.length === 0) {
         res.status(422).json({ error: 'No WhatsApp phone number is attached to this WABA. Add one in Meta Business Manager first.' });
         return;
@@ -114,15 +131,15 @@ whatsappOAuthRouter.post('/whatsapp/embedded/connect', authMiddleware(true), asy
 
     const credentials: Record<string, string> = {
       accessToken: systemToken,
-      phoneNumberId: resolvedPhoneNumberId,
+      phoneNumberId: resolvedPhoneNumberId ?? '',
       phoneNumber: resolvedPhoneNumber || '',
-      businessAccountId: wabaId,
+      businessAccountId: wabaIdResolved,
       displayPhoneNumber: resolvedPhoneNumber || '',
-      wabaId,
+      wabaId: wabaIdResolved,
       businessName: businessName || waba.name || '',
     };
 
-    const name = channelName || `WhatsApp — ${businessName || waba.name || resolvedPhoneNumber || wabaId}`;
+    const name = channelName || `WhatsApp — ${businessName || waba.name || resolvedPhoneNumber || wabaIdResolved}`;
 
     const encryptedCredentials = encryptCredentials(credentials);
 
