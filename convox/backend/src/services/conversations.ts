@@ -400,8 +400,8 @@ export async function sendMessage(
   const sender = senderData.rows[0] ?? { display_name: 'Agent', email: '' };
 
   const result = await pg.query<MessageRow>(
-    `INSERT INTO messages (conversation_id, direction, body, html_body, sender_data, workspace_id, is_private)
-     VALUES ($1, $2, $3, $4, $5, $6, $7)
+    `INSERT INTO messages (conversation_id, direction, body, html_body, sender_data, workspace_id, is_private, metadata)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
      RETURNING *`,
     [
       conversationId,
@@ -411,6 +411,9 @@ export async function sendMessage(
       JSON.stringify({ name: sender.display_name, email: sender.email }),
       workspaceId,
       payload.isPrivate ?? false,
+      // Attachments (Chatwoot parity): stored with the message as data URLs;
+      // read back by mapMessage.metadata.attachments.
+      JSON.stringify(payload.attachments?.length ? { attachments: payload.attachments } : {}),
     ],
   );
 

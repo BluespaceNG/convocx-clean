@@ -14,6 +14,7 @@ import {
   EmptyState,
 } from '@astryxdesign/core';
 import { api } from './api';
+import { uiIcon } from '../brand/uiIcons';
 import { AiSettingsDialog } from './AiSettingsDialog';
 import type { Conversation, Message } from './types';
 
@@ -87,7 +88,7 @@ interface ThreadProps {
   messages: Message[];
   loading: boolean;
   sending: boolean;
-  onSend: (body: string) => void;
+  onSend: (body: string, attachments?: Array<{ filename: string; contentType: string; dataBase64: string }>) => void;
   onBack?: () => void;
   canSend: boolean;
   onToggleStar?: () => void;
@@ -105,6 +106,13 @@ export function ConversationThread({ conversation, messages, loading, sending, o
   const [summaryError, setSummaryError] = useState<string | null>(null);
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [aiSettingsOpen, setAiSettingsOpen] = useState(false);
+  const [attachments, setAttachments] = useState<Array<{ filename: string; contentType: string; dataBase64: string; fileType: string; dataUrl: string }>>([]);
+  const [emojiOpen, setEmojiOpen] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const taRef = useRef<HTMLTextAreaElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
 
   useEffect(() => {
     if (listRef.current) {
@@ -119,7 +127,119 @@ export function ConversationThread({ conversation, messages, loading, sending, o
     setSummary(null);
     setSummaryError(null);
     setSummaryOpen(false);
+    setAttachments([]);
+    setEmojiOpen(false);
   }, [conversation?.id]);
+
+  // ── Composer helpers (Chatwoot rich-text parity) ────────────────────
+  const taSelection = () => {
+    const ta = taRef.current;
+    if (!ta) return { start: draft.length, end: draft.length };
+    return { start: ta.selectionStart ?? draft.length, end: ta.selectionEnd ?? draft.length };
+  };
+
+  const setDraftWithFocus = (value: string, selStart: number, selEnd: number) => {
+    setDraft(value);
+    requestAnimationFrame(() => {
+      const ta = taRef.current;
+      if (ta) {
+        ta.focus();
+        ta.setSelectionRange(selStart, selEnd);
+      }
+    });
+  };
+
+  const wrapSelection = (before: string, after = before, placeholder = '') => {
+    const { start, end } = taSelection();
+    const sel = draft.slice(start, end) || placeholder;
+    const value = `${draft.slice(0, start)}${before}${sel}${after}${draft.slice(end)}`;
+    setDraftWithFocus(value, start + before.length, start + before.length + sel.length);
+  };
+
+  const prefixLines = (prefix: string) => {
+    const { start, end } = taSelection();
+    const block = draft.slice(start, end) || draft; // no selection → whole draft
+    const offset = draft.slice(0, start).length - (draft.slice(start, end) ? 0 : start);
+    void offset;
+    const lines = block.split('\n').map((l) => (l.startsWith(prefix) ? l : `${prefix}${l}`)).join('\n');
+    const value = draft.slice(start, end) !== ''
+      ? `${draft.slice(0, start)}${lines}${draft.slice(end)}`
+      : `${draft}${draft && !draft.endsWith('\n') ? '\n' : ''}${lines}`;
+    setDraftWithFocus(value, start, start + lines.length);
+  };
+
+  const insertAtCursor = (text: string) => {
+    const { start, end } = taSelection();
+    const value = `${draft.slice(0, start)}${text}${draft.slice(end)}`;
+    setDraftWithFocus(value, start + text.length, start + text.length);
+  };
+
+  const submit = () => {
+    if (!draft.trim() && attachments.length === 0) return;
+    onSend(
+      draft.trim(),
+      attachments.length
+        ? attachments.map((a) => ({ filename: a.filename, contentType: a.contentType, dataBase64: a.dataBase64 }))
+        : undefined,
+    );
+    setDraft('');
+    setAttachments([]);
+    setEmojiOpen(false);
+  };
+
+  const addFiles = (files: FileList | null) => {
+    if (!files) return;
+    Array.from(files).slice(0, 5).forEach((file) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const dataUrl = String(reader.result ?? '');
+        const base64 = dataUrl.split(',')[1] ?? '';
+        setAttachments((prev) => [...prev, {
+          filename: file.name,
+          contentType: file.type || 'application/octet-stream',
+          dataBase64: base64,
+          fileType: file.type.startsWith('image/') ? 'image' : file.type.startsWith('audio/') ? 'audio' : file.type.startsWith('video/') ? 'video' : 'file',
+          dataUrl,
+        }]);
+      };
+      reader.readAsDataURL(file);
+    });
+  };
+
+  const toggleRecording = async () => {
+    if (recording && recorderRef.current) {
+      recorderRef.current.stop();
+      setRecording(false);
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const recorder = new MediaRecorder(stream);
+      chunksRef.current = [];
+      recorder.ondataavailable = (e) => chunksRef.current.push(e.data);
+      recorder.onstop = () => {
+        const blob = new Blob(chunksRef.current, { type: recorder.mimeType || 'audio/webm' });
+        const reader = new FileReader();
+        reader.onload = () => {
+          const dataUrl = String(reader.result ?? '');
+          setAttachments((prev) => [...prev, {
+            filename: `voice-note-${Date.now()}.webm`,
+            contentType: blob.type || 'audio/webm',
+            dataBase64: dataUrl.split(',')[1] ?? '',
+            fileType: 'audio',
+            dataUrl,
+          }]);
+        };
+        reader.readAsDataURL(blob);
+        stream.getTracks().forEach((tr) => tr.stop());
+      };
+      recorder.start();
+      recorderRef.current = recorder;
+      setRecording(true);
+    } catch {
+      // mic denied — no-op (composer stays usable)
+    }
+  };
 
   const suggestReply = async () => {
     if (!conversation) return;
@@ -297,7 +417,20 @@ export function ConversationThread({ conversation, messages, loading, sending, o
                         />
                       }
                     >
-                      {m.body || ''}
+                      {(m.body || '')}
+                      {/* Attachments (Chatwoot parity): images inline, audio
+                          playable, other files as download chips. */}
+                      {(m.metadata as { attachments?: Array<{ fileType: string; dataUrl: string; name?: string; fileSize?: number }> } | undefined)?.attachments?.length ? (
+                        <div className="ccx-msg__attachments">
+                          {((m.metadata as { attachments?: Array<{ fileType: string; dataUrl: string; name?: string; fileSize?: number }> }).attachments ?? []).map((a, i) => (
+                            a.fileType === 'image'
+                              ? <img key={i} className="ccx-msg__attachment-img" src={a.dataUrl} alt={a.name ?? 'attachment'} />
+                              : a.fileType === 'audio'
+                                ? <audio key={i} className="ccx-msg__attachment-audio" controls src={a.dataUrl} />
+                                : <a key={i} className="ccx-msg__attachment-file" href={a.dataUrl} download={a.name}>{uiIcon('paperclip', 13)}{a.name ?? 'attachment'}</a>
+                          ))}
+                        </div>
+                      ) : null}
                     </ChatMessageBubble>
                   </ChatMessage>
                 </Fragment>
@@ -346,14 +479,97 @@ export function ConversationThread({ conversation, messages, loading, sending, o
         <ChatComposer
           value={draft}
           onChange={setDraft}
-          onSubmit={(value: string) => {
-            onSend(value);
-            setDraft('');
-          }}
+          onSubmit={() => submit()}
           isDisabled={!canSend || sending}
-          placeholder={canSend ? 'Type your reply…' : 'Reconnecting…'}
+          placeholder={
+            privateNote
+              ? 'Private note — only your team sees this. @mention teammates.'
+              : canSend
+                ? "Shift + enter for a new line. Start with '/' for a canned response."
+                : 'Reconnecting…'
+          }
           density="compact"
+          className={privateNote ? 'ccx-composer--note' : undefined}
           status={sending ? { type: 'warning', message: 'Sending…' } : undefined}
+          /* Rich-text formatting (Chatwoot parity): selection wrapping. */
+          headerActions={
+            <div className="ccx-composer__fmt" role="toolbar" aria-label="Formatting">
+              <button type="button" className="ccx-composer__fmt-btn ccx-composer__fmt-btn--bold" title="Bold" onClick={() => wrapSelection('**')} data-testid="composer-bold">{uiIcon('bold', 14)}</button>
+              <button type="button" className="ccx-composer__fmt-btn ccx-composer__fmt-btn--italic" title="Italic" onClick={() => wrapSelection('_')} data-testid="composer-italic">{uiIcon('italic', 14)}</button>
+              <button type="button" className="ccx-composer__fmt-btn" title="Link" onClick={() => wrapSelection('[', '](https://)', 'label')} data-testid="composer-link">{uiIcon('link', 14)}</button>
+              <button type="button" className="ccx-composer__fmt-btn" title="Quote" onClick={() => prefixLines('> ')} data-testid="composer-quote">{uiIcon('quote', 14)}</button>
+              <button type="button" className="ccx-composer__fmt-btn" title="Bulleted list" onClick={() => prefixLines('- ')} data-testid="composer-ul">{uiIcon('listUl', 14)}</button>
+              <button type="button" className="ccx-composer__fmt-btn" title="Numbered list" onClick={() => { let n = 1; const { start, end } = taSelection(); const block = draft.slice(start, end) || draft; const lines = block.split('\n').map((l) => (l.startsWith(`${n}. `) ? l : `${n++}. ${l}`)).join('\n'); const value = draft.slice(start, end) !== '' ? `${draft.slice(0, start)}${lines}${draft.slice(end)}` : `${draft}${draft && !draft.endsWith('\n') ? '\n' : ''}${lines}`; setDraftWithFocus(value, start, start + lines.length); }} data-testid="composer-ol">{uiIcon('listOl', 14)}</button>
+              <button type="button" className="ccx-composer__fmt-btn" title="Code" onClick={() => wrapSelection('`')} data-testid="composer-code">{uiIcon('code', 14)}</button>
+            </div>
+          }
+          /* Attachments preview drawer (Chatwoot parity). */
+          drawer={attachments.length > 0 ? (
+            <div className="ccx-composer__drawer" data-testid="composer-attachments">
+              {attachments.map((a, i) => (
+                <span className="ccx-composer__chip" key={`${a.filename}-${i}`}>
+                  {a.fileType === 'image' && a.dataUrl ? <img src={a.dataUrl} alt={a.filename} /> : <span className="ccx-composer__chip-icon">{uiIcon(a.fileType === 'audio' ? 'mic' : 'paperclip', 13)}</span>}
+                  <span className="ccx-composer__chip-name" title={a.filename}>{a.fileType === 'audio' ? 'Voice note' : a.filename}</span>
+                  <button type="button" aria-label={`Remove ${a.filename}`} onClick={() => setAttachments((prev) => prev.filter((_, j) => j !== i))}>×</button>
+                </span>
+              ))}
+            </div>
+          ) : undefined}
+          /* Left footer: emoji · attach · voice · AI (Chatwoot footer parity). */
+          footerActions={
+            <div className="ccx-composer__tools" role="toolbar" aria-label="Composer tools">
+              <div className="ccx-composer__emoji-wrap">
+                <button type="button" className="ccx-composer__tool" title="Emoji" aria-label="Emoji" onClick={() => setEmojiOpen((v) => !v)} data-testid="composer-emoji">{uiIcon('emoji', 17)}</button>
+                {emojiOpen && (
+                  <div className="ccx-composer__emoji" data-testid="composer-emoji-panel">
+                    {['👍','🙏','😊','🎉','❤️','😂','😮','😢','🔥','✅','❌','⚡','🚀','👏','💯','🤝','👀','🙏🏽','😅','🥳','💡','📎','📞','📧','⏰','📌','🔒','🤖','🫶','🌟','🛠️','📞'].map((e) => (
+                      <button key={e} type="button" className="ccx-composer__emoji-item" onClick={() => { insertAtCursor(e); setEmojiOpen(false); }}>{e}</button>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <button type="button" className="ccx-composer__tool" title="Attach file" aria-label="Attach file" onClick={() => fileInputRef.current?.click()} data-testid="composer-attach">{uiIcon('paperclip', 17)}</button>
+              <button type="button" className={`ccx-composer__tool${recording ? ' is-recording' : ''}`} title={recording ? 'Stop recording' : 'Record voice note'} aria-label="Voice note" onClick={() => void toggleRecording()} data-testid="composer-voice">{uiIcon('mic', 17)}</button>
+              <button type="button" className="ccx-composer__tool ccx-composer__tool--ai" title="AI suggest reply" aria-label="AI assist" onClick={() => void suggestReply()} data-testid="composer-ai">{uiIcon('sparkles', 17)}<span>AI</span></button>
+              {suggestError && <span className="ccx-thread__composer-note">{suggestError}</span>}
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                style={{ display: 'none' }}
+                onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }}
+                aria-hidden="true"
+              />
+            </div>
+          }
+          /* Custom input: cursor-aware rich text + Ctrl/Cmd+Enter shortcut. */
+          input={
+            <textarea
+              ref={taRef}
+              className="ccx-composer__input"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                  e.preventDefault();
+                  submit();
+                }
+              }}
+              disabled={!canSend || sending}
+              rows={3}
+              data-testid="composer-input"
+            />
+          }
+          sendButton={
+            <Button
+              label={privateNote ? 'Add note' : 'Send'}
+              variant="primary"
+              size="sm"
+              isDisabled={!canSend || sending || (!draft.trim() && attachments.length === 0)}
+              onClick={() => submit()}
+              data-testid="composer-send"
+            />
+          }
         />
       </div>
     </div>

@@ -120,7 +120,13 @@ export function useInbox(token: string | null) {
     }
   }, [fetchMessages]);
 
-  const sendMessage = useCallback(async (body: string, opts?: { isPrivate?: boolean }) => {
+  const sendMessage = useCallback(async (
+    body: string,
+    opts?: {
+      isPrivate?: boolean;
+      attachments?: Array<{ filename: string; contentType: string; dataBase64: string }>;
+    },
+  ) => {
     if (!selectedId) return null;
     try {
       const msg = await api.sendMessage(selectedId, body, opts);

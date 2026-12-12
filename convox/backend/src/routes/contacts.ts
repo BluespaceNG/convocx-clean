@@ -23,6 +23,20 @@ const contactPatchSchema = z.object({
   name: z.string().min(1).max(255).optional(),
   email: z.string().email().nullable().optional(),
   phone: z.string().max(50).nullable().optional(),
+  /** Chatwoot ContactInfo parity: job title, company, location and social
+   *  links ride in additional_attributes (no dedicated columns). */
+  title: z.string().max(255).nullable().optional(),
+  company: z.string().max(255).nullable().optional(),
+  location: z.string().max(255).nullable().optional(),
+  avatarUrl: z.string().url().max(2048).nullable().optional(),
+  socialLinks: z
+    .object({
+      facebook: z.string().max(255).optional(),
+      twitter: z.string().max(255).optional(),
+      linkedin: z.string().max(255).optional(),
+      github: z.string().max(255).optional(),
+    })
+    .optional(),
 });
 
 // GET /api/contacts?search= — unified people across channels (aggregated identities).
@@ -132,13 +146,28 @@ contactsRouter.patch('/:id', validate(contactPatchSchema), async (req: Authentic
   const auth = req.auth!;
   const pg: Pool = req.app.locals.pg as Pool;
   try {
-    const { name, email, phone } = req.body as { name?: string; email?: string | null; phone?: string | null };
+    const { name, email, phone, title, company, location, avatarUrl, socialLinks } = req.body as {
+      name?: string; email?: string | null; phone?: string | null;
+      title?: string | null; company?: string | null; location?: string | null;
+      avatarUrl?: string | null; socialLinks?: Record<string, string | undefined>;
+    };
     const sets: string[] = ['updated_at = NOW()'];
     const values: unknown[] = [req.params.id, auth.accountId, auth.workspaceId ?? null];
     let i = 3;
     if (name !== undefined) { sets.push(`name = $${i++}`); values.push(name.slice(0, 255)); }
     if (email !== undefined) { sets.push(`email = $${i++}`); values.push(email); }
     if (phone !== undefined) { sets.push(`phone = $${i++}`); values.push(phone); }
+    if (avatarUrl !== undefined) { sets.push(`avatar_url = $${i++}`); values.push(avatarUrl); }
+    if (title !== undefined || company !== undefined || location !== undefined || socialLinks !== undefined) {
+      // Merge into additional_attributes (jsonb || keeps unrelated keys).
+      sets.push(`additional_attributes = additional_attributes || $${i++}::jsonb`);
+      values.push(JSON.stringify({
+        ...(title !== undefined ? { title } : {}),
+        ...(company !== undefined ? { company } : {}),
+        ...(location !== undefined ? { location } : {}),
+        ...(socialLinks !== undefined ? { social: socialLinks } : {}),
+      }));
+    }
     const { rows } = await pg.query(
       `UPDATE contacts SET ${sets.join(', ')} WHERE id = $1 AND workspace_id = $3 RETURNING *`,
       values,
@@ -151,6 +180,29 @@ contactsRouter.patch('/:id', validate(contactPatchSchema), async (req: Authentic
   } catch (err) {
     logger.error({ err }, 'Failed to update contact');
     res.status(500).json({ error: 'Failed to update contact' });
+  }
+});
+
+// DELETE /api/contacts/:id — Chatwoot delete-contact parity. The contact card
+// is auto-resolved from message metadata, so deleting only removes the
+// CRM card + identities; future inbound recreates it.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+contactsRouter.delete('/:id', async (req: AuthenticatedRequest, res: Response) => {
+  const auth = req.auth!;
+  const pg: Pool = req.app.locals.pg as Pool;
+  try {
+    const { rowCount } = await pg.query(
+      'DELETE FROM contacts WHERE id = $1 AND workspace_id IS NOT DISTINCT FROM $2::uuid',
+      [req.params.id, auth.workspaceId ?? null],
+    );
+    if (rowCount === 0) {
+      res.status(404).json({ error: 'Contact not found' });
+      return;
+    }
+    res.json({ deleted: true });
+  } catch (err) {
+    logger.error({ err }, 'Failed to delete contact');
+    res.status(500).json({ error: 'Failed to delete contact' });
   }
 });
 

@@ -114,6 +114,9 @@ export interface SendMessagePayload {
   direction?: MessageDirection;
   /** LibreDesk parity: internal note, never sent to the provider. */
   isPrivate?: boolean;
+  /** Chatwoot parity: images/audio/video/files persisted with the message
+   *  (metadata.attachments); text still goes to the provider as the caption. */
+  attachments?: Array<{ fileType: string; dataUrl: string; name?: string; extension?: string; fileSize?: number }>;
 }
 
 export interface UpdateConversationPayload {
