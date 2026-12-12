@@ -130,6 +130,7 @@ describe('ingestWhatsAppEvent', () => {
     expect(res.created).toBe(true);
     expect(published.sort()).toEqual([
       'account:acct-1:updates',
+      'account:acct-1:updates',
       'conversation:convo-1:messages',
       'conversation:convo-1:updates',
     ]);

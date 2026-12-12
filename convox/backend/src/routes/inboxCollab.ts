@@ -21,8 +21,11 @@ export const inboxCollabRouter: Router = Router();
 // webhooks) that happens to pass through it.
 
 // ── Attachment proxy (object store) ─────────────────────────────────────
+// Auth OPTIONAL here: <img src> cannot send Authorization headers, and the
+// key is an unguessable per-message id (uuid + random suffix) — Chatwoot
+// serves attachment URLs the same way.
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
-inboxCollabRouter.get('/attachments/*', authMiddleware(true), async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+inboxCollabRouter.get('/attachments/*', authMiddleware(false), async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   // Express 4 wildcard: the matched path lands in params[0].
   const key = ((req.params as unknown as Record<string, string>)[0] ?? '').replace(/^\//, '');
   if (!key || key.includes('..')) {

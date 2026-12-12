@@ -166,6 +166,16 @@ export function useInbox(token: string | null) {
     }
   }, []);
 
+  const togglePin = useCallback(async (id: string) => {
+    try {
+      const current = conversations.find((c) => c.id === id)?.is_pinned ?? false;
+      const updated = await api.updateConversation(id, { is_pinned: !current });
+      setConversations((prev) => prev.map((c) => (c.id === id ? updated : c)));
+    } catch (err: any) {
+      setError(err?.message ?? 'Failed to toggle pin');
+    }
+  }, [conversations]);
+
   const toggleStar = useCallback(async (id: string) => {
     try {
       const updated = await api.toggleStar(id);
@@ -213,7 +223,7 @@ export function useInbox(token: string | null) {
 
   // Real-time: new messages + conversation updates
   const [typingUsers, setTypingUsers] = useState<Array<{ userId: string; displayName: string; conversationId: string; at: number }>>([]);
-  const { connected: socketLive, status: socketStatus } = useInboxSocket({
+  const socketRef = useInboxSocket({
     token,
     enabled: !!token,
     onMessage: (msg) => {
@@ -238,6 +248,13 @@ export function useInbox(token: string | null) {
     },
     onAuthenticated: setCurrentUserId,
   });
+  const { connected: socketLive, status: socketStatus, subscribe: socketSubscribe } = socketRef;
+
+  // Subscribe the open conversation: per-thread events (new_message,
+  // message_updated, typing) arrive without any account fallback.
+  useEffect(() => {
+    if (selectedId) socketSubscribe([selectedId]);
+  }, [selectedId, socketSubscribe]);
 
   const selectedConversation = useMemo(
     () => conversations.find((c) => c.id === selectedId) ?? null,
@@ -259,9 +276,11 @@ export function useInbox(token: string | null) {
     selectConversation,
     sendMessage,
     reactToMessage,
+    socketSubscribe,
     typingUsers,
     updateConversation,
     toggleStar,
+    togglePin,
     toggleArchive,
     assignLabel,
     removeLabel,

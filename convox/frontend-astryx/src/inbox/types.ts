@@ -29,6 +29,7 @@ export interface Conversation {
   workspace_id?: string | null;
   is_archived: boolean;
   is_starred: boolean;
+  is_pinned: boolean;
   unread_count?: number;
   last_read_at?: string | null;
   labels?: ConversationLabel[];

@@ -33,6 +33,7 @@ interface ConversationRow {
   workspace_id: string | null;
   is_archived: boolean;
   is_starred: boolean;
+  is_pinned: boolean;
   last_read_at: string | null;
   created_at: string;
   updated_at: string;
@@ -73,6 +74,7 @@ function mapConversation(row: ConversationRow): Conversation {
     workspace_id: row.workspace_id,
     is_archived: row.is_archived,
     is_starred: row.is_starred,
+    is_pinned: row.is_pinned,
     last_read_at: row.last_read_at,
     created_at: row.created_at,
     updated_at: row.updated_at,
@@ -252,7 +254,8 @@ const conditions: string[] = ['c.account_id = $1', 'c.workspace_id IS NOT DISTIN
 
   const queryValues = [...values];
 
-  let orderClause = 'c.last_message_at DESC NULLS LAST, c.created_at DESC';
+  // Pinned conversations float to the top (Chatwoot pin-to-top parity).
+  let orderClause = 'c.is_pinned DESC, c.last_message_at DESC NULLS LAST, c.created_at DESC';
   if (search) {
     orderClause = `ts_rank(c.search_vector, websearch_to_tsquery('english', $${queryValues.length + 1})) DESC, ` + orderClause;
     queryValues.push(search);
@@ -457,6 +460,10 @@ export async function updateConversation(
   if (payload.is_starred !== undefined) {
     sets.push(`is_starred = $${paramIndex++}`);
     values.push(payload.is_starred);
+  }
+  if (payload.is_pinned !== undefined) {
+    sets.push(`is_pinned = $${paramIndex++}`);
+    values.push(payload.is_pinned);
   }
 
   if (sets.length === 1) {

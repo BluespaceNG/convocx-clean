@@ -92,6 +92,7 @@ export function InboxPage({ mode }: InboxPageProps) {
           filters={inbox.filters}
           onFiltersChange={(f) => inbox.setFilters((prev) => ({ ...prev, ...f }))}
           onSelect={inbox.selectConversation}
+          onTogglePin={(id) => inbox.togglePin(id)}
           onRetry={inbox.fetchConversations}
         />
 

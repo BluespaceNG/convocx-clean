@@ -337,6 +337,9 @@ export async function ingestMetaEvent(
       redis.publish(`conversation:${conversationId}:messages`, msgEvent),
       redis.publish(`conversation:${conversationId}:updates`, convoEvent),
       redis.publish(`account:${channel.account_id}:updates`, convoEvent),
+      // Account-channel new_message: clients that never subscribed to the
+      // conversation channel (open thread) still append the message live.
+      redis.publish(`account:${channel.account_id}:updates`, msgEvent),
     ].map((p) => Promise.resolve(p).catch((e) => logger.error({ err: e }, 'Meta webhook Redis publish failed'))));
   }
 

@@ -121,14 +121,31 @@ export function useInboxSocket({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [connect]);
 
-  return { connected: status === 'live', status };
+  /** Subscribe the open conversation so per-thread events (new_message,
+   *  message_updated, typing) reach the client even without the account
+   *  fallback. Re-sends automatically after reconnects. */
+  const subscribedRef = useRef<string[]>([]);
+  const sendSubscriptions = useCallback(() => {
+    if (wsRef.current?.readyState === WebSocket.OPEN && subscribedRef.current.length > 0) {
+      wsRef.current.send(JSON.stringify({ type: 'subscribe', conversationIds: subscribedRef.current }));
+    }
+  }, []);
+  const subscribe = useCallback((conversationIds: string[]) => {
+    subscribedRef.current = conversationIds;
+    sendSubscriptions();
+  }, []);
+  // After every (re)connect, re-establish subscriptions once authenticated.
+  useEffect(() => {
+    if (status === 'live') sendSubscriptions();
+  }, [status, sendSubscriptions]);
+
+  return { connected: status === 'live', status, subscribe };
 }
 
 export function subscribeToConversations(ws: WebSocket | null, conversationIds: string[]) {
   if (!ws || ws.readyState !== WebSocket.OPEN || conversationIds.length === 0) return;
   ws.send(JSON.stringify({ type: 'subscribe', conversationIds }));
 }
-
 export function useInboxSocketHelpers() {
   return { getToken };
 }

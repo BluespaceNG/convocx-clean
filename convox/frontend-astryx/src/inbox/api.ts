@@ -302,6 +302,7 @@ export const api = {
     assigned_to?: string | null;
     is_archived?: boolean;
     is_starred?: boolean;
+    is_pinned?: boolean;
   }): Promise<Conversation> {
     return request<Conversation>(`/api/conversations/${encodeURIComponent(id)}`, {
       method: 'PATCH',
