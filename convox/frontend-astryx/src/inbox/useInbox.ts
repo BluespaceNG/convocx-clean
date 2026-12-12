@@ -144,6 +144,17 @@ export function useInbox(token: string | null) {
     }
   }, [selectedId]);
 
+  const reactToMessage = useCallback(async (conversationId: string, messageId: string, emoji: string | null) => {
+    try {
+      const res = await api.sendReaction(conversationId, messageId, emoji);
+      setMessages((prev) => prev.map((m) => (m.id === messageId ? { ...m, metadata: { ...(m.metadata ?? {}), agentReaction: res.reaction } } : m)));
+      return res;
+    } catch (err: any) {
+      setError(err?.message ?? 'Reaction failed');
+      return null;
+    }
+  }, []);
+
   const updateConversation = useCallback(async (id: string, patch: Parameters<typeof api.updateConversation>[1]) => {
     try {
       const updated = await api.updateConversation(id, patch);
@@ -201,6 +212,7 @@ export function useInbox(token: string | null) {
   }, []);
 
   // Real-time: new messages + conversation updates
+  const [typingUsers, setTypingUsers] = useState<Array<{ userId: string; displayName: string; conversationId: string; at: number }>>([]);
   const { connected: socketLive, status: socketStatus } = useInboxSocket({
     token,
     enabled: !!token,
@@ -211,6 +223,15 @@ export function useInbox(token: string | null) {
         setNotifications((prev) => (prev.some((n) => n.id === msg.id) ? prev : [...prev, msg]));
         setConversations((prev) => prev.map((c) => (c.id === msg.conversation_id ? { ...c, unread_count: (c.unread_count ?? 0) + 1 } : c)));
       }
+    },
+    onMessageUpdate: (msg) => {
+      setMessages((prev) => prev.map((m) => (m.id === msg.id ? { ...m, ...msg } : m)));
+    },
+    onTyping: (typing) => {
+      if (typing.userId === currentUserId) return;
+      setTypingUsers((prev) => [...prev.filter((u) => u.userId !== typing.userId && Date.now() - u.at < 4000), typing]);
+      // prune stale entries
+      setTimeout(() => setTypingUsers((prev) => prev.filter((u) => Date.now() - u.at < 4000)), 4200);
     },
     onConversationUpdate: (conv) => {
       setConversations((prev) => prev.map((c) => (c.id === conv.id ? { ...c, ...conv } : c)));
@@ -237,6 +258,8 @@ export function useInbox(token: string | null) {
     setFilters,
     selectConversation,
     sendMessage,
+    reactToMessage,
+    typingUsers,
     updateConversation,
     toggleStar,
     toggleArchive,

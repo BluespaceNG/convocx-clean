@@ -32,6 +32,7 @@ export const PLAN_LEVEL: Record<PlanTier, number> = {
   starter: 0,
   growth: 1,
   business: 2,
+  unlimited: 3,
 };
 
 export const PLAN_LIMITS: Record<PlanTier, {
@@ -57,6 +58,13 @@ export const PLAN_LIMITS: Record<PlanTier, {
   },
   business: {
     level: 2,
+    channels: Infinity,
+    conversationsPerDay: Infinity,
+    users: Infinity,
+    features: ['unified_inbox', 'analytics', 'canned_responses', 'custom_branding', 'priority_support', 'api_access'],
+  },
+  unlimited: {
+    level: 3,
     channels: Infinity,
     conversationsPerDay: Infinity,
     users: Infinity,

@@ -84,24 +84,25 @@ function pgWithChannels(channels: Array<{ creds: Record<string, unknown>; id?: s
 }
 
 describe('findMetaChannel', () => {
-  const event = { senderId: 'u', pageId: 'page-9', messageId: 'm', text: 'hi', timestamp: 1, object: 'page' as const };
+  const event = { kind: 'message' as const, senderId: 'u', pageId: 'page-9', messageId: 'm', text: 'hi', attachments: [], timestamp: 1, object: 'page' as const };
+  const pageId = 'page-9';
   it('matches by pageId', async () => {
     const pg = pgWithChannels([{ creds: { pageId: 'page-9', pageAccessToken: 't' } }]);
-    expect((await findMetaChannel(pg, event))?.id).toBe('ch-0');
+    expect((await findMetaChannel(pg, pageId))?.id).toBe('ch-0');
   });
   it('matches by instagramPageId', async () => {
     const pg = pgWithChannels([{ creds: { pageId: 'other', instagramPageId: 'ig-7', pageAccessToken: 't' } }]);
-    expect(await findMetaChannel(pg, { ...event, pageId: 'ig-7' })).not.toBeNull();
+    expect(await findMetaChannel(pg, 'ig-7')).not.toBeNull();
   });
   it('returns null for unknown pages', async () => {
     const pg = pgWithChannels([{ creds: { pageId: 'other', pageAccessToken: 't' } }]);
-    expect(await findMetaChannel(pg, event)).toBeNull();
+    expect(await findMetaChannel(pg, 'unknown-page')).toBeNull();
   });
 });
 
 describe('ingestMetaEvent', () => {
   const channel = { id: 'ch-1', name: 'Messenger', platform: 'facebook', account_id: 'acct-1', workspace_id: null, credentials: {} };
-  const event = { senderId: 'user-1', pageId: 'page-9', messageId: 'mid-1', text: 'Hello', timestamp: 1790000000000, object: 'page' as const };
+  const event = { kind: 'message' as const, senderId: 'user-1', pageId: 'page-9', messageId: 'mid-1', text: 'Hello', attachments: [], timestamp: 1790000000000, object: 'page' as const };
 
   function pgMock() {
     const store = { convos: new Map<string, string>(), messages: new Set<string>() };

@@ -41,7 +41,9 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
   const [editCompany, setEditCompany] = useState('');
   const [editLocation, setEditLocation] = useState('');
   const [editSocial, setEditSocial] = useState({ facebook: '', twitter: '', linkedin: '', github: '' });
-  const [linkId, setLinkId] = useState('');
+  const [linkQuery, setLinkQuery] = useState('');
+  const [linkResults, setLinkResults] = useState<Array<{ id: string; name: string; email?: string | null }>>([]);
+  const [linkSearching, setLinkSearching] = useState(false);
   const [macros, setMacros] = useState<Macro[]>([]);
   const [macroName, setMacroName] = useState('');
   const composerInputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -141,12 +143,11 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
     }
   };
 
-  const linkContact = async () => {
-    if (!detail || !linkId.trim()) return;
+  const linkContact = async (targetId: string) => {
+    if (!detail || !targetId.trim()) return;
     try {
-      const res = await api.linkContacts(detail.id, linkId.trim());
+      const res = await api.linkContacts(detail.id, targetId.trim());
       toast({ body: 'Contacts linked — one person now' });
-      setLinkId('');
       setMerging(false);
       setDetail((prev) => {
         if (!prev) return prev;
@@ -160,6 +161,21 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
       toast({ body: err instanceof Error ? err.message : 'Could not link contacts', type: 'error' });
     }
   };
+
+  // Merge search (Chatwoot merge-contact parity): searchable list of existing
+  // people instead of pasting a raw UUID.
+  useEffect(() => {
+    if (!merging) return;
+    const q = linkQuery.trim();
+    const t = setTimeout(() => {
+      setLinkSearching(true);
+      api.listContacts(q || undefined)
+        .then((r) => setLinkResults(r.contacts.filter((c) => c.id !== detail?.id).slice(0, 8)))
+        .catch(() => setLinkResults([]))
+        .finally(() => setLinkSearching(false));
+    }, 250);
+    return () => clearTimeout(t);
+  }, [linkQuery, merging, detail?.id]);
 
   const deleteContact = async () => {
     if (!detail) return;
@@ -388,12 +404,24 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
 
             {merging && (
               <div className="ccx-contact__edit" data-testid="contact-merge-form">
-                <TextInput label="Other contact ID" value={linkId} onChange={setLinkId} placeholder="Paste contact id from Contacts & CRM" />
-                <div className="ccx-contact__row">
-                  <Button label="Merge" variant="primary" size="sm" onClick={() => void linkContact()} data-testid="contact-link" isDisabled={!linkId.trim()} />
-                  <Button label="Cancel" variant="ghost" size="sm" onClick={() => setMerging(false)} />
+                <TextInput label="Search existing contacts" value={linkQuery} onChange={setLinkQuery} placeholder="Name, email or phone…" />
+                <div className="ccx-contact__merge-results" data-testid="contact-merge-results">
+                  {linkSearching && <div className="ccx-contact__empty">Searching…</div>}
+                  {!linkSearching && linkResults.length === 0 && <div className="ccx-contact__empty">No matching contacts.</div>}
+                  {linkResults.map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      className="ccx-contact__merge-row"
+                      onClick={() => void linkContact(c.id)}
+                      data-testid={`contact-merge-option-${c.id}`}
+                    >
+                      <span className="ccx-contact__merge-name">{c.name}</span>
+                      {c.email && <span className="ccx-contact__merge-email">{c.email}</span>}
+                    </button>
+                  ))}
                 </div>
-                <p className="ccx-contact__hint">Linking merges both cards into this person — conversations stay put.</p>
+                <p className="ccx-contact__hint">Merging folds both cards into one person — conversations stay put.</p>
               </div>
             )}
           </div>

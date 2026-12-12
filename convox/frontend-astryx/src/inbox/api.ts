@@ -198,6 +198,22 @@ export const api = {
     return request<PaginatedResponse<Message>>(`/api/conversations/${encodeURIComponent(id)}/messages`);
   },
 
+  // Agent emoji reaction (Chatwoot parity): reacts on the provider + stores
+  sendReaction(conversationId: string, messageId: string, emoji: string | null): Promise<{ ok: boolean; reaction: string | null }> {
+    return request(`/api/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/reaction`, {
+      method: 'POST',
+      body: JSON.stringify({ emoji }),
+    });
+  },
+
+  // Typing broadcast (collision detection: other agents see "<name> is typing…")
+  sendTyping(conversationId: string, displayName: string): Promise<{ ok: boolean }> {
+    return request(`/api/conversations/${encodeURIComponent(conversationId)}/typing`, {
+      method: 'POST',
+      body: JSON.stringify({ displayName }),
+    });
+  },
+
   sendMessage(id: string, body: string, opts?: {
     isPrivate?: boolean;
     attachments?: Array<{ filename: string; contentType: string; dataBase64: string }>;

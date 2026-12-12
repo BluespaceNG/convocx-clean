@@ -5,7 +5,7 @@ import { Pool } from 'pg';
 
 const PAYSTACK_BASE = 'https://api.paystack.co';
 
-export type PlanTier = 'starter' | 'growth' | 'business';
+export type PlanTier = 'starter' | 'growth' | 'business' | 'unlimited';
 export type BillingInterval = 'month' | 'year';
 export type PlanStatus = 'active' | 'past_due' | 'canceled';
 
@@ -13,6 +13,7 @@ const PLAN_CODE_MAP: Record<PlanTier, Record<BillingInterval, string>> = {
   starter: { month: config.paystack.plans.starterMonthly, year: config.paystack.plans.starterAnnual },
   growth: { month: config.paystack.plans.growthMonthly, year: config.paystack.plans.growthAnnual },
   business: { month: config.paystack.plans.businessMonthly, year: config.paystack.plans.businessAnnual },
+  unlimited: { month: '', year: '' },
 };
 
 function getPlanCode(tier: PlanTier, interval: BillingInterval): string {

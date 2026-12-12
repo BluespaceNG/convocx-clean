@@ -8,9 +8,12 @@ import {
   parseMetaWebhookEvents,
   findMetaChannel,
   ingestMetaEvent,
+  applyMetaReaction,
+  applyMetaReceipt,
 } from '../services/metaWebhook';
 import {
   parseWhatsAppWebhookEvents,
+  parseWhatsAppStatusEvents,
   findWhatsAppChannel,
   ingestWhatsAppEvent,
 } from '../services/whatsappWebhook';
@@ -75,14 +78,23 @@ webhooksRouter.post('/meta', async (req: Request, res: Response) => {
     res.status(200).json({ received: true, events: events.length });
     for (const event of events) {
       try {
-        const channel = await findMetaChannel(pg, event);
+        const pageId = event.pageId;
+        const channel = await findMetaChannel(pg, pageId);
         if (!channel) {
-          logger.warn({ pageId: event.pageId }, 'Meta event for unknown page — channel not connected?');
+          logger.warn({ pageId }, 'Meta event for unknown page — channel not connected?');
           continue;
         }
-        const result = await ingestMetaEvent(pg, redis, channel, event);
-        if (result.created) {
-          logger.info({ channelId: channel.id, messageId: result.messageId }, 'Meta inbound message ingested');
+        if (event.kind === 'message') {
+          const result = await ingestMetaEvent(pg, redis, channel, event);
+          if (result.created) {
+            logger.info({ channelId: channel.id, messageId: result.messageId }, 'Meta inbound message ingested');
+          }
+        } else if (event.kind === 'reaction') {
+          const applied = await applyMetaReaction(pg, redis, channel, event);
+          if (applied) logger.info({ channelId: channel.id, mid: event.mid }, 'Meta reaction applied');
+        } else {
+          await applyMetaReceipt(pg, channel, event);
+          logger.info({ channelId: channel.id, receipt: event.receipt }, 'Meta receipt applied');
         }
       } catch (err) {
         logger.error({ err, pageId: event.pageId }, 'Meta event ingest failed');
@@ -133,7 +145,27 @@ webhooksRouter.post('/whatsapp', async (req: Request, res: Response) => {
       return;
     }
     const events = parseWhatsAppWebhookEvents(req.body);
-    res.status(200).json({ received: true, events: events.length });
+    const statusEvents = parseWhatsAppStatusEvents(req.body);
+    res.status(200).json({ received: true, events: events.length + statusEvents.length });
+    // Outbound receipts (WhatsApp statuses: sent/delivered/read) — Chatwoot
+    // read-receipt parity on the message timeline.
+    for (const st of statusEvents) {
+      try {
+        if (st.status === 'delivered') {
+          await pg.query(
+            "UPDATE messages SET delivered_at = COALESCE(delivered_at, to_timestamp($2)) WHERE external_id = $1 AND direction = 'outbound' AND delivered_at IS NULL",
+            [st.messageId, Math.floor(st.timestamp / 1000)],
+          );
+        } else if (st.status === 'read') {
+          await pg.query(
+            "UPDATE messages SET read_at = COALESCE(read_at, to_timestamp($2)), delivered_at = COALESCE(delivered_at, to_timestamp($2)) WHERE external_id = $1 AND direction = 'outbound'",
+            [st.messageId, Math.floor(st.timestamp / 1000)],
+          );
+        }
+      } catch (err) {
+        logger.warn({ err, wamid: st.messageId }, 'WhatsApp status update failed');
+      }
+    }
     for (const event of events) {
       try {
         const channel = await findWhatsAppChannel(pg, event);

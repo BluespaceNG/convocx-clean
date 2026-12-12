@@ -10,7 +10,8 @@ import type { Pool as PgPool } from 'pg';
 import { listConversations as localListConversations, getConversation as localGetConversation, updateConversation as localUpdateConversation, markConversationRead as localMarkConversationRead, sendMessage as localSendMessage, getMessages as localGetMessages } from '../services/conversations';
 import { sendEmailReply } from '../services/emailIngest';
 import { sendWhatsAppReply } from '../services/whatsappIngest';
-import { sendInstagramMessage, sendMessengerMessage } from '../services/metaGraph';
+import { storeAttachmentBestEffort } from '../services/objectStore';
+import { sendInstagramMessage, sendMessengerMessage, sendMetaAttachment, sendMetaReaction } from '../services/metaGraph';
 import { decryptCredentials } from '../utils/crypto';
 import type { Conversation } from '../models/conversations';
 import { validate } from '../validation';
@@ -177,21 +178,21 @@ conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (re
     const rawAttachments = (req.body as { attachments?: Array<{ filename?: string; contentType?: string; dataBase64?: string }> }).attachments;
     // Chatwoot parity: base64 attachments persist with the message as data
     // URLs under metadata.attachments (text still goes to the provider).
-    const attachments = (rawAttachments ?? [])
-      .filter((a): a is { filename: string; contentType: string; dataBase64: string } =>
-        Boolean(a) && typeof a.dataBase64 === 'string' && a.dataBase64.length > 0 && typeof a.contentType === 'string')
-      .map((a) => {
+    // Chatwoot parity: attachment bytes land in object storage (SeaweedFS);
+    // the message stores a proxied URL instead of a giant base64 blob.
+    const attachments: Array<{ fileType: string; dataUrl: string; name?: string; extension?: string; fileSize?: number }> = [];
+    for (const a of rawAttachments ?? []) {
+      if (!a || typeof a.dataBase64 !== 'string' || a.dataBase64.length === 0 || typeof a.contentType !== 'string') continue;
+      try {
+        const buffer = Buffer.from(a.dataBase64, 'base64');
         const extension = (a.filename ?? '').includes('.') ? (a.filename ?? '').split('.').pop() : undefined;
-        return {
-          fileType: a.contentType?.startsWith('image/') ? 'image'
-            : a.contentType?.startsWith('audio/') ? 'audio'
-            : a.contentType?.startsWith('video/') ? 'video' : 'file',
-          dataUrl: `data:${a.contentType};base64,${a.dataBase64}`,
-          name: a.filename,
-          extension,
-          fileSize: Math.round((a.dataBase64.length * 3) / 4),
-        };
-      });
+        const key = `inbox/${req.params.id}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${extension ?? 'bin'}`;
+        const stored = await storeAttachmentBestEffort(key, buffer, a.contentType, `data:${a.contentType};base64,${a.dataBase64}`, a.filename);
+        attachments.push(stored);
+      } catch {
+        continue;
+      }
+    }
     const messageBody = (body || content || '').trim();
     if (isPrivate) {
       // LibreDesk/Chatwoot parity: private note — stored locally with the
@@ -300,12 +301,33 @@ conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (re
           res.status(422).json({ error: 'This conversation has no Meta recipient id yet.' });
           return;
         }
-        const sent = channel.rows[0].platform === 'instagram'
-          ? await sendInstagramMessage(meta?.instagramAccountId || meta?.pageId || '', pageAccessToken, recipientId, messageBody)
-          : await sendMessengerMessage(pageAccessToken, recipientId, messageBody);
-        if (sent.error) {
-          res.status(502).json({ error: sent.error, code: 'META_SEND_FAILED' });
-          return;
+        // Attachments first (Send API can't combine attachment + text);
+        // the caption text follows as its own message.
+        let sent: { messageId?: string; error?: string } = {};
+        const metaPageId = channel.rows[0].platform === 'instagram'
+          ? (meta?.instagramAccountId || meta?.pageId || '')
+          : (meta?.pageId || '');
+        for (let ai = 0; ai < attachments.length; ai++) {
+          const raw = (rawAttachments ?? [])[ai];
+          if (!raw || typeof raw.dataBase64 !== 'string') continue;
+          sent = await sendMetaAttachment(metaPageId, pageAccessToken, recipientId, {
+            buffer: Buffer.from(raw.dataBase64, 'base64'),
+            contentType: raw.contentType ?? 'application/octet-stream',
+            filename: raw.filename ?? `attachment-${ai}`,
+          });
+          if (sent.error) {
+            res.status(502).json({ error: sent.error, code: 'META_SEND_FAILED' });
+            return;
+          }
+        }
+        if (messageBody) {
+          sent = channel.rows[0].platform === 'instagram'
+            ? await sendInstagramMessage(metaPageId, pageAccessToken, recipientId, messageBody)
+            : await sendMessengerMessage(pageAccessToken, recipientId, messageBody);
+          if (sent.error) {
+            res.status(502).json({ error: sent.error, code: 'META_SEND_FAILED' });
+            return;
+          }
         }
         const message = await localSendMessage(pg, localConvo.id, accountId, workspaceId, { body: messageBody, attachments }, req.auth!.userId);
         if (sent.messageId) {
@@ -334,7 +356,7 @@ conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (re
       // Provider channels need a text caption for provider delivery; the
       // attachments still persist locally with the message. Local-only
       // channels (website widget, private notes) accept attachments alone.
-      if (['facebook', 'instagram', 'twitter', 'tiktok', 'whatsapp', 'email'].includes(channel.rows[0].platform) && !messageBody) {
+      if (['twitter', 'tiktok', 'email'].includes(channel.rows[0].platform) && !messageBody) {
         res.status(422).json({
           error: 'Add a short text caption — attachments to this channel deliver alongside text.',
           code: 'ATTACHMENTS_TEXT_REQUIRED',
@@ -478,6 +500,11 @@ conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (re
             template: template?.name
               ? { name: template.name, language: template.language || 'en_US', components: template.components }
               : undefined,
+            attachments: (rawAttachments ?? []).map((a) => ({
+              buffer: Buffer.from(a.dataBase64 ?? '', 'base64'),
+              contentType: a.contentType ?? 'application/octet-stream',
+              filename: a.filename ?? 'attachment',
+            })),
           },
         );
 
@@ -639,6 +666,63 @@ conversationsRouter.post('/:id/archive', async (req: AuthenticatedRequest, res: 
   } catch (err: any) {
     logger.error({ err }, 'Failed to toggle archive');
     res.status(500).json({ error: err.message || 'Failed to toggle archive' });
+  }
+});
+
+// POST /:id/messages/:messageId/reaction — agent emoji reaction (Chatwoot
+// parity): reacts on the provider (Messenger reaction API) and stores the
+// agent's emoji on the message. `emoji: null` removes the reaction.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+conversationsRouter.post('/:id/messages/:messageId/reaction', async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+  try {
+    const pg = req.db ?? (req.app.locals.pg as Pool);
+    const accountId = req.auth!.accountId;
+    const { emoji } = req.body as { emoji?: string | null };
+    const message = await pg.query<{ id: string; external_id: string | null; metadata: Record<string, unknown>; conversation_id: string }>(
+      'SELECT id, external_id, metadata, conversation_id FROM messages WHERE id::text = $1 AND conversation_id::text = $2 LIMIT 1',
+      [req.params.messageId, req.params.id],
+    );
+    if (!message.rows[0] || !message.rows[0].external_id) {
+      res.status(404).json({ error: 'Message not found or has no provider id' });
+      return;
+    }
+    const convo = await pg.query<{ channel_id: string; external_id: string | null }>(
+      'SELECT channel_id, external_id FROM conversations WHERE id::text = $1 LIMIT 1',
+      [req.params.id],
+    );
+    const channel = convo.rows[0];
+    const metaReaction = emoji ? String(emoji) : null;
+
+    // Store locally first (works for every channel; provider reaction is best-effort)
+    const meta = { ...(message.rows[0].metadata ?? {}), agentReaction: metaReaction };
+    await pg.query('UPDATE messages SET metadata = $2 WHERE id = $1', [message.rows[0].id, meta]);
+
+    if (channel?.channel_id) {
+      const ch = await pg.query<{ platform: string; credentials: Record<string, unknown>; platform_metadata: Record<string, unknown> }>(
+        'SELECT platform, credentials, platform_metadata FROM channels WHERE id = $1',
+        [channel.channel_id],
+      );
+      if (ch.rows[0]?.platform === 'facebook') {
+        try {
+          const decrypted = decryptCredentials(ch.rows[0].credentials as Record<string, unknown>) as Record<string, string>;
+          const recipientId = String(channel.external_id ?? '').split(':')[2] ?? '';
+          if (decrypted.pageAccessToken && recipientId) {
+            const r = await sendMetaReaction(ch.rows[0].platform_metadata?.pageId as string ?? '', decrypted.pageAccessToken, recipientId, message.rows[0].external_id, emoji ? String(emoji) : '');
+            if (!r.ok) logger.warn({ err: r.error }, 'Provider reaction failed (stored locally)');
+          }
+        } catch (err) {
+          logger.warn({ err }, 'Provider reaction failed (stored locally)');
+        }
+      }
+    }
+
+    const redis: RedisClientType = req.app.locals.redis;
+    const event = JSON.stringify({ type: 'message_updated', message: { id: message.rows[0].id, conversation_id: message.rows[0].conversation_id, metadata: meta } });
+    redis.publish(`conversation:${message.rows[0].conversation_id}:messages`, event).catch(() => {});
+    res.status(200).json({ ok: true, reaction: metaReaction });
+  } catch (err: unknown) {
+    logger.error({ err }, 'Reaction failed');
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Reaction failed' });
   }
 });
 
