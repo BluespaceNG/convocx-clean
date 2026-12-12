@@ -82,6 +82,8 @@ export interface GmailSendOptions {
   inReplyTo?: string;
   references?: string;
   from: string;
+  cc?: string[];
+  bcc?: string[];
 }
 
 export function isGmailConfigured(): boolean {
@@ -306,6 +308,8 @@ export function buildRawMessage(opts: GmailSendOptions): string {
     'Content-Type: text/plain; charset=UTF-8',
     'Content-Transfer-Encoding: 8bit',
   ];
+  if (opts.cc?.length) headers.push(`Cc: ${opts.cc.join(', ')}`);
+  if (opts.bcc?.length) headers.push(`Bcc: ${opts.bcc.join(', ')}`);
   if (opts.inReplyTo) headers.push(`In-Reply-To: ${opts.inReplyTo}`);
   if (opts.references) headers.push(`References: ${opts.references}`);
   const date = new Date().toUTCString();

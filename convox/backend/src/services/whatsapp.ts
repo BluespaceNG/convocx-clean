@@ -98,6 +98,10 @@ export interface WhatsAppEmbeddedConfig {
   configured: boolean;
   appId: string | null;
   version: string | null;
+  /** Meta-hosted Embedded Signup landing URL — one-click popup, no SDK. */
+  onboardUrl: string | null;
+  /** Backend holds a system-user token, so the browser never pastes one. */
+  hasSystemToken: boolean;
   note: string;
 }
 
@@ -107,14 +111,22 @@ export function getWhatsAppEmbeddedConfig(): WhatsAppEmbeddedConfig {
       configured: false,
       appId: null,
       version: null,
+      onboardUrl: null,
+      hasSystemToken: false,
       note: 'Meta app not configured (FACEBOOK_APP_ID / FACEBOOK_APP_SECRET). See CON-836 runbook §2.',
     };
   }
+  const configId = process.env.WHATSAPP_CONFIG_ID || '';
+  const onboardUrl = configId
+    ? `https://business.facebook.com/messaging/whatsapp/onboard/?app_id=${config.meta.appId}&config_id=${configId}&extras=${encodeURIComponent(JSON.stringify({ sessionInfoVersion: '3', version: 'v4' }))}`
+    : null;
   return {
     configured: true,
     appId: config.meta.appId,
     version: config.meta.apiVersion.replace('v', ''),
-    note: 'WhatsApp Embedded Signup is available. The frontend renders Meta\'s SDK and posts the system-user token back to /api/channels/whatsapp/embedded/connect.',
+    onboardUrl,
+    hasSystemToken: Boolean(process.env.WHATSAPP_SYSTEM_USER_TOKEN),
+    note: 'WhatsApp Embedded Signup is available. The frontend opens Meta\'s hosted onboarding and posts the session back to /api/channels/oauth/whatsapp/embedded/connect.',
   };
 }
 

@@ -386,7 +386,7 @@ export async function sendEmailReply(
   pg: Db,
   channel: EmailChannelRow,
   conversation: { id: string; external_id: string | null; subject: string | null },
-  opts: { to: string; body: string; htmlBody?: string },
+  opts: { to: string; body: string; htmlBody?: string; subject?: string; cc?: string[]; bcc?: string[] },
 ): Promise<EmailReplyResult> {
   const { accessToken, email } = await getGmailCredentials(channel);
 
@@ -404,13 +404,18 @@ export async function sendEmailReply(
 
   const result = await sendGmailMessage(accessToken, {
     to: opts.to,
-    subject: conversation.subject?.replace(/^(Re:\s*)+/i, 'Re: ') || 'Re: (no subject)',
+    // Composer-provided subject wins (Chatwoot parity); replies keep the Re:.
+    subject: opts.subject?.trim()
+      || conversation.subject?.replace(/^(Re:\s*)+/i, 'Re: ')
+      || 'Re: (no subject)',
     textBody: opts.body,
     htmlBody: opts.htmlBody,
     threadId: conversation.external_id ?? undefined,
     inReplyTo: messageId,
     references,
     from: email,
+    cc: opts.cc,
+    bcc: opts.bcc,
   });
 
   return { gmailMessageId: result.id, gmailThreadId: result.threadId };

@@ -382,7 +382,18 @@ conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (re
             created_by: null,
           },
           { id: localConvo.id, external_id: localConvo.external_id, subject: localConvo.subject },
-          { to, body: messageBody },
+          {
+            to,
+            body: messageBody,
+            // Composer-provided subject/cc/bcc (Chatwoot email reply parity).
+            subject: (req.body as { subject?: string }).subject,
+            cc: (req.body as { cc?: string }).cc
+              ? String((req.body as { cc?: string }).cc).split(/[,;\s]+/).filter(Boolean)
+              : undefined,
+            bcc: (req.body as { bcc?: string }).bcc
+              ? String((req.body as { bcc?: string }).bcc).split(/[,;\s]+/).filter(Boolean)
+              : undefined,
+          },
         );
 
         const message = await localSendMessage(pg, localConvo.id, accountId, workspaceId, { body: messageBody, attachments }, req.auth!.userId);

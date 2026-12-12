@@ -51,6 +51,8 @@ interface EmbeddedConfig {
   configured: boolean;
   appId?: string;
   version?: string;
+  onboardUrl?: string | null;
+  hasSystemToken?: boolean;
 }
 
 /** Per-platform OAuth readiness, checked when a platform is picked so the
@@ -501,27 +503,34 @@ export function ChannelsPage(_props: ChannelsPageProps) {
   const launchWhatsAppSignup = useCallback((cfg: EmbeddedConfig, voice: boolean) => {
     if (!cfg.appId) return;
     window.location.hash = '#/channels';
-    const handle = (fbResponse: unknown) => {
-      const response = fbResponse as { authResponse?: { code?: string } } | undefined;
-      const auth = response?.authResponse;
-      if (!auth?.code) {
-        toast({ body: 'WhatsApp signup cancelled.', type: 'error' });
+    // Meta-hosted Embedded Signup (one click, no SDK): open the hosted
+    // onboarding page; it postMessages the session (sessionInfoVersion 3)
+    // back to the opener with waba_id + phone_number_id.
+    if (!cfg.onboardUrl) {
+      toast({ body: 'WhatsApp onboarding URL is not configured (WHATSAPP_CONFIG_ID missing on the server).', type: 'error' });
+      return;
+    }
+    setEmbeddedBusy(true);
+    const popup = window.open(cfg.onboardUrl, 'whatsapp_embedded_signup', 'width=980,height=760');
+    const onMessage = (ev: MessageEvent) => {
+      if (!ev.origin.includes('facebook.com')) return;
+      const data = ev.data as { event?: string; waba_id?: string; phone_number_id?: string; error?: unknown } | undefined;
+      if (!data || data.event !== 'WA_EMBEDDED_SIGNUP') return;
+      window.removeEventListener('message', onMessage);
+      if (!data.waba_id) {
+        toast({ body: 'WhatsApp signup did not return a WABA — try again.', type: 'error' });
         setEmbeddedBusy(false);
         return;
       }
-      // The SDK exchange gives us the code; the backend completes the flow
-      // with the WABA access token from the message event (wa_embedded_signup).
-      setEmbeddedBusy(true);
       void api
         .whatsappEmbeddedConnect({
-          wabaId: auth.code,
-          systemUserAccessToken: auth.code,
+          wabaId: data.waba_id,
+          phoneNumberId: data.phone_number_id,
           channelName: 'WhatsApp',
           voice,
         })
         .then(() => {
           toast({ body: 'WhatsApp channel connected' });
-          setConnectOpen(false);
           void load();
         })
         .catch((err: unknown) => {
@@ -529,37 +538,15 @@ export function ChannelsPage(_props: ChannelsPageProps) {
         })
         .finally(() => setEmbeddedBusy(false));
     };
-    const w = window as unknown as {
-      FB?: {
-        init: (o: Record<string, unknown>) => void;
-        login: (cb: (r: unknown) => void, o: Record<string, unknown>) => void;
-      };
-      fbAsyncInit?: () => void;
-    };
-    const launch = () => {
-      if (!w.FB) return;
-      w.FB.init({ appId: cfg.appId, autoLogAppEvents: true, xfbml: true, version: cfg.version ?? 'v21.0' });
-      w.FB.login(handle, {
-        config_id: cfg.appId,
-        response_type: 'code',
-        override_default_response_type: true,
-        extras: { setup: {}, sessionInfoVersion: '3' },
-        ...(voice ? { features: ['voice_calling'] } : {}),
-      });
-    };
-    if (w.FB) {
-      launch();
-      return;
-    }
-    const script = document.createElement('script');
-    script.src = 'https://connect.facebook.net/en_US/sdk.js';
-    script.async = true;
-    script.defer = true;
-    script.onload = () => {
-      w.fbAsyncInit = launch;
-      launch();
-    };
-    document.body.appendChild(script);
+    window.addEventListener('message', onMessage);
+    // User closed the popup without finishing: release the busy state.
+    const poll = setInterval(() => {
+      if (popup?.closed) {
+        clearInterval(poll);
+        window.removeEventListener('message', onMessage);
+        setEmbeddedBusy(false);
+      }
+    }, 1000);
   }, [load, toast]);
 
   const startWhatsAppEmbedded = async (voice: boolean) => {

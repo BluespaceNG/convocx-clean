@@ -68,15 +68,22 @@ whatsappOAuthRouter.post('/whatsapp/embedded/connect', authMiddleware(true), asy
       channelName?: string;
     };
 
-    if (!wabaId || !systemUserAccessToken) {
-      res.status(422).json({ error: 'wabaId and systemUserAccessToken are required' });
+    if (!wabaId) {
+      res.status(422).json({ error: 'wabaId is required' });
+      return;
+    }
+    // Token: the popup session flow omits it — the backend holds a system
+    // user token (WHATSAPP_SYSTEM_USER_TOKEN) so the browser never pastes one.
+    const systemToken = systemUserAccessToken || process.env.WHATSAPP_SYSTEM_USER_TOKEN || '';
+    if (!systemToken) {
+      res.status(422).json({ error: 'No WhatsApp system user token configured (WHATSAPP_SYSTEM_USER_TOKEN) and none supplied', code: 'WHATSAPP_TOKEN_MISSING' });
       return;
     }
 
     // Validate the WABA token against the Graph API (hard-fail on definitive
     // rejection; proceed on network failure and store the channel as
     // unverified for the user to retry via reconnect).
-    const waba = await validateWhatsAppWaba(wabaId, systemUserAccessToken);
+    const waba = await validateWhatsAppWaba(wabaId, systemToken);
     if (!waba.valid && waba.reachable) {
       res.status(422).json({ error: waba.error || 'WABA token is invalid', code: 'WHATSAPP_WABA_INVALID' });
       return;
@@ -86,7 +93,7 @@ whatsappOAuthRouter.post('/whatsapp/embedded/connect', authMiddleware(true), asy
     let resolvedPhoneNumberId = phoneNumberId;
     let resolvedPhoneNumber = phoneNumber;
     if (!resolvedPhoneNumberId) {
-      const numbers = await listWhatsAppPhoneNumbers(wabaId, systemUserAccessToken);
+      const numbers = await listWhatsAppPhoneNumbers(wabaId, systemToken);
       if (numbers.length === 0) {
         res.status(422).json({ error: 'No WhatsApp phone number is attached to this WABA. Add one in Meta Business Manager first.' });
         return;
@@ -97,7 +104,7 @@ whatsappOAuthRouter.post('/whatsapp/embedded/connect', authMiddleware(true), asy
 
     // Validate the phone number id pair when provided explicitly.
     if (phoneNumberId && phoneNumberId === resolvedPhoneNumberId) {
-      const validation = await validateWhatsAppPhoneNumber(resolvedPhoneNumberId, systemUserAccessToken);
+      const validation = await validateWhatsAppPhoneNumber(resolvedPhoneNumberId, systemToken);
       if (!validation.valid && validation.reachable) {
         res.status(422).json({ error: validation.error || 'Phone number is invalid', code: 'WHATSAPP_PHONE_INVALID' });
         return;
@@ -106,7 +113,7 @@ whatsappOAuthRouter.post('/whatsapp/embedded/connect', authMiddleware(true), asy
     }
 
     const credentials: Record<string, string> = {
-      accessToken: systemUserAccessToken,
+      accessToken: systemToken,
       phoneNumberId: resolvedPhoneNumberId,
       phoneNumber: resolvedPhoneNumber || '',
       businessAccountId: wabaId,

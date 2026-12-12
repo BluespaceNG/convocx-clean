@@ -32,11 +32,26 @@ export function InboxPage({ mode }: InboxPageProps) {
     document.querySelector<HTMLInputElement>('[data-testid="inbox-queue"] input[type="text"]')?.focus();
   }, []);
 
-  const handleSend = useCallback(async (body: string, attachments?: Array<{ filename: string; contentType: string; dataBase64: string }>) => {
-    if (!body.trim() && !(attachments && attachments.length)) return;
+  const handleSend = useCallback(async (
+    body: string,
+    extras?: {
+      attachments?: Array<{ filename: string; contentType: string; dataBase64: string }>;
+      subject?: string; cc?: string; bcc?: string;
+      template?: { name: string; language?: string };
+    },
+  ) => {
+    const attachments = extras?.attachments;
+    if (!body.trim() && !(attachments && attachments.length) && !extras?.template) return;
     setSending(true);
     try {
-      await inbox.sendMessage(body, privateNote ? { isPrivate: true, attachments } : { attachments });
+      await inbox.sendMessage(body, {
+        ...(privateNote ? { isPrivate: true } : {}),
+        ...(attachments?.length ? { attachments } : {}),
+        ...(extras?.subject ? { subject: extras.subject } : {}),
+        ...(extras?.cc ? { cc: extras.cc } : {}),
+        ...(extras?.bcc ? { bcc: extras.bcc } : {}),
+        ...(extras?.template ? { template: extras.template } : {}),
+      });
       if (privateNote) setPrivateNote(false);
     } finally {
       setSending(false);
