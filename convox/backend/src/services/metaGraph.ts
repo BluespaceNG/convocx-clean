@@ -364,3 +364,77 @@ export async function sendMessengerMessage(
   }
   return { messageId: json.message_id };
 }
+
+/**
+ * Upload an attachment and send it (Meta attachments both ways, Chatwoot
+ * parity): POST /{pageId}/message_attachments (multipart) → attachment_id,
+ * then a send with the attachment payload. Text is delivered as a follow-up
+ * text message (Send API can't combine both).
+ */
+export async function sendMetaAttachment(
+  pageId: string,
+  pageAccessToken: string,
+  recipientId: string,
+  file: { buffer: Buffer; contentType: string; filename: string },
+): Promise<{ messageId?: string; error?: string }> {
+  const uploadUrl = metaGraphUrl(config.meta.apiVersion, `/${pageId}/message_attachments`, {
+    access_token: pageAccessToken,
+  });
+  const form = new FormData();
+  form.append(
+    'message',
+    JSON.stringify({ attachment: { type: file.contentType.startsWith('image/') ? 'image' : file.contentType.startsWith('audio/') ? 'audio' : file.contentType.startsWith('video/') ? 'video' : 'file', is_reusable: true } }),
+  );
+  form.append('filedata', new Blob([new Uint8Array(file.buffer)], { type: file.contentType }), file.filename);
+  const uploadRes = await fetch(uploadUrl, { method: 'POST', body: form });
+  const uploadJson = (await uploadRes.json().catch(() => ({}))) as { attachment_id?: string; error?: { message?: string } };
+  if (!uploadRes.ok || uploadJson.error?.message || !uploadJson.attachment_id) {
+    return { error: uploadJson.error?.message || `Meta attachment upload failed: ${uploadRes.status}` };
+  }
+
+  const sendUrl = metaGraphUrl(config.meta.apiVersion, `/${pageId}/messages`, { access_token: pageAccessToken });
+  const sendBody = {
+    recipient: { id: recipientId },
+    message: {
+      attachment: {
+        type: file.contentType.startsWith('image/') ? 'image' : file.contentType.startsWith('audio/') ? 'audio' : file.contentType.startsWith('video/') ? 'video' : 'file',
+        payload: { attachment_id: uploadJson.attachment_id },
+      },
+    },
+  };
+  const sendRes = await fetch(sendUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(sendBody),
+  });
+  const sendJson = (await sendRes.json().catch(() => ({}))) as { message_id?: string; error?: { message?: string } };
+  if (!sendRes.ok || sendJson.error?.message) {
+    return { error: sendJson.error?.message || `Meta attachment send failed: ${sendRes.status}` };
+  }
+  return { messageId: sendJson.message_id };
+}
+
+/** Send an emoji reaction (Messenger reaction API, Chatwoot agent-reaction parity). */
+export async function sendMetaReaction(
+  pageId: string,
+  pageAccessToken: string,
+  recipientId: string,
+  mid: string,
+  emoji: string,
+): Promise<{ ok: boolean; error?: string }> {
+  const url = metaGraphUrl(config.meta.apiVersion, `/${pageId}/messages`, { access_token: pageAccessToken });
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      recipient: { id: recipientId },
+      sender_action: 'reaction',
+      reaction: { mid, action: 'react', emoji },
+    }),
+  });
+  const json = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
+  if (!res.ok || json.error?.message) {
+    return { ok: false, error: json.error?.message || `Meta reaction failed: ${res.status}` };
+  }
+  return { ok: true };
+}

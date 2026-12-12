@@ -290,6 +290,74 @@ export async function sendWhatsAppMessage(
 }
 
 /**
+ * Upload media to the WhatsApp Cloud API and return its media id
+ * (WhatsApp attachments: POST /{phone-number-id}/media, multipart).
+ */
+export async function uploadWhatsAppMedia(
+  phoneNumberId: string,
+  accessToken: string,
+  file: { buffer: Buffer; contentType: string; filename: string },
+): Promise<{ mediaId?: string; error?: string }> {
+  const url = buildWhatsAppGraphUrl(config.meta.apiVersion, `/${phoneNumberId}/media`, {
+    access_token: accessToken,
+  });
+  const form = new FormData();
+  form.append('file', new Blob([new Uint8Array(file.buffer)], { type: file.contentType }), file.filename);
+  form.append('messaging_product', 'whatsapp');
+  form.append('type', file.contentType);
+  const res = await fetch(url, { method: 'POST', body: form });
+  const json = (await res.json().catch(() => ({}))) as { id?: string; error?: { message?: string } };
+  if (!res.ok || json.error?.message) {
+    return { error: json.error?.message || `WhatsApp media upload failed: ${res.status}` };
+  }
+  return { mediaId: json.id };
+}
+
+const WA_MEDIA_TYPE: Record<string, string> = {
+  image: 'image',
+  audio: 'audio',
+  video: 'video',
+  file: 'document',
+};
+
+/**
+ * Send a media message (WhatsApp attachments both ways, Chatwoot parity):
+ * type image|audio|video|document with the uploaded media id + caption.
+ */
+export async function sendWhatsAppMedia(
+  phoneNumberId: string,
+  accessToken: string,
+  to: string,
+  media: { type: string; mediaId: string; caption?: string },
+): Promise<WhatsAppSendResult> {
+  const url = buildWhatsAppGraphUrl(config.meta.apiVersion, `/${phoneNumberId}/messages`, {
+    access_token: accessToken,
+  });
+  const waType = WA_MEDIA_TYPE[media.type] ?? 'document';
+  const payload: Record<string, unknown> = { id: media.mediaId };
+  if (media.caption && waType !== 'audio' && waType !== 'sticker') payload.caption = media.caption;
+
+  const body = { messaging_product: 'whatsapp', recipient_type: 'individual', to, type: waType, [waType]: payload };
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const json = (await res.json().catch(() => ({}))) as {
+    messages?: Array<{ id?: string }>;
+    error?: { message?: string; code?: number; error_subcode?: number };
+  };
+  if (!res.ok || json.error?.message) {
+    return {
+      error: json.error?.message || `WhatsApp media send failed: ${res.status}`,
+      code: json.error?.code,
+      errorSubcode: json.error?.error_subcode,
+    };
+  }
+  return { messageId: json.messages?.[0]?.id };
+}
+
+/**
  * List message templates for a WABA (FR-3.2.3 templates). Templates are the
  * only message type permitted outside the 24h window.
  */

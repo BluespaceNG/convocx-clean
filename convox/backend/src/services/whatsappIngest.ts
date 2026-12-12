@@ -3,6 +3,8 @@ import { logger } from '../config/logger';
 import { decryptCredentials } from '../utils/crypto';
 import {
   sendWhatsAppMessage,
+  uploadWhatsAppMedia,
+  sendWhatsAppMedia,
   evaluate24hWindow,
   type WhatsAppWebhookMessage,
 } from './whatsapp';
@@ -329,6 +331,8 @@ export async function sendWhatsAppReply(
     to: string;
     body: string;
     template?: { name: string; language: string; components?: Array<Record<string, unknown>> };
+    /** WhatsApp media (attachments both ways): uploaded to /media, then sent. */
+    attachments?: Array<{ buffer: Buffer; contentType: string; filename: string }>;
   },
 ): Promise<WhatsAppReplyResult> {
   const creds = getWhatsAppCredentials(channel);
@@ -348,6 +352,26 @@ export async function sendWhatsAppReply(
       errorSubcode: 2490010,
       within24h: false,
     };
+  }
+
+  // Attachments (WhatsApp media): upload each file then send with caption.
+  if (!opts.template && (opts.attachments?.length ?? 0) > 0) {
+    let last: WhatsAppReplyResult = { within24h: window.within24h };
+    for (const [i, file] of (opts.attachments ?? []).entries()) {
+      const up = await uploadWhatsAppMedia(creds.phoneNumberId, creds.accessToken, file);
+      if (up.error) return { ...last, error: up.error, within24h: window.within24h };
+      const mediaType = file.contentType.startsWith('image/') ? 'image'
+        : file.contentType.startsWith('audio/') ? 'audio'
+        : file.contentType.startsWith('video/') ? 'video' : 'file';
+      const sent = await sendWhatsAppMedia(creds.phoneNumberId, creds.accessToken, opts.to, {
+        type: mediaType,
+        mediaId: up.mediaId!,
+        caption: i === 0 ? opts.body || undefined : undefined,
+      });
+      if (sent.error) return { ...last, error: sent.error, within24h: window.within24h };
+      last = { messageId: sent.messageId, within24h: window.within24h };
+    }
+    return last;
   }
 
   const sendResult = await sendWhatsAppMessage(creds.phoneNumberId, creds.accessToken, opts.to, {

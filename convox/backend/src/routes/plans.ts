@@ -57,6 +57,14 @@ plansRouter.get('/', async (req: Request, res: Response) => {
       currency: 'NGN',
       limits: PLAN_LIMITS.business,
     },
+    unlimited: {
+      tier: 'unlimited',
+      name: 'Unlimited',
+      monthly: 0,
+      annual: 0,
+      currency: 'NGN',
+      limits: PLAN_LIMITS.unlimited,
+    },
   };
 
   // Return as an array (tier embedded) — the documented contract the

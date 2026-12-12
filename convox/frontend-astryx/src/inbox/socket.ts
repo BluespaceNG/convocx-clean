@@ -12,12 +12,18 @@ export interface WsEvent {
   message?: Message;
   conversation?: Conversation;
   userId?: string;
+  /** Typing broadcast (collision detection). */
+  conversationId?: string;
+  displayName?: string;
+  at?: number;
 }
 
 interface UseInboxSocketOptions {
   token: string | null;
   enabled?: boolean;
   onMessage?: (msg: Message) => void;
+  onMessageUpdate?: (msg: Message) => void;
+  onTyping?: (typing: { userId: string; displayName: string; conversationId: string; at: number }) => void;
   onConversationUpdate?: (conversation: Conversation) => void;
   onAuthenticated?: (userId: string) => void;
 }
@@ -29,6 +35,8 @@ export function useInboxSocket({
   token,
   enabled = true,
   onMessage,
+  onMessageUpdate,
+  onTyping,
   onConversationUpdate,
   onAuthenticated,
 }: UseInboxSocketOptions) {
@@ -39,8 +47,8 @@ export function useInboxSocket({
   const [status, setStatus] = useState<'connecting' | 'live' | 'reconnecting' | 'idle'>(
     enabled && token ? 'connecting' : 'idle',
   );
-  const handlersRef = useRef({ onMessage, onConversationUpdate, onAuthenticated });
-  handlersRef.current = { onMessage, onConversationUpdate, onAuthenticated };
+  const handlersRef = useRef({ onMessage, onMessageUpdate, onTyping, onConversationUpdate, onAuthenticated });
+  handlersRef.current = { onMessage, onMessageUpdate, onTyping, onConversationUpdate, onAuthenticated };
 
   const connect = useCallback(() => {
     if (!enabled || !token) return;
@@ -66,6 +74,17 @@ export function useInboxSocket({
         }
         if (data.type === 'new_message' && data.message) {
           handlersRef.current.onMessage?.(data.message);
+        }
+        if (data.type === 'message_updated' && data.message) {
+          handlersRef.current.onMessageUpdate?.(data.message);
+        }
+        if (data.type === 'typing' && data.conversationId && data.userId) {
+          handlersRef.current.onTyping?.({
+            userId: data.userId,
+            displayName: data.displayName ?? 'Someone',
+            conversationId: data.conversationId,
+            at: data.at ?? Date.now(),
+          });
         }
         if (data.type === 'conversation_updated' && data.conversation) {
           handlersRef.current.onConversationUpdate?.(data.conversation);

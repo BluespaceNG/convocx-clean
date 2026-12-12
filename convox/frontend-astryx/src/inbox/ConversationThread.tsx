@@ -1,7 +1,7 @@
 // ConvoCX unified inbox — conversation thread + reply composer (CON-845).
 // Middle pane: message list with read receipts, plus the reply composer.
 
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Avatar,
   Button,
@@ -93,10 +93,13 @@ interface ThreadProps {
   canSend: boolean;
   onToggleStar?: () => void;
   onToggleArchive?: () => void;
+  /** Other agents typing in this conversation (collision detection). */
+  typingUsers?: Array<{ userId: string; displayName: string; at: number }>;
+  onReact?: (messageId: string, emoji: string | null) => void;
 }
 
 
-export function ConversationThread({ conversation, messages, loading, sending, onSend, onBack, canSend, onToggleStar, onToggleArchive, privateNote, onPrivateNoteChange }: ThreadProps & { privateNote: boolean; onPrivateNoteChange: (v: boolean) => void }) {
+export function ConversationThread({ conversation, messages, loading, sending, onSend, onBack, canSend, onToggleStar, onToggleArchive, privateNote, onPrivateNoteChange, typingUsers = [], onReact }: ThreadProps & { privateNote: boolean; onPrivateNoteChange: (v: boolean) => void }) {
   const listRef = useRef<HTMLDivElement>(null);
   const [draft, setDraft] = useState('');
   const [suggesting, setSuggesting] = useState(false);
@@ -109,6 +112,8 @@ export function ConversationThread({ conversation, messages, loading, sending, o
   const [attachments, setAttachments] = useState<Array<{ filename: string; contentType: string; dataBase64: string; fileType: string; dataUrl: string }>>([]);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [recording, setRecording] = useState(false);
+  const [reactionFor, setReactionFor] = useState<string | null>(null);
+  const [canned, setCanned] = useState<Array<{ id: string; name: string; body: string }>>([]);
   const taRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -119,6 +124,12 @@ export function ConversationThread({ conversation, messages, loading, sending, o
       listRef.current.scrollTop = listRef.current.scrollHeight;
     }
   }, [messages.length, conversation?.id]);
+
+  // Canned responses (Chatwoot '/'-triggered CannedResponse picker).
+  useEffect(() => {
+    api.listTemplates().then((r) => setCanned(r.templates.map((tpl) => ({ id: tpl.id, name: tpl.name, body: tpl.body }))))
+      .catch(() => setCanned([]));
+  }, []);
 
   // Reset composer + AI state when the conversation changes.
   useEffect(() => {
@@ -132,6 +143,15 @@ export function ConversationThread({ conversation, messages, loading, sending, o
   }, [conversation?.id]);
 
   // ── Composer helpers (Chatwoot rich-text parity) ────────────────────
+  const notifyTyping = useCallback(() => {
+    if (!conversation) return;
+    api.sendTyping(conversation.id, 'Agent').catch(() => {});
+  }, [conversation]);
+
+  const cannedMatches = draft.startsWith('/') && !privateNote
+    ? canned.filter((c) => `/${c.name}`.toLowerCase().startsWith(draft.split(' ')[0].toLowerCase()) || c.name.toLowerCase().startsWith(draft.slice(1).toLowerCase())).slice(0, 6)
+    : [];
+
   const taSelection = () => {
     const ta = taRef.current;
     if (!ta) return { start: draft.length, end: draft.length };
@@ -301,6 +321,11 @@ export function ConversationThread({ conversation, messages, loading, sending, o
         <div style={{ minWidth: 0 }}>
           <div className="ccx-thread__name">{displayName}</div>
           <div className="ccx-thread__meta">
+            {typingUsers.length > 0 && (
+              <span className="ccx-thread__typing" data-testid="thread-typing">
+                {typingUsers.map((u) => u.displayName.split(' ')[0]).join(', ')} {typingUsers.length === 1 ? 'is' : 'are'} typing…
+              </span>
+            )}
             <span className={`ccx-status ccx-status--${conversation.status}`}>{conversation.status}</span>
             {conversation.channel_name && <span>{conversation.channel_name}</span>}
             {(conversation.unread_count ?? 0) > 0 && <span>{conversation.unread_count} unread</span>}
@@ -417,21 +442,67 @@ export function ConversationThread({ conversation, messages, loading, sending, o
                         />
                       }
                     >
-                      {(m.body || '')}
-                      {/* Attachments (Chatwoot parity): images inline, audio
-                          playable, other files as download chips. */}
-                      {(m.metadata as { attachments?: Array<{ fileType: string; dataUrl: string; name?: string; fileSize?: number }> } | undefined)?.attachments?.length ? (
-                        <div className="ccx-msg__attachments">
-                          {((m.metadata as { attachments?: Array<{ fileType: string; dataUrl: string; name?: string; fileSize?: number }> }).attachments ?? []).map((a, i) => (
-                            a.fileType === 'image'
-                              ? <img key={i} className="ccx-msg__attachment-img" src={a.dataUrl} alt={a.name ?? 'attachment'} />
-                              : a.fileType === 'audio'
-                                ? <audio key={i} className="ccx-msg__attachment-audio" controls src={a.dataUrl} />
-                                : <a key={i} className="ccx-msg__attachment-file" href={a.dataUrl} download={a.name}>{uiIcon('paperclip', 13)}{a.name ?? 'attachment'}</a>
-                          ))}
-                        </div>
-                      ) : null}
+                      {(() => {
+                        const meta = (m.metadata ?? {}) as { meta?: { replyTo?: { mid: string; snippet: string | null }; reaction?: string }; agentReaction?: string | null; attachments?: Array<{ fileType: string; dataUrl: string; name?: string; fileSize?: number }> };
+                        const quoted = meta.meta?.replyTo;
+                        const reactions = [meta.meta?.reaction, meta.agentReaction].filter(Boolean) as string[];
+                        return (
+                          <>
+                            {quoted && (
+                              <div className="ccx-msg__quoted" data-testid={`msg-quote-${m.id}`}>
+                                <span className="ccx-msg__quoted-bar" />
+                                <span className="ccx-msg__quoted-text">{quoted.snippet ?? quoted.mid}</span>
+                              </div>
+                            )}
+                            {(m.body || '')}
+                            {(meta.attachments ?? []).length ? (
+                              <div className="ccx-msg__attachments">
+                                {(meta.attachments ?? []).map((a, i) => (
+                                  a.fileType === 'image'
+                                    ? <img key={i} className="ccx-msg__attachment-img" src={a.dataUrl} alt={a.name ?? 'attachment'} />
+                                    : a.fileType === 'audio'
+                                      ? <audio key={i} className="ccx-msg__attachment-audio" controls src={a.dataUrl} />
+                                      : <a key={i} className="ccx-msg__attachment-file" href={a.dataUrl} download={a.name}>{uiIcon('paperclip', 13)}{a.name ?? 'attachment'}</a>
+                                ))}
+                              </div>
+                            ) : null}
+                            {reactions.length > 0 && (
+                              <span className="ccx-msg__reactions" data-testid={`msg-reactions-${m.id}`}>
+                                {reactions.map((r, i) => <span key={i} className="ccx-msg__reaction-chip">{r}</span>)}
+                              </span>
+                            )}
+                          </>
+                        );
+                      })()}
                     </ChatMessageBubble>
+                    {/* Agent reaction (Chatwoot parity): hover picker reacts on
+                        the provider too (Messenger reaction API). */}
+                    <span className="ccx-msg__react-wrap">
+                      <button
+                        type="button"
+                        className="ccx-msg__react-btn"
+                        title="React"
+                        aria-label={`React to message ${m.id}`}
+                        onClick={() => setReactionFor(reactionFor === m.id ? null : m.id)}
+                        data-testid={`msg-react-btn-${m.id}`}
+                      >
+                        ☺
+                      </button>
+                      {reactionFor === m.id && (
+                        <span className="ccx-msg__react-pop" data-testid={`msg-react-pop-${m.id}`}>
+                          {['👍', '❤️', '😂', '😮', '😢', '🙏'].map((e) => (
+                            <button
+                              key={e}
+                              type="button"
+                              onClick={() => { onReact?.(m.id, e); setReactionFor(null); }}
+                              data-testid={`msg-react-${m.id}-${e}`}
+                            >
+                              {e}
+                            </button>
+                          ))}
+                        </span>
+                      )}
+                    </span>
                   </ChatMessage>
                 </Fragment>
               );
@@ -475,6 +546,22 @@ export function ConversationThread({ conversation, messages, loading, sending, o
           />
           {suggestError && <span className="ccx-thread__composer-note">{suggestError}</span>}
         </div>
+        {cannedMatches.length > 0 && (
+          <div className="ccx-composer__canned" data-testid="composer-canned">
+            {cannedMatches.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                className="ccx-composer__canned-item"
+                onClick={() => { setDraft(c.body); setDraftWithFocus(c.body, c.body.length, c.body.length); }}
+                data-testid={`composer-canned-${c.id}`}
+              >
+                <span className="ccx-composer__canned-name">{c.name}</span>
+                <span className="ccx-composer__canned-body">{c.body.slice(0, 80)}</span>
+              </button>
+            ))}
+          </div>
+        )}
         <AiSettingsDialog open={aiSettingsOpen} onOpenChange={setAiSettingsOpen} />
         <ChatComposer
           value={draft}
@@ -548,7 +635,7 @@ export function ConversationThread({ conversation, messages, loading, sending, o
               ref={taRef}
               className="ccx-composer__input"
               value={draft}
-              onChange={(e) => setDraft(e.target.value)}
+              onChange={(e) => { setDraft(e.target.value); notifyTyping(); }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
                   e.preventDefault();

@@ -13,6 +13,14 @@ export interface WhatsAppInboundEvent {
   messageType: string;
 }
 
+export interface WhatsAppStatusEvent {
+  phoneNumberId: string;
+  /** wamid of our outbound message. */
+  messageId: string;
+  status: 'sent' | 'delivered' | 'read' | 'failed';
+  timestamp: number;
+}
+
 interface WhatsAppChange {
   field?: string;
   value?: {
@@ -29,6 +37,12 @@ interface WhatsAppChange {
       video?: { caption?: string };
       audio?: { caption?: string };
       document?: { caption?: string; filename?: string };
+    }>;
+    statuses?: Array<{
+      id?: string;
+      status?: string;
+      timestamp?: string;
+      recipient_id?: string;
     }>;
   };
 }
@@ -70,6 +84,33 @@ export function parseWhatsAppWebhookEvents(payload: unknown): WhatsAppInboundEve
           text: whatsAppBodyText(m),
           timestamp: m.timestamp ? Number(m.timestamp) * 1000 : Date.now(),
           messageType: m.type ?? 'text',
+        });
+      }
+    }
+  }
+  return out;
+}
+
+/** Parse WhatsApp status callbacks (sent/delivered/read) for outbound receipts. */
+export function parseWhatsAppStatusEvents(payload: unknown): WhatsAppStatusEvent[] {
+  if (!payload || typeof payload !== 'object') return [];
+  const body = payload as { object?: string; entry?: Array<{ changes?: WhatsAppChange[] }> };
+  if (body.object !== 'whatsapp') return [];
+  const out: WhatsAppStatusEvent[] = [];
+  for (const entry of body.entry ?? []) {
+    for (const change of entry.changes ?? []) {
+      if (change.field && change.field !== 'messages') continue;
+      const value = change.value;
+      const phoneNumberId = value?.metadata?.phone_number_id;
+      if (!phoneNumberId || !Array.isArray(value?.statuses)) continue;
+      for (const s of value.statuses ?? []) {
+        if (!s.id || !s.status) continue;
+        if (!['sent', 'delivered', 'read', 'failed'].includes(s.status)) continue;
+        out.push({
+          phoneNumberId,
+          messageId: s.id,
+          status: s.status as 'sent' | 'delivered' | 'read' | 'failed',
+          timestamp: s.timestamp ? Number(s.timestamp) * 1000 : Date.now(),
         });
       }
     }

@@ -119,6 +119,8 @@ export function InboxPage({ mode }: InboxPageProps) {
           canSend={!!token}
           onToggleStar={() => selectedId && inbox.toggleStar(selectedId)}
           onToggleArchive={() => selectedId && inbox.toggleArchive(selectedId)}
+          typingUsers={inbox.typingUsers.filter((u) => u.conversationId === selectedId)}
+          onReact={(messageId, emoji) => selectedId && inbox.reactToMessage(selectedId, messageId, emoji)}
         />
 
         <button
