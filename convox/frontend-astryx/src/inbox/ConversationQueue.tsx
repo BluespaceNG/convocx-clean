@@ -222,7 +222,7 @@ export function ConversationQueue({
                     {platformIcon(c.channel_platform ?? 'website').icon}
                   </span>
                   <span className="ccx-queue__row-preview-text">
-                    {preview || channelLabel(c.channel_platform) || 'No messages yet'}
+                    {preview || 'No messages yet'}
                     {c.assigned_to_name ? ` · ${c.assigned_to_name}` : ''}
                   </span>
                 </div>

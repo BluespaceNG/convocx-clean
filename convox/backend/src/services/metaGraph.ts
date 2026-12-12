@@ -266,6 +266,7 @@ export async function sendInstagramMessage(
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(30_000),
   });
   const json = (await res.json().catch(() => ({}))) as { message_id?: string; error?: { message?: string } };
   if (!res.ok || json.error?.message) {
@@ -357,6 +358,7 @@ export async function sendMessengerMessage(
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(30_000),
   });
   const json = (await res.json().catch(() => ({}))) as { message_id?: string; error?: { message?: string } };
   if (!res.ok || json.error?.message) {
@@ -386,7 +388,7 @@ export async function sendMetaAttachment(
     JSON.stringify({ attachment: { type: file.contentType.startsWith('image/') ? 'image' : file.contentType.startsWith('audio/') ? 'audio' : file.contentType.startsWith('video/') ? 'video' : 'file', is_reusable: true } }),
   );
   form.append('filedata', new Blob([new Uint8Array(file.buffer)], { type: file.contentType }), file.filename);
-  const uploadRes = await fetch(uploadUrl, { method: 'POST', body: form });
+  const uploadRes = await fetch(uploadUrl, { method: 'POST', body: form, signal: AbortSignal.timeout(60_000) });
   const uploadJson = (await uploadRes.json().catch(() => ({}))) as { attachment_id?: string; error?: { message?: string } };
   if (!uploadRes.ok || uploadJson.error?.message || !uploadJson.attachment_id) {
     return { error: uploadJson.error?.message || `Meta attachment upload failed: ${uploadRes.status}` };
@@ -406,6 +408,7 @@ export async function sendMetaAttachment(
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(sendBody),
+    signal: AbortSignal.timeout(30_000),
   });
   const sendJson = (await sendRes.json().catch(() => ({}))) as { message_id?: string; error?: { message?: string } };
   if (!sendRes.ok || sendJson.error?.message) {

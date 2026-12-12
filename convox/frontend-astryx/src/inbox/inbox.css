@@ -1814,3 +1814,49 @@
   width: 13px;
   height: 13px;
 }
+
+
+/* ── Bubble contrast + wrap (fix round 2) ─────────────────────────────── */
+.ccx-msg-outbound.ccx-msg-outbound:not(.ccx-msg-private) {
+  display: inline-flex;
+  width: fit-content;
+  align-self: flex-end;
+}
+
+.ccx-msg-inbound.ccx-msg-inbound {
+  background: var(--color-background-card);
+  border: 1px solid var(--color-border);
+  border-radius: 14px;
+  border-start-start-radius: 4px;
+  align-self: flex-start;
+  width: fit-content;
+  max-width: min(75%, 560px);
+  padding: 12px 16px !important;
+}
+
+.ccx-msg-private.ccx-msg-private {
+  background: color-mix(in srgb, var(--color-warning) 22%, var(--color-background-card)) !important;
+  border: 1px solid color-mix(in srgb, var(--color-warning) 45%, transparent) !important;
+  align-self: flex-end;
+  width: fit-content;
+}
+
+.ccx-msg__react-wrap {
+  align-self: flex-end;
+  margin-top: 4px;
+}
+
+.ccx-msg__react-btn {
+  opacity: 0.45;
+  transition: opacity 120ms ease, background 120ms ease;
+}
+
+.ccx-msg__react-btn:hover,
+.ccx-msg__react-btn:focus-visible {
+  opacity: 1;
+  background: var(--color-background-muted);
+}
+
+.ccx-msg__react-pop button:hover {
+  background: var(--color-background-muted);
+}

@@ -169,7 +169,7 @@ contactsRouter.patch('/:id', validate(contactPatchSchema), async (req: Authentic
       }));
     }
     const { rows } = await pg.query(
-      `UPDATE contacts SET ${sets.join(', ')} WHERE id = $1 AND workspace_id = $3 RETURNING *`,
+      `UPDATE contacts SET ${sets.join(', ')} WHERE id = $1 AND workspace_id IS NOT DISTINCT FROM $3::uuid RETURNING *`,
       values,
     );
     if (!rows[0]) {
@@ -212,7 +212,7 @@ contactsRouter.get('/:id/notes', async (req: AuthenticatedRequest, res: Response
   const auth = req.auth!;
   const pg: Pool = req.app.locals.pg as Pool;
   try {
-    const own = await pg.query('SELECT 1 FROM contacts WHERE id = $1 AND workspace_id = $3', [req.params.id, auth.accountId]);
+    const own = await pg.query('SELECT 1 FROM contacts WHERE id = $1 AND workspace_id IS NOT DISTINCT FROM $3::uuid', [req.params.id, auth.accountId]);
     if (!own.rows[0]) {
       res.status(404).json({ error: 'Contact not found' });
       return;
@@ -233,7 +233,7 @@ contactsRouter.post('/:id/notes', validate(noteSchema), async (req: Authenticate
   const auth = req.auth!;
   const pg: Pool = req.app.locals.pg as Pool;
   try {
-    const own = await pg.query('SELECT 1 FROM contacts WHERE id = $1 AND workspace_id = $3', [req.params.id, auth.accountId]);
+    const own = await pg.query('SELECT 1 FROM contacts WHERE id = $1 AND workspace_id IS NOT DISTINCT FROM $3::uuid', [req.params.id, auth.accountId]);
     if (!own.rows[0]) {
       res.status(404).json({ error: 'Contact not found' });
       return;

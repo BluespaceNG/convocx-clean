@@ -274,6 +274,7 @@ export async function sendWhatsAppMessage(
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(30_000),
   });
   const json = (await res.json().catch(() => ({}))) as {
     messages?: Array<{ id?: string }>;
@@ -305,7 +306,7 @@ export async function uploadWhatsAppMedia(
   form.append('file', new Blob([new Uint8Array(file.buffer)], { type: file.contentType }), file.filename);
   form.append('messaging_product', 'whatsapp');
   form.append('type', file.contentType);
-  const res = await fetch(url, { method: 'POST', body: form });
+  const res = await fetch(url, { method: 'POST', body: form, signal: AbortSignal.timeout(60_000) });
   const json = (await res.json().catch(() => ({}))) as { id?: string; error?: { message?: string } };
   if (!res.ok || json.error?.message) {
     return { error: json.error?.message || `WhatsApp media upload failed: ${res.status}` };
@@ -342,6 +343,7 @@ export async function sendWhatsAppMedia(
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(30_000),
   });
   const json = (await res.json().catch(() => ({}))) as {
     messages?: Array<{ id?: string }>;
