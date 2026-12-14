@@ -103,7 +103,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           id: res.user.id,
           email: res.user.email,
           displayName: res.user.displayName || res.user.email,
-          role: res.user.role,
+          // Belt-and-braces: derive the super role from stage flags even if
+          // an older backend returns the raw workspace_admin column.
+          role: res.user.isSuperAdmin
+            ? (res.user.superAdminStage === 2 ? 'super_admin_s2' : 'super_admin_s1')
+            : res.user.role,
           accountId: res.account.id,
           accountName: res.account.name,
           plan: res.account.plan,
