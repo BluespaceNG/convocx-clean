@@ -74,9 +74,8 @@ whatsappOAuthRouter.post('/whatsapp/embedded/connect', authMiddleware(true), asy
     // so connect PNID-only: validate the number itself and store wabaId as
     // '' — sends/webhooks key off phoneNumberId; template listing (which
     // needs the WABA) degrades gracefully until the WABA id is supplied.
-    let wabaIdResolved = wabaId ?? '';
+    const wabaIdResolved = wabaId ?? '';
     let pnVerifiedName: string | undefined;
-    let pnDisplayNumber: string | undefined;
     if (!wabaIdResolved && phoneNumberId) {
       try {
         const token = systemUserAccessToken || process.env.WHATSAPP_SYSTEM_USER_TOKEN || '';
@@ -87,7 +86,6 @@ whatsappOAuthRouter.post('/whatsapp/embedded/connect', authMiddleware(true), asy
           return;
         }
         pnVerifiedName = json.verified_name;
-        pnDisplayNumber = json.display_phone_number;
         if (!phoneNumber && json.display_phone_number) {
           (req.body as { phoneNumber?: string }).phoneNumber = json.display_phone_number;
         }
