@@ -355,7 +355,7 @@ contactsRouter.post('/:id/notes', validate(noteSchema), async (req: Authenticate
   const auth = req.auth!;
   const pg: Pool = req.app.locals.pg as Pool;
   try {
-    const own = await pg.query('SELECT 1 FROM contacts WHERE id = $1::uuid AND workspace_id IS NOT DISTINCT FROM $3::uuid', [req.params.id, auth.accountId, auth.workspaceId ?? null]);
+    const own = await pg.query('SELECT 1 FROM contacts WHERE id = $1::uuid AND (workspace_id IS NOT DISTINCT FROM $3::uuid OR account_id = $2::uuid)', [req.params.id, auth.accountId, auth.workspaceId ?? null]);
     if (!own.rows[0]) {
       res.status(404).json({ error: 'Contact not found' });
       return;
