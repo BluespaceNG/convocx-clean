@@ -6,7 +6,7 @@
  * Super Admins (stage management) · Users (impersonation targets).
  */
 import { useCallback, useEffect, useState } from 'react';
-import { Button, Dialog, DialogHeader, Layout, LayoutContent, TextInput, useToast } from '@astryxdesign/core';
+import { Button, Dialog, DialogHeader, Layout, LayoutContent, Selector, TextInput, useToast } from '@astryxdesign/core';
 import { api, setToken, getToken } from '../../inbox/api';
 import type { SuperAdminUser } from '../../inbox/types';
 import './pages.css';
@@ -378,6 +378,42 @@ function UsersSection() {
   const [users, setUsers] = useState<SuperAdminUser[]>([]);
   const [search, setSearch] = useState('');
   const [impersonatingId, setImpersonatingId] = useState<string | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [draftEmail, setDraftEmail] = useState('');
+  const [draftName, setDraftName] = useState('');
+  const [draftPassword, setDraftPassword] = useState('');
+  const [draftWorkspace, setDraftWorkspace] = useState('');
+  const [draftRole, setDraftRole] = useState<'agent' | 'workspace_admin' | 'super_admin_s1' | 'super_admin_s2'>('agent');
+
+  const createUser = async () => {
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(draftEmail.trim())) {
+      toast({ body: 'Enter a valid email address', type: 'error' });
+      return;
+    }
+    if (draftPassword.length < 8) {
+      toast({ body: 'Password must be at least 8 characters', type: 'error' });
+      return;
+    }
+    setCreating(true);
+    try {
+      const res = await api.createPlatformUser({
+        email: draftEmail.trim(),
+        password: draftPassword,
+        displayName: draftName.trim() || undefined,
+        role: draftRole,
+        accountName: draftWorkspace.trim() || undefined,
+      });
+      toast({ body: `User created: ${res.user.email} (${res.user.role})` });
+      setCreateOpen(false);
+      setDraftEmail(''); setDraftName(''); setDraftPassword(''); setDraftWorkspace(''); setDraftRole('agent');
+      await load();
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not create user', type: 'error' });
+    } finally {
+      setCreating(false);
+    }
+  };
 
   const load = useCallback(async () => {
     try {
@@ -412,7 +448,10 @@ function UsersSection() {
 
   return (
     <section className="ccx-wssettings__card" data-testid="admin-users">
-      <h2 className="ccx-templates__wa-title">Platform users</h2>
+      <div className="ccx-wssettings__card-head">
+        <h2 className="ccx-templates__wa-title">Platform users</h2>
+        <Button label="Create user" variant="primary" size="sm" onClick={() => setCreateOpen(true)} data-testid="admin-create-user" />
+      </div>
         <p className="ccx-channels__cred-desc">Impersonation signs you in as the user for 1 hour; every action is audited against your super admin id.</p>
       <input
         className="ccx-api__name-input"
@@ -447,6 +486,38 @@ function UsersSection() {
           ))}
         </div>
       )}
+
+      <Dialog isOpen={createOpen} onOpenChange={setCreateOpen} width={480}>
+        <Layout
+          header={<DialogHeader title="Create user" onOpenChange={setCreateOpen} />}
+          content={
+            <LayoutContent>
+              <div className="ccx-templates__editor">
+                <TextInput label="Email address" type="email" value={draftEmail} onChange={setDraftEmail} placeholder="person@company.com" isRequired data-testid="admin-create-email" />
+                <TextInput label="Display name" value={draftName} onChange={setDraftName} placeholder="Full name" data-testid="admin-create-name" />
+                <TextInput label="Password" type="password" value={draftPassword} onChange={setDraftPassword} placeholder="At least 8 characters" isRequired data-testid="admin-create-password" />
+                <TextInput label="Workspace / company name (optional)" value={draftWorkspace} onChange={setDraftWorkspace} placeholder="Defaults to the person's name" data-testid="admin-create-workspace" />
+                <Selector
+                  label="Role"
+                  value={draftRole}
+                  onChange={(v) => setDraftRole(v as typeof draftRole)}
+                  options={[
+                    { value: 'agent', label: 'Agent' },
+                    { value: 'workspace_admin', label: 'Workspace admin' },
+                    { value: 'super_admin_s1', label: 'Super admin (stage 1 — can impersonate)' },
+                    { value: 'super_admin_s2', label: 'Super admin (stage 2)' },
+                  ]}
+                  data-testid="admin-create-role"
+                />
+                <div className="ccx-channels__cred-actions">
+                  <Button label="Cancel" variant="ghost" onClick={() => setCreateOpen(false)} />
+                  <Button label="Create user" variant="primary" isDisabled={creating} onClick={() => void createUser()} data-testid="admin-create-submit" />
+                </div>
+              </div>
+            </LayoutContent>
+          }
+        />
+      </Dialog>
     </section>
   );
 }
