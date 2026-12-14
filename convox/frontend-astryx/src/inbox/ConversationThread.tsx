@@ -11,13 +11,14 @@ import {
   ChatMessageMetadata,
   Divider,
   EmptyState,
+  Selector,
 } from '@astryxdesign/core';
 import { api } from './api';
 import { useAuth } from './auth';
 import { uiIcon } from '../brand/uiIcons';
 import { AvatarCircle } from '../brand/AvatarCircle';
 import { AiSettingsDialog } from './AiSettingsDialog';
-import type { Conversation, Message } from './types';
+import type { Conversation, ConversationStatus, Message } from './types';
 
 function senderOf(m: Message): 'user' | 'assistant' {
   return m.direction === 'outbound' ? 'user' : 'assistant';
@@ -94,13 +95,15 @@ interface ThreadProps {
   canSend: boolean;
   onToggleStar?: () => void;
   onToggleArchive?: () => void;
+  /** Header status dropdown (replaces the static status pill). */
+  onStatusChange?: (status: ConversationStatus) => void;
   /** Other agents typing in this conversation (collision detection). */
   typingUsers?: Array<{ userId: string; displayName: string; at: number }>;
   onReact?: (messageId: string, emoji: string | null) => void;
 }
 
 
-export function ConversationThread({ conversation, messages, loading, sending, onSend, onBack, canSend, onToggleStar, onToggleArchive, privateNote, onPrivateNoteChange, typingUsers = [], onReact }: ThreadProps & { privateNote: boolean; onPrivateNoteChange: (v: boolean) => void }) {
+export function ConversationThread({ conversation, messages, loading, sending, onSend, onBack, canSend, onToggleStar, onToggleArchive, onStatusChange, privateNote, onPrivateNoteChange, typingUsers = [], onReact }: ThreadProps & { privateNote: boolean; onPrivateNoteChange: (v: boolean) => void }) {
   const listRef = useRef<HTMLDivElement>(null);
   const [draft, setDraft] = useState('');
   const [, setSuggesting] = useState(false);
@@ -385,7 +388,23 @@ export function ConversationThread({ conversation, messages, loading, sending, o
                 {typingUsers.map((u) => u.displayName.split(' ')[0]).join(', ')} {typingUsers.length === 1 ? 'is' : 'are'} typing…
               </span>
             )}
-            <span className={`ccx-status ccx-status--${conversation.status}`}>{conversation.status}</span>
+            {onStatusChange ? (
+              <Selector
+                label="Status"
+                isLabelHidden
+                value={conversation.status}
+                onChange={(v) => onStatusChange(v as ConversationStatus)}
+                options={[
+                  { value: 'open', label: 'Open' },
+                  { value: 'pending', label: 'Pending' },
+                  { value: 'resolved', label: 'Resolved' },
+                ]}
+                size="sm"
+                data-testid="thread-status-selector"
+              />
+            ) : (
+              <span className={`ccx-status ccx-status--${conversation.status}`}>{conversation.status}</span>
+            )}
             {conversation.channel_name && <span>{conversation.channel_name}</span>}
             {(conversation.unread_count ?? 0) > 0 && <span>{conversation.unread_count} unread</span>}
           </div>

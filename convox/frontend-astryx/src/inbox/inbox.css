@@ -2243,3 +2243,31 @@
 @media (max-width: 1024px) {
   .ccx-inbox__resize { display: none; }
 }
+
+/* ── Compact rectangular labels (queue + details) ─────────────────────── */
+.ccx-queue__label {
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 9px;
+  line-height: 1.5;
+}
+
+.ccx-tag {
+  padding: 2px 4px 2px 7px;
+  border-radius: 4px;
+  gap: 5px;
+  line-height: 1.4;
+}
+
+.ccx-tag__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 2px;
+}
+
+.ccx-tag .ccx-button {
+  padding: 0 3px;
+  min-height: 0;
+  font-size: 11px;
+  line-height: 1.2;
+}
