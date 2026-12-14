@@ -295,19 +295,6 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
             )}
 
             {/* Linked social platforms (identities + stored social links) */}
-            {unifiedSocial.length > 0 && (
-              <div className="ccx-contact__social" data-testid="contact-social">
-                {unifiedSocial.map((s) => s.href ? (
-                  <a key={s.key} href={s.href} target="_blank" rel="noreferrer" className="ccx-contact__social-icon" title={`Open ${s.key} profile`}>
-                    {platformIcon(s.key).icon}
-                  </a>
-                ) : (
-                  <span key={s.key} className="ccx-contact__social-icon" title={s.title}>
-                    {platformIcon(s.key).icon}
-                  </span>
-                ))}
-              </div>
-            )}
 
             {/* Contact facts with icons + copy */}
             <div className="ccx-contact__facts">
@@ -340,16 +327,10 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
                   <span className="ccx-contact__fact-value">{detail.location}</span>
                 </div>
               )}
-              {detail.identities.length > 0 && (
-                <div className="ccx-contact__fact">
-                  <span className="ccx-contact__fact-icon">{uiIcon('message', 15)}</span>
-                  <span className="ccx-contact__fact-value">{[...new Set(detail.identities.map((i) => i.channel_name ?? i.channel_platform ?? i.provider))].join(' · ')}</span>
-                </div>
-              )}
               {detail.created_at && (
                 <div className="ccx-contact__fact">
                   <span className="ccx-contact__fact-icon">{uiIcon('external', 15)}</span>
-                  <span className="ccx-contact__fact-value">Member since {new Date(detail.created_at).toLocaleDateString()}</span>
+                  <span className="ccx-contact__fact-value">Customer since {new Date(detail.created_at).toLocaleDateString()}</span>
                 </div>
               )}
               {!detail.email && !detail.phone && !detail.company && !detail.location && (
@@ -357,7 +338,21 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
               )}
             </div>
 
-            {/* Action icon row: message · edit · merge · delete (Chatwoot) */}
+            {unifiedSocial.length > 0 && (
+              <div className="ccx-contact__social" data-testid="contact-social">
+                {unifiedSocial.map((s) => s.href ? (
+                  <a key={s.key} href={s.href} target="_blank" rel="noreferrer" className="ccx-contact__social-icon" title={`Open ${s.key} profile`}>
+                    {platformIcon(s.key).icon}
+                  </a>
+                ) : (
+                  <span key={s.key} className="ccx-contact__social-icon" title={s.title}>
+                    {platformIcon(s.key).icon}
+                  </span>
+                ))}
+              </div>
+            )}
+
+                        {/* Action icon row: message · edit · merge · delete (Chatwoot) */}
             <div className="ccx-contact__actions" data-testid="contact-actions">
               <button
                 type="button"

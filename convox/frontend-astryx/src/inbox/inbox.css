@@ -2124,3 +2124,122 @@
 .ccx-contact__section-toggle.is-open .ccx-contact__section-chevron {
   transform: rotate(90deg);
 }
+
+
+/* ── Chat polish round: brand-toned bubbles, half-overlap reactions ─────
+   Brand system (brand.json message tokens): outbound = soft primary tint
+   with dark text, inbound = near-neutral tint. Ours sits one step deeper
+   than the spec tints so agent/customer remain unmistakable. */
+.ccx-msg-outbound.ccx-msg-outbound:not(.ccx-msg-private) {
+  background: color-mix(in srgb, var(--color-primary-500) 15%, var(--color-background-card));
+  color: var(--color-text-primary);
+  border: 1px solid color-mix(in srgb, var(--color-primary-500) 32%, transparent);
+  position: relative;
+  overflow: visible;
+}
+
+.ccx-msg-outbound.ccx-msg-outbound:not(.ccx-msg-private) a {
+  color: var(--color-primary-700);
+}
+
+.ccx-msg-inbound.ccx-msg-inbound {
+  background: color-mix(in srgb, var(--color-primary-500) 6%, var(--color-background-card));
+  border: 1px solid color-mix(in srgb, var(--color-primary-500) 18%, transparent);
+  position: relative;
+  overflow: visible;
+}
+
+/* Reactions: chips half-overlap the bubble's bottom corner; neutral card
+   surface (never the bubble colour). */
+.ccx-msg__reactions {
+  position: absolute;
+  bottom: -12px;
+  inset-inline-end: 10px;
+  margin-top: 0;
+  z-index: 3;
+}
+
+.ccx-msg__reaction-chip {
+  background: var(--color-background-card);
+  border: 1px solid var(--color-border);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.14);
+  padding: 1px 7px;
+}
+
+/* React affordance: half-overlaps the bubble's top corner; appears on
+   hover (desktop) / always-visible subtle on touch. */
+.ccx-msg__react-wrap {
+  position: absolute;
+  top: -12px;
+  inset-inline-end: 10px;
+  margin-top: 0;
+  z-index: 4;
+}
+
+.ccx-msg-outbound .ccx-msg__react-btn,
+.ccx-msg-inbound .ccx-msg__react-btn {
+  opacity: 0;
+  background: var(--color-background-card);
+  border: 1px solid var(--color-border);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+  border-radius: 999px;
+  width: 24px;
+  height: 24px;
+  font-size: 12px;
+}
+
+.ccx-msg-outbound:hover .ccx-msg__react-btn,
+.ccx-msg-inbound:hover .ccx-msg__react-btn,
+.ccx-msg__react-btn:focus-visible {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .ccx-msg-outbound .ccx-msg__react-btn,
+  .ccx-msg-inbound .ccx-msg__react-btn { opacity: 0.9; }
+}
+
+.ccx-msg__react-pop {
+  top: 28px;
+  bottom: auto;
+}
+
+/* Bubbles need air below for the overlapping chips */
+.ccx-thread__body [role="log"] {
+  padding-bottom: 14px;
+}
+
+/* ── Resizable columns (drag handles between queue/thread/side) ───────── */
+.ccx-inbox__queue { width: var(--ccx-queue-w, 340px); }
+.ccx-inbox__side { width: var(--ccx-side-w, 320px); }
+
+.ccx-inbox__resize {
+  width: 7px;
+  flex-shrink: 0;
+  cursor: col-resize;
+  touch-action: none;
+  position: relative;
+  z-index: 5;
+}
+
+.ccx-inbox__resize::after {
+  content: '';
+  position: absolute;
+  inset: 0 2px;
+  background: transparent;
+  transition: background 120ms ease;
+}
+
+.ccx-inbox__resize:hover::after,
+.ccx-inbox__resize.is-dragging::after {
+  background: color-mix(in srgb, var(--color-primary-500) 45%, transparent);
+}
+
+.ccx-inbox.queue-collapsed .ccx-inbox__resize--left,
+.ccx-inbox.details-collapsed .ccx-inbox__resize--right {
+  display: none;
+}
+
+@media (max-width: 1024px) {
+  .ccx-inbox__resize { display: none; }
+}

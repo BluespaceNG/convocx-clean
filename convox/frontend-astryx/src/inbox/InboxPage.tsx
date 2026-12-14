@@ -2,7 +2,7 @@
 // Composes the queue, thread, composer, details, command bar, and toasts as the
 // routed content of the app shell. The shell owns the top nav + side nav.
 
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import { useAuth } from './auth';
 import { useInbox } from './useInbox';
 import { ConversationQueue } from './ConversationQueue';
@@ -84,6 +84,50 @@ export function InboxPage({ mode }: InboxPageProps) {
   const [queueCollapsed, setQueueCollapsed] = useState(false);
   const [detailsCollapsed, setDetailsCollapsed] = useState(false);
 
+  // Resizable columns: drag handles widen/narrow the queue and side panes;
+  // widths persist per browser. Double-click a handle resets to default.
+  const WIDTHS_KEY = 'convox.inboxWidths';
+  const readWidths = () => {
+    try {
+      const raw = JSON.parse(localStorage.getItem(WIDTHS_KEY) ?? '{}') as { queue?: number; side?: number };
+      return {
+        queue: Math.min(560, Math.max(220, raw.queue ?? 340)),
+        side: Math.min(560, Math.max(240, raw.side ?? 320)),
+      };
+    } catch {
+      return { queue: 340, side: 320 };
+    }
+  };
+  const [widths, setWidths] = useState(readWidths);
+  const dragRef = useRef<{ side: 'queue' | 'side'; startX: number; startW: number; handle: HTMLElement } | null>(null);
+  const [dragging, setDragging] = useState<'queue' | 'side' | null>(null);
+
+  useEffect(() => {
+    try { localStorage.setItem(WIDTHS_KEY, JSON.stringify(widths)); } catch { /* storage unavailable */ }
+  }, [widths]);
+
+  const startDrag = (side: 'queue' | 'side') => (e: ReactPointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const handle = e.currentTarget;
+    handle.setPointerCapture(e.pointerId);
+    dragRef.current = { side, startX: e.clientX, startW: side === 'queue' ? widths.queue : widths.side, handle };
+    setDragging(side);
+  };
+  const moveDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const d = dragRef.current;
+    if (!d) return;
+    const dx = e.clientX - d.startX;
+    if (d.side === 'queue') {
+      setWidths((w) => ({ ...w, queue: Math.min(560, Math.max(220, d.startW + dx)) }));
+    } else {
+      setWidths((w) => ({ ...w, side: Math.min(560, Math.max(240, d.startW - dx)) }));
+    }
+  };
+  const endDrag = () => {
+    dragRef.current = null;
+    setDragging(null);
+  };
+
   return (
     <>
       {/* B-3.2 fit-and-finish: surface realtime connectivity instead of
@@ -96,6 +140,7 @@ export function InboxPage({ mode }: InboxPageProps) {
       )}
       <div
         className={`ccx-inbox${selectedId ? ' has-thread' : ''}${queueCollapsed ? ' queue-collapsed' : ''}${detailsCollapsed ? ' details-collapsed' : ''}`}
+        style={{ '--ccx-queue-w': `${widths.queue}px`, '--ccx-side-w': `${widths.side}px` } as CSSProperties}
         data-theme-test={mode}
         data-testid="ccx-inbox"
       >
@@ -122,6 +167,20 @@ export function InboxPage({ mode }: InboxPageProps) {
         >
           {queueCollapsed ? '»' : '«'}
         </button>
+
+        <div
+          className={`ccx-inbox__resize ccx-inbox__resize--left${dragging === 'queue' ? ' is-dragging' : ''}`}
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize conversation list"
+          title="Drag to resize · double-click to reset"
+          data-testid="inbox-resize-queue"
+          onPointerDown={startDrag('queue')}
+          onPointerMove={moveDrag}
+          onPointerUp={endDrag}
+          onPointerCancel={endDrag}
+          onDoubleClick={() => setWidths((w) => ({ ...w, queue: 340 }))}
+        />
 
         <ConversationThread
           conversation={selectedConversation}
@@ -150,6 +209,20 @@ export function InboxPage({ mode }: InboxPageProps) {
         >
           {detailsCollapsed ? '«' : '»'}
         </button>
+
+        <div
+          className={`ccx-inbox__resize ccx-inbox__resize--right${dragging === 'side' ? ' is-dragging' : ''}`}
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize side panel"
+          title="Drag to resize · double-click to reset"
+          data-testid="inbox-resize-side"
+          onPointerDown={startDrag('side')}
+          onPointerMove={moveDrag}
+          onPointerUp={endDrag}
+          onPointerCancel={endDrag}
+          onDoubleClick={() => setWidths((w) => ({ ...w, side: 320 }))}
+        />
 
         {/* Single side pane (Chatwoot ContactPanel parity): contact
             identity first, then conversation details — one scroll column. */}
