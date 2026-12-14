@@ -43,34 +43,70 @@ export function hasPlanFeature(limits: PlanLimits, feature: string): boolean {
   return Array.isArray(limits.features) && limits.features.includes(feature);
 }
 
-export async function getPlanLimits(pg: Pool, tier: string): Promise<PlanLimits> {
+const NUMERIC_KEYS = ['channels', 'users', 'conversationsPerDay', 'departments', 'templates', 'aiCredits'] as const;
+
+/**
+ * Account-aware limits: plan-tier stored limits, then the workspace's
+ * limits_override (Mixpost WorkspaceLimits parity — per-workspace
+ * overrides beat the plan), then the AI-credits grant (extra monthly AI
+ * credits on top of the effective aiCredits limit).
+ */
+export async function getPlanLimits(pg: Pool, tier: string, accountId?: string | null): Promise<PlanLimits> {
   const defaults = PLAN_LIMITS[tier as PlanTierKey] ?? PLAN_LIMITS.starter;
-  const hit = cache.get(tier);
+  const cacheKey = accountId ? `${tier}:${accountId}` : tier;
+  const hit = cache.get(cacheKey);
   if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.limits;
+  const remember = (limits: PlanLimits): PlanLimits => {
+    cache.set(cacheKey, { at: Date.now(), limits });
+    return limits;
+  };
   try {
     const { rows } = await pg.query<{ limits: Record<string, unknown> | null }>(
       'SELECT limits FROM enterprise_plans WHERE tier = $1 AND active = true LIMIT 1',
       [tier],
     );
     const stored = rows[0]?.limits;
+    let merged: PlanLimits;
     if (!stored || typeof stored !== 'object') {
-      cache.set(tier, { at: Date.now(), limits: defaults });
-      return defaults;
+      merged = { ...defaults };
+    } else {
+      merged = {
+        ...defaults,
+        channels: normalizeLimit(stored.channels, defaults.channels),
+        users: normalizeLimit(stored.users, defaults.users),
+        conversationsPerDay: normalizeLimit(stored.conversationsPerDay, defaults.conversationsPerDay),
+        departments: normalizeLimit(stored.departments, defaults.departments),
+        templates: normalizeLimit(stored.templates, defaults.templates),
+        aiCredits: normalizeLimit(stored.aiCredits, defaults.aiCredits),
+        features: Array.isArray(stored.features)
+          ? (stored.features as unknown[]).filter((f): f is string => typeof f === 'string')
+          : defaults.features,
+      };
     }
-    const merged: PlanLimits = {
-      ...defaults,
-      channels: normalizeLimit(stored.channels, defaults.channels),
-      users: normalizeLimit(stored.users, defaults.users),
-      conversationsPerDay: normalizeLimit(stored.conversationsPerDay, defaults.conversationsPerDay),
-      departments: normalizeLimit(stored.departments, defaults.departments),
-      templates: normalizeLimit(stored.templates, defaults.templates),
-      aiCredits: normalizeLimit(stored.aiCredits, defaults.aiCredits),
-      features: Array.isArray(stored.features)
-        ? (stored.features as unknown[]).filter((f): f is string => typeof f === 'string')
-        : defaults.features,
-    };
-    cache.set(tier, { at: Date.now(), limits: merged });
-    return merged;
+    // Per-workspace overrides + AI grant (best-effort: column may lag a deploy).
+    if (accountId) {
+      try {
+        const acc = await pg.query<{ limits_override: Record<string, unknown> | null; ai_credits_grant: number | null }>(
+          'SELECT limits_override, ai_credits_grant FROM accounts WHERE id = $1',
+          [accountId],
+        );
+        const row = acc.rows[0];
+        const override = row?.limits_override;
+        if (override && typeof override === 'object') {
+          for (const key of NUMERIC_KEYS) {
+            if (key in override) merged[key] = normalizeLimit(override[key], merged[key]);
+          }
+          if (Array.isArray(override.features)) {
+            merged.features = (override.features as unknown[]).filter((f): f is string => typeof f === 'string');
+          }
+        }
+        const grant = Number(row?.ai_credits_grant ?? 0);
+        if (Number.isFinite(grant) && grant > 0 && merged.aiCredits !== Infinity) {
+          merged.aiCredits += grant;
+        }
+      } catch { /* fall through with plan limits */ }
+    }
+    return remember(merged);
   } catch {
     return defaults;
   }

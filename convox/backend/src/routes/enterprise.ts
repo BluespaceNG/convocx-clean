@@ -43,6 +43,15 @@ enterpriseRouter.use((req: AuthenticatedRequest, res: Response, next: NextFuncti
 
 const PLAN_MONTHLY: Record<string, number> = { starter: 0, growth: 7900, business: 19500 };
 
+function paging(req: AuthenticatedRequest): { page: number; perPage: number; offset: number } {
+  const page = Math.max(1, Number(req.query.page) || 1);
+  const perPage = Math.min(100, Math.max(1, Number(req.query.perPage) || 20));
+  return { page, perPage, offset: (page - 1) * perPage };
+}
+
+const LIMIT_KEYS = ['channels', 'users', 'conversationsPerDay', 'departments', 'templates', 'aiCredits'] as const;
+
+
 // ── Dashboard ───────────────────────────────────────────────────────────
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
@@ -151,6 +160,22 @@ enterpriseRouter.get('/health', async (req: AuthenticatedRequest, res: Response)
 enterpriseRouter.get('/users', async (req: AuthenticatedRequest, res: Response) => {
   const pg = req.app.locals.pg as Pool;
   try {
+    const { page, perPage, offset } = paging(req);
+    const q = String(req.query.q ?? '').trim();
+    const role = String(req.query.role ?? '').trim();
+    const where: string[] = [];
+    const params: unknown[] = [];
+    if (q) { params.push(`%${q}%`); where.push(`(u.email ILIKE $${params.length} OR u.display_name ILIKE $${params.length})`); }
+    if (role) {
+      params.push(role);
+      where.push(`(CASE WHEN sa.stage = 1 THEN 'super_admin_s1' WHEN sa.stage = 2 THEN 'super_admin_s2' ELSE u.role END) = $${params.length}`);
+    }
+    const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+    const totalRes = await pg.query<{ count: number }>(
+      `SELECT COUNT(*)::int AS count FROM users u LEFT JOIN super_admins sa ON sa.user_id = u.id ${whereSql}`,
+      params,
+    );
+    const total = totalRes.rows[0]?.count ?? 0;
     const { rows } = await pg.query<{ id: string; display_name: string; email: string; avatar_url: string | null; role: string; effective_role: string | null; workspaces: number; created_at: string }>(
       `SELECT u.id, u.display_name, u.email, u.avatar_url, u.role, u.created_at::text,
               CASE WHEN sa.stage = 1 THEN 'super_admin_s1' WHEN sa.stage = 2 THEN 'super_admin_s2' ELSE NULL END AS effective_role,
@@ -160,10 +185,13 @@ enterpriseRouter.get('/users', async (req: AuthenticatedRequest, res: Response) 
                  SELECT a.workspace_id FROM accounts a WHERE a.id = u.account_id AND a.workspace_id IS NOT NULL
                ) s) AS workspaces
        FROM users u LEFT JOIN super_admins sa ON sa.user_id = u.id
-       ORDER BY u.created_at DESC LIMIT 500`,
+       ${whereSql}
+       ORDER BY u.created_at DESC LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+      [...params, perPage, offset],
     );
     res.json({
       users: rows.map((r) => ({ id: r.id, name: r.display_name, email: r.email, avatarUrl: r.avatar_url, role: r.role, effectiveRole: r.effective_role ?? r.role, workspaces: r.workspaces, createdAt: r.created_at })),
+      total, page, perPage,
     });
   } catch (err: unknown) {
     logger.error({ err }, 'Failed to list enterprise users');
@@ -317,18 +345,33 @@ enterpriseRouter.post('/users', async (req: AuthenticatedRequest, res: Response)
 enterpriseRouter.get('/workspaces', async (req: AuthenticatedRequest, res: Response) => {
   const pg = req.app.locals.pg as Pool;
   try {
+    const { page, perPage, offset } = paging(req);
+    const q = String(req.query.q ?? '').trim();
+    const plan = String(req.query.plan ?? '').trim();
+    const where: string[] = [];
+    const params: unknown[] = [];
+    if (q) { params.push(`%${q}%`); where.push(`a.name ILIKE $${params.length}`); }
+    if (plan) { params.push(plan); where.push(`COALESCE(a.plan, 'starter') = $${params.length}`); }
+    const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+    const totalRes = await pg.query<{ count: number }>(
+      `SELECT COUNT(*)::int AS count FROM accounts a ${whereSql}`,
+      params,
+    );
+    const total = totalRes.rows[0]?.count ?? 0;
     const { rows } = await pg.query<{ id: string; name: string; plan: string; plan_status: string; owner: string | null; channels: number; created_at: string }>(
       `SELECT a.id, a.name, COALESCE(a.plan, 'starter') AS plan, a.plan_status,
               (SELECT u.display_name FROM users u WHERE u.account_id = a.id ORDER BY u.created_at ASC LIMIT 1) AS owner,
               (SELECT COUNT(*)::int FROM channels c WHERE c.account_id = a.id) AS channels,
               a.created_at::text
-       FROM accounts a ORDER BY a.created_at DESC LIMIT 500`,
+       FROM accounts a ${whereSql} ORDER BY a.created_at DESC LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+      [...params, perPage, offset],
     );
     res.json({
       workspaces: rows.map((r) => ({
         id: r.id, name: r.name, plan: r.plan, planStatus: r.plan_status,
         owner: r.owner, channels: r.channels, createdAt: r.created_at,
       })),
+      total, page, perPage,
     });
   } catch (err: unknown) {
     logger.error({ err }, 'Failed to list enterprise workspaces');
@@ -425,12 +468,352 @@ enterpriseRouter.patch('/workspaces/:id/plan', async (req: AuthenticatedRequest,
   }
 });
 
+// GET /workspaces/:id/limits — effective limits for one workspace:
+// plan-tier defaults, per-workspace overrides, AI grant (Mixpost
+// WorkspaceLimits parity, adapted: overrides live on the account row).
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+enterpriseRouter.get('/workspaces/:id/limits', async (req: AuthenticatedRequest, res: Response) => {
+  const pg = req.app.locals.pg as Pool;
+  try {
+    const acc = await pg.query<{ plan: string; limits_override: Record<string, unknown> | null; ai_credits_grant: number | null }>(
+      'SELECT COALESCE(plan, \'starter\') AS plan, limits_override, ai_credits_grant FROM accounts WHERE id = $1',
+      [req.params.id],
+    );
+    if (acc.rows.length === 0) {
+      res.status(404).json({ error: 'Workspace not found' });
+      return;
+    }
+    const plan = acc.rows[0].plan;
+    res.json({
+      plan,
+      planLimits: await getPlanLimits(pg, plan),
+      override: acc.rows[0].limits_override ?? {},
+      effective: await getPlanLimits(pg, plan, req.params.id),
+      aiCreditsGrant: acc.rows[0].ai_credits_grant ?? 0,
+    });
+  } catch (err: unknown) {
+    logger.error({ err }, 'Failed to load workspace limits');
+    res.status(500).json({ error: 'Failed to load workspace limits' });
+  }
+});
+
+// PATCH /workspaces/:id/limits — merge per-workspace overrides.
+// Body: { limits: { channels: 3 | null | "", features?: [...] } }
+//   number -> set override, null -> override to unlimited, "" -> clear override (inherit plan).
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+enterpriseRouter.patch('/workspaces/:id/limits', async (req: AuthenticatedRequest, res: Response) => {
+  const pg = req.app.locals.pg as Pool;
+  const { limits } = req.body as { limits?: Record<string, unknown> };
+  if (!limits || typeof limits !== 'object') {
+    res.status(422).json({ error: 'limits object is required' });
+    return;
+  }
+  try {
+    const acc = await pg.query<{ limits_override: Record<string, unknown> | null }>(
+      'SELECT limits_override FROM accounts WHERE id = $1',
+      [req.params.id],
+    );
+    if (acc.rows.length === 0) {
+      res.status(404).json({ error: 'Workspace not found' });
+      return;
+    }
+    const next: Record<string, unknown> = { ...(acc.rows[0].limits_override ?? {}) };
+    for (const [key, value] of Object.entries(limits)) {
+      if (key === 'features') {
+        if (Array.isArray(value)) next.features = value.filter((f) => typeof f === 'string');
+        continue;
+      }
+      if (!(LIMIT_KEYS as readonly string[]).includes(key)) continue;
+      if (value === '') delete next[key];
+      else if (value === null) next[key] = null;
+      else {
+        const n = Number(value);
+        if (Number.isFinite(n) && n >= 0) next[key] = Math.trunc(n);
+      }
+    }
+    await pg.query('UPDATE accounts SET limits_override = $2::jsonb, updated_at = NOW() WHERE id = $1', [
+      req.params.id,
+      JSON.stringify(next),
+    ]);
+    logger.info({ actor: req.auth!.userId, workspaceId: req.params.id, override: next }, 'Workspace limit overrides updated');
+    const planRes = await pg.query<{ plan: string }>("SELECT COALESCE(plan, 'starter') AS plan FROM accounts WHERE id = $1", [req.params.id]);
+    res.json({ override: next, effective: await getPlanLimits(pg, planRes.rows[0]?.plan ?? 'starter', req.params.id) });
+  } catch (err: unknown) {
+    logger.error({ err }, 'Failed to update workspace limits');
+    res.status(500).json({ error: 'Failed to update workspace limits' });
+  }
+});
+
+// PATCH /workspaces/:id/ai-credits — extra monthly AI credits granted on
+// top of the effective limit (Mixpost AICredits balance parity).
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+enterpriseRouter.patch('/workspaces/:id/ai-credits', async (req: AuthenticatedRequest, res: Response) => {
+  const pg = req.app.locals.pg as Pool;
+  const grant = Number((req.body as { grant?: unknown }).grant);
+  if (!Number.isFinite(grant) || grant < 0) {
+    res.status(422).json({ error: 'grant must be a non-negative number' });
+    return;
+  }
+  try {
+    const { rows } = await pg.query<{ id: string; ai_credits_grant: number }>(
+      'UPDATE accounts SET ai_credits_grant = $2, updated_at = NOW() WHERE id = $1 RETURNING id, ai_credits_grant',
+      [req.params.id, Math.trunc(grant)],
+    );
+    if (rows.length === 0) {
+      res.status(404).json({ error: 'Workspace not found' });
+      return;
+    }
+    logger.info({ actor: req.auth!.userId, workspaceId: req.params.id, grant }, 'Workspace AI credits grant updated');
+    res.json({ workspace: rows[0] });
+  } catch (err: unknown) {
+    logger.error({ err }, 'Failed to update AI credits grant');
+    res.status(500).json({ error: 'Failed to update AI credits grant' });
+  }
+});
+
+// POST /workspaces/:id/trial-end {endsAt} + POST /workspaces/:id/end-trial
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+enterpriseRouter.post('/workspaces/:id/trial-end', async (req: AuthenticatedRequest, res: Response) => {
+  const pg = req.app.locals.pg as Pool;
+  const { endsAt } = req.body as { endsAt?: string };
+  const when = endsAt ? new Date(endsAt) : null;
+  if (!when || Number.isNaN(when.getTime())) {
+    res.status(422).json({ error: 'endsAt must be a valid ISO date' });
+    return;
+  }
+  try {
+    const { rows } = await pg.query<{ id: string; trial_ends_at: string }>(
+      'UPDATE accounts SET trial_ends_at = $2, updated_at = NOW() WHERE id = $1 RETURNING id, trial_ends_at::text AS trial_ends_at',
+      [req.params.id, when.toISOString()],
+    );
+    if (rows.length === 0) {
+      res.status(404).json({ error: 'Workspace not found' });
+      return;
+    }
+    logger.info({ actor: req.auth!.userId, workspaceId: req.params.id, trialEndsAt: when.toISOString() }, 'Workspace trial end changed');
+    res.json({ workspace: rows[0] });
+  } catch (err: unknown) {
+    logger.error({ err }, 'Failed to change trial end');
+    res.status(500).json({ error: 'Failed to change trial end' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+enterpriseRouter.post('/workspaces/:id/end-trial', async (req: AuthenticatedRequest, res: Response) => {
+  const pg = req.app.locals.pg as Pool;
+  try {
+    const { rows } = await pg.query<{ id: string; trial_ends_at: string }>(
+      'UPDATE accounts SET trial_ends_at = NOW() - INTERVAL \'1 second\', updated_at = NOW() WHERE id = $1 RETURNING id, trial_ends_at::text AS trial_ends_at',
+      [req.params.id],
+    );
+    if (rows.length === 0) {
+      res.status(404).json({ error: 'Workspace not found' });
+      return;
+    }
+    logger.info({ actor: req.auth!.userId, workspaceId: req.params.id }, 'Workspace trial ended now');
+    res.json({ workspace: rows[0] });
+  } catch (err: unknown) {
+    logger.error({ err }, 'Failed to end trial');
+    res.status(500).json({ error: 'Failed to end trial' });
+  }
+});
+
+// ── Workspace memberships (Mixpost WorkspaceUsers parity, same-account) ──
+// ConvoCX users each belong to one account; memberships here manage the
+// workspace_members rows (role/status) for that account's users.
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+enterpriseRouter.post('/workspaces/:id/users', async (req: AuthenticatedRequest, res: Response) => {
+  const pg = req.app.locals.pg as Pool;
+  const { userId, roleKey = 'agent' } = req.body as { userId?: string; roleKey?: string };
+  if (!userId) {
+    res.status(422).json({ error: 'userId is required' });
+    return;
+  }
+  if (!['agent', 'workspace_admin'].includes(roleKey)) {
+    res.status(422).json({ error: 'roleKey must be agent or workspace_admin' });
+    return;
+  }
+  try {
+    const acc = await pg.query<{ workspace_id: string | null }>(
+      'SELECT workspace_id FROM accounts WHERE id = $1',
+      [req.params.id],
+    );
+    if (acc.rows.length === 0) {
+      res.status(404).json({ error: 'Workspace not found' });
+      return;
+    }
+    const wsId = acc.rows[0].workspace_id;
+    if (!wsId) {
+      res.status(422).json({ error: 'Workspace is not provisioned yet' });
+      return;
+    }
+    const user = await pg.query<{ id: string }>(
+      'SELECT id FROM users WHERE id = $1 AND account_id = $2',
+      [userId, req.params.id],
+    );
+    if (user.rows.length === 0) {
+      res.status(404).json({ error: 'User not found in this workspace account' });
+      return;
+    }
+    await pg.query(
+      `INSERT INTO workspace_members (workspace_id, user_id, role_key, status, joined_at)
+       VALUES ($1, $2, $3, 'active', NOW())
+       ON CONFLICT (workspace_id, user_id) DO UPDATE SET role_key = $3, status = 'active', updated_at = NOW()`,
+      [wsId, userId, roleKey],
+    );
+    logger.info({ actor: req.auth!.userId, workspaceId: req.params.id, userId, roleKey }, 'Workspace member attached');
+    res.status(201).json({ membership: { userId, roleKey, status: 'active' } });
+  } catch (err: unknown) {
+    logger.error({ err }, 'Failed to attach workspace member');
+    res.status(500).json({ error: 'Failed to attach member' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+enterpriseRouter.put('/workspaces/:id/users', async (req: AuthenticatedRequest, res: Response) => {
+  const pg = req.app.locals.pg as Pool;
+  const { userId, roleKey } = req.body as { userId?: string; roleKey?: string };
+  if (!userId || !roleKey || !['agent', 'workspace_admin'].includes(roleKey)) {
+    res.status(422).json({ error: 'userId and a valid roleKey are required' });
+    return;
+  }
+  try {
+    const acc = await pg.query<{ workspace_id: string | null }>(
+      'SELECT workspace_id FROM accounts WHERE id = $1',
+      [req.params.id],
+    );
+    const wsId = acc.rows[0]?.workspace_id;
+    if (!wsId) {
+      res.status(404).json({ error: 'Workspace not found' });
+      return;
+    }
+    const { rowCount } = await pg.query(
+      'UPDATE workspace_members SET role_key = $3, updated_at = NOW() WHERE workspace_id = $1 AND user_id = $2',
+      [wsId, userId, roleKey],
+    );
+    if (!rowCount) {
+      res.status(404).json({ error: 'Membership not found' });
+      return;
+    }
+    res.json({ membership: { userId, roleKey } });
+  } catch (err: unknown) {
+    logger.error({ err }, 'Failed to update workspace member role');
+    res.status(500).json({ error: 'Failed to update member role' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+enterpriseRouter.delete('/workspaces/:id/users/:userId', async (req: AuthenticatedRequest, res: Response) => {
+  const pg = req.app.locals.pg as Pool;
+  try {
+    const acc = await pg.query<{ workspace_id: string | null }>(
+      'SELECT workspace_id FROM accounts WHERE id = $1',
+      [req.params.id],
+    );
+    const wsId = acc.rows[0]?.workspace_id;
+    if (!wsId) {
+      res.status(404).json({ error: 'Workspace not found' });
+      return;
+    }
+    const { rowCount } = await pg.query(
+      'DELETE FROM workspace_members WHERE workspace_id = $1 AND user_id = $2',
+      [wsId, req.params.userId],
+    );
+    if (!rowCount) {
+      res.status(404).json({ error: 'Membership not found' });
+      return;
+    }
+    logger.info({ actor: req.auth!.userId, workspaceId: req.params.id, userId: req.params.userId }, 'Workspace member detached');
+    res.json({ removed: true });
+  } catch (err: unknown) {
+    logger.error({ err }, 'Failed to detach workspace member');
+    res.status(500).json({ error: 'Failed to detach member' });
+  }
+});
+
+// DELETE /users/:id — super-admin user removal (never self, never super admins).
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+enterpriseRouter.delete('/users/:id', async (req: AuthenticatedRequest, res: Response) => {
+  const pg = req.app.locals.pg as Pool;
+  if (req.params.id === req.auth!.userId) {
+    res.status(403).json({ error: 'You cannot delete your own account' });
+    return;
+  }
+  try {
+    const sa = await pg.query<{ stage: number }>('SELECT stage FROM super_admins WHERE user_id = $1', [req.params.id]);
+    if (sa.rows.length > 0) {
+      res.status(409).json({ error: 'Super admins are managed in the Admin Console' });
+      return;
+    }
+    const { rowCount } = await pg.query('DELETE FROM users WHERE id = $1', [req.params.id]);
+    if (!rowCount) {
+      res.status(404).json({ error: 'User not found' });
+      return;
+    }
+    logger.info({ actor: req.auth!.userId, userId: req.params.id }, 'User deleted by super admin');
+    res.json({ deleted: true });
+  } catch (err: unknown) {
+    logger.error({ err }, 'Failed to delete user');
+    res.status(500).json({ error: 'Failed to delete user' });
+  }
+});
+
+// DELETE /workspaces/:id — super-admin workspace removal (transactional;
+// mirrors the self-delete cascade in workspaceManage, plus its users).
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+enterpriseRouter.delete('/workspaces/:id', async (req: AuthenticatedRequest, res: Response) => {
+  const pg = req.app.locals.pg as Pool;
+  if (req.params.id === req.auth!.accountId) {
+    res.status(403).json({ error: 'You cannot delete your own workspace from here — use Workspace Settings' });
+    return;
+  }
+  if ((req.body as { confirm?: unknown } | undefined)?.confirm !== true) {
+    res.status(422).json({ error: 'Send {confirm:true} to delete this workspace' });
+    return;
+  }
+  const client = await pg.connect();
+  try {
+    const acc = await client.query<{ id: string }>('SELECT id FROM accounts WHERE id = $1', [req.params.id]);
+    if (acc.rows.length === 0) {
+      res.status(404).json({ error: 'Workspace not found' });
+      return;
+    }
+    await client.query('BEGIN');
+    await client.query('DELETE FROM users WHERE account_id = $1', [req.params.id]);
+    for (const sql of [
+      'DELETE FROM webhook_deliveries WHERE webhook_id IN (SELECT id FROM outgoing_webhooks WHERE account_id = $1)',
+      'DELETE FROM outgoing_webhooks WHERE account_id = $1',
+      'DELETE FROM campaigns WHERE account_id = $1',
+      'DELETE FROM message_templates WHERE account_id = $1',
+      'DELETE FROM messages WHERE workspace_id IN (SELECT id FROM workspaces WHERE account_id = $1) OR conversation_id IN (SELECT id FROM conversations WHERE account_id = $1)',
+      'DELETE FROM conversation_labels WHERE conversation_id IN (SELECT id FROM conversations WHERE account_id = $1)',
+      'DELETE FROM conversations WHERE account_id = $1',
+      'DELETE FROM channels WHERE account_id = $1',
+      'DELETE FROM labels WHERE workspace_id IN (SELECT id FROM workspaces WHERE account_id = $1)',
+      'DELETE FROM workspaces WHERE account_id = $1',
+      'DELETE FROM accounts WHERE id = $1',
+    ]) {
+      await client.query(sql, [req.params.id]);
+    }
+    await client.query('COMMIT');
+    logger.info({ actor: req.auth!.userId, workspaceId: req.params.id }, 'Workspace deleted by super admin');
+    res.json({ deleted: true });
+  } catch (err: unknown) {
+    await client.query('ROLLBACK').catch(() => {});
+    logger.error({ err }, 'Failed to delete workspace');
+    res.status(500).json({ error: 'Failed to delete workspace' });
+  } finally {
+    client.release();
+  }
+});
+
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 enterpriseRouter.get('/workspaces/:id', async (req: AuthenticatedRequest, res: Response) => {
   const pg = req.app.locals.pg as Pool;
   try {
-    const ws = await pg.query<{ id: string; name: string; plan: string; plan_status: string; avatar_url: string | null; workspace_id: string | null }>(
-      'SELECT id, name, COALESCE(plan, \'starter\') AS plan, plan_status, avatar_url, workspace_id FROM accounts WHERE id = $1',
+    const ws = await pg.query<{ id: string; name: string; plan: string; plan_status: string; avatar_url: string | null; workspace_id: string | null; limits_override: Record<string, unknown> | null; ai_credits_grant: number | null; trial_ends_at: string | null }>(
+      'SELECT id, name, COALESCE(plan, \'starter\') AS plan, plan_status, avatar_url, workspace_id, limits_override, ai_credits_grant, trial_ends_at::text AS trial_ends_at FROM accounts WHERE id = $1',
       [req.params.id],
     );
     if (ws.rows.length === 0) {
@@ -441,8 +824,12 @@ enterpriseRouter.get('/workspaces/:id', async (req: AuthenticatedRequest, res: R
       'SELECT display_name, email FROM users WHERE account_id = $1 ORDER BY created_at ASC LIMIT 1',
       [req.params.id],
     );
-    const usersList = await pg.query<{ id: string; display_name: string; email: string; role: string; created_at: string }>(
-      'SELECT id, display_name, email, role, created_at::text FROM users WHERE account_id = $1 ORDER BY created_at ASC',
+    const usersList = await pg.query<{ id: string; display_name: string; email: string; role: string; created_at: string; membership_role: string | null; membership_status: string | null }>(
+      `SELECT u.id, u.display_name, u.email, u.role, u.created_at::text,
+              wm.role_key AS membership_role, wm.status AS membership_status
+       FROM users u
+       LEFT JOIN workspace_members wm ON wm.user_id = u.id AND wm.workspace_id = (SELECT workspace_id FROM accounts WHERE id = $1)
+       WHERE u.account_id = $1 ORDER BY u.created_at ASC`,
       [req.params.id],
     );
     const channelsList = await pg.query<{ id: string; name: string; platform: string; connection_status: string; created_at: string }>(
@@ -459,7 +846,7 @@ enterpriseRouter.get('/workspaces/:id', async (req: AuthenticatedRequest, res: R
       'SELECT id, invoice_number, amount::text, tax::text, currency, billing_date::text FROM enterprise_receipts WHERE account_id = $1 ORDER BY billing_date DESC LIMIT 50',
       [req.params.id],
     );
-    const planLimits = await getPlanLimits(pg, ws.rows[0].plan);
+    const planLimits = await getPlanLimits(pg, ws.rows[0].plan, req.params.id);
     const extraUsage = { departments: 0, templates: 0, aiCredits: 0 };
     try {
       const wsIdForUsage = ws.rows[0].workspace_id ?? null;
@@ -491,6 +878,9 @@ enterpriseRouter.get('/workspaces/:id', async (req: AuthenticatedRequest, res: R
         owner: owner.rows[0] ?? null,
         monthly: PLAN_MONTHLY[ws.rows[0].plan] ?? 0,
         mixpostPlan,
+        limitsOverride: (ws.rows[0] as { limits_override?: Record<string, unknown> | null }).limits_override ?? {},
+        aiCreditsGrant: (ws.rows[0] as { ai_credits_grant?: number | null }).ai_credits_grant ?? 0,
+        trialEndsAt: (ws.rows[0] as { trial_ends_at?: string | null }).trial_ends_at ?? null,
       },
       users: usersList.rows,
       channels: channelsList.rows,

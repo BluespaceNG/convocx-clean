@@ -279,7 +279,7 @@ authRouter.post('/login', authLoginLimiter, validate(loginSchema), async (req: R
     const token = generateToken(user.id, user.email, user.account_id);
 
     const rbac = await getUserRbac(pg, user.id);
-    const limits = await getPlanLimits(pg, user.plan);
+    const limits = await getPlanLimits(pg, user.plan, user.account_id);
 
     res.json({
       token,
@@ -454,7 +454,7 @@ authRouter.get(
       }
 
       const user = result.rows[0];
-      const limits = await getPlanLimits(pg, auth.plan.tier);
+      const limits = await getPlanLimits(pg, auth.plan.tier, auth.accountId);
 
       res.json({
         user: {

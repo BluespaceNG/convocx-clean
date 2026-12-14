@@ -82,7 +82,7 @@ conversationsCreateRouter.post('/', validate(createSchema), async (req: Authenti
     // Conversations-per-day plan limit (new outbound conversations only —
     // inbound replies are never blocked). Counts every conversation created
     // in the last 24h for this workspace, matching the Usage view.
-    const planLimits = await getPlanLimits(req.app.locals.pg as Pool, auth.plan.tier);
+    const planLimits = await getPlanLimits(req.app.locals.pg as Pool, auth.plan.tier, auth.accountId);
     if (planLimits.conversationsPerDay !== Infinity) {
       const today = await pg.query<{ count: number }>(
         `SELECT COUNT(*)::int AS count FROM conversations

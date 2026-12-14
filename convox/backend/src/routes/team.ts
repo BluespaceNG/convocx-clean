@@ -291,7 +291,7 @@ teamRouter.post('/invite', validate(inviteSchema), async (req: AuthenticatedRequ
         return;
       }
     }
-    const limits = await getPlanLimits(pg, auth.plan.tier);
+    const limits = await getPlanLimits(pg, auth.plan.tier, auth.accountId);
     const countResult = await pg.query<{ count: number }>(
       'SELECT COUNT(*)::int AS count FROM users WHERE account_id = $1',
       [auth.accountId],
@@ -475,7 +475,7 @@ teamRouter.post('/departments', validate(departmentSchema), async (req: Authenti
       res.status(422).json({ error: 'Workspace is not provisioned yet' });
       return;
     }
-    const deptLimits = await getPlanLimits(pg, auth.plan.tier);
+    const deptLimits = await getPlanLimits(pg, auth.plan.tier, auth.accountId);
     if (deptLimits.departments !== Infinity) {
       const deptCount = await pg.query<{ count: number }>(
         'SELECT COUNT(*)::int AS count FROM teams WHERE workspace_id = $1',
@@ -637,7 +637,7 @@ teamRouter.post('/members', validate(createMemberSchema), async (req: Authentica
   const cleanEmail = email.toLowerCase().trim();
 
   try {
-    const limits = await getPlanLimits(pg, auth.plan.tier);
+    const limits = await getPlanLimits(pg, auth.plan.tier, auth.accountId);
     const countResult = await pg.query<{ count: number }>(
       'SELECT COUNT(*)::int AS count FROM users WHERE account_id = $1',
       [auth.accountId],

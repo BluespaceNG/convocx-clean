@@ -244,6 +244,7 @@ describe('POST /api/team/invite - valid', () => {
     injectAuthStarter(app);
     queryMock
       .mockResolvedValueOnce({ rows: [{}] }) // plan-limits lookup (DB override absent → defaults)
+      .mockResolvedValueOnce({ rows: [{ limits_override: {}, ai_credits_grant: 0 }] }) // account override lookup
       .mockResolvedValueOnce({ rows: [{ count: 1 }] })
       .mockResolvedValueOnce({ rows: [{ count: 0 }] });
 

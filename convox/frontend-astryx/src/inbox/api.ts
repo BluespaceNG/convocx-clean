@@ -891,8 +891,18 @@ export const api = {
     return request('/api/enterprise/health');
   },
 
-  enterpriseUsers(): Promise<{ users: { id: string; name: string; email: string; avatarUrl?: string | null; role?: string; effectiveRole?: string; workspaces: number; createdAt: string }[] }> {
-    return request('/api/enterprise/users');
+  enterpriseUsers(params?: { q?: string; role?: string; page?: number; perPage?: number }): Promise<{ users: { id: string; name: string; email: string; avatarUrl?: string | null; role?: string; effectiveRole?: string; workspaces: number; createdAt: string }[]; total?: number; page?: number; perPage?: number }> {
+    const qs = new URLSearchParams();
+    if (params?.q) qs.set('q', params.q);
+    if (params?.role) qs.set('role', params.role);
+    if (params?.page) qs.set('page', String(params.page));
+    if (params?.perPage) qs.set('perPage', String(params.perPage));
+    const s = qs.toString();
+    return request(`/api/enterprise/users${s ? `?${s}` : ''}`);
+  },
+
+  enterpriseDeleteUser(id: string): Promise<{ deleted: boolean }> {
+    return request(`/api/enterprise/users/${encodeURIComponent(id)}`, { method: 'DELETE' });
   },
 
   enterpriseUser(id: string): Promise<{
@@ -908,8 +918,68 @@ export const api = {
     return request('/api/enterprise/users', { method: 'POST', body: JSON.stringify(payload) });
   },
 
-  enterpriseWorkspaces(): Promise<{ workspaces: { id: string; name: string; plan: string; planStatus?: string; owner?: string | null; channels: number; createdAt: string }[] }> {
-    return request('/api/enterprise/workspaces');
+  enterpriseWorkspaces(params?: { q?: string; plan?: string; page?: number; perPage?: number }): Promise<{ workspaces: { id: string; name: string; plan: string; planStatus?: string; owner?: string | null; channels: number; createdAt: string }[]; total?: number; page?: number; perPage?: number }> {
+    const qs = new URLSearchParams();
+    if (params?.q) qs.set('q', params.q);
+    if (params?.plan) qs.set('plan', params.plan);
+    if (params?.page) qs.set('page', String(params.page));
+    if (params?.perPage) qs.set('perPage', String(params.perPage));
+    const s = qs.toString();
+    return request(`/api/enterprise/workspaces${s ? `?${s}` : ''}`);
+  },
+
+  enterpriseWorkspaceLimits(id: string): Promise<{ plan: string; override: Record<string, unknown>; aiCreditsGrant: number; effective: Record<string, unknown>; planLimits: Record<string, unknown> }> {
+    return request(`/api/enterprise/workspaces/${encodeURIComponent(id)}/limits`);
+  },
+
+  enterprisePatchWorkspaceLimits(id: string, limits: Record<string, number | null | '' | string[]>): Promise<{ override: Record<string, unknown> }> {
+    return request(`/api/enterprise/workspaces/${encodeURIComponent(id)}/limits`, {
+      method: 'PATCH',
+      body: JSON.stringify({ limits }),
+    });
+  },
+
+  enterprisePatchAiCreditsGrant(id: string, grant: number): Promise<{ workspace: { id: string; ai_credits_grant: number } }> {
+    return request(`/api/enterprise/workspaces/${encodeURIComponent(id)}/ai-credits`, {
+      method: 'PATCH',
+      body: JSON.stringify({ grant }),
+    });
+  },
+
+  enterpriseSetTrialEnd(id: string, endsAt: string): Promise<{ workspace: { id: string; trial_ends_at: string } }> {
+    return request(`/api/enterprise/workspaces/${encodeURIComponent(id)}/trial-end`, {
+      method: 'POST',
+      body: JSON.stringify({ endsAt }),
+    });
+  },
+
+  enterpriseEndTrial(id: string): Promise<{ workspace: { id: string; trial_ends_at: string } }> {
+    return request(`/api/enterprise/workspaces/${encodeURIComponent(id)}/end-trial`, { method: 'POST', body: '{}' });
+  },
+
+  enterpriseAttachWorkspaceUser(id: string, userId: string, roleKey: 'agent' | 'workspace_admin'): Promise<{ membership: { userId: string; roleKey: string } }> {
+    return request(`/api/enterprise/workspaces/${encodeURIComponent(id)}/users`, {
+      method: 'POST',
+      body: JSON.stringify({ userId, roleKey }),
+    });
+  },
+
+  enterpriseUpdateWorkspaceUserRole(id: string, userId: string, roleKey: 'agent' | 'workspace_admin'): Promise<{ membership: { userId: string; roleKey: string } }> {
+    return request(`/api/enterprise/workspaces/${encodeURIComponent(id)}/users`, {
+      method: 'PUT',
+      body: JSON.stringify({ userId, roleKey }),
+    });
+  },
+
+  enterpriseDetachWorkspaceUser(id: string, userId: string): Promise<{ removed: boolean }> {
+    return request(`/api/enterprise/workspaces/${encodeURIComponent(id)}/users/${encodeURIComponent(userId)}`, { method: 'DELETE' });
+  },
+
+  enterpriseDeleteWorkspace(id: string): Promise<{ deleted: boolean }> {
+    return request(`/api/enterprise/workspaces/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      body: JSON.stringify({ confirm: true }),
+    });
   },
 
   enterpriseCreateWorkspace(payload: { name: string; ownerEmail?: string }): Promise<{ workspace: { id: string } }> {
@@ -924,8 +994,8 @@ export const api = {
   },
 
   enterpriseWorkspace(id: string): Promise<{
-    workspace: { id: string; name: string; plan: string; planStatus?: string; avatarUrl?: string | null; owner?: { display_name: string; email: string } | null; monthly: number; mixpostPlan?: { workspaceUuid: string; planId: number | null; planName: string | null; monthlyAmount: number | null; free: boolean } | null };
-    users: { id: string; display_name: string; email: string; role: string; created_at: string }[];
+    workspace: { id: string; name: string; plan: string; planStatus?: string; avatarUrl?: string | null; owner?: { display_name: string; email: string } | null; monthly: number; mixpostPlan?: { workspaceUuid: string; planId: number | null; planName: string | null; monthlyAmount: number | null; free: boolean } | null; limitsOverride?: Record<string, unknown>; aiCreditsGrant?: number; trialEndsAt?: string | null };
+    users: { id: string; display_name: string; email: string; role: string; created_at: string; membership_role?: string | null; membership_status?: string | null }[];
     channels: { id: string; name: string; platform: string; connection_status: string; created_at: string }[];
     usage: Record<string, { used: number; limit: number | null }>;
     receipts: { id: string; invoice_number: string; amount: string; tax: string; currency: string; billing_date: string }[];
@@ -1031,10 +1101,14 @@ export const api = {
     return request(`/api/webhooks-out/${encodeURIComponent(id)}`, { method: 'DELETE' });
   },
 
-  outgoingWebhookDeliveries(id: string): Promise<{
-    deliveries: { id: string; event: string; status: string; response_code: number | null; error: string | null; attempt: number; created_at: string }[];
+  outgoingWebhookDeliveries(id: string, status?: 'delivered' | 'failed'): Promise<{
+    deliveries: { id: string; event: string; status: string; response_code: number | null; response_body: string | null; error: string | null; attempt: number; payload: string | null; created_at: string }[];
   }> {
-    return request(`/api/webhooks-out/${encodeURIComponent(id)}/deliveries`);
+    return request(`/api/webhooks-out/${encodeURIComponent(id)}/deliveries${status ? `?status=${status}` : ''}`);
+  },
+
+  resendWebhookDelivery(webhookId: string, deliveryId: string): Promise<{ delivery: { id: string; status: string; response_code: number | null; created_at: string } }> {
+    return request(`/api/webhooks-out/${encodeURIComponent(webhookId)}/deliveries/${encodeURIComponent(deliveryId)}/resend`, { method: 'POST', body: '{}' });
   },
 };
 /** Decode the JWT payload of the stored session token (no verification —

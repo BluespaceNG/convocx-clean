@@ -64,7 +64,10 @@ export function WebhooksPage(_props: WebhooksPageProps) {
   const [saving, setSaving] = useState(false);
 
   const [viewing, setViewing] = useState<Webhook | null>(null);
-  const [deliveries, setDeliveries] = useState<{ id: string; event: string; status: string; error: string | null; created_at: string }[]>([]);
+  const [deliveries, setDeliveries] = useState<{ id: string; event: string; status: string; response_code: number | null; response_body: string | null; error: string | null; attempt: number; payload: string | null; created_at: string }[]>([]);
+  const [deliveryTab, setDeliveryTab] = useState<'all' | 'delivered' | 'failed'>('all');
+  const [selectedDelivery, setSelectedDelivery] = useState<string | null>(null);
+  const [resending, setResending] = useState(false);
   const [deleting, setDeleting] = useState<Webhook | null>(null);
 
   const load = useCallback(async () => {
@@ -139,14 +142,35 @@ export function WebhooksPage(_props: WebhooksPageProps) {
     }
   };
 
+  const loadDeliveries = async (w: Webhook, tab: 'all' | 'delivered' | 'failed') => {
+    try {
+      const { deliveries: rows } = await api.outgoingWebhookDeliveries(w.id, tab === 'all' ? undefined : tab);
+      setDeliveries(rows ?? []);
+      setSelectedDelivery((prev) => (prev && (rows ?? []).some((r) => r.id === prev) ? prev : (rows?.[0]?.id ?? null)));
+    } catch {
+      setDeliveries([]);
+    }
+  };
+
   const openDeliveries = async (w: Webhook) => {
     setViewing(w);
     setDeliveries([]);
+    setDeliveryTab('all');
+    setSelectedDelivery(null);
+    await loadDeliveries(w, 'all');
+  };
+
+  const resendDelivery = async (deliveryId: string) => {
+    if (!viewing) return;
+    setResending(true);
     try {
-      const { deliveries: rows } = await api.outgoingWebhookDeliveries(w.id);
-      setDeliveries(rows ?? []);
-    } catch {
-      setDeliveries([]);
+      await api.resendWebhookDelivery(viewing.id, deliveryId);
+      toast({ body: 'Delivery resent' });
+      await loadDeliveries(viewing, deliveryTab);
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Resend failed', type: 'error' });
+    } finally {
+      setResending(false);
     }
   };
 
@@ -270,23 +294,60 @@ export function WebhooksPage(_props: WebhooksPageProps) {
       />
     </Dialog>
 
-    <Dialog isOpen={viewing != null} onOpenChange={(o) => !o && setViewing(null)} width={560}>
+    <Dialog isOpen={viewing != null} onOpenChange={(o) => !o && setViewing(null)} width={760}>
       <Layout
         header={<DialogHeader title={`Deliveries — ${viewing?.name ?? ''}`} onOpenChange={() => setViewing(null)} />}
         content={
           <LayoutContent>
             <div className="ccx-templates__editor">
+              <div className="ccx-templates__tabs" data-testid="webhooks-deliveries-tabs">
+                {([['all', 'All'], ['delivered', 'Succeeded'], ['failed', 'Failed']] as const).map(([k, label]) => (
+                  <button key={k} type="button" className={deliveryTab === k ? 'is-active' : ''} onClick={() => { setDeliveryTab(k); if (viewing) void loadDeliveries(viewing, k); }} data-testid={`webhooks-deliveries-tab-${k}`}>{label}</button>
+                ))}
+              </div>
               {deliveries.length === 0 ? (
                 <div className="ccx-channels__state" data-testid="webhooks-deliveries-empty">No deliveries yet — events fire as conversations and campaigns happen.</div>
               ) : (
-                <div className="ccx-integrations__events" data-testid="webhooks-deliveries-list">
-                  {deliveries.map((d) => (
-                    <div className="ccx-integrations__event" key={d.id}>
-                      <span className={`ccx-integrations__status${d.status === 'delivered' ? ' ccx-integrations__status--on' : ''}`}>{d.status}</span>
-                      <code>{d.event}{d.error ? ` — ${d.error}` : ''}</code>
-                      <span>{new Date(d.created_at).toLocaleString()}</span>
-                    </div>
-                  ))}
+                <div className="ccx-deliveries" data-testid="webhooks-deliveries-list">
+                  <div className="ccx-deliveries__list">
+                    {deliveries.map((d) => (
+                      <button
+                        type="button"
+                        key={d.id}
+                        className={`ccx-deliveries__row${selectedDelivery === d.id ? ' is-active' : ''}`}
+                        onClick={() => setSelectedDelivery(d.id)}
+                        data-testid={`webhooks-delivery-${d.id}`}
+                      >
+                        <span className={`ccx-integrations__status${d.status === 'delivered' ? ' ccx-integrations__status--on' : ''}`}>{d.status}</span>
+                        <span className="ccx-deliveries__event">{d.event}</span>
+                        <span className="ccx-channels__cred-desc">{new Date(d.created_at).toLocaleString()}</span>
+                      </button>
+                    ))}
+                  </div>
+                  <div className="ccx-deliveries__detail" data-testid="webhooks-delivery-detail">
+                    {(() => {
+                      const d = deliveries.find((x) => x.id === selectedDelivery) ?? deliveries[0];
+                      if (!d) return <div className="ccx-channels__state">Select a delivery to inspect it.</div>;
+                      const pretty = (raw: string | null) => {
+                        if (!raw) return '—';
+                        try { return JSON.stringify(JSON.parse(raw), null, 2); } catch { return raw; }
+                      };
+                      return (
+                        <>
+                          <div className="ccx-adminconsole__row"><span className="ccx-adminconsole__row-label">Status</span><span className="ccx-adminconsole__row-value">{d.status}{d.response_code != null ? ` · HTTP ${d.response_code}` : ''} · attempt {d.attempt}</span></div>
+                          <div className="ccx-adminconsole__row"><span className="ccx-adminconsole__row-label">Time</span><span className="ccx-adminconsole__row-value">{new Date(d.created_at).toLocaleString()}</span></div>
+                          {d.error && <div className="ccx-adminconsole__row"><span className="ccx-adminconsole__row-label">Error</span><span className="ccx-adminconsole__row-value">{d.error}</span></div>}
+                          <span className="ccx-services__label">Payload</span>
+                          <pre className="ccx-deliveries__pre" data-testid="webhooks-delivery-payload">{pretty(d.payload)}</pre>
+                          <span className="ccx-services__label">Response</span>
+                          <pre className="ccx-deliveries__pre" data-testid="webhooks-delivery-response">{pretty(d.response_body)}</pre>
+                          <div className="ccx-channels__cred-actions">
+                            <Button label="Resend delivery" variant="primary" size="sm" isDisabled={resending} onClick={() => void resendDelivery(d.id)} data-testid="webhooks-delivery-resend" />
+                          </div>
+                        </>
+                      );
+                    })()}
+                  </div>
                 </div>
               )}
             </div>

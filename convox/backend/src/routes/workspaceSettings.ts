@@ -57,7 +57,7 @@ workspaceSettingsRouter.patch('/', async (req: AuthenticatedRequest, res: Respon
   }
   // CSAT configuration is a plan feature ('csat' toggle).
   if (Object.keys(updates).some((k) => k === 'csat' || k.startsWith('csat.'))) {
-    const limits = await getPlanLimits(req.app.locals.pg as Pool, req.auth!.plan.tier);
+    const limits = await getPlanLimits(req.app.locals.pg as Pool, req.auth!.plan.tier, req.auth!.accountId);
     if (!hasPlanFeature(limits, 'csat')) {
       res.status(402).json({ error: "The 'csat' feature is not included in your current plan. Upgrade your plan to configure CSAT surveys.", code: 'FEATURE_NOT_INCLUDED', feature: 'csat' });
       return;

@@ -60,7 +60,7 @@ templatesRouter.get('/', async (req: AuthenticatedRequest, res) => {
 templatesRouter.post('/', validate(templateSchema), async (req: AuthenticatedRequest, res) => {
   const pg: Db = (req.db ?? (req.app.locals.pg as Pool)) as Pool;
   const { platform = 'inline', category = 'General', name, subject, body } = req.body;
-  const tplLimits = await getPlanLimits(pg as unknown as Pool, req.auth!.plan.tier);
+  const tplLimits = await getPlanLimits(pg as unknown as Pool, req.auth!.plan.tier, req.auth!.accountId);
   if (tplLimits.templates !== Infinity) {
     const tplCount = await pg.query<{ count: number }>(
       'SELECT COUNT(*)::int AS count FROM message_templates WHERE account_id = $1 AND workspace_id IS NOT DISTINCT FROM $2',
@@ -147,7 +147,7 @@ campaignsRouter.get('/:id', async (req: AuthenticatedRequest, res) => {
   // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 campaignsRouter.post('/', validate(campaignSchema), async (req: AuthenticatedRequest, res) => {
   const pg: Db = (req.db ?? (req.app.locals.pg as Pool)) as Pool;
-  const campLimits = await getPlanLimits(pg as unknown as Pool, req.auth!.plan.tier);
+  const campLimits = await getPlanLimits(pg as unknown as Pool, req.auth!.plan.tier, req.auth!.accountId);
   if (!hasPlanFeature(campLimits, 'campaigns')) {
     res.status(402).json({ error: "The 'campaigns' feature is not included in your current plan. Upgrade your plan to use it.", code: 'FEATURE_NOT_INCLUDED', feature: 'campaigns' });
     return;
@@ -295,7 +295,7 @@ async function aiGate(
   pg: Pool,
   opts: { consume: boolean },
 ): Promise<boolean> {
-  const limits = await getPlanLimits(pg, req.auth!.plan.tier);
+  const limits = await getPlanLimits(pg, req.auth!.plan.tier, req.auth!.accountId);
   if (!hasPlanFeature(limits, 'ai_assist')) {
     res.status(402).json({ error: "The 'ai_assist' feature is not included in your current plan. Upgrade your plan to use AI assist.", code: 'FEATURE_NOT_INCLUDED', feature: 'ai_assist' });
     return false;

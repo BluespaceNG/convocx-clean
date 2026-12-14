@@ -324,7 +324,7 @@ channelsRouter.post('/', validate(createChannelSchema), async (req: Authenticate
   try {
     const { name, platform, credentials } = req.body;
 
-    const limits = await getPlanLimits(pg as unknown as Pool, auth.plan.tier);
+    const limits = await getPlanLimits(pg as unknown as Pool, auth.plan.tier, auth.accountId);
     // B-2: borrowed rows (adopted AllPost connections) never consume plan
     // quota — capacity was already paid for in AllPost. Only native,
     // directly-connected channels count against the limit.
