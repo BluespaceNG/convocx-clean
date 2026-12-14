@@ -2,8 +2,8 @@
  * Notifications — workspace activity + per-channel notification preferences.
  *
  * The feed derives from real workspace data (latest conversations across
- * channels) so it shows actual activity, and the delivery preferences are
- * stored per browser until server-side persistence lands (honest UI note).
+ * channels) so it shows actual activity; preferences persist server-side
+ * per user (/api/auth/me/notification-prefs) with a browser seed fallback.
  */
 import { useCallback, useEffect, useState } from 'react';
 import { Button } from '@astryxdesign/core';
@@ -59,6 +59,13 @@ export function NotificationsPage(_props: NotificationsPageProps) {
 
   const load = useCallback(async () => {
     setLoading(true);
+    // Server-persisted prefs win over the browser seed.
+    try {
+      const { prefs: serverPrefs } = await api.getNotificationPrefs();
+      if (serverPrefs && Object.keys(serverPrefs).length) {
+        setPrefs({ ...DEFAULT_PREFS, ...(serverPrefs as Partial<Prefs>) });
+      }
+    } catch { /* local seed remains */ }
     setError(null);
     try {
       const [page, men] = await Promise.all([
@@ -87,6 +94,7 @@ export function NotificationsPage(_props: NotificationsPageProps) {
       } catch {
         // storage unavailable
       }
+      void api.saveNotificationPrefs(next as unknown as Record<string, boolean>).catch(() => {});
       return next;
     });
   };

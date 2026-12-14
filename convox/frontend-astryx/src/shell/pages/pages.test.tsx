@@ -799,7 +799,9 @@ describe('Notifications / Knowledge / CSAT / Help / API pages', () => {
     await waitFor(() => expect(screen.getAllByTestId('knowledge-row').length).toBeGreaterThanOrEqual(2), { timeout: 3000 });
     fireEvent.click(screen.getByTestId('knowledge-new'));
     fireEvent.change(screen.getByTestId('knowledge-title-input'), { target: { value: 'SLA policy' } });
-    fireEvent.change(screen.getByTestId('knowledge-body-input'), { target: { value: 'We reply within 4 hours.' } });
+    const kbBody = screen.getByTestId('knowledge-body-input') as HTMLElement;
+    kbBody.innerHTML = 'We reply within 4 hours.';
+    fireEvent.input(kbBody);
     fireEvent.click(screen.getByTestId('knowledge-save'));
     await waitFor(() => expect(screen.getByText('SLA policy')).toBeTruthy());
   });
