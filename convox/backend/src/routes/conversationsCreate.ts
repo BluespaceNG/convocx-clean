@@ -25,6 +25,7 @@ import { refreshTokenForChannel } from '../services/emailIngest';
 import { sendImapEmail } from '../services/imapIngest';
 import { sendWhatsAppMessage } from '../services/whatsapp';
 import { authMiddleware } from '../middleware/auth';
+import { getPlanLimits } from '../services/planLimits';
 
 export const conversationsCreateRouter: Router = Router();
 
@@ -77,6 +78,27 @@ conversationsCreateRouter.post('/', validate(createSchema), async (req: Authenti
     }
     const channel = channelResult.rows[0];
     const platform = channel.platform;
+
+    // Conversations-per-day plan limit (new outbound conversations only —
+    // inbound replies are never blocked). Counts every conversation created
+    // in the last 24h for this workspace, matching the Usage view.
+    const planLimits = await getPlanLimits(req.app.locals.pg as Pool, auth.plan.tier);
+    if (planLimits.conversationsPerDay !== Infinity) {
+      const today = await pg.query<{ count: number }>(
+        `SELECT COUNT(*)::int AS count FROM conversations
+         WHERE account_id = $1 AND workspace_id IS NOT DISTINCT FROM $2
+           AND created_at > NOW() - INTERVAL '1 day'`,
+        [auth.accountId, auth.workspaceId ?? null],
+      );
+      const usedToday = today.rows[0]?.count ?? 0;
+      if (usedToday >= planLimits.conversationsPerDay) {
+        res.status(402).json({
+          error: `Your ${auth.plan.tier} plan allows up to ${planLimits.conversationsPerDay} new conversation(s) per day. Upgrade your plan to start more.`,
+          code: 'PLAN_CONVERSATION_LIMIT',
+        });
+        return;
+      }
+    }
     const displayName = recipient.name || recipient.email || recipient.phone || 'Customer';
 
     // ── Per-platform delivery of the first message ─────────────────────

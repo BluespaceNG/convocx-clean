@@ -125,6 +125,16 @@ export interface TeamMember {
   role: string;
   avatarUrl: string | null;
   createdAt: string;
+  departments?: { id: string; name: string }[];
+}
+
+/** Department (team): shared-inbox grouping of agents inside a workspace. */
+export interface Department {
+  id: string;
+  name: string;
+  description: string | null;
+  createdAt?: string;
+  members: { id: string; email: string; displayName: string }[];
 }
 
 export interface PaginatedResponse<T> {

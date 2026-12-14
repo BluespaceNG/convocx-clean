@@ -2873,3 +2873,243 @@
   flex: 1 1 220px;
   min-width: 0;
 }
+
+/* ── Console shell fix: title/description full-width on top, submenu takes
+ *    its column (desktop) / a horizontal row (mobile), settings content
+ *    takes the remaining space. Previously the page header was squeezed
+ *    into the 220px nav grid cell, breaking Admin/Enterprise/Workspace
+ *    settings layout on every viewport. ─────────────────────────────── */
+.ccx-wssettings,
+.ccx-adminconsole {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+
+.ccx-wssettings > .ccx-page__header,
+.ccx-adminconsole > .ccx-page__header {
+  flex: 1 1 100%;
+  min-width: 0;
+  padding-left: 0;
+  padding-right: 0;
+}
+
+/* Workspace Settings: nav column + content remainder */
+.ccx-wssettings > .ccx-wssettings__nav {
+  flex: 0 0 220px;
+}
+
+.ccx-wssettings > .ccx-wssettings__content {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+/* Admin/Enterprise: body row holds nav + content */
+.ccx-adminconsole > .ccx-adminconsole__body {
+  flex: 1 1 100%;
+  min-width: 0;
+  width: 100%;
+}
+
+.ccx-adminconsole__body > .ccx-wssettings__content {
+  min-width: 0;
+}
+
+/* Tables scroll horizontally instead of breaking the card on mobile */
+.ccx-table-scroll {
+  overflow-x: auto;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.ccx-wssettings__team-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+/* Plan limit inputs (Enterprise → Plans) */
+.ccx-plans__limit-input {
+  width: 64px;
+  min-width: 56px;
+  padding: 4px 6px;
+  font-size: 12.5px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-background-card);
+  color: var(--color-text-primary);
+}
+
+/* Departments panel */
+.ccx-departments__create {
+  display: flex;
+  gap: 10px;
+  align-items: flex-end;
+  flex-wrap: wrap;
+}
+
+.ccx-departments__list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ccx-departments__row {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ccx-departments__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ccx-departments__head strong {
+  font-size: 14px;
+  color: var(--color-text-primary);
+}
+
+.ccx-departments__confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ccx-departments__members {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.ccx-departments__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px 2px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--color-background-muted);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.ccx-departments__chip-x {
+  border: 0;
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+  padding: 0 2px;
+}
+
+.ccx-departments__add {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.ccx-departments__add select {
+  flex: 1 1 200px;
+  min-width: 0;
+  max-width: 340px;
+}
+
+@media (max-width: 900px) {
+  /* Submenu becomes a horizontal scroll row under the title; content
+   * takes the full remaining width below it. */
+  .ccx-wssettings > .ccx-wssettings__nav,
+  .ccx-adminconsole__body > .ccx-wssettings__nav {
+    flex: 1 1 100%;
+    position: static;
+    flex-direction: row;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: 6px;
+    max-width: 100%;
+  }
+
+  .ccx-wssettings > .ccx-wssettings__nav .ccx-wssettings__group,
+  .ccx-adminconsole__body > .ccx-wssettings__nav .ccx-wssettings__group {
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+
+  .ccx-wssettings > .ccx-wssettings__nav .ccx-wssettings__group-label,
+  .ccx-adminconsole__body > .ccx-wssettings__nav .ccx-wssettings__group-label {
+    padding-right: 4px;
+    white-space: nowrap;
+  }
+
+  .ccx-wssettings > .ccx-wssettings__nav .ccx-wssettings__item,
+  .ccx-adminconsole__body > .ccx-wssettings__nav .ccx-wssettings__item {
+    white-space: nowrap;
+  }
+
+  .ccx-wssettings > .ccx-wssettings__content,
+  .ccx-adminconsole__body > .ccx-wssettings__content {
+    flex: 1 1 100%;
+    min-width: 0;
+    width: 100%;
+  }
+
+  .ccx-adminconsole__cards {
+    flex-wrap: wrap;
+  }
+
+  .ccx-adminconsole__cards .ccx-csat__card {
+    flex: 1 1 140px;
+    min-width: 0;
+  }
+
+  /* Wide tables scroll inside their card instead of overflowing the page */
+  .ccx-webhooks__table {
+    display: block;
+    overflow-x: auto;
+    max-width: 100%;
+  }
+
+  .ccx-adminconsole__row {
+    flex-wrap: wrap;
+  }
+
+  .ccx-adminconsole__row-label {
+    width: auto;
+    flex: 0 1 auto;
+    padding-right: 12px;
+  }
+
+  .ccx-wssettings__card-head {
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 560px) {
+  .ccx-adminconsole__row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+  }
+
+  .ccx-wssettings__detail-row {
+    flex-wrap: wrap;
+  }
+
+  .ccx-page__header {
+    flex-wrap: wrap;
+  }
+}

@@ -243,6 +243,7 @@ describe('POST /api/team/invite - valid', () => {
   it('returns 402 when plan user limit is reached', async () => {
     injectAuthStarter(app);
     queryMock
+      .mockResolvedValueOnce({ rows: [{}] }) // plan-limits lookup (DB override absent → defaults)
       .mockResolvedValueOnce({ rows: [{ count: 1 }] })
       .mockResolvedValueOnce({ rows: [{ count: 0 }] });
 

@@ -19,6 +19,7 @@ import type {
   PaginatedResponse,
   SuperAdminUser,
   TeamMember,
+  Department,
   PlanInfo,
   Campaign,
   UnifiedContact,
@@ -525,11 +526,53 @@ export const api = {
     return request('/api/teams/invites');
   },
 
-  inviteMember(payload: { email: string; role: 'admin' | 'agent' }): Promise<{ invite: { id: string; email: string; role: string; inviteLink?: string } }> {
+  inviteMember(payload: { email: string; role: 'admin' | 'agent'; departmentId?: string }): Promise<{ invite: { id: string; email: string; role: string; inviteLink?: string; departmentId?: string | null } }> {
     return request('/api/teams/invite', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
+  },
+
+  /** Direct add: admin creates the agent account now (returns one-time temp password). */
+  addTeamMember(payload: { email: string; displayName: string; role?: 'admin' | 'agent'; departmentId?: string }): Promise<{ member: TeamMember; temporaryPassword: string }> {
+    return request('/api/teams/members', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  // ── Departments (teams): shared-inbox groupings of agents ─────────────
+  listDepartments(): Promise<{ departments: Department[] }> {
+    return request('/api/teams/departments');
+  },
+
+  createDepartment(payload: { name: string; description?: string }): Promise<{ department: Department }> {
+    return request('/api/teams/departments', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  updateDepartment(id: string, patch: { name?: string; description?: string | null }): Promise<{ department: Department }> {
+    return request(`/api/teams/departments/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
+  },
+
+  deleteDepartment(id: string): Promise<{ deleted: boolean }> {
+    return request(`/api/teams/departments/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+
+  addDepartmentMember(departmentId: string, userId: string): Promise<{ added: boolean }> {
+    return request(`/api/teams/departments/${encodeURIComponent(departmentId)}/members`, {
+      method: 'POST',
+      body: JSON.stringify({ userId }),
+    });
+  },
+
+  removeDepartmentMember(departmentId: string, userId: string): Promise<{ removed: boolean }> {
+    return request(`/api/teams/departments/${encodeURIComponent(departmentId)}/members/${encodeURIComponent(userId)}`, { method: 'DELETE' });
   },
 
   // ── WhatsApp Embedded Signup (Meta) + voice capability ────────────────
@@ -864,7 +907,7 @@ export const api = {
     return request('/api/enterprise/workspaces', { method: 'POST', body: JSON.stringify(payload) });
   },
 
-  enterpriseSetWorkspacePlan(id: string, plan: 'starter' | 'growth' | 'business' | 'unlimited', status?: 'active' | 'past_due' | 'canceled'): Promise<{ workspace: { id: string; name: string; plan: string; plan_status: string } }> {
+  enterpriseSetWorkspacePlan(id: string, plan: 'starter' | 'growth' | 'business' | 'unlimited', status?: 'active' | 'past_due' | 'canceled'): Promise<{ workspace: { id: string; name: string; plan: string; plan_status: string }; mixpostSync?: { status: string; detail?: string } }> {
     return request(`/api/enterprise/workspaces/${encodeURIComponent(id)}/plan`, {
       method: 'PATCH',
       body: JSON.stringify({ plan, ...(status ? { status } : {}) }),
@@ -872,7 +915,7 @@ export const api = {
   },
 
   enterpriseWorkspace(id: string): Promise<{
-    workspace: { id: string; name: string; plan: string; planStatus?: string; avatarUrl?: string | null; owner?: { display_name: string; email: string } | null; monthly: number };
+    workspace: { id: string; name: string; plan: string; planStatus?: string; avatarUrl?: string | null; owner?: { display_name: string; email: string } | null; monthly: number; mixpostPlan?: { workspaceUuid: string; planId: number | null; planName: string | null; monthlyAmount: number | null; free: boolean } | null };
     users: { id: string; display_name: string; email: string; role: string; created_at: string }[];
     channels: { id: string; name: string; platform: string; connection_status: string; created_at: string }[];
     usage: Record<string, { used: number; limit: number | null }>;
@@ -893,15 +936,15 @@ export const api = {
     return request(`/api/enterprise/receipts/${encodeURIComponent(id)}`, { method: 'DELETE' });
   },
 
-  enterprisePlans(): Promise<{ plans: { tier: string; name: string; monthly: string; yearly: string; currency: string; active: boolean; recommended: boolean; sort_order: number }[] }> {
+  enterprisePlans(): Promise<{ plans: { tier: string; name: string; monthly: string; yearly: string; currency: string; active: boolean; recommended: boolean; sort_order: number; limits?: { channels?: number | null; users?: number | null; conversationsPerDay?: number | null } | null; builtin?: boolean }[] }> {
     return request('/api/enterprise/plans');
   },
 
-  enterpriseUpsertPlan(payload: { tier: string; name: string; monthly?: number; yearly?: number; active?: boolean; recommended?: boolean; sortOrder?: number }): Promise<{ plan: { tier: string } }> {
+  enterpriseUpsertPlan(payload: { tier: string; name: string; monthly?: number; yearly?: number; active?: boolean; recommended?: boolean; sortOrder?: number; limits?: { channels: number | null; users: number | null; conversationsPerDay: number | null } }): Promise<{ plan: { tier: string } }> {
     return request('/api/enterprise/plans', { method: 'POST', body: JSON.stringify(payload) });
   },
 
-  enterpriseUpdatePlan(tier: string, patch: { active?: boolean; recommended?: boolean; monthly?: number; yearly?: number }): Promise<{ updated: boolean }> {
+  enterpriseUpdatePlan(tier: string, patch: { active?: boolean; recommended?: boolean; monthly?: number; yearly?: number; limits?: { channels: number | null; users: number | null; conversationsPerDay: number | null } }): Promise<{ updated: boolean }> {
     return request(`/api/enterprise/plans/${encodeURIComponent(tier)}`, {
       method: 'PATCH',
       body: JSON.stringify(patch),
