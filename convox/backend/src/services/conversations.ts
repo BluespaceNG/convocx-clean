@@ -170,7 +170,7 @@ async function attachMentionCounts(pg: Db, conversations: Conversation[], userId
            COALESCE(m.metadata->'mentionedUserIds', '[]'::jsonb) @> jsonb_build_array($2::text)
            OR EXISTS (
              SELECT 1 FROM team_members tm
-             WHERE tm.user_id = $2
+             WHERE tm.user_id = $2::uuid
                AND COALESCE(m.metadata->'mentionedTeamIds', '[]'::jsonb) @> jsonb_build_array(tm.team_id::text)
            )
          )
