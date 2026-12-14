@@ -139,7 +139,7 @@ export function useInbox(token: string | null) {
       subject?: string;
       cc?: string;
       bcc?: string;
-      template?: { name: string; language?: string };
+      template?: { name: string; language?: string; components?: Array<Record<string, unknown>> };
     },
   ) => {
     if (!selectedId) return null;

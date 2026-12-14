@@ -37,7 +37,7 @@ export function InboxPage({ mode }: InboxPageProps) {
     extras?: {
       attachments?: Array<{ filename: string; contentType: string; dataBase64: string }>;
       subject?: string; cc?: string; bcc?: string;
-      template?: { name: string; language?: string };
+      template?: { name: string; language?: string; components?: Array<Record<string, unknown>> };
     },
   ) => {
     const attachments = extras?.attachments;

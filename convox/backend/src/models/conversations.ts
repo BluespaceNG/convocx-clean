@@ -27,6 +27,8 @@ export interface Conversation {
   channel_id: string | null;
   channel_name?: string;
   channel_platform?: string;
+  /** WhatsApp 24h customer-service window (null/absent for other platforms). */
+  wa_window?: { within24h: boolean; lastInboundAt: string | null; hoursElapsed: number | null } | null;
   external_id: string | null;
   subject: string | null;
   status: ConversationStatus;

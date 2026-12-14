@@ -8,6 +8,7 @@ import type {
   SendMessagePayload,
   UpdateConversationPayload,
 } from '../models/conversations';
+import { evaluate24hWindow } from './whatsapp';
 
 // Both the shared pool and a request-scoped client (req.db) expose query();
 // services accept either so they run on the connection that carries the RLS
@@ -96,6 +97,31 @@ function mapMessage(row: MessageRow): Message {
     created_at: row.created_at,
     is_private: row.is_private ?? false,
   };
+}
+
+/** Attach the WhatsApp 24h-window state to WhatsApp conversations so the
+ *  composer can show the window and require a template outside it. One
+ *  grouped query for the whole page; other platforms get wa_window null. */
+async function attachWhatsAppWindows(pg: Db, conversations: Conversation[]): Promise<void> {
+  const wa = conversations.filter((c) => c.channel_platform === 'whatsapp');
+  if (wa.length === 0) return;
+  try {
+    const result = await pg.query<{ conversation_id: string; last_inbound_at: string | null }>(
+      `SELECT conversation_id, MAX(created_at)::text AS last_inbound_at
+       FROM messages WHERE conversation_id = ANY($1) AND direction = 'inbound'
+       GROUP BY conversation_id`,
+      [wa.map((c) => c.id)],
+    );
+    const byId = new Map(result.rows.map((r) => [r.conversation_id, r.last_inbound_at]));
+    for (const c of wa) {
+      const w = evaluate24hWindow(byId.get(c.id) ?? null);
+      c.wa_window = {
+        within24h: w.within24h,
+        lastInboundAt: w.lastInboundAt ? new Date(w.lastInboundAt).toISOString() : null,
+        hoursElapsed: w.hoursElapsed,
+      };
+    }
+  } catch { /* window state is advisory; send path still enforces */ }
 }
 
 async function attachLabels(pg: Db, conversations: Conversation[]): Promise<void> {
@@ -287,6 +313,7 @@ const conditions: string[] = ['c.account_id = $1', 'c.workspace_id IS NOT DISTIN
   const conversations = result.rows.map(mapConversation);
   await attachLabels(pg, conversations);
   await attachUnreadCounts(pg, conversations);
+  await attachWhatsAppWindows(pg, conversations);
 
   return {
     data: conversations,
@@ -326,6 +353,7 @@ export async function getConversation(
   const conversation = mapConversation(result.rows[0]);
   await attachLabels(pg, [conversation]);
   await attachUnreadCounts(pg, [conversation]);
+  await attachWhatsAppWindows(pg, [conversation]);
   return conversation;
 }
 

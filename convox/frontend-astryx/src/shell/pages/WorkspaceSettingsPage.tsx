@@ -149,7 +149,7 @@ function SettingsSection() {
     if (!ctx2d) throw new Error('Canvas unavailable');
     const side = Math.min(img.width, img.height);
     ctx2d.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, 256, 256);
-    setAvatar(canvas.toDataURL('image/png'));
+    setAvatar(canvas.toDataURL('image/jpeg', 0.82));
     setDirty(true);
     } catch (err: unknown) {
     toast({ body: err instanceof Error ? err.message : 'Avatar failed', type: 'error' });

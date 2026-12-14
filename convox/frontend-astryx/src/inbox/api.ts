@@ -95,7 +95,9 @@ async function request<T>(
       }
     }
     throw new ApiError(
-      typeof body === 'object' && body && 'error' in body ? String(body.error) : `API error ${res.status}`,
+      res.status === 413
+        ? 'That image is too large to upload — please choose a smaller image.'
+        : typeof body === 'object' && body && 'error' in body ? String(body.error) : `API error ${res.status}`,
       res.status,
       body,
     );
@@ -223,7 +225,7 @@ export const api = {
     cc?: string;
     bcc?: string;
     /** WhatsApp: send via an approved template instead of free text. */
-    template?: { name: string; language?: string };
+    template?: { name: string; language?: string; components?: Array<Record<string, unknown>> };
   }): Promise<Message> {
     return request<Message>(`/api/conversations/${encodeURIComponent(id)}/messages`, {
       method: 'POST',
@@ -437,6 +439,7 @@ export const api = {
     recipient?: { name?: string; email?: string; phone?: string; externalId?: string };
     subject?: string;
     body: string;
+    template?: { name: string; language?: string; components?: Array<Record<string, unknown>> };
   }): Promise<{ conversation: { id: string; channel_id: string; channel_name?: string; channel_platform?: string }; messageId: string }> {
     return request('/api/conversations', {
       method: 'POST',
