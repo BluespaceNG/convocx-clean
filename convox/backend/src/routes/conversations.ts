@@ -7,7 +7,7 @@ import { logger } from '../config/logger';
 import { dispatchWebhook } from './outgoingWebhooks';
 import type { Pool as PgPool } from 'pg';
 // LEGAL: native inbox only - external provider removed.
-import { listConversations as localListConversations, getConversation as localGetConversation, updateConversation as localUpdateConversation, markConversationRead as localMarkConversationRead, sendMessage as localSendMessage, getMessages as localGetMessages } from '../services/conversations';
+import { listConversations as localListConversations, getConversation as localGetConversation, updateConversation as localUpdateConversation, markConversationRead as localMarkConversationRead, sendMessage as localSendMessage, getMessages as localGetMessages, resolveNoteMentions } from '../services/conversations';
 import { sendEmailReply } from '../services/emailIngest';
 import { sendWhatsAppReply } from '../services/whatsappIngest';
 import { sendWhatsAppReaction } from '../services/whatsapp';
@@ -61,7 +61,7 @@ conversationsRouter.get('/', async (req: AuthenticatedRequest, res: Response) =>
         date_to: dateTo,
         limit: 50,
         offset: 0,
-      });
+      }, req.auth!.userId);
       res.json(result);
       return;
     }
@@ -82,7 +82,7 @@ conversationsRouter.get('/', async (req: AuthenticatedRequest, res: Response) =>
         date_to: dateTo,
         limit: req.query.limit ? parseInt(req.query.limit as string, 10) : 50,
         offset: req.query.offset ? parseInt(req.query.offset as string, 10) : 0,
-      });
+      }, req.auth!.userId);
       res.json(result);
       return;
     }
@@ -115,6 +115,105 @@ conversationsRouter.get('/inboxes', async (req: AuthenticatedRequest, res: Respo
   }
 });
 
+// GET /mentions — private notes mentioning the current user (directly or
+// via a team they belong to), newest first. Powers the Mentions card in
+// Notifications so agents can find where they were mentioned. Registered
+// BEFORE /:id so the literal path wins.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+conversationsRouter.get('/mentions', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const pg = req.db ?? (req.app.locals.pg as Pool);
+    const userId = req.auth!.userId;
+    const { rows } = await pg.query<{
+      id: string; conversation_id: string; body: string | null; created_at: string;
+      sender_name: string | null; conversation_subject: string | null; channel_platform: string | null;
+    }>(
+      `SELECT m.id, m.conversation_id, m.body, m.created_at::text AS created_at,
+              m.sender_data->>'name' AS sender_name,
+              c.subject AS conversation_subject, ch.platform AS channel_platform
+       FROM messages m
+       JOIN conversations c ON c.id = m.conversation_id
+       LEFT JOIN channels ch ON ch.id = c.channel_id
+       WHERE c.account_id = $1 AND c.workspace_id IS NOT DISTINCT FROM $2::uuid
+         AND m.is_private = true
+         AND (
+           COALESCE(m.metadata->'mentionedUserIds', '[]'::jsonb) @> jsonb_build_array($3::text)
+           OR EXISTS (
+             SELECT 1 FROM team_members tm
+             WHERE tm.user_id = $3
+               AND COALESCE(m.metadata->'mentionedTeamIds', '[]'::jsonb) @> jsonb_build_array(tm.team_id::text)
+           )
+         )
+       ORDER BY m.created_at DESC LIMIT 20`,
+      [req.auth!.accountId, req.auth!.workspaceId ?? null, userId],
+    );
+    res.json({ mentions: rows });
+  } catch (err: unknown) {
+    logger.error({ err }, 'Failed to list mentions');
+    res.status(500).json({ error: 'Failed to list mentions' });
+  }
+});
+
+// POST /bulk-status — mark every conversation matching the current inbox
+// filters as read or resolved (Mixpost bulk-by-filter parity: actions apply
+// to the whole filtered view, not a selection). Body:
+// { action: 'read' | 'resolved', filters?: { search, channel_id, status, assigned_to } }
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+conversationsRouter.post('/bulk-status', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const pg = req.db ?? (req.app.locals.pg as Pool);
+    const accountId = req.auth!.accountId;
+    const workspaceId = req.auth!.workspaceId ?? null;
+    const { action, filters } = req.body as {
+      action?: string;
+      filters?: { search?: string; channel_id?: string | string[]; status?: string | string[]; assigned_to?: string };
+    };
+    if (action !== 'read' && action !== 'resolved') {
+      res.status(422).json({ error: "action must be 'read' or 'resolved'" });
+      return;
+    }
+    const channelId = filters?.channel_id
+      ? (Array.isArray(filters.channel_id) ? filters.channel_id : [filters.channel_id])
+      : undefined;
+    const status = filters?.status
+      ? (Array.isArray(filters.status) ? filters.status : [filters.status]) as Conversation['status'][]
+      : undefined;
+    // Page through the filtered view in chunks (cap 1000 conversations).
+    const ids: string[] = [];
+    for (let offset = 0; offset < 1000; offset += 100) {
+      const page = await localListConversations(pg, accountId, workspaceId, {
+        search: filters?.search || undefined,
+        channel_id: channelId,
+        status,
+        assigned_to: filters?.assigned_to || undefined,
+        archived: false,
+        limit: 100,
+        offset,
+      });
+      ids.push(...page.data.map((c) => c.id));
+      if (page.data.length < 100) break;
+    }
+    if (ids.length === 0) {
+      res.json({ updated: 0 });
+      return;
+    }
+    if (action === 'read') {
+      await pg.query('UPDATE conversations SET last_read_at = NOW(), updated_at = NOW() WHERE id = ANY($1::uuid[])', [ids]);
+      await pg.query(
+        "UPDATE messages SET read_at = NOW() WHERE conversation_id = ANY($1::uuid[]) AND direction = 'inbound' AND read_at IS NULL",
+        [ids],
+      );
+    } else {
+      await pg.query("UPDATE conversations SET status = 'resolved', updated_at = NOW() WHERE id = ANY($1::uuid[])", [ids]);
+    }
+    logger.info({ actor: req.auth!.userId, action, count: ids.length }, 'Bulk conversation status applied');
+    res.json({ updated: ids.length });
+  } catch (err: unknown) {
+    logger.error({ err }, 'Bulk conversation status failed');
+    res.status(500).json({ error: 'Bulk action failed' });
+  }
+});
+
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 conversationsRouter.get('/:id', async (req: AuthenticatedRequest, res: Response) => {
   try {
@@ -128,7 +227,7 @@ conversationsRouter.get('/:id', async (req: AuthenticatedRequest, res: Response)
       return;
     }
     const pg = req.db ?? (req.app.locals.pg as Pool);
-    const convo = await localGetConversation(pg, rawId, req.auth!.accountId, req.auth!.workspaceId ?? null);
+    const convo = await localGetConversation(pg, rawId, req.auth!.accountId, req.auth!.workspaceId ?? null, req.auth!.userId);
     if (!convo) {
       res.status(404).json({ error: 'Conversation not found' });
       return;
@@ -200,7 +299,8 @@ conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (re
       // is_private flag, never sent to any provider (no adapter call).
       const pg = req.db ?? (req.app.locals.pg as Pool);
       const accountId = req.auth!.accountId;
-      const message = await localSendMessage(pg, req.params.id, accountId, req.auth!.workspaceId ?? null, { body: messageBody, isPrivate: true, attachments }, req.auth!.userId);
+      const mentions = await resolveNoteMentions(pg, accountId, messageBody);
+      const message = await localSendMessage(pg, req.params.id, accountId, req.auth!.workspaceId ?? null, { body: messageBody, isPrivate: true, attachments, mentionedUserIds: mentions.mentionedUserIds, mentionedTeamIds: mentions.mentionedTeamIds }, req.auth!.userId);
       const redis: RedisClientType = req.app.locals.redis;
       const event = JSON.stringify({ type: 'new_message', message });
       redis.publish(`conversation:${req.params.id}:messages`, event).catch((e) => logger.error({ err: e }, 'Redis publish failed'));
@@ -641,7 +741,22 @@ conversationsRouter.patch('/:id', validate(updateConversationSchema), async (req
     const pg = req.db ?? (req.app.locals.pg as Pool);
     const accountId = req.auth!.accountId;
     const workspaceId = req.auth!.workspaceId ?? null;
-    const { status, priority, assigned_to, is_archived, is_starred, is_pinned } = req.body;
+    const { status, priority, assigned_to, is_archived, is_starred, is_pinned, team_id } = req.body as {
+      status?: Conversation['status']; priority?: Conversation['priority'];
+      assigned_to?: string | null; is_archived?: boolean; is_starred?: boolean; is_pinned?: boolean;
+      team_id?: string | null;
+    };
+    if (team_id) {
+      const teamCheck = await pg.query<{ id: string }>(
+        `SELECT t.id FROM teams t JOIN accounts a ON a.workspace_id = t.workspace_id
+         WHERE t.id = $1 AND a.id = $2`,
+        [team_id, accountId],
+      );
+      if (teamCheck.rows.length === 0) {
+        res.status(422).json({ error: 'Team not found in this workspace' });
+        return;
+      }
+    }
 
     const previous = await localGetConversation(pg, req.params.id, accountId, workspaceId);
     const updated = await localUpdateConversation(pg, req.params.id, accountId, workspaceId, {
@@ -651,6 +766,7 @@ conversationsRouter.patch('/:id', validate(updateConversationSchema), async (req
       is_archived,
       is_starred,
       is_pinned,
+      team_id,
     });
 
     if (!updated) {
@@ -773,6 +889,36 @@ conversationsRouter.post('/:id/messages/:messageId/reaction', async (req: Authen
   } catch (err: unknown) {
     logger.error({ err }, 'Reaction failed');
     res.status(500).json({ error: err instanceof Error ? err.message : 'Reaction failed' });
+  }
+});
+
+// POST /:id/messages/:messageId/needs-reply — triage flag (Mixpost
+// Engagement "needs reply" parity): agents can mark an inbound message as
+// not needing a reply; replying after it also clears it (computed counts).
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+conversationsRouter.post('/:id/messages/:messageId/needs-reply', async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+  try {
+    const pg = req.db ?? (req.app.locals.pg as Pool);
+    const { needed } = req.body as { needed?: boolean };
+    const msg = await pg.query<{ id: string; metadata: Record<string, unknown> }>(
+      'SELECT id, metadata FROM messages WHERE id::text = $1 AND conversation_id::text = $2 LIMIT 1',
+      [req.params.messageId, req.params.id],
+    );
+    if (!msg.rows[0]) {
+      res.status(404).json({ error: 'Message not found' });
+      return;
+    }
+    const meta = { ...(msg.rows[0].metadata ?? {}), no_reply_needed: needed === false };
+    await pg.query('UPDATE messages SET metadata = $2 WHERE id = $1', [msg.rows[0].id, meta]);
+    const redis: RedisClientType = req.app.locals.redis;
+    redis.publish(`conversation:${req.params.id}:messages`, JSON.stringify({
+      type: 'message_updated',
+      message: { id: msg.rows[0].id, conversation_id: req.params.id, metadata: meta },
+    })).catch(() => {});
+    res.status(200).json({ ok: true, noReplyNeeded: needed === false });
+  } catch (err: unknown) {
+    logger.error({ err }, 'Needs-reply toggle failed');
+    res.status(500).json({ error: 'Failed to update message' });
   }
 });
 

@@ -17,6 +17,7 @@ import { z } from 'zod';
 import { logger } from '../config/logger';
 import { validate } from '../validation';
 import { ingestWidgetMessage, getWidgetConfig } from '../services/widget';
+import { lookupIpLocation } from '../services/geoIp';
 
 export const widgetRouter: Router = Router();
 
@@ -67,12 +68,49 @@ widgetRouter.post('/messages', validate(widgetMessageSchema), async (req: Reques
 
   try {
     const { siteKey, visitor, body, metadata } = req.body;
+    // Server-observed visitor IP — feeds location discovery below.
+    const visitorIp =
+      ((req.headers['cf-connecting-ip'] as string | undefined) ??
+        (req.headers['x-forwarded-for'] as string | undefined)?.split(',')[0]?.trim() ??
+        req.socket.remoteAddress) || null;
     const ingest = await ingestWidgetMessage(pg, {
       siteKey,
       visitor,
       body,
-      metadata,
+      metadata: {
+        ...(metadata ?? {}),
+        ipAddress: visitorIp,
+      },
     });
+
+    // Location discovery (fire-and-forget): resolve the visitor IP to a
+    // city/region/country and stamp it on the conversation + contact card
+    // (only fills an empty location — never overwrites a manual entry).
+    void (async () => {
+      try {
+        const ip = visitorIp;
+        const location = await lookupIpLocation(ip ?? null);
+        if (!location) return;
+        await pg.query(
+          `UPDATE conversations
+           SET participant_data = COALESCE(participant_data, '{}'::jsonb) || $2::jsonb
+           WHERE id = $1`,
+          [ingest.conversation_id, JSON.stringify({ geoLocation: location, ...(ip ? { ipAddress: ip } : {}) })],
+        );
+        await pg.query(
+          `UPDATE contacts SET location = $2, updated_at = NOW()
+           WHERE (location IS NULL OR location = '')
+             AND id IN (
+               SELECT ci.contact_id FROM contact_identities ci
+               JOIN conversations c ON c.channel_id = ci.channel_id
+               WHERE c.id = $1
+             )`,
+          [ingest.conversation_id, location],
+        );
+      } catch (err) {
+        logger.warn({ err }, 'Widget IP location enrichment failed');
+      }
+    })();
 
     // Notify the unified inbox the same way agent-side sends do, keyed by the
     // workspace's account so every connected agent session updates live.

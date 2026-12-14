@@ -33,4 +33,5 @@ export const updateConversationSchema = z.object({
   is_archived: z.boolean().optional(),
   is_starred: z.boolean().optional(),
   is_pinned: z.boolean().optional(),
+  team_id: z.string().uuid().nullable().optional(),
 });

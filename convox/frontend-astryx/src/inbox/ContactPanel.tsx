@@ -5,7 +5,7 @@
 // Sections below: linked channels, history, notes, macros.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Button, TextInput, useToast } from '@astryxdesign/core';
+import { Button, TextArea, TextInput, useToast } from '@astryxdesign/core';
 import { AvatarCircle } from '../brand/AvatarCircle';
 import { api } from './api';
 import { platformIcon } from '../brand/platformIcons';
@@ -41,12 +41,17 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
   const [editTitle, setEditTitle] = useState('');
   const [editCompany, setEditCompany] = useState('');
   const [editLocation, setEditLocation] = useState('');
-  const [editSocial, setEditSocial] = useState({ facebook: '', twitter: '', linkedin: '', github: '' });
+  const [editSocial, setEditSocial] = useState({ facebook: '', twitter: '', linkedin: '', github: '', instagram: '' });
   const [linkQuery, setLinkQuery] = useState('');
   const [linkResults, setLinkResults] = useState<Array<{ id: string; name: string; email?: string | null }>>([]);
   const [linkSearching, setLinkSearching] = useState(false);
   const [macros, setMacros] = useState<Macro[]>([]);
   const [macroName, setMacroName] = useState('');
+  const [macroReply, setMacroReply] = useState('');
+  const [macroResolve, setMacroResolve] = useState(false);
+  const [macroPriority, setMacroPriority] = useState('');
+  const [macroLabelId, setMacroLabelId] = useState('');
+  const [macroLabels, setMacroLabels] = useState<Array<{ id: string; name: string }>>([]);
   const composerInputRef = useRef<HTMLTextAreaElement | null>(null);
   // Conversations / Notes / Macros sections are collapsible, closed by default.
   const [openSections, setOpenSections] = useState<Record<string, boolean>>({});
@@ -61,12 +66,12 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
     try {
       const res = await api.contactForConversation(conversationId);
       const attrs = ((res.contact as unknown as { additional_attributes?: Record<string, unknown> }).additional_attributes ?? {}) as Record<string, unknown>;
-      const social = (attrs.social ?? {}) as { facebook?: string; twitter?: string; linkedin?: string; github?: string };
+      const social = (attrs.social ?? {}) as { facebook?: string; twitter?: string; linkedin?: string; github?: string; instagram?: string };
       setDetail({
         ...res.contact,
         title: (attrs.title as string | undefined) ?? null,
         company: (attrs.company as string | undefined) ?? null,
-        location: (attrs.location as string | undefined) ?? null,
+        location: ((res.contact as unknown as { location?: string | null }).location ?? (attrs.location as string | undefined)) ?? null,
         social,
         identities: res.identities,
         conversations: res.conversations,
@@ -78,11 +83,27 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
       setEditTitle((attrs.title as string | undefined) ?? '');
       setEditCompany((attrs.company as string | undefined) ?? '');
       setEditLocation((attrs.location as string | undefined) ?? '');
+      // Auto-fill known social handles: stored links first, then values
+      // derived from channel identities (handles / numeric ids / IG @name).
+      const fromIdentity = (key: string): string => {
+        const idn = (res.identities ?? []).find((i) => {
+          const raw = i.channel_platform ?? i.provider;
+          const norm = raw === 'x' ? 'twitter' : raw.startsWith('facebook') ? 'facebook' : raw.startsWith('linkedin') ? 'linkedin' : raw;
+          return norm === key;
+        });
+        if (!idn) return '';
+        if (key === 'instagram' && idn.handle) return idn.handle;
+        const sid = (idn.source_id ?? '').trim();
+        if (/^tg--?\d+$/.test(sid) || sid.startsWith('mixpost:')) return '';
+        return sid;
+      };
+      const bare = (url?: string): string => (url ?? '').replace(/^https?:\/\/[^/]+\//, '');
       setEditSocial({
-        facebook: social.facebook?.replace(/^https?:\/\/[^/]+\//, '') ?? '',
-        twitter: social.twitter?.replace(/^https?:\/\/[^/]+\//, '') ?? '',
-        linkedin: social.linkedin?.replace(/^https?:\/\/[^/]+\//, '') ?? '',
-        github: social.github?.replace(/^https?:\/\/[^/]+\//, '') ?? '',
+        facebook: bare(social.facebook) || fromIdentity('facebook'),
+        twitter: bare(social.twitter) || fromIdentity('twitter'),
+        linkedin: bare(social.linkedin) || fromIdentity('linkedin'),
+        github: bare(social.github) || fromIdentity('github'),
+        instagram: bare(social.instagram) || fromIdentity('instagram'),
       });
     } catch {
       setDetail(null);
@@ -94,6 +115,7 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
   useEffect(() => {
     void load();
     void api.listMacros().then((r) => setMacros(r.macros)).catch(() => {});
+    void api.listLabels().then((r) => setMacroLabels(r.labels)).catch(() => {});
   }, [load]);
 
   const addNote = async () => {
@@ -119,10 +141,13 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
         company: editCompany.trim() || null,
         location: editLocation.trim() || null,
         socialLinks: {
-          facebook: normalizeSocial(editSocial.facebook, 'facebook.com') || undefined,
+          facebook: (/^\d+$/.test(editSocial.facebook.trim())
+            ? `https://www.facebook.com/profile.php?id=${editSocial.facebook.trim()}`
+            : normalizeSocial(editSocial.facebook, 'facebook.com')) || undefined,
           twitter: normalizeSocial(editSocial.twitter, 'x.com') || undefined,
           linkedin: normalizeSocial(editSocial.linkedin, 'linkedin.com/in') || undefined,
           github: normalizeSocial(editSocial.github, 'github.com') || undefined,
+          instagram: normalizeSocial(editSocial.instagram, 'instagram.com') || undefined,
         },
       });
       setDetail((d) => {
@@ -200,19 +225,38 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
       if (res.reply) {
         window.dispatchEvent(new CustomEvent('ccx:macro-reply', { detail: { body: res.reply } }));
       }
-      toast({ body: `Macro "${macro.name}" applied — reply ready in composer` });
+      window.dispatchEvent(new Event('convox:refetch-conversations'));
+      toast({ body: `Saved reply "${macro.name}" applied — reply ready in composer` });
     } catch (err: unknown) {
       toast({ body: err instanceof Error ? err.message : 'Could not run macro', type: 'error' });
+    }
+  };
+
+  const deleteMacro = async (macro: Macro) => {
+    try {
+      await api.deleteMacro(macro.id);
+      setMacros((m) => m.filter((x) => x.id !== macro.id));
+      toast({ body: 'Saved reply deleted' });
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not delete saved reply', type: 'error' });
     }
   };
 
   const saveMacro = async () => {
     if (!macroName.trim()) return;
     try {
-      const res = await api.createMacro({ name: macroName.trim(), replyBody: '', actions: [] });
+      const actions: Array<Record<string, unknown>> = [];
+      if (macroResolve) actions.push({ type: 'resolve' });
+      if (macroPriority) actions.push({ type: 'priority', priority: macroPriority });
+      if (macroLabelId) actions.push({ type: 'label', labelId: macroLabelId });
+      const res = await api.createMacro({ name: macroName.trim(), replyBody: macroReply, actions });
       setMacros((m) => [...m, res.macro]);
       setMacroName('');
-      toast({ body: 'Macro saved' });
+      setMacroReply('');
+      setMacroResolve(false);
+      setMacroPriority('');
+      setMacroLabelId('');
+      toast({ body: 'Saved reply created' });
     } catch (err: unknown) {
       toast({ body: err instanceof Error ? err.message : 'Could not save macro', type: 'error' });
     }
@@ -243,6 +287,7 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
         ['twitter', detail.social.twitter],
         ['linkedin', detail.social.linkedin],
         ['github', detail.social.github],
+        ['instagram', detail.social.instagram],
       ] as const)
         .filter(([, href]) => Boolean(href))
         .map(([key, href]) => ({ key, href: href as string }))
@@ -267,20 +312,27 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
     const base = SOCIAL_BASES[key];
     return base ? base + href.replace(/^@/, '') : href;
   };
-  const identityProfileHref = (key: string, sourceId: string): string | undefined => {
+  const identityProfileHref = (key: string, sourceId: string, handle?: string | null): string | undefined => {
     const id = (sourceId ?? '').trim();
     if (!id) return undefined;
     const digits = id.replace(/[^0-9]/g, '');
     const handleLike = /^[A-Za-z0-9_.-]+$/.test(id) && !/^\d+$/.test(id);
     switch (key) {
+      // Page-scoped Facebook ids don't resolve to public profiles (dead
+      // links) — only stored profile links are clickable for Facebook.
       case 'facebook':
-        return /^\d+$/.test(id) ? `https://www.facebook.com/profile.php?id=${id}` : undefined;
+        return undefined;
       case 'whatsapp':
-        return digits.length >= 7 ? `https://wa.me/${digits}` : undefined;
-      case 'instagram':
+        return digits.length >= 7 && !id.startsWith('mixpost:') ? `https://wa.me/${digits}` : undefined;
+      case 'instagram': {
+        const h = (handle ?? '').trim().replace(/^@/, '');
+        if (h) return `https://www.instagram.com/${h}`;
         return handleLike ? `https://www.instagram.com/${id.replace(/^@/, '')}` : undefined;
-      case 'telegram':
-        return handleLike ? `https://t.me/${id.replace(/^@/, '')}` : undefined;
+      }
+      case 'telegram': {
+        const h = id.replace(/^@/, '').replace(/^tg-/, '');
+        return /^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(h) ? `https://t.me/${h}` : undefined;
+      }
       case 'twitter':
         return handleLike ? `https://x.com/${id.replace(/^@/, '')}` : undefined;
       case 'linkedin':
@@ -302,7 +354,7 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
       const key = PLATFORM_ALIASES[raw] ?? raw;
       if (key === 'email' || key === 'gmail') continue;
       if (!byKey.has(key)) {
-        byKey.set(key, { key, href: identityProfileHref(key, idn.source_id), title: idn.channel_name ?? raw });
+        byKey.set(key, { key, href: identityProfileHref(key, idn.source_id, idn.handle), title: idn.channel_name ?? raw });
       }
     }
     return [...byKey.values()].slice(0, 8);
@@ -343,6 +395,7 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
             <div className="ccx-contact__facts">
               {detail.email && (
                 <div className="ccx-contact__fact">
+                  <span className="ccx-contact__fact-icon">{uiIcon('mail', 15)}</span>
                   <span className="ccx-contact__fact-value" data-testid="contact-email">{detail.email}</span>
                   <button type="button" className="ccx-contact__fact-copy" onClick={() => void copy(detail.email!)} aria-label="Copy email">
                     {uiIcon('copy', 13)}
@@ -462,6 +515,7 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
                   <TextInput label="Twitter / X" value={editSocial.twitter} onChange={(v) => setEditSocial((s) => ({ ...s, twitter: v }))} placeholder="handle or URL" />
                   <TextInput label="LinkedIn" value={editSocial.linkedin} onChange={(v) => setEditSocial((s) => ({ ...s, linkedin: v }))} placeholder="handle or URL" />
                   <TextInput label="GitHub" value={editSocial.github} onChange={(v) => setEditSocial((s) => ({ ...s, github: v }))} placeholder="handle or URL" />
+                  <TextInput label="Instagram" value={editSocial.instagram} onChange={(v) => setEditSocial((s) => ({ ...s, instagram: v }))} placeholder="@handle or URL" />
                 </div>
                 <div className="ccx-contact__row">
                   <Button label="Save" variant="primary" size="sm" onClick={() => void saveEdit()} data-testid="contact-save" />
@@ -518,9 +572,9 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
           <div className="ccx-contact__section" data-testid="contact-notes">
             <button type="button" className={`ccx-contact__section-toggle${openSections.notes ? ' is-open' : ''}`} aria-expanded={!!openSections.notes} onClick={() => toggleSection('notes')} data-testid="contact-notes-toggle"><h4>Notes ({detail.notes.length})</h4><span className="ccx-contact__section-chevron">▸</span></button>
             {openSections.notes && (<>
-            <div className="ccx-contact__row">
-              <TextInput label="Add a note" value={noteBody} onChange={setNoteBody} placeholder="Internal note — never sent" />
-              <Button label="Add" variant="ghost" size="sm" onClick={() => void addNote()} data-testid="contact-note-add" isDisabled={!noteBody.trim()} />
+            <div className="ccx-contact__note-form">
+              <TextArea label="Add a note" value={noteBody} onChange={setNoteBody} placeholder="Internal note — never sent. Use @Name to mention a teammate or team." rows={3} data-testid="contact-note-input" />
+              <Button label="Add note" variant="primary" size="sm" onClick={() => void addNote()} data-testid="contact-note-add" isDisabled={!noteBody.trim()} />
             </div>
             {detail.notes.map((n) => (
               <div className="ccx-contact__note" key={n.id}>
@@ -531,20 +585,48 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
             </>)}
           </div>
 
-          {/* Macros (one-click reply + actions) */}
+          {/* Saved replies (macros): reply text + actions applied on run */}
           <div className="ccx-contact__section" data-testid="contact-macros">
-            <button type="button" className={`ccx-contact__section-toggle${openSections.macros ? ' is-open' : ''}`} aria-expanded={!!openSections.macros} onClick={() => toggleSection('macros')} data-testid="contact-macros-toggle"><h4>Macros ({macros.length})</h4><span className="ccx-contact__section-chevron">▸</span></button>
+            <button type="button" className={`ccx-contact__section-toggle${openSections.macros ? ' is-open' : ''}`} aria-expanded={!!openSections.macros} onClick={() => toggleSection('macros')} data-testid="contact-macros-toggle"><h4>Saved replies ({macros.length})</h4><span className="ccx-contact__section-chevron">▸</span></button>
             {openSections.macros && (<>
-            <div className="ccx-contact__row">
-              <TextInput label="New macro name" value={macroName} onChange={setMacroName} placeholder="e.g. Refund approved" />
-              <Button label="Save" variant="ghost" size="sm" onClick={() => void saveMacro()} data-testid="macro-save" isDisabled={!macroName.trim()} />
+            <div className="ccx-contact__note-form">
+              <TextInput label="Name" value={macroName} onChange={setMacroName} placeholder="e.g. Refund approved" data-testid="macro-name" />
+              <TextArea label="Reply text" value={macroReply} onChange={setMacroReply} placeholder="Message dropped into the composer when run…" rows={3} data-testid="macro-reply" />
+              <label className="ccx-notifications__pref">
+                <input type="checkbox" checked={macroResolve} onChange={(e) => setMacroResolve(e.target.checked)} data-testid="macro-resolve" />
+                <span className="ccx-notifications__pref-text"><strong>Resolve conversation</strong><span>Also sends the CSAT survey like a manual resolve.</span></span>
+              </label>
+              <div className="ccx-contact__row">
+                <label className="ccx-templates__field">
+                  <span className="ccx-templates__field-label">Priority</span>
+                  <select className="ccx-templates__wa-select" value={macroPriority} onChange={(e) => setMacroPriority(e.target.value)} data-testid="macro-priority">
+                    <option value="">No change</option>
+                    <option value="low">Low</option>
+                    <option value="normal">Medium</option>
+                    <option value="high">High</option>
+                    <option value="urgent">Urgent</option>
+                  </select>
+                </label>
+                <label className="ccx-templates__field">
+                  <span className="ccx-templates__field-label">Label</span>
+                  <select className="ccx-templates__wa-select" value={macroLabelId} onChange={(e) => setMacroLabelId(e.target.value)} data-testid="macro-label">
+                    <option value="">No label</option>
+                    {macroLabels.map((l) => (<option key={l.id} value={l.id}>{l.name}</option>))}
+                  </select>
+                </label>
+              </div>
+              <Button label="Save saved reply" variant="primary" size="sm" onClick={() => void saveMacro()} data-testid="macro-save" isDisabled={!macroName.trim()} />
             </div>
             {macros.map((m) => (
               <div className="ccx-contact__macro" key={m.id}>
                 <span className="ccx-contact__macro-name">{m.name}</span>
-                <Button label={`Run ${m.name}`} variant="ghost" size="sm" onClick={() => void runMacro(m)} data-testid={`macro-run-${m.id}`} />
+                <span className="ccx-contact__macro-actions">
+                  <Button label="Run" variant="ghost" size="sm" onClick={() => void runMacro(m)} data-testid={`macro-run-${m.id}`} />
+                  <Button label="Delete" variant="ghost" size="sm" onClick={() => void deleteMacro(m)} data-testid={`macro-delete-${m.id}`} />
+                </span>
               </div>
             ))}
+            {macros.length === 0 && <div className="ccx-contact__empty">No saved replies yet — create one above (reply text + actions like resolve, priority, labels).</div>}
             </>)}
           </div>
         </>

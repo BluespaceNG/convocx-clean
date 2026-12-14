@@ -89,11 +89,14 @@ contactsRouter.get('/for-conversation/:id', async (req: AuthenticatedRequest, re
       return;
     }
     const [identRows, convoRows, noteRows] = await Promise.all([
-      pg.query<{ channel_id: string | null; source_id: string; provider: string; channel_name: string | null; channel_platform: string | null }>(
-        `SELECT ci.channel_id, ci.source_id, ci.provider, ch.name AS channel_name, ch.platform AS channel_platform
+      pg.query<{ channel_id: string | null; source_id: string; provider: string; channel_name: string | null; channel_platform: string | null; handle: string | null }>(
+        `SELECT ci.channel_id, ci.source_id, ci.provider, ch.name AS channel_name, ch.platform AS channel_platform,
+                (SELECT c.participant_data->>'username' FROM conversations c
+                 WHERE c.account_id = $2 AND c.channel_id = ci.channel_id
+                 ORDER BY c.last_message_at DESC NULLS LAST LIMIT 1) AS handle
          FROM contact_identities ci LEFT JOIN channels ch ON ch.id = ci.channel_id
          WHERE ci.contact_id = $1 ORDER BY ch.name NULLS LAST`,
-        [contact.id],
+        [contact.id, auth.accountId],
       ),
       pg.query<{ id: string; subject: string | null; channel_name: string | null; channel_platform: string | null; last_message_at: string | null; status: string }>(
         `SELECT c.id, c.subject, ch.name AS channel_name, ch.platform AS channel_platform, c.last_message_at, c.status

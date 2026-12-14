@@ -8,6 +8,7 @@ import {
   DropdownMenuCheckboxItem,
   TextInput,
 } from '@astryxdesign/core';
+import { useState } from 'react';
 import type { Conversation } from './types';
 import type { InboxFilters } from './useInbox';
 import { platformIcon } from '../brand/platformIcons';
@@ -121,6 +122,10 @@ interface QueueProps {
   onRetry: () => void;
   onTogglePin?: (id: string) => void;
   currentUserId?: string | null;
+  onLoadMore?: () => void;
+  hasMore?: boolean;
+  loadingMore?: boolean;
+  onBulkStatus?: (action: 'read' | 'resolved') => void;
 }
 
 export function ConversationQueue({
@@ -134,7 +139,16 @@ export function ConversationQueue({
   onRetry,
   onTogglePin,
   currentUserId,
+  onLoadMore,
+  hasMore,
+  loadingMore,
+  onBulkStatus,
 }: QueueProps) {
+  const [needsReplyOnly, setNeedsReplyOnly] = useState(false);
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const visibleConversations = needsReplyOnly
+    ? conversations.filter((c) => (c.needs_reply_count ?? 0) > 0)
+    : conversations;
   return (
     <div className="ccx-inbox__queue" data-testid="inbox-queue">
       <div className="ccx-queue__head">
@@ -158,14 +172,42 @@ export function ConversationQueue({
             selected={filters.channels}
             onChange={(channels) => onFiltersChange({ ...filters, channels })}
           />
+          {onBulkStatus && (
+            <span className="ccx-queue__bulk-wrap">
+              <button
+                type="button"
+                className="ccx-queue__bulk-btn"
+                aria-label="Bulk actions for filtered conversations"
+                aria-haspopup="menu"
+                aria-expanded={bulkOpen}
+                onClick={() => setBulkOpen((v) => !v)}
+                data-testid="queue-bulk-toggle"
+              >
+                ⋯
+              </button>
+              {bulkOpen && (
+                <span className="ccx-queue__bulk-menu" role="menu" data-testid="queue-bulk-menu">
+                  <button type="button" role="menuitem" onClick={() => { setBulkOpen(false); onBulkStatus('read'); }} data-testid="queue-bulk-read">
+                    Mark all filtered as read
+                  </button>
+                  <button type="button" role="menuitem" onClick={() => { setBulkOpen(false); onBulkStatus('resolved'); }} data-testid="queue-bulk-resolved">
+                    Mark all filtered as resolved
+                  </button>
+                </span>
+              )}
+            </span>
+          )}
         </div>
         <div className="ccx-queue__tabs" role="tablist" aria-label="Conversation views" data-testid="queue-tabs">
           {([
             { id: 'all' as const, label: 'All', count: conversations.length },
             { id: 'mine' as const, label: 'Mine', count: currentUserId ? conversations.filter((c) => c.assigned_to === currentUserId).length : 0 },
             { id: 'unassigned' as const, label: 'Unassigned', count: conversations.filter((c) => !c.assigned_to).length },
+            { id: 'needs-reply' as const, label: 'Needs reply', count: conversations.filter((c) => (c.needs_reply_count ?? 0) > 0).length },
           ]).map((tab) => {
-            const active = (filters.statuses.includes('assigned-me') ? 'mine' : filters.statuses.includes('unassigned') ? 'unassigned' : 'all') === tab.id;
+            const active = tab.id === 'needs-reply'
+              ? needsReplyOnly
+              : !needsReplyOnly && (filters.statuses.includes('assigned-me') ? 'mine' : filters.statuses.includes('unassigned') ? 'unassigned' : 'all') === tab.id;
             return (
               <button
                 key={tab.id}
@@ -173,7 +215,14 @@ export function ConversationQueue({
                 role="tab"
                 aria-selected={active}
                 className={`ccx-queue__tab${active ? ' is-active' : ''}`}
-                onClick={() => onFiltersChange({ ...filters, statuses: tab.id === 'mine' ? ['assigned-me'] : tab.id === 'unassigned' ? ['unassigned'] : [] })}
+                onClick={() => {
+                  if (tab.id === 'needs-reply') {
+                    setNeedsReplyOnly((v) => !v);
+                  } else {
+                    setNeedsReplyOnly(false);
+                    onFiltersChange({ ...filters, statuses: tab.id === 'mine' ? ['assigned-me'] : tab.id === 'unassigned' ? ['unassigned'] : [] });
+                  }
+                }}
                 data-testid={`queue-tab-${tab.id}`}
               >
                 {tab.label}
@@ -209,7 +258,7 @@ export function ConversationQueue({
           <div className="ccx-queue__state">No conversations match this filter.</div>
         )}
 
-        {conversations.map((c) => {
+        {visibleConversations.map((c) => {
           const unread = c.unread_count ?? 0;
           const subject = (c.subject ?? '').trim();
           const preview = (c.last_message_preview ?? '').trim();
@@ -271,6 +320,16 @@ export function ConversationQueue({
                   {c.last_message_direction === 'outbound' && <span className="ccx-queue__row-reply-arrow" aria-hidden="true">↩</span>}
                   <span className="ccx-queue__row-preview-text">{preview || 'No messages yet'}</span>
                   {unread > 0 && <span className="ccx-queue__unread-badge" data-testid="queue-unread-count">{unread > 99 ? '99+' : unread}</span>}
+                  {(c.needs_reply_count ?? 0) > 0 && (
+                    <span className="ccx-queue__pill ccx-queue__pill--needs-reply" data-testid="queue-needs-reply" title="Customer waiting for a reply">
+                      Needs reply
+                    </span>
+                  )}
+                  {(c.mention_unread_count ?? 0) > 0 && (
+                    <span className="ccx-queue__pill ccx-queue__pill--mention" data-testid="queue-mention" title="You were mentioned in a private note">
+                      @you
+                    </span>
+                  )}
                 </div>
                 {(c.labels?.length ?? 0) > 0 && (
                   <div className="ccx-queue__row-labels">
@@ -285,6 +344,18 @@ export function ConversationQueue({
             </div>
           );
         })}
+        {hasMore && onLoadMore && (
+          <div className="ccx-queue__load-more">
+            <Button
+              label={loadingMore ? 'Loading…' : 'Load more conversations'}
+              variant="ghost"
+              size="sm"
+              isDisabled={loadingMore}
+              onClick={onLoadMore}
+              data-testid="queue-load-more"
+            />
+          </div>
+        )}
       </div>
     </div>
   );

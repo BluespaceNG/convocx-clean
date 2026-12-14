@@ -197,8 +197,29 @@ export const api = {
     return request<{ conversation: Conversation }>(`/api/conversations/${encodeURIComponent(id)}`);
   },
 
-  listMessages(id: string): Promise<PaginatedResponse<Message>> {
-    return request<PaginatedResponse<Message>>(`/api/conversations/${encodeURIComponent(id)}/messages`);
+  listMessages(id: string, before?: string): Promise<PaginatedResponse<Message>> {
+    return request<PaginatedResponse<Message>>(`/api/conversations/${encodeURIComponent(id)}/messages${before ? `?before=${encodeURIComponent(before)}` : ''}`);
+  },
+
+  /** Needs-reply triage toggle on an inbound message (Mixpost Engagement parity). */
+  setMessageNeedsReply(conversationId: string, messageId: string, needed: boolean): Promise<{ ok: boolean; noReplyNeeded: boolean }> {
+    return request(`/api/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/needs-reply`, {
+      method: 'POST',
+      body: JSON.stringify({ needed }),
+    });
+  },
+
+  /** Bulk-by-filter: mark every conversation matching the inbox filters. */
+  bulkConversationStatus(action: 'read' | 'resolved', filters: { search?: string; channel_id?: string[]; status?: string[]; assigned_to?: string }): Promise<{ updated: number }> {
+    return request('/api/conversations/bulk-status', {
+      method: 'POST',
+      body: JSON.stringify({ action, filters }),
+    });
+  },
+
+  /** Private notes mentioning the current user (directly or via their teams). */
+  listMentions(): Promise<{ mentions: { id: string; conversation_id: string; body: string | null; created_at: string; sender_name: string | null; conversation_subject: string | null; channel_platform: string | null }[] }> {
+    return request('/api/conversations/mentions');
   },
 
   // Agent emoji reaction (Chatwoot parity): reacts on the provider + stores
@@ -266,7 +287,7 @@ export const api = {
   updateContact(id: string, patch: {
     name?: string; email?: string | null; phone?: string | null;
     title?: string | null; company?: string | null; location?: string | null; avatarUrl?: string | null;
-    socialLinks?: { facebook?: string; twitter?: string; linkedin?: string; github?: string };
+    socialLinks?: { facebook?: string; twitter?: string; linkedin?: string; github?: string; instagram?: string };
   }): Promise<{ contact: UnifiedContact }> {
     return request(`/api/contacts/${encodeURIComponent(id)}`, {
       method: 'PATCH',
@@ -316,6 +337,7 @@ export const api = {
     is_archived?: boolean;
     is_starred?: boolean;
     is_pinned?: boolean;
+    team_id?: string | null;
   }): Promise<Conversation> {
     return request<Conversation>(`/api/conversations/${encodeURIComponent(id)}`, {
       method: 'PATCH',
