@@ -64,7 +64,7 @@ export function whatsAppBodyText(m: NonNullable<NonNullable<WhatsAppChange['valu
 export function parseWhatsAppWebhookEvents(payload: unknown): WhatsAppInboundEvent[] {
   if (!payload || typeof payload !== 'object') return [];
   const body = payload as { object?: string; entry?: Array<{ changes?: WhatsAppChange[] }> };
-  if (body.object !== 'whatsapp') return [];
+  if (body.object !== 'whatsapp' && body.object !== 'whatsapp_business_account') return [];
   const out: WhatsAppInboundEvent[] = [];
   for (const entry of body.entry ?? []) {
     for (const change of entry.changes ?? []) {
@@ -100,7 +100,7 @@ export function parseWhatsAppWebhookEvents(payload: unknown): WhatsAppInboundEve
 export function parseWhatsAppStatusEvents(payload: unknown): WhatsAppStatusEvent[] {
   if (!payload || typeof payload !== 'object') return [];
   const body = payload as { object?: string; entry?: Array<{ changes?: WhatsAppChange[] }> };
-  if (body.object !== 'whatsapp') return [];
+  if (body.object !== 'whatsapp' && body.object !== 'whatsapp_business_account') return [];
   const out: WhatsAppStatusEvent[] = [];
   for (const entry of body.entry ?? []) {
     for (const change of entry.changes ?? []) {
