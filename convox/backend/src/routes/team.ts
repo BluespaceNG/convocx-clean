@@ -1,4 +1,4 @@
-import { Router, Response } from 'express';
+import { Router, Request, Response } from 'express';
 import { Pool } from 'pg';
 import { v4 as uuidv4 } from 'uuid';
 import bcrypt from 'bcryptjs';
@@ -17,6 +17,122 @@ function generateToken(userId: string, email: string, accountId: string): string
     expiresIn: config.jwt.expiresIn,
   } as jwt.SignOptions);
 }
+
+// ── Public join endpoints (invitee has no session yet) — registered BEFORE
+// the auth middleware below. The legacy app had these behind auth too, so
+// invite links never actually worked; astryx ports the join page here.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+teamRouter.post('/join', validate(joinSchema), async (req: Request, res: Response): Promise<void> => {
+  const { token, password, displayName } = req.body;
+
+  const pg: Pool = req.app.locals.pg;
+
+  try {
+    const inviteResult = await pg.query<{
+      id: string;
+      account_id: string;
+      email: string;
+      role: string;
+      expires_at: string;
+      workspace_id: string | null;
+    }>(
+      `SELECT ti.id, ti.account_id, ti.email, ti.role, ti.expires_at, a.workspace_id
+       FROM team_invites ti JOIN accounts a ON a.id = ti.account_id
+       WHERE ti.token = $1 AND ti.accepted_at IS NULL`,
+      [token],
+    );
+
+    if (inviteResult.rows.length === 0) {
+      res.status(404).json({ error: 'Invalid or expired invite link' });
+      return;
+    }
+
+    const invite = inviteResult.rows[0];
+
+    if (new Date(invite.expires_at) < new Date()) {
+      res.status(410).json({ error: 'This invite has expired' });
+      return;
+    }
+
+    const passwordHash = await bcrypt.hash(password, 12);
+
+    const userResult = await pg.query<{ id: string; email: string }>(
+      `INSERT INTO users (email, password_hash, display_name, role, account_id, workspace_id)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       RETURNING id, email`,
+      [invite.email, passwordHash, displayName || invite.email.split('@')[0], invite.role, invite.account_id, invite.workspace_id],
+    );
+
+    await pg.query(
+      'UPDATE team_invites SET accepted_at = NOW() WHERE id = $1',
+      [invite.id],
+    );
+
+    const user = userResult.rows[0];
+    const jwtToken = generateToken(user.id, user.email, invite.account_id);
+
+    logger.info({ userId: user.id, email: invite.email }, 'Team invite accepted');
+
+    res.status(201).json({
+      token: jwtToken,
+      user: {
+        id: user.id,
+        email: user.email,
+        displayName: displayName || invite.email.split('@')[0],
+        role: invite.role,
+      },
+    });
+  } catch (err: any) {
+    if (err.code === '23505') {
+      res.status(409).json({ error: 'A user with this email already exists' });
+      return;
+    }
+    logger.error({ err }, 'Failed to accept invite');
+    res.status(500).json({ error: 'Failed to accept invite' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+teamRouter.get('/join/:token', async (req: Request, res: Response): Promise<void> => {
+  const { token } = req.params;
+  const pg: Pool = req.app.locals.pg;
+
+  try {
+    const result = await pg.query<{
+      account_name: string;
+      email: string;
+      role: string;
+      expires_at: string;
+    }>(
+      `SELECT a.name AS account_name, ti.email, ti.role, ti.expires_at
+       FROM team_invites ti
+       JOIN accounts a ON a.id = ti.account_id
+       WHERE ti.token = $1 AND ti.accepted_at IS NULL`,
+      [token],
+    );
+
+    if (result.rows.length === 0) {
+      res.status(404).json({ error: 'Invalid or expired invite link' });
+      return;
+    }
+
+    const invite = result.rows[0];
+
+    if (new Date(invite.expires_at) < new Date()) {
+      res.status(410).json({ error: 'This invite has expired' });
+      return;
+    }
+
+    res.json({
+      accountName: invite.account_name,
+      email: invite.email,
+      role: invite.role,
+    });
+  } catch (err) {
+    logger.error({ err }, 'Failed to look up invite');
+    res.status(500).json({ error: 'Failed to look up invite' });
+  }
+});
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 teamRouter.use(authMiddleware(true));
@@ -158,7 +274,7 @@ teamRouter.post('/invite', validate(inviteSchema), async (req: AuthenticatedRequ
         email: email.toLowerCase().trim(),
         role: inviteRole,
         expiresAt,
-        inviteLink: `${config.frontendUrl}/join?token=${inviteToken}`,
+        inviteLink: `${config.frontendUrl}/#/join?token=${inviteToken}`,
       },
     });
   } catch (err) {
@@ -167,117 +283,6 @@ teamRouter.post('/invite', validate(inviteSchema), async (req: AuthenticatedRequ
   }
 });
 
-// @ts-expect-error TS2769 — Express v5 router overload incompatibility
-teamRouter.post('/join', validate(joinSchema), async (req: AuthenticatedRequest, res: Response): Promise<void> => {
-  const { token, password, displayName } = req.body;
-
-  const pg: Pool = req.app.locals.pg;
-
-  try {
-    const inviteResult = await pg.query<{
-      id: string;
-      account_id: string;
-      email: string;
-      role: string;
-      expires_at: string;
-    }>(
-      `SELECT id, account_id, email, role, expires_at
-       FROM team_invites
-       WHERE token = $1 AND accepted_at IS NULL`,
-      [token],
-    );
-
-    if (inviteResult.rows.length === 0) {
-      res.status(404).json({ error: 'Invalid or expired invite link' });
-      return;
-    }
-
-    const invite = inviteResult.rows[0];
-
-    if (new Date(invite.expires_at) < new Date()) {
-      res.status(410).json({ error: 'This invite has expired' });
-      return;
-    }
-
-    const passwordHash = await bcrypt.hash(password, 12);
-
-    const userResult = await pg.query<{ id: string; email: string }>(
-      `INSERT INTO users (email, password_hash, display_name, role, account_id)
-       VALUES ($1, $2, $3, $4, $5)
-       RETURNING id, email`,
-      [invite.email, passwordHash, displayName || invite.email.split('@')[0], invite.role, invite.account_id],
-    );
-
-    await pg.query(
-      'UPDATE team_invites SET accepted_at = NOW() WHERE id = $1',
-      [invite.id],
-    );
-
-    const user = userResult.rows[0];
-    const jwtToken = generateToken(user.id, user.email, invite.account_id);
-
-    logger.info({ userId: user.id, email: invite.email }, 'Team invite accepted');
-
-    res.status(201).json({
-      token: jwtToken,
-      user: {
-        id: user.id,
-        email: user.email,
-        displayName: displayName || invite.email.split('@')[0],
-        role: invite.role,
-      },
-    });
-  } catch (err: any) {
-    if (err.code === '23505') {
-      res.status(409).json({ error: 'A user with this email already exists' });
-      return;
-    }
-    logger.error({ err }, 'Failed to accept invite');
-    res.status(500).json({ error: 'Failed to accept invite' });
-  }
-});
-
-// @ts-expect-error TS2769 — Express v5 router overload incompatibility
-teamRouter.get('/join/:token', async (req: AuthenticatedRequest, res: Response): Promise<void> => {
-  const { token } = req.params;
-  const pg: Pool = req.app.locals.pg;
-
-  try {
-    const result = await pg.query<{
-      account_name: string;
-      email: string;
-      role: string;
-      expires_at: string;
-    }>(
-      `SELECT a.name AS account_name, ti.email, ti.role, ti.expires_at
-       FROM team_invites ti
-       JOIN accounts a ON a.id = ti.account_id
-       WHERE ti.token = $1 AND ti.accepted_at IS NULL`,
-      [token],
-    );
-
-    if (result.rows.length === 0) {
-      res.status(404).json({ error: 'Invalid or expired invite link' });
-      return;
-    }
-
-    const invite = result.rows[0];
-
-    if (new Date(invite.expires_at) < new Date()) {
-      res.status(410).json({ error: 'This invite has expired' });
-      return;
-    }
-
-    res.json({
-      accountName: invite.account_name,
-      email: invite.email,
-      role: invite.role,
-    });
-  } catch (err) {
-    logger.error({ err }, 'Failed to look up invite');
-    res.status(500).json({ error: 'Failed to look up invite' });
-  }
-});
 
 teamRouter.delete(
   '/invites/:inviteId',

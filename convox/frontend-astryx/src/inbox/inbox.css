@@ -7,17 +7,17 @@
   display: flex;
   height: 100%;
   min-height: 0;
-  background: var(--color-background-body, #f7f7fb);
+  background: var(--color-background-body);
 }
 
 .ccx-inbox__queue {
   width: 340px;
   flex-shrink: 0;
-  border-right: 1px solid var(--color-border, #e4e4ee);
+  border-right: 1px solid var(--color-border);
   display: flex;
   flex-direction: column;
   min-height: 0;
-  background: var(--color-background-card, #ffffff);
+  background: var(--color-background-card);
 }
 
 .ccx-inbox__thread {
@@ -26,24 +26,37 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  background: var(--color-background-body, #f7f7fb);
+  background: var(--color-background-canvas);
+}
+
+/* Single side pane (contact + details merged — Chatwoot parity).
+   One scroll column: ContactPanel renders first (identity → channels →
+   history → notes → macros), ConversationDetails below it. */
+.ccx-inbox__side {
+  width: 320px;
+  flex-shrink: 0;
+  border-left: 1px solid var(--color-border);
+  background: var(--color-background-card);
+  overflow-y: auto;
+  min-height: 0;
 }
 
 .ccx-inbox__details {
-  width: 300px;
-  flex-shrink: 0;
-  border-left: 1px solid var(--color-border, #e4e4ee);
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  background: var(--color-background-card, #ffffff);
-  overflow-y: auto;
+  border-left: none;
+  width: auto;
+  overflow: visible;
+}
+
+.ccx-inbox__contact {
+  width: auto;
+  border-left: none;
+  overflow: visible;
 }
 
 /* ── Queue header + filters (LibreDesk density: 36px controls) ────── */
 .ccx-queue__search {
   padding: 10px 12px;
-  border-bottom: 1px solid var(--color-border, #e4e4ee);
+  border-bottom: 1px solid var(--color-border);
 }
 
 .ccx-queue__filters {
@@ -51,7 +64,7 @@
   flex-wrap: wrap;
   gap: 6px;
   padding: 8px 12px;
-  border-bottom: 1px solid var(--color-border, #e4e4ee);
+  border-bottom: 1px solid var(--color-border);
 }
 
 .ccx-queue__list-head {
@@ -66,18 +79,18 @@
   font-weight: 700;
   letter-spacing: 0.5px;
   text-transform: uppercase;
-  color: var(--color-text-disabled, #a3a3b5);
+  color: var(--color-text-disabled);
 }
 
 .ccx-queue__rows {
   flex: 1;
   overflow-y: auto;
-  padding: 4px 8px 12px;
+  padding: 0;
 }
 
 .ccx-queue__state {
   padding: 16px;
-  color: var(--color-text-secondary, #3a3a4e);
+  color: var(--color-text-secondary);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -86,31 +99,36 @@
 
 /* ── Queue rows (LibreDesk row grammar) ──────────────────────────────
    avatar | name + relative time | bold subject | muted preview | unread pill */
+/* ── Queue rows: Mixpost flat list-row language ──────────────────────
+   Mixpost ConversationCard is NOT a rounded card: full-bleed rows divided by
+   hairlines, active = primary-50 wash + 3px green bar, unread = 8px dot +
+   semibold name. Dense 12px/16px padding keeps the 340px queue usable
+   (Mixpost runs full-width at 24px/18px). */
 .ccx-queue__row {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 8px 10px;
-  border-radius: 8px;
+  padding: 12px 16px;
+  border-radius: 0;
   cursor: pointer;
-  border: 1px solid transparent;
-  margin-bottom: 1px;
+  border: none;
+  border-bottom: 1px solid var(--color-border);
+  margin-bottom: 0;
   position: relative;
   transition: background 0.15s, border-color 0.15s;
 }
 
 .ccx-queue__row:hover {
-  background: var(--color-background-muted, #f1f1f7);
+  background: var(--color-background-muted);
 }
 
 .ccx-queue__row:focus-visible {
-  outline: 2px solid var(--color-accent, #1db954);
+  outline: 2px solid var(--color-accent);
   outline-offset: -2px;
 }
 
 .ccx-queue__row.is-active {
-  background: var(--color-overlay-hover, rgba(29, 185, 84, 0.06));
-  border-color: var(--color-border-emphasized, #cfd0dc);
+  background: var(--color-accent-muted);
 }
 
 .ccx-queue__row.is-active::before {
@@ -121,7 +139,7 @@
   bottom: 7px;
   width: 3px;
   border-radius: 999px;
-  background: var(--color-accent, #1db954);
+  background: var(--color-accent);
 }
 
 .ccx-queue__row-avatar {
@@ -143,30 +161,30 @@
 }
 
 .ccx-queue__row-name {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--color-text-primary, #0a0a14);
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--color-text-primary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .ccx-queue__row.is-unread .ccx-queue__row-name {
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .ccx-queue__row-time {
   font-size: 11px;
-  color: var(--color-text-secondary, #3a3a4e);
+  color: var(--color-text-secondary);
   margin-left: auto;
   flex-shrink: 0;
   white-space: nowrap;
 }
 
 .ccx-queue__row-subject {
-  font-size: 13px;
-  font-weight: 700;
-  color: var(--color-text-primary, #0a0a14);
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--color-text-primary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -177,7 +195,7 @@
   align-items: center;
   gap: 6px;
   font-size: 12px;
-  color: var(--color-text-secondary, #3a3a4e);
+  color: var(--color-text-secondary);
   white-space: nowrap;
   overflow: hidden;
 }
@@ -194,19 +212,15 @@
 }
 
 .ccx-queue__unread {
-  min-width: 18px;
-  height: 18px;
-  padding: 0 6px;
-  border-radius: 999px;
-  background: var(--color-accent-strong, #17a34a);
-  color: var(--color-on-accent, #ffffff);
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 18px;
-  text-align: center;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  min-width: 8px;
+  width: 8px;
+  height: 8px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--color-accent-strong);
+  font-size: 0;
+  line-height: 0;
+  flex-shrink: 0;
 }
 
 .ccx-queue__row-labels {
@@ -223,51 +237,67 @@
   border-radius: 999px;
   letter-spacing: 0.3px;
   text-transform: uppercase;
-  color: #fff;
+  color: var(--color-on-accent);
 }
 
 /* ── Thread ─────────────────────────────────────────────── */
+/* ── Thread (Mixpost ConversationThreadHeader language) ───────────
+   Verified 2026-12-07: 52px bar (h-nav), 24px gutters, white surface,
+   hairline bottom border, 16px/600 name, 12px secondary meta, sm actions
+   with 8px gaps. Inbox-native extras kept: status pill, channel, unread. */
 .ccx-thread__head {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 10px 16px;
-  border-bottom: 1px solid var(--color-border, #e4e4ee);
-  background: var(--color-background-card, #ffffff);
+  min-height: 52px;
+  padding: 0 24px;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-background-card);
   flex-shrink: 0;
 }
 
 .ccx-thread__name {
-  font-size: 14px;
-  font-weight: 700;
-  color: var(--color-text-primary, #0a0a14);
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--color-text-primary);
 }
 
 .ccx-thread__meta {
-  font-size: 11px;
-  color: var(--color-text-secondary, #3a3a4e);
+  font-size: 12px;
+  color: var(--color-text-secondary);
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 }
 
 .ccx-thread__actions {
   margin-left: auto;
   display: flex;
-  gap: 6px;
+  gap: 8px;
   align-items: center;
+}
+
+.ccx-thread__actions .astryx-button[data-variant="ghost"]:hover {
+  background: var(--control-nav-hover);
 }
 
 .ccx-thread__body {
   flex: 1;
   overflow-y: auto;
   min-height: 0;
-  padding: 14px 20px 10px;
+  padding: 24px;
+  background: var(--color-background-canvas);
+}
+
+/* Message rhythm matches Mixpost space-y-m (18px). role=log is the stable
+   ChatMessageList container hook (core class names are obfuscated). */
+.ccx-thread__body [role="log"] {
+  gap: 18px;
 }
 
 .ccx-thread__state {
   padding: 22px;
-  color: var(--color-text-secondary, #3a3a4e);
+  color: var(--color-text-secondary);
 }
 
 .ccx-thread__day {
@@ -279,7 +309,7 @@
   font-weight: 700;
   letter-spacing: 0.5px;
   text-transform: uppercase;
-  color: var(--color-text-secondary, #3a3a4e);
+  color: var(--color-text-secondary);
 }
 
 .ccx-thread__empty {
@@ -290,17 +320,96 @@
 }
 
 /* ── Composer ───────────────────────────────────────────── */
+/* ── Composer (Mixpost ConversationComposer: border-t, surface, 24/18).
+   Narrow-safe: padding shrinks, tools wrap, never overflows the thread. */
 .ccx-thread__composer {
-  padding: 8px 16px 12px;
-  border-top: 1px solid var(--color-border, #e4e4ee);
-  background: var(--color-background-card, #ffffff);
+  padding: 10px 24px 18px;
+  border-top: 1px solid var(--color-border);
+  background: var(--color-background-card);
   flex-shrink: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.ccx-thread__tabs {
+  flex-wrap: wrap;
+}
+
+.ccx-thread__composer-tools {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+@media (max-width: 1280px) {
+  .ccx-thread__composer {
+    padding: 8px 12px 12px;
+  }
+  .ccx-thread__body {
+    padding: 16px 12px;
+  }
+}
+
+/* AI toolbar above the composer (suggest reply + inline note). */
+.ccx-thread__composer-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-bottom: 8px;
+}
+
+.ccx-thread__composer-note {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+
+/* AI summary panel under the thread header. */
+.ccx-thread__summary {
+  margin: 12px 24px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-background-muted);
+}
+
+.ccx-thread__summary-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.ccx-thread__summary-title {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+
+.ccx-thread__summary-close {
+  border: 0;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: 16px;
+  cursor: pointer;
+  line-height: 1;
+}
+
+.ccx-thread__summary-text {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--color-text-primary);
+  margin: 0;
+}
+
+.ccx-thread__summary-text--error {
+  color: var(--status-danger-fg);
 }
 
 /* ── Details ────────────────────────────────────────────── */
 .ccx-details__section {
   padding: 14px 16px;
-  border-bottom: 1px solid var(--color-border, #e4e4ee);
+  border-bottom: 1px solid var(--color-border);
 }
 
 .ccx-details__section h4 {
@@ -308,7 +417,7 @@
   font-weight: 700;
   letter-spacing: 0.6px;
   text-transform: uppercase;
-  color: var(--color-text-disabled, #a3a3b5);
+  color: var(--color-text-disabled);
   margin-bottom: 10px;
 }
 
@@ -322,12 +431,12 @@
 }
 
 .ccx-details__field .k {
-  color: var(--color-text-secondary, #3a3a4e);
+  color: var(--color-text-secondary);
 }
 
 .ccx-details__field .v {
   font-weight: 600;
-  color: var(--color-text-primary, #0a0a14);
+  color: var(--color-text-primary);
   display: flex;
   align-items: center;
   gap: 5px;
@@ -347,13 +456,13 @@
   font-weight: 600;
   padding: 3px 6px 3px 10px;
   border-radius: 999px;
-  color: var(--color-text-primary, #0a0a14);
-  background: var(--color-background-muted, #f1f1f7);
-  border: 1px solid var(--color-border, #e4e4ee);
+  color: var(--color-text-primary);
+  background: var(--color-background-muted);
+  border: 1px solid var(--color-border);
 }
 
 .ccx-tag.is-active {
-  color: var(--color-on-accent, #ffffff);
+  color: var(--color-on-accent);
   border-color: transparent;
 }
 
@@ -376,9 +485,9 @@
 .ccx-details__empty {
   font-size: 12px;
   line-height: 1.5;
-  color: var(--color-text-disabled, #a3a3b5);
-  background: var(--color-background-muted, #f1f1f7);
-  border-radius: 8px;
+  color: var(--color-text-disabled);
+  background: var(--color-background-muted);
+  border-radius: var(--radius-md);
   padding: 10px 12px;
 }
 
@@ -393,23 +502,23 @@
 }
 
 .ccx-status--open {
-  background: var(--color-warning-muted, rgba(245, 158, 11, 0.16));
-  color: var(--color-warning, #d97706);
+  background: var(--color-warning-muted);
+  color: var(--color-warning);
 }
 
 .ccx-status--pending {
-  background: var(--color-accent-muted, rgba(29, 185, 84, 0.12));
-  color: var(--color-accent, #1db954);
+  background: var(--color-accent-muted);
+  color: var(--color-accent);
 }
 
 .ccx-status--resolved {
-  background: var(--color-success-muted, rgba(34, 197, 94, 0.16));
-  color: var(--color-success, #16a34a);
+  background: var(--color-success-muted);
+  color: var(--color-success);
 }
 
 .ccx-status--snoozed {
-  background: var(--color-background-muted, #f1f1f7);
-  color: var(--color-text-secondary, #3a3a4e);
+  background: var(--color-background-muted);
+  color: var(--color-text-secondary);
 }
 
 /* Channel dot */
@@ -419,7 +528,7 @@
   border-radius: 50%;
   flex-shrink: 0;
   display: inline-block;
-  background: var(--color-channel-web, #1db954);
+  background: var(--color-channel-web);
 }
 
 /* Notification toast host */
@@ -441,7 +550,7 @@
   gap: 12px;
   padding: 12px 18px;
   font-size: 11px;
-  color: var(--color-text-secondary, #3a3a4e);
+  color: var(--color-text-secondary);
 }
 
 /* ── Responsive column stacking (CON-853) ─────────────────────────
@@ -449,9 +558,26 @@
    Tablet (768–1024px): details column hides; queue + thread remain.
    Mobile (< 768px): single column — queue OR thread full-width via a
    drill-in class (see shell.css). Touch targets ≥ 44px. */
+@media (max-width: 1280px) {
+  /* Narrow screens: thread keeps priority; side pane collapses to rail */
+  .ccx-inbox__side {
+    width: 280px;
+  }
+}
+
 @media (max-width: 1024px) {
-  .ccx-inbox__details {
+  .ccx-inbox__side {
     display: none;
+  }
+  .ccx-inbox.details-collapsed .ccx-inbox__side {
+    display: flex;
+    flex-direction: column;
+    position: absolute;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    z-index: 20;
+    box-shadow: -8px 0 24px rgba(0, 0, 0, 0.12);
   }
 }
 
@@ -463,7 +589,7 @@
     width: 100%;
     flex: 1 1 100%;
     border-right: none;
-    border-bottom: 1px solid var(--color-border, #e4e4ee);
+    border-bottom: 1px solid var(--color-border);
     min-height: 0;
   }
   .ccx-inbox__thread {
@@ -484,6 +610,147 @@
     min-height: 44px;
   }
 }
+/* ── Channels page (native multi-channel connect, F-09..F-16) ─────────
+   Flat rows with hairlines (queue-row language); square controls. */
+.ccx-channel-list {
+  display: flex;
+  flex-direction: column;
+  margin-top: 16px;
+  border-top: 1px solid var(--color-border);
+}
+
+.ccx-channel-list > * {
+  border-radius: 0;
+}
+
+.ccx-channel-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 16px;
+}
+
+.ccx-channel-row__main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ccx-channel-row__title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ccx-channel-row__name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.ccx-channel-row__meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+
+.ccx-channel-row__error {
+  color: var(--color-danger);
+}
+
+.ccx-channel-row__widget code {
+  font-family: ui-monospace, monospace;
+  font-size: 11px;
+}
+
+.ccx-channel-row__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.ccx-channel-row__avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.ccx-channel-row__avatar--fallback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--color-background-muted);
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.ccx-page__subtitle {
+  font-family: var(--font-family-heading);
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+  margin: 0 0 4px;
+}
+
+.ccx-borrow {
+  margin-top: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ccx-dialog__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+/* Dialog chrome: title row with close affordance (always dismissible, even
+   mid-flow) + scrollable body so long credential forms never trap the
+   submit/cancel actions below the fold. */
+.ccx-dialog {
+  display: flex;
+  flex-direction: column;
+  max-height: 85vh;
+}
+
+.ccx-dialog__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-shrink: 0;
+  margin-bottom: 4px;
+}
+
+.ccx-dialog__body {
+  overflow-y: auto;
+  min-height: 0;
+  padding-right: 2px;
+}
+
+/* Realtime reconnect banner (B-3.2): warning wash, sits above the queue. */
+.ccx-realtime-banner {
+  padding: 8px 16px;
+  background: var(--color-warning-muted, rgba(245, 158, 11, 0.16));
+  color: var(--color-warning);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+}
+
 /* ── Login gate (CON-853 v2) ─────────────────────────────────── */
 .ccx-login__row {
   display: flex;
@@ -500,13 +767,1507 @@
   font: inherit;
   font-size: 13px;
   font-weight: 600;
-  color: var(--text-link, #17a34a);
+  color: var(--text-link);
   cursor: pointer;
   min-height: 44px;
   line-height: 1.2;
 }
 
 .ccx-login__link:hover {
-  color: var(--text-link-hover, #13823b);
+  color: var(--text-link-hover);
   text-decoration: underline;
+}
+
+/* ── Thread messages: Mixpost MessageCard treatment ─────────────────
+   Verified 2026-12-07 against vendor MessageCard.vue + live theme.
+   - Inbound: ghost row — avatar + name + text, NO panel, NO radius.
+     (Ghost keeps core alignment padding; zeroed here.)
+   - Outbound: square primary-50 wash panel (p-m = 18px), full column
+     width, NO radius. Mixpost: `rounded-default bg-primary-50 p-m`.
+   Doubled class for specificity: core atomic classes load later and
+   would otherwise win ties. Never reference core class names. */
+.ccx-msg-inbound.ccx-msg-inbound {
+  background: transparent;
+  border-radius: 0;
+  padding: 0;
+}
+
+.ccx-msg-outbound.ccx-msg-outbound {
+  border-radius: 0;
+  background: var(--color-primary-50);
+  padding: 18px;
+}
+
+/* ── AllPost input parity (Mixpost Input md, verified 2026-12-07) ──────
+   h-9 (36px), px-s (12px), rounded-default (live: square), transition-all
+   200ms. Container-scoped so Astryx core class names can evolve freely. */
+.ccx-queue__search input,
+.ccx-thread__composer input,
+.ccx-thread__composer textarea,
+.ccx-login input {
+  min-height: var(--control-min-height);
+  padding-left: var(--control-input-padding-x);
+  padding-right: var(--control-input-padding-x);
+  border-radius: var(--control-radius);
+  font-size: var(--control-font-size);
+  transition: border-color var(--control-transition) ease-in-out,
+    box-shadow var(--control-transition) ease-in-out,
+    background-color var(--control-transition) ease-in-out;
+}
+/* ── Column collapse (LibreDesk-style) ────────────────────────────────── */
+.ccx-inbox__collapse {
+  width: 18px;
+  align-self: stretch;
+  flex-shrink: 0;
+  border: none;
+  border-inline-start: 1px solid var(--color-border);
+  background: var(--color-background-card);
+  color: var(--color-text-muted);
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+.ccx-inbox__collapse:hover {
+  background: var(--control-nav-hover);
+  color: var(--color-text-primary);
+}
+
+.ccx-inbox.queue-collapsed .ccx-inbox__queue {
+  display: none;
+}
+
+.ccx-inbox.queue-collapsed .ccx-inbox__collapse--left {
+  border-inline-start: none;
+}
+
+.ccx-inbox.details-collapsed .ccx-inbox__side {
+  display: none;
+}
+
+.ccx-inbox.details-collapsed .ccx-inbox__collapse--right {
+  border-inline-start: 1px solid var(--color-border);
+}
+
+/* Touch targets: the rails are thin, keep a generous hit area vertically */
+@media (pointer: coarse) {
+  .ccx-inbox__collapse {
+    width: 22px;
+  }
+}
+
+/* AI Settings dialog */
+.ccx-aisettings {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 4px;
+}
+
+.ccx-aisettings__action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-background-card);
+}
+
+.ccx-aisettings__note {
+  font-size: 12px;
+}
+
+/* ── 4th pane: unified contact (Chatwoot ContactPanel parity) ───────── */
+.ccx-inbox__contact {
+  width: 300px;
+  flex-shrink: 0;
+  border-left: 1px solid var(--color-border);
+  background: var(--color-background-card);
+  overflow-y: auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.ccx-contact__state {
+  padding: 24px 16px;
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  text-align: center;
+}
+
+.ccx-contact__head {
+  display: flex;
+  gap: 12px;
+  padding: 16px;
+  border-bottom: 1px solid var(--color-border);
+  align-items: center;
+}
+
+.ccx-contact__name {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.ccx-contact__line {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ccx-contact__section {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.ccx-contact__section h4 {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--color-text-secondary);
+  margin: 0 0 8px;
+}
+
+.ccx-contact__identity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+}
+
+.ccx-contact__badge svg {
+  width: 18px;
+  height: 18px;
+}
+
+.ccx-contact__identity-name {
+  font-size: 13px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ccx-contact__mono {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--color-text-secondary);
+}
+
+.ccx-contact__row {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+}
+
+.ccx-contact__hint {
+  font-size: 11px;
+  color: var(--color-text-secondary);
+  margin: 6px 0 0;
+}
+
+.ccx-contact__convo {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-background-body);
+  padding: 8px 10px;
+  margin-bottom: 6px;
+  cursor: pointer;
+}
+
+.ccx-contact__convo-subject {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ccx-contact__convo-meta {
+  font-size: 11px;
+  color: var(--color-text-secondary);
+}
+
+.ccx-contact__note {
+  border-left: 2px solid var(--color-accent);
+  padding: 4px 8px;
+  margin-bottom: 8px;
+  background: var(--color-background-body);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+}
+
+.ccx-contact__note-body {
+  font-size: 13px;
+}
+
+.ccx-contact__note-meta {
+  font-size: 11px;
+  color: var(--color-text-secondary);
+}
+
+.ccx-contact__macro {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 4px 0;
+}
+
+.ccx-contact__macro-name {
+  font-size: 13px;
+}
+
+.ccx-contact__empty {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+
+.ccx-contact__edit {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--color-border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* Reply / Private note tabs (Chatwoot/LibreDesk parity) */
+.ccx-thread__tabs {
+  display: flex;
+  gap: 4px;
+  padding: 8px 12px 0;
+}
+
+.ccx-thread__tabs button {
+  border: 1px solid transparent;
+  background: transparent;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 12px;
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
+  cursor: pointer;
+  color: var(--color-text-secondary);
+}
+
+.ccx-thread__tabs button.is-active {
+  background: var(--color-background-canvas);
+  border-color: var(--color-border);
+  border-bottom-color: transparent;
+  color: var(--color-text-primary);
+}
+
+.ccx-thread__tabs button.is-private.is-active {
+  background: var(--color-note-bg);
+  border-color: var(--color-note-border);
+  color: var(--color-note-fg);
+}
+
+/* Private-note bubbles render amber-tinted so agents never mistake them */
+.ccx-msg-private {
+  background: var(--color-note-bg) !important;
+  border: 1px dashed var(--color-note-dash) !important;
+}
+
+
+
+/* ── Chatwoot-parity polish: details sidebar (last column) ─────────────
+   Chatwoot sample: white card, sections split by full-width rules,
+   small-caps section headers with a hairline underline, muted labels,
+   brand-colored channel chips, roomy contact header. */
+.ccx-contact__head {
+  padding: 20px 16px;
+  align-items: flex-start;
+}
+
+.ccx-contact__name {
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.ccx-contact__line {
+  color: var(--color-text-secondary);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.ccx-contact__section {
+  padding: 14px 16px 16px;
+}
+
+.ccx-contact__section h4 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--color-text-muted);
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--color-border);
+  margin: 0 0 12px;
+}
+
+.ccx-contact__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  padding: 3px 0;
+}
+
+.ccx-contact__row > span:first-child {
+  color: var(--color-text-secondary);
+  font-size: 12.5px;
+  flex-shrink: 0;
+}
+
+.ccx-contact__identity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 0;
+  font-size: 12.5px;
+}
+
+.ccx-contact__empty {
+  color: var(--color-text-muted);
+  font-size: 12.5px;
+}
+
+/* ── Chat column: professional text-module treatment on narrow screens ──
+   Outbound wash panels tighten, bubbles keep a readable measure, and long
+   ids/urls can never blow out the column. */
+.ccx-msg-outbound.ccx-msg-outbound,
+.ccx-msg-inbound.ccx-msg-inbound {
+  overflow-wrap: anywhere;
+}
+
+.ccx-msg-outbound.ccx-msg-outbound {
+  line-height: 1.55;
+}
+
+@media (max-width: 1280px) {
+  .ccx-msg-outbound.ccx-msg-outbound {
+    padding: 14px;
+  }
+  .ccx-thread__body {
+    padding: 18px 14px;
+  }
+  .ccx-thread__body [role="log"] {
+    gap: 14px;
+  }
+}
+
+@media (max-width: 768px) {
+  .ccx-thread__body {
+    padding: 14px 10px;
+  }
+  .ccx-msg-outbound.ccx-msg-outbound {
+    padding: 12px;
+    font-size: 14px;
+  }
+  .ccx-thread__head {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+}
+
+/* Details sections join the Chatwoot treatment (same rules as contact) */
+.ccx-details__section h4 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--color-text-muted);
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--color-border);
+  margin: 0 0 12px;
+  letter-spacing: 0.08em;
+}
+
+.ccx-details__field .v {
+  text-align: end;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* ── Chatwoot bubbles: blue right-aligned replies, yellow private notes ── */
+.ccx-msg-outbound.ccx-msg-outbound:not(.ccx-msg-private) {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  margin-inline-start: auto;
+  max-width: min(75%, 560px);
+  border-radius: 14px;
+  border-end-end-radius: 4px;
+  background: var(--color-primary-500);
+  color: var(--text-on-primary);
+  padding: 12px 16px;
+}
+
+.ccx-msg-outbound.ccx-msg-outbound:not(.ccx-msg-private) .ccx-composer__none,
+.ccx-msg-outbound.ccx-msg-outbound:not(.ccx-msg-private) * {
+  color: inherit;
+}
+
+.ccx-msg-outbound.ccx-msg-outbound:not(.ccx-msg-private) a {
+  color: var(--text-on-primary);
+  text-decoration: underline;
+}
+
+/* Private note: yellow card, right-aligned (Chatwoot note parity) */
+.ccx-msg-private.ccx-msg-private {
+  margin-inline-start: auto;
+  max-width: min(75%, 560px);
+  border-radius: 12px;
+  padding: 12px 16px !important;
+}
+
+/* Attachment renderers inside bubbles */
+.ccx-msg__attachments {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+  min-width: 220px;
+}
+
+.ccx-msg__attachment-img {
+  max-width: 260px;
+  max-height: 220px;
+  border-radius: 8px;
+  display: block;
+}
+
+.ccx-msg__attachment-audio {
+  width: 240px;
+  height: 36px;
+}
+
+.ccx-msg__attachment-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  text-decoration: underline;
+}
+
+/* ── Contact card header (Chatwoot ContactInfo parity) ────────────────── */
+.ccx-contact__card {
+  padding: 0 16px 14px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.ccx-contact__head {
+  border-bottom: none;
+  padding: 16px 0 6px;
+  justify-content: center;
+}
+
+.ccx-contact__namerow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ccx-contact__name {
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.ccx-contact__crm-link {
+  display: inline-flex;
+  color: var(--color-text-muted);
+  padding: 3px;
+  border-radius: 4px;
+}
+
+.ccx-contact__crm-link:hover {
+  color: var(--color-primary-500);
+  background: var(--color-background-muted);
+}
+
+.ccx-contact__titleline {
+  font-size: 12.5px;
+  color: var(--color-text-secondary);
+  margin-top: 2px;
+}
+
+.ccx-contact__social {
+  display: flex;
+  gap: 10px;
+  margin: 8px 0 2px;
+  flex-wrap: wrap;
+}
+
+.ccx-contact__social-icon {
+  display: inline-flex;
+  width: 20px;
+  height: 20px;
+  overflow: hidden;
+}
+
+.ccx-contact__social-icon svg {
+  width: 18px;
+  height: 18px;
+}
+
+.ccx-contact__facts {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 10px;
+}
+
+.ccx-contact__fact {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  font-size: 12.5px;
+}
+
+.ccx-contact__fact-icon {
+  display: inline-flex;
+  color: var(--color-text-muted);
+  flex-shrink: 0;
+}
+
+.ccx-contact__fact-value {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--color-text-primary);
+}
+
+.ccx-contact__fact-copy {
+  border: 0;
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  padding: 2px;
+  border-radius: 4px;
+  display: inline-flex;
+}
+
+.ccx-contact__fact-copy:hover {
+  color: var(--color-primary-500);
+  background: var(--color-background-muted);
+}
+
+/* Action icon row: message · edit · merge · delete */
+.ccx-contact__actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.ccx-contact__action {
+  width: 34px;
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  border: 1px solid var(--color-border);
+  background: var(--color-background-card);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+
+.ccx-contact__action:hover {
+  background: var(--color-background-muted);
+  color: var(--color-text-primary);
+}
+
+.ccx-contact__action.is-primary {
+  background: var(--color-primary-500);
+  border-color: var(--color-primary-500);
+  color: var(--text-on-primary);
+}
+
+.ccx-contact__action.is-primary:hover {
+  background: var(--color-primary-600, var(--color-primary-500));
+  color: var(--text-on-primary);
+}
+
+.ccx-contact__action.is-danger:hover {
+  background: color-mix(in srgb, var(--color-error) 10%, transparent);
+  border-color: var(--color-error);
+  color: var(--color-error);
+}
+
+.ccx-contact__action.is-active {
+  border-color: var(--color-primary-500);
+  color: var(--color-primary-500);
+}
+
+.ccx-contact__confirm {
+  margin-top: 10px;
+  padding: 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  font-size: 12.5px;
+  color: var(--color-text-secondary);
+  background: var(--color-background-muted);
+}
+
+.ccx-contact__confirm p {
+  margin: 0 0 8px;
+}
+
+.ccx-contact__social-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+/* ── Composer: formatting toolbar, emoji, tools, yellow note mode ─────── */
+.ccx-composer__fmt {
+  display: flex;
+  gap: 2px;
+}
+
+.ccx-composer__fmt-btn {
+  border: 0;
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 5px;
+}
+
+.ccx-composer__fmt-btn:hover {
+  background: var(--color-background-muted);
+  color: var(--color-text-primary);
+}
+
+.ccx-composer__fmt-btn--bold > .ccx-uiicon,
+.ccx-composer__fmt-btn--bold svg {
+  font-weight: 700;
+}
+
+.ccx-composer__input {
+  width: 100%;
+  min-height: 64px;
+  max-height: 200px;
+  resize: vertical;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-background-card);
+  color: var(--color-text-primary);
+  font: inherit;
+  font-size: 13.5px;
+  line-height: 1.55;
+  padding: 10px 12px;
+}
+
+.ccx-composer__input:focus {
+  outline: 2px solid color-mix(in srgb, var(--color-primary-500) 35%, transparent);
+  outline-offset: -1px;
+}
+
+.ccx-composer__input:disabled {
+  background: var(--color-background-muted);
+  color: var(--color-text-muted);
+}
+
+.ccx-composer__tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ccx-composer__tool {
+  border: 0;
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  width: 30px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.ccx-composer__tool:hover {
+  background: var(--color-background-muted);
+  color: var(--color-text-primary);
+}
+
+.ccx-composer__tool.is-recording {
+  color: var(--text-on-primary);
+  background: var(--color-error);
+  animation: ccx-pulse 1.2s infinite;
+}
+
+@keyframes ccx-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.6; }
+}
+
+.ccx-composer__tool--ai {
+  width: auto;
+  padding: 0 8px;
+  color: var(--color-primary-500);
+}
+
+.ccx-composer__emoji-wrap {
+  position: relative;
+}
+
+.ccx-composer__emoji {
+  position: absolute;
+  bottom: 36px;
+  left: 0;
+  z-index: 30;
+  display: grid;
+  grid-template-columns: repeat(6, 32px);
+  gap: 2px;
+  padding: 8px;
+  background: var(--color-background-card);
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+}
+
+.ccx-composer__emoji-item {
+  border: 0;
+  background: transparent;
+  font-size: 17px;
+  cursor: pointer;
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+}
+
+.ccx-composer__emoji-item:hover {
+  background: var(--color-background-muted);
+}
+
+.ccx-composer__drawer {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 0;
+}
+
+.ccx-composer__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  padding: 4px 8px;
+  font-size: 12px;
+  background: var(--color-background-muted);
+}
+
+.ccx-composer__chip img {
+  width: 28px;
+  height: 28px;
+  object-fit: cover;
+  border-radius: 4px;
+}
+
+.ccx-composer__chip button {
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  color: var(--color-text-muted);
+  font-size: 14px;
+  line-height: 1;
+}
+
+.ccx-composer__chip button:hover {
+  color: var(--color-error);
+}
+
+/* Private-note mode: whole composer tinted yellow (Chatwoot note parity) */
+.ccx-composer--note .ccx-composer__input {
+  background: var(--color-note-bg);
+  border-color: var(--color-note-dash);
+  color: var(--color-text-primary);
+}
+
+/* ── Reactions + quoted replies (Chatwoot parity) ─────────────────────── */
+.ccx-msg__reactions {
+  display: inline-flex;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.ccx-msg__reaction-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--color-background-card);
+  border: 1px solid var(--color-border);
+  font-size: 13px;
+  line-height: 1.4;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+.ccx-msg__quoted {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+  margin-bottom: 8px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--color-background-muted);
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.ccx-msg__quoted-bar {
+  width: 3px;
+  border-radius: 2px;
+  background: var(--color-primary-500);
+  flex-shrink: 0;
+}
+
+.ccx-msg__quoted-text {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Agent reaction affordance: hover-only button beside each bubble */
+.ccx-msg__react-wrap {
+  position: relative;
+  display: inline-flex;
+  margin-inline-start: 6px;
+  align-self: center;
+}
+
+.ccx-msg__react-btn {
+  border: 0;
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+  padding: 2px 6px;
+  border-radius: 6px;
+  opacity: 0.45;
+  transition: opacity 120ms ease, background 120ms ease;
+}
+
+.ccx-msg__react-btn:hover,
+.ccx-msg__react-btn:focus-visible {
+  opacity: 1;
+  background: var(--color-background-muted);
+}
+
+.ccx-msg__react-pop {
+  position: absolute;
+  bottom: 24px;
+  left: 0;
+  z-index: 30;
+  display: flex;
+  gap: 2px;
+  padding: 6px;
+  background: var(--color-background-card);
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+}
+
+.ccx-msg__react-pop button {
+  border: 0;
+  background: transparent;
+  font-size: 16px;
+  cursor: pointer;
+  width: 30px;
+  height: 30px;
+  border-radius: 6px;
+}
+
+.ccx-msg__react-pop button:hover {
+  background: var(--color-background-muted);
+}
+
+/* ── Typing indicator (collision detection) ───────────────────────────── */
+.ccx-thread__typing {
+  font-size: 11.5px;
+  color: var(--color-primary-500);
+  font-weight: 600;
+}
+
+/* ── Canned response picker ('/'-triggered, Chatwoot parity) ──────────── */
+.ccx-composer__canned {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  overflow: hidden;
+  margin-bottom: 8px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.ccx-composer__canned-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-align: left;
+  padding: 8px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-background-card);
+  cursor: pointer;
+}
+
+.ccx-composer__canned-item:last-child { border-bottom: 0; }
+
+.ccx-composer__canned-item:hover { background: var(--color-background-muted); }
+
+.ccx-composer__canned-name {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--color-text-primary);
+}
+
+.ccx-composer__canned-body {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+
+/* ── Merge search rows ────────────────────────────────────────────────── */
+.ccx-contact__merge-results {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  max-height: 220px;
+  overflow-y: auto;
+  margin-top: 8px;
+}
+
+.ccx-contact__merge-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-background-card);
+  cursor: pointer;
+  text-align: left;
+}
+
+.ccx-contact__merge-row:last-child { border-bottom: 0; }
+
+.ccx-contact__merge-row:hover { background: var(--color-background-muted); }
+
+.ccx-contact__merge-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.ccx-contact__merge-email {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+
+/* Queue rows: platform logo glyph replaces the colored dot (Chatwoot row
+   parity — the channel logo identifies the source). */
+.ccx-channel-glyph {
+  display: inline-flex;
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  align-self: center;
+}
+
+.ccx-channel-glyph svg {
+  width: 13px;
+  height: 13px;
+}
+
+
+/* ── Bubble contrast + wrap (fix round 2) ─────────────────────────────── */
+.ccx-msg-outbound.ccx-msg-outbound:not(.ccx-msg-private) {
+  display: inline-flex;
+  width: fit-content;
+  align-self: flex-end;
+}
+
+.ccx-msg-inbound.ccx-msg-inbound {
+  background: var(--color-background-card);
+  border: 1px solid var(--color-border);
+  border-radius: 14px;
+  border-start-start-radius: 4px;
+  align-self: flex-start;
+  width: fit-content;
+  max-width: min(75%, 560px);
+  padding: 12px 16px !important;
+}
+
+.ccx-msg-private.ccx-msg-private {
+  background: color-mix(in srgb, var(--color-warning) 22%, var(--color-background-card)) !important;
+  border: 1px solid color-mix(in srgb, var(--color-warning) 45%, transparent) !important;
+  align-self: flex-end;
+  width: fit-content;
+}
+
+.ccx-msg__react-wrap {
+  align-self: flex-end;
+  margin-top: 4px;
+}
+
+.ccx-msg__react-btn {
+  opacity: 0.45;
+  transition: opacity 120ms ease, background 120ms ease;
+}
+
+.ccx-msg__react-btn:hover,
+.ccx-msg__react-btn:focus-visible {
+  opacity: 1;
+  background: var(--color-background-muted);
+}
+
+.ccx-msg__react-pop button:hover {
+  background: var(--color-background-muted);
+}
+
+/* ── Pin to top (queue rows) ──────────────────────────────────────────── */
+.ccx-queue__row-top-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ccx-queue__pin-btn {
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  font-size: 11px;
+  line-height: 1;
+  padding: 2px;
+  border-radius: 4px;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.ccx-queue__row:hover .ccx-queue__pin-btn,
+.ccx-queue__pin-btn.is-pinned,
+.ccx-queue__pin-btn:focus-visible {
+  opacity: 1;
+}
+
+.ccx-queue__pin-btn:hover {
+  background: var(--color-background-muted);
+}
+
+.ccx-queue__pin-flag {
+  margin-inline-end: 4px;
+  font-size: 10px;
+}
+
+/* ── Per-channel composer: email fields + WhatsApp templates ──────────── */
+.ccx-composer__email-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 8px;
+}
+
+.ccx-composer__email-row {
+  display: flex;
+  gap: 6px;
+}
+
+.ccx-composer__field {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  background: var(--color-background-card);
+  color: var(--color-text-primary);
+  font: inherit;
+  font-size: 12.5px;
+  padding: 6px 10px;
+}
+
+.ccx-composer__field:focus {
+  outline: 1px solid color-mix(in srgb, var(--color-primary-500) 40%, transparent);
+}
+
+.ccx-composer__wa-templates {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  position: relative;
+  padding-bottom: 6px;
+}
+
+.ccx-composer__tpl-active {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-primary-500);
+}
+
+.ccx-composer__tpl-pop {
+  position: absolute;
+  bottom: 34px;
+  left: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  width: 300px;
+  max-height: 240px;
+  overflow-y: auto;
+  background: var(--color-background-card);
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+}
+
+/* ── Public CSAT survey page (customer-facing link) ───────────────────── */
+.ccx-csat-page {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--color-background-body);
+  padding: 24px;
+}
+
+.ccx-csat__card {
+  max-width: 460px;
+  width: 100%;
+  background: var(--color-background-card);
+  border: 1px solid var(--color-border);
+  border-radius: 14px;
+  padding: 32px;
+  text-align: center;
+}
+
+.ccx-csat__brand {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-primary-500);
+  margin-bottom: 12px;
+}
+
+.ccx-csat__card h1 {
+  font-size: 20px;
+  font-weight: 700;
+  margin: 0 0 8px;
+}
+
+.ccx-csat__card p {
+  color: var(--color-text-secondary);
+  font-size: 14px;
+  margin: 0 0 18px;
+}
+
+.ccx-csat__faces {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.ccx-csat__face {
+  width: 52px;
+  height: 52px;
+  font-size: 26px;
+  border-radius: 50%;
+  border: 2px solid var(--color-border);
+  background: var(--color-background-card);
+  cursor: pointer;
+  transition: transform 120ms ease, border-color 120ms ease;
+}
+
+.ccx-csat__face:hover { transform: scale(1.08); }
+
+.ccx-csat__face.is-active {
+  border-color: var(--color-primary-500);
+  background: color-mix(in srgb, var(--color-primary-500) 12%, var(--color-background-card));
+}
+
+.ccx-csat__feedback {
+  width: 100%;
+  min-height: 70px;
+  resize: vertical;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-background-card);
+  color: var(--color-text-primary);
+  font: inherit;
+  font-size: 13px;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+}
+
+.ccx-csat__error {
+  color: var(--color-error);
+  font-size: 12.5px;
+  margin-top: 10px !important;
+}
+
+/* ── Avatars, inbound tint, private-note polish, collapsible sections ─── */
+.ccx-avatar-circle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  flex-shrink: 0;
+  border: 1px solid var(--color-border);
+}
+
+.ccx-avatar-circle--agent {
+  background: var(--color-primary-500);
+  color: var(--text-on-primary);
+  border-color: transparent;
+}
+
+.ccx-avatar-circle--customer {
+  background: var(--color-primary-100);
+  color: var(--color-primary-700);
+  border-color: var(--color-primary-200);
+}
+
+.ccx-avatar-circle--img {
+  object-fit: cover;
+  display: block;
+}
+
+/* Inbound: light brand tint (agent stays solid primary) */
+.ccx-msg-inbound.ccx-msg-inbound {
+  background: var(--color-primary-50);
+  border: 1px solid var(--color-primary-200);
+}
+
+/* Private note: professional amber card with accent bar + caption */
+.ccx-msg-private.ccx-msg-private {
+  background: color-mix(in srgb, var(--color-warning) 13%, var(--color-background-card)) !important;
+  border: 1px solid color-mix(in srgb, var(--color-warning) 38%, transparent) !important;
+  border-inline-start: 3px solid var(--color-warning) !important;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+  color: var(--color-text-primary);
+}
+
+.ccx-msg__note-caption {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--color-warning) 75%, var(--color-text-primary));
+  margin-bottom: 6px;
+}
+
+/* Collapsible contact sections (Conversations / Notes / Macros) */
+.ccx-contact__section-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.ccx-contact__section-toggle h4 {
+  margin: 0;
+}
+
+.ccx-contact__section-chevron {
+  font-size: 11px;
+  color: var(--color-text-muted);
+  transition: transform 150ms ease;
+}
+
+.ccx-contact__section-toggle.is-open .ccx-contact__section-chevron {
+  transform: rotate(90deg);
+}
+
+
+/* ── Chat polish round: brand-toned bubbles, half-overlap reactions ─────
+   Brand system (brand.json message tokens): outbound = soft primary tint
+   with dark text, inbound = near-neutral tint. Ours sits one step deeper
+   than the spec tints so agent/customer remain unmistakable. */
+.ccx-msg-outbound.ccx-msg-outbound:not(.ccx-msg-private) {
+  background: color-mix(in srgb, var(--color-primary-500) 15%, var(--color-background-card));
+  color: var(--color-text-primary);
+  border: 1px solid color-mix(in srgb, var(--color-primary-500) 32%, transparent);
+  position: relative;
+  overflow: visible;
+}
+
+.ccx-msg-outbound.ccx-msg-outbound:not(.ccx-msg-private) a {
+  color: var(--color-primary-700);
+}
+
+.ccx-msg-inbound.ccx-msg-inbound {
+  background: color-mix(in srgb, var(--color-primary-500) 6%, var(--color-background-card));
+  border: 1px solid color-mix(in srgb, var(--color-primary-500) 18%, transparent);
+  position: relative;
+  overflow: visible;
+}
+
+/* Reactions: chips half-overlap the bubble's bottom corner; neutral card
+   surface (never the bubble colour). */
+.ccx-msg__reactions {
+  position: absolute;
+  bottom: -12px;
+  inset-inline-end: 10px;
+  margin-top: 0;
+  z-index: 3;
+}
+
+.ccx-msg__reaction-chip {
+  background: var(--color-background-card);
+  border: 1px solid var(--color-border);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.14);
+  padding: 1px 7px;
+}
+
+/* React affordance: half-overlaps the bubble's top corner; appears on
+   hover (desktop) / always-visible subtle on touch. */
+.ccx-msg__react-wrap {
+  position: absolute;
+  top: -12px;
+  inset-inline-end: 10px;
+  margin-top: 0;
+  z-index: 4;
+}
+
+.ccx-msg-outbound .ccx-msg__react-btn,
+.ccx-msg-inbound .ccx-msg__react-btn {
+  opacity: 0;
+  background: var(--color-background-card);
+  border: 1px solid var(--color-border);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+  border-radius: 999px;
+  width: 24px;
+  height: 24px;
+  font-size: 12px;
+}
+
+.ccx-msg-outbound:hover .ccx-msg__react-btn,
+.ccx-msg-inbound:hover .ccx-msg__react-btn,
+.ccx-msg__react-btn:focus-visible {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .ccx-msg-outbound .ccx-msg__react-btn,
+  .ccx-msg-inbound .ccx-msg__react-btn { opacity: 0.9; }
+}
+
+.ccx-msg__react-pop {
+  top: 28px;
+  bottom: auto;
+}
+
+/* Bubbles need air below for the overlapping chips */
+.ccx-thread__body [role="log"] {
+  padding-bottom: 14px;
+}
+
+/* ── Resizable columns (drag handles between queue/thread/side) ───────── */
+.ccx-inbox__queue { width: var(--ccx-queue-w, 340px); }
+.ccx-inbox__side { width: var(--ccx-side-w, 320px); }
+
+.ccx-inbox__resize {
+  width: 7px;
+  flex-shrink: 0;
+  cursor: col-resize;
+  touch-action: none;
+  position: relative;
+  z-index: 5;
+}
+
+.ccx-inbox__resize::after {
+  content: '';
+  position: absolute;
+  inset: 0 2px;
+  background: transparent;
+  transition: background 120ms ease;
+}
+
+.ccx-inbox__resize:hover::after,
+.ccx-inbox__resize.is-dragging::after {
+  background: color-mix(in srgb, var(--color-primary-500) 45%, transparent);
+}
+
+.ccx-inbox.queue-collapsed .ccx-inbox__resize--left,
+.ccx-inbox.details-collapsed .ccx-inbox__resize--right {
+  display: none;
+}
+
+@media (max-width: 1024px) {
+  .ccx-inbox__resize { display: none; }
+}
+
+/* ── Compact rectangular labels (queue + details) ─────────────────────── */
+.ccx-queue__label {
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 9px;
+  line-height: 1.5;
+}
+
+.ccx-tag {
+  padding: 2px 4px 2px 7px;
+  border-radius: 4px;
+  gap: 5px;
+  line-height: 1.4;
+}
+
+.ccx-tag__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 2px;
+}
+
+.ccx-tag .ccx-button {
+  padding: 0 3px;
+  min-height: 0;
+  font-size: 11px;
+  line-height: 1.2;
 }

@@ -24,12 +24,22 @@ export const ROUTES: ShellRoute[] = [
   { name: 'canned', path: '/canned', title: 'Canned Responses', description: 'Canned responses — saved replies your team can drop into any conversation.' },
   { name: 'channels', path: '/channels', title: 'Channels', description: 'Channels and inboxes — connect WhatsApp, Messenger, Instagram, email, SMS and web chat.' },
   { name: 'labels', path: '/labels', title: 'Tags & Labels', description: 'Tags, labels and conversation organisation.' },
+  { name: 'campaigns', path: '/campaigns', title: 'Campaigns', description: 'Broadcast a template message to a segment of conversations.' },
   { name: 'knowledge', path: '/knowledge', title: 'Knowledge Base', description: 'Knowledge base — shared answers and help-centre content.' },
   { name: 'csat', path: '/csat', title: 'CSAT', description: 'Customer satisfaction surveys and feedback.' },
   { name: 'notifications', path: '/notifications', title: 'Notifications', description: 'Notifications and activity across your workspace.' },
   { name: 'help', path: '/help', title: 'Help Centre', description: 'Help Centre and support resources.' },
   { name: 'settings', path: '/settings', title: 'Settings', description: 'Workspace settings — profile, security, business hours and billing.' },
+  { name: 'workspace', path: '/workspace', title: 'Workspace settings', description: 'Workspace details, team, subscription, usage, receipts and security.' },
+  { name: 'my-settings', path: '/my-settings', title: 'My Settings', description: 'Your personal profile and password — separate from workspace settings.' },
+  { name: 'enterprise', path: '/enterprise', title: 'Enterprise Console', description: 'Enterprise platform administration for super users.' },
   { name: 'billing', path: '/billing', title: 'Billing', description: 'Billing and plans.' },
+  { name: 'api', path: '/api', title: 'API', description: 'Access tokens and developer API for your workspace.' },
+  { name: 'services', path: '/services', title: 'Third Party Services', description: 'OAuth services configuration — connect provider apps and manage callbacks.' },
+  { name: 'integrations', path: '/integrations', title: 'Integrations', description: 'E-commerce, payments and custom webhooks that push business events into ConvoCX.' },
+  { name: 'super', path: '/super', title: 'Super Admin', description: 'Platform administration — user impersonation and super admin stages.' },
+  { name: 'brandvoice', path: '/brandvoice', title: 'Brand Voice', description: 'Business identity, audience and tone — shapes AI reply suggestions.' },
+  { name: 'webhooks', path: '/webhooks', title: 'Webhooks', description: 'Push conversation, campaign and channel events to your systems.' },
 ];
 
 export function routeByName(name: string): ShellRoute {
@@ -39,7 +49,10 @@ export function routeByName(name: string): ShellRoute {
 function readPath(): string {
   const hash = window.location.hash.replace(/^#/, '');
   if (!hash || hash === '/') return `/${DEFAULT_ROUTE}`;
-  return hash.startsWith('/') ? hash : `/${hash}`;
+  // Strip query strings so OAuth return states (#/channels?meta=connected)
+  // resolve to their page; pages that care read the raw hash themselves.
+  const clean = hash.split('?')[0];
+  return clean.startsWith('/') ? clean : `/${clean}`;
 }
 
 /** Current hash path + imperative navigation. */

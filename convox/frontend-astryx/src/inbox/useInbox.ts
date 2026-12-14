@@ -52,6 +52,23 @@ export function useInbox(token: string | null) {
         archived: false,
       });
       setConversations(res.data);
+      // After starting a new conversation from the compose dialog, auto-open it.
+      const openHint = (() => {
+        try {
+          return sessionStorage.getItem('convox_open_conversation');
+        } catch {
+          return null;
+        }
+      })();
+      if (openHint) {
+        try {
+          sessionStorage.removeItem('convox_open_conversation');
+        } catch { /* ignore */ }
+        if (res.data.some((c) => c.id === openHint)) setSelectedId(openHint);
+      }
+      // Fire-and-forget email pull so fresh inbound mail (Gmail/IMAP) shows up
+      // between the backend's 60s poller ticks.
+      void api.syncEmail().catch(() => {});
     } catch (err: any) {
       setError(err?.message ?? 'Failed to load conversations');
     } finally {
@@ -103,11 +120,23 @@ export function useInbox(token: string | null) {
     }
   }, [fetchMessages]);
 
-  const sendMessage = useCallback(async (body: string) => {
+  const sendMessage = useCallback(async (
+    body: string,
+    opts?: {
+      isPrivate?: boolean;
+      attachments?: Array<{ filename: string; contentType: string; dataBase64: string }>;
+      subject?: string;
+      cc?: string;
+      bcc?: string;
+      template?: { name: string; language?: string };
+    },
+  ) => {
     if (!selectedId) return null;
     try {
-      const msg = await api.sendMessage(selectedId, body);
-      setMessages((prev) => [...prev, msg]);
+      const msg = await api.sendMessage(selectedId, body, opts);
+      // The WS event (published before this response resolves) may already
+      // have appended it — dedupe by id so replies never render twice.
+      setMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
       const preview = body.slice(0, 120);
       setConversations((prev) =>
         prev.map((c) => (c.id === selectedId ? { ...c, last_message_preview: preview, last_message_at: msg.created_at, last_message_direction: 'outbound' } : c)),
@@ -119,6 +148,17 @@ export function useInbox(token: string | null) {
     }
   }, [selectedId]);
 
+  const reactToMessage = useCallback(async (conversationId: string, messageId: string, emoji: string | null) => {
+    try {
+      const res = await api.sendReaction(conversationId, messageId, emoji);
+      setMessages((prev) => prev.map((m) => (m.id === messageId ? { ...m, metadata: { ...(m.metadata ?? {}), agentReaction: res.reaction } } : m)));
+      return res;
+    } catch (err: any) {
+      setError(err?.message ?? 'Reaction failed');
+      return null;
+    }
+  }, []);
+
   const updateConversation = useCallback(async (id: string, patch: Parameters<typeof api.updateConversation>[1]) => {
     try {
       const updated = await api.updateConversation(id, patch);
@@ -129,6 +169,16 @@ export function useInbox(token: string | null) {
       return null;
     }
   }, []);
+
+  const togglePin = useCallback(async (id: string) => {
+    try {
+      const current = conversations.find((c) => c.id === id)?.is_pinned ?? false;
+      const updated = await api.updateConversation(id, { is_pinned: !current });
+      setConversations((prev) => prev.map((c) => (c.id === id ? updated : c)));
+    } catch (err: any) {
+      setError(err?.message ?? 'Failed to toggle pin');
+    }
+  }, [conversations]);
 
   const toggleStar = useCallback(async (id: string) => {
     try {
@@ -176,7 +226,8 @@ export function useInbox(token: string | null) {
   }, []);
 
   // Real-time: new messages + conversation updates
-  useInboxSocket({
+  const [typingUsers, setTypingUsers] = useState<Array<{ userId: string; displayName: string; conversationId: string; at: number }>>([]);
+  const socketRef = useInboxSocket({
     token,
     enabled: !!token,
     onMessage: (msg) => {
@@ -187,11 +238,27 @@ export function useInbox(token: string | null) {
         setConversations((prev) => prev.map((c) => (c.id === msg.conversation_id ? { ...c, unread_count: (c.unread_count ?? 0) + 1 } : c)));
       }
     },
+    onMessageUpdate: (msg) => {
+      setMessages((prev) => prev.map((m) => (m.id === msg.id ? { ...m, ...msg } : m)));
+    },
+    onTyping: (typing) => {
+      if (typing.userId === currentUserId) return;
+      setTypingUsers((prev) => [...prev.filter((u) => u.userId !== typing.userId && Date.now() - u.at < 4000), typing]);
+      // prune stale entries
+      setTimeout(() => setTypingUsers((prev) => prev.filter((u) => Date.now() - u.at < 4000)), 4200);
+    },
     onConversationUpdate: (conv) => {
       setConversations((prev) => prev.map((c) => (c.id === conv.id ? { ...c, ...conv } : c)));
     },
     onAuthenticated: setCurrentUserId,
   });
+  const { connected: socketLive, status: socketStatus, subscribe: socketSubscribe } = socketRef;
+
+  // Subscribe the open conversation: per-thread events (new_message,
+  // message_updated, typing) arrive without any account fallback.
+  useEffect(() => {
+    if (selectedId) socketSubscribe([selectedId]);
+  }, [selectedId, socketSubscribe]);
 
   const selectedConversation = useMemo(
     () => conversations.find((c) => c.id === selectedId) ?? null,
@@ -212,8 +279,12 @@ export function useInbox(token: string | null) {
     setFilters,
     selectConversation,
     sendMessage,
+    reactToMessage,
+    socketSubscribe,
+    typingUsers,
     updateConversation,
     toggleStar,
+    togglePin,
     toggleArchive,
     assignLabel,
     removeLabel,
@@ -221,5 +292,8 @@ export function useInbox(token: string | null) {
     notifications,
     setNotifications,
     clearNotifications: () => setNotifications([]),
+    /** WebSocket liveness for the reconnect banner (B-3.2 fit-and-finish). */
+    realtimeLive: socketLive,
+    realtimeStatus: socketStatus,
   };
 }

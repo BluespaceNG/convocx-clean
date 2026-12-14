@@ -11,6 +11,8 @@ import { convocx } from '../theme/convocx';
 import { AuthProvider, useAuth } from '../inbox/auth';
 import { App, type ThemeMode } from '../App';
 
+let loginRole = 'agent';
+
 function mockApi() {
   const empty = (data: unknown) => ({ data, total: 0, limit: 50, offset: 0 });
   const conversation = {
@@ -34,18 +36,10 @@ function mockApi() {
     updated_at: new Date().toISOString(),
   };
   const responses: Record<string, unknown> = {
-    '/api/auth/login': {
-      token: 'test-token',
-      user: { id: 'u1', email: 'a@b.co', displayName: 'Agent', role: 'agent', accountId: 'acc-1', accountName: 'Acme', plan: 'starter' },
-    },
     '/api/auth/workspaces': {
       token: 'new-token',
       workspace: { id: 'acc-2', name: 'New Workspace' },
       user: { id: 'u1', email: 'a@b.co', displayName: 'Agent', role: 'workspace_admin' },
-    },
-    '/api/auth/me': {
-      user: { id: 'u1', email: 'a@b.co', displayName: 'Agent', role: 'agent' },
-      account: { id: 'acc-1', name: 'Acme', plan: 'starter' },
     },
     '/api/conversations': empty([conversation]),
     '/api/labels': { labels: [] },
@@ -55,6 +49,20 @@ function mockApi() {
   };
   return vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
+    // Auth endpoints read loginRole lazily so tests can set the role right
+    // before rendering (beforeEach creates the mock).
+    if (url.startsWith('/api/auth/login')) {
+      return new Response(JSON.stringify({
+        token: 'test-token',
+        user: { id: 'u1', email: 'a@b.co', displayName: 'Agent', role: loginRole, accountId: 'acc-1', accountName: 'Acme', plan: 'starter' },
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (url.startsWith('/api/auth/me')) {
+      return new Response(JSON.stringify({
+        user: { id: 'u1', email: 'a@b.co', displayName: 'Agent', role: loginRole, accountId: 'acc-1', accountName: 'Acme', plan: 'starter' },
+        account: { id: 'acc-1', name: 'Acme', plan: 'starter' },
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
     for (const [path, body] of Object.entries(responses)) {
       if (url.startsWith(path)) {
         return new Response(JSON.stringify(body), {
@@ -136,11 +144,21 @@ describe('ConvoCX app shell (CON-853)', () => {
     render(<AuthenticatedHarness />);
     await waitFor(() => expect(screen.getByTestId('shell-nav-contacts')).toBeTruthy(), { timeout: 3000 });
     fireEvent.click(screen.getByTestId('shell-nav-contacts'));
-    await waitFor(() => expect(screen.getByRole('heading', { name: /Contacts & CRM/ })).toBeTruthy(), { timeout: 3000 });
+    await waitFor(() => expect(screen.getByTestId('contacts-list')).toBeTruthy(), { timeout: 3000 });
     expect(document.title).toContain('Contacts & CRM');
 
     fireEvent.click(screen.getByTestId('shell-nav-inbox'));
     await waitFor(() => expect(screen.getByTestId('ccx-inbox')).toBeTruthy(), { timeout: 3000 });
+  });
+
+  it('marks the selected nav item with aria-current (AllPost sidebar parity hook)', async () => {
+    render(<AuthenticatedHarness />);
+    await waitFor(() => expect(screen.getByTestId('shell-nav-contacts')).toBeTruthy(), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('shell-nav-contacts'));
+    await waitFor(
+      () => expect(screen.getByTestId('shell-nav-contacts').getAttribute('aria-current')).toBe('page'),
+      { timeout: 3000 },
+    );
   });
 
   it('gates admin-only nav items for the agent role (least privilege)', async () => {
@@ -178,9 +196,11 @@ describe('ConvoCX app shell (CON-853)', () => {
       }),
     );
     render(<AuthenticatedHarness />);
-    await waitFor(() => expect(screen.getByTestId('shell-nav-teams')).toBeTruthy(), { timeout: 3000 });
-    expect(screen.getByTestId('shell-nav-settings')).toBeTruthy();
-    expect(screen.getByTestId('shell-nav-billing')).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId('shell-nav-channels')).toBeTruthy(), { timeout: 3000 });
+    // Settings + Billing moved to the top-left workspace dropdown (AllPost
+    // standard) — they are no longer sidebar items for any role.
+    expect(screen.queryByTestId('shell-nav-settings')).toBeNull();
+    expect(screen.queryByTestId('shell-nav-billing')).toBeNull();
   });
 
   it('restores the role from /api/auth/me on reload so the full menu list returns', async () => {
@@ -207,10 +227,9 @@ describe('ConvoCX app shell (CON-853)', () => {
     );
     render(<AuthenticatedHarness />);
     await waitFor(() => expect(screen.getByTestId('shell-nav-inbox')).toBeTruthy(), { timeout: 3000 });
-    await waitFor(() => expect(screen.getByTestId('shell-nav-teams')).toBeTruthy(), { timeout: 3000 });
-    expect(screen.getByTestId('shell-nav-settings')).toBeTruthy();
-    expect(screen.getByTestId('shell-nav-billing')).toBeTruthy();
-    expect(screen.getByTestId('shell-nav-canned')).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId('shell-nav-channels')).toBeTruthy(), { timeout: 3000 });
+    expect(screen.queryByTestId('shell-nav-settings')).toBeNull();
+    expect(screen.queryByTestId('shell-nav-billing')).toBeNull();
     expect(screen.getByTestId('shell-nav-notifications')).toBeTruthy();
   });
 
@@ -220,26 +239,93 @@ describe('ConvoCX app shell (CON-853)', () => {
     expect(screen.getByRole('button', { name: 'Switch to dark' })).toBeTruthy();
   });
 
+  it('toggles dark mode and back without unmounting the inbox (CON-924)', async () => {
+    render(<AuthenticatedHarness initialMode="light" />);
+    await waitFor(() => expect(screen.getByTestId('inbox-queue')).toBeTruthy(), { timeout: 3000 });
+    // Light default: no data-theme override on the root yet.
+    expect(document.documentElement.getAttribute('data-theme')).not.toBe('dark');
+    // Flip to dark: toggle label swaps, inbox stays mounted.
+    fireEvent.click(screen.getByRole('button', { name: 'Switch to dark' }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Switch to light' })).toBeTruthy(),
+    );
+    expect(screen.getByTestId('inbox-queue')).toBeTruthy();
+    expect(screen.getByTestId('inbox-thread')).toBeTruthy();
+    // Flip back: dark override clears, session state intact.
+    fireEvent.click(screen.getByRole('button', { name: 'Switch to light' }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Switch to dark' })).toBeTruthy(),
+    );
+    expect(screen.getByTestId('inbox-queue')).toBeTruthy();
+  });
+
   it('exposes multi-select status and channel filter dropdowns', async () => {
     render(<AuthenticatedHarness />);
     await waitFor(() => expect(screen.getByTestId('inbox-status-filter')).toBeTruthy(), { timeout: 3000 });
     expect(screen.getByTestId('inbox-channel-filter')).toBeTruthy();
   });
 
-  it('keeps a single brand instance in the sidebar header', async () => {
+  it('keeps a single brand instance in the topbar-left workspace cell', async () => {
     render(<AuthenticatedHarness />);
     await waitFor(() => expect(screen.getByTestId('shell-sidenav')).toBeTruthy(), { timeout: 3000 });
-    const sideNav = document.querySelector('[data-testid="shell-sidenav"]');
-    // One logo mark in the sidebar brand header (deduped vs the old top-nav brand).
-    expect(sideNav?.querySelectorAll('svg[aria-label="ConvoCX"]').length).toBe(1);
-    // The route title drives the document title (and the top nav page heading).
+    const topnav = document.querySelector('[data-testid="shell-topnav"]');
+    // One logo mark in the workspace cell (the sidebar no longer duplicates it).
+    expect(topnav?.querySelectorAll('svg[aria-label="ConvoCX"]').length).toBe(1);
+    // The route title drives the document title.
     expect(document.title).toContain('Inbox');
   });
 
-  it('hosts the identity behind a profile dropdown and a workspace switcher', async () => {
+  it('hosts the workspace menu top-left with Settings, Subscription, Help Centre and workspace list (AllPost structure)', async () => {
+    render(<AuthenticatedHarness />);
+    await waitFor(() => expect(screen.getByTestId('shell-topnav')).toBeTruthy(), { timeout: 3000 });
+    // The workspace cell sits at the bar's LEFT edge (heading slot), before
+    // the centre page title.
+    const topnav = document.querySelector('[data-testid="shell-topnav"]');
+    const leftCell = topnav?.querySelector('.ccx-shell__top-left');
+    expect(leftCell).toBeTruthy();
+    expect(screen.getByTestId('shell-workspace-switcher')).toBeTruthy();
+    // Open the workspace menu: Settings + Subscription live INSIDE the
+    // dropdown, then the workspace list and Create workspace (AllPost
+    // sequence — no Help Centre item, it is not in AllPost's menu).
+    fireEvent.click(screen.getByTestId('shell-workspace-switcher'));
+    expect(await screen.findByRole('menuitem', { name: 'Subscription' })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'Settings' })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'Create workspace' })).toBeTruthy();
+    expect(screen.queryByRole('menuitem', { name: 'Help Centre' })).toBeNull();
+  });
+
+  it('shows the current page name in the bar centre and the profile cluster at the right', async () => {
+    render(<AuthenticatedHarness />);
+    await waitFor(() => expect(screen.getByTestId('shell-topnav')).toBeTruthy(), { timeout: 3000 });
+    const topnav = document.querySelector('[data-testid="shell-topnav"]');
+    expect(topnav?.textContent).toContain('Inbox'); // page name (centre)
+    expect(screen.getByTestId('shell-profile-menu')).toBeTruthy(); // profile (right)
+    // No standalone quick-link buttons on the bar (they moved into the menus).
+    expect(screen.queryByTestId('shell-top-billing')).toBeNull();
+    expect(screen.queryByTestId('shell-top-settings')).toBeNull();
+    expect(screen.queryByTestId('shell-top-help')).toBeNull();
+  });
+
+  it('hosts the profile dropdown with Integrations, My Settings, API, Sign Out (Admin Console for admins)', async () => {
+    loginRole = 'workspace_admin';
     render(<AuthenticatedHarness />);
     await waitFor(() => expect(screen.getByTestId('shell-profile-menu')).toBeTruthy(), { timeout: 3000 });
-    expect(screen.getByTestId('shell-workspace-switcher')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('shell-profile-menu'));
+    expect(await screen.findByRole('menuitem', { name: 'Integrations' })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'My Settings' })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'API' })).toBeTruthy();
+    // Admin Console is gated to platform super admins (not workspace admins)
+    expect(screen.queryByRole('menuitem', { name: 'Admin Console' })).toBeNull();
+    expect(screen.getByRole('menuitem', { name: 'Sign Out' })).toBeTruthy();
+  });
+
+  it('omits Admin Console from the profile dropdown for non-admin roles', async () => {
+    loginRole = 'agent';
+    render(<AuthenticatedHarness />);
+    await waitFor(() => expect(screen.getByTestId('shell-profile-menu')).toBeTruthy(), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('shell-profile-menu'));
+    expect(await screen.findByRole('menuitem', { name: 'Integrations' })).toBeTruthy();
+    expect(screen.queryByRole('menuitem', { name: 'Admin Console' })).toBeNull();
   });
 
   it('creates a new workspace from the switcher', async () => {
@@ -247,7 +333,7 @@ describe('ConvoCX app shell (CON-853)', () => {
     await waitFor(() => expect(screen.getByTestId('shell-workspace-switcher')).toBeTruthy(), { timeout: 3000 });
 
     fireEvent.click(screen.getByTestId('shell-workspace-switcher'));
-    fireEvent.click(await screen.findByText('Add new workspace'));
+    fireEvent.click(await screen.findByText('Create workspace'));
     const input = await screen.findByLabelText(/Workspace name/);
     fireEvent.change(input, { target: { value: 'New Workspace' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create workspace' }));

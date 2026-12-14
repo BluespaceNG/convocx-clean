@@ -2,7 +2,6 @@
 // Left pane: search, multi-select status/channel dropdowns, and the list.
 
 import {
-  Avatar,
   Badge,
   Button,
   DropdownMenu,
@@ -11,6 +10,8 @@ import {
 } from '@astryxdesign/core';
 import type { Conversation } from './types';
 import type { InboxFilters } from './useInbox';
+import { platformIcon } from '../brand/platformIcons';
+import { AvatarCircle } from '../brand/AvatarCircle';
 
 const CHANNELS: Array<{ id: string; label: string }> = [
   { id: 'whatsapp', label: 'WhatsApp' },
@@ -118,6 +119,7 @@ interface QueueProps {
   onFiltersChange: (f: InboxFilters) => void;
   onSelect: (id: string) => void;
   onRetry: () => void;
+  onTogglePin?: (id: string) => void;
 }
 
 export function ConversationQueue({
@@ -129,6 +131,7 @@ export function ConversationQueue({
   onFiltersChange,
   onSelect,
   onRetry,
+  onTogglePin,
 }: QueueProps) {
   return (
     <div className="ccx-inbox__queue" data-testid="inbox-queue">
@@ -204,21 +207,41 @@ export function ConversationQueue({
               }}
             >
               <div className="ccx-queue__row-avatar">
-                <Avatar name={participantName(c)} size="md" />
+                <AvatarCircle name={participantName(c)} size={36} tone="customer" />
               </div>
               <div className="ccx-queue__row-body">
                 <div className="ccx-queue__row-top">
-                  <span className="ccx-queue__row-name">{participantName(c)}</span>
-                  <span className="ccx-queue__row-time">{formatTime(c.last_message_at)}</span>
+                  <span className="ccx-queue__row-name">
+                    {c.is_pinned && <span className="ccx-queue__pin-flag" title="Pinned">📌</span>}
+                    {participantName(c)}
+                  </span>
+                  <span className="ccx-queue__row-top-actions">
+                    {onTogglePin && (
+                      <button
+                        type="button"
+                        className={`ccx-queue__pin-btn${c.is_pinned ? ' is-pinned' : ''}`}
+                        title={c.is_pinned ? 'Unpin' : 'Pin to top'}
+                        aria-label={c.is_pinned ? 'Unpin conversation' : 'Pin conversation to top'}
+                        onClick={(e) => { e.stopPropagation(); onTogglePin(c.id); }}
+                        data-testid={`queue-pin-${c.id}`}
+                      >
+                        📌
+                      </button>
+                    )}
+                    <span className="ccx-queue__row-time">{formatTime(c.last_message_at)}</span>
+                  </span>
                 </div>
                 {showSubject && <div className="ccx-queue__row-subject">{subject}</div>}
                 <div className="ccx-queue__row-preview">
                   <span
-                    className="ccx-channel-dot"
-                    style={{ background: `var(--color-channel-${c.channel_platform ?? 'web'}, #1db954)` }}
-                  />
+                    className="ccx-channel-glyph"
+                    style={{ color: platformIcon(c.channel_platform ?? 'website').color }}
+                    title={channelLabel(c.channel_platform)}
+                  >
+                    {platformIcon(c.channel_platform ?? 'website').icon}
+                  </span>
                   <span className="ccx-queue__row-preview-text">
-                    {preview || channelLabel(c.channel_platform) || 'No messages yet'}
+                    {preview || 'No messages yet'}
                     {c.assigned_to_name ? ` · ${c.assigned_to_name}` : ''}
                   </span>
                 </div>

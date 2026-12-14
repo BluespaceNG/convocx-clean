@@ -33,6 +33,7 @@ interface ConversationRow {
   workspace_id: string | null;
   is_archived: boolean;
   is_starred: boolean;
+  is_pinned: boolean;
   last_read_at: string | null;
   created_at: string;
   updated_at: string;
@@ -50,6 +51,7 @@ interface MessageRow {
   delivered_at: string | null;
   read_at: string | null;
   created_at: string;
+  is_private: boolean;
 }
 
 function mapConversation(row: ConversationRow): Conversation {
@@ -72,6 +74,7 @@ function mapConversation(row: ConversationRow): Conversation {
     workspace_id: row.workspace_id,
     is_archived: row.is_archived,
     is_starred: row.is_starred,
+    is_pinned: row.is_pinned,
     last_read_at: row.last_read_at,
     created_at: row.created_at,
     updated_at: row.updated_at,
@@ -91,6 +94,7 @@ function mapMessage(row: MessageRow): Message {
     delivered_at: row.delivered_at,
     read_at: row.read_at,
     created_at: row.created_at,
+    is_private: row.is_private ?? false,
   };
 }
 
@@ -170,7 +174,10 @@ export async function listConversations(
   params: ListConversationsParams = {},
 ): Promise<PaginatedResponse<Conversation>> {
   const { status, priority, assigned_to, channel_id, search, date_from, date_to, archived, starred, limit = 50, offset = 0 } = params;
-  const conditions: string[] = ['c.account_id = $1', 'c.workspace_id = $2'];
+  // IS NOT DISTINCT FROM: a user whose auth workspace is NULL (account-level
+// session, e.g. pre-workspace OAuth accounts) must see workspace-NULL
+// (account-level) conversations — plain `= NULL` never matches.
+const conditions: string[] = ['c.account_id = $1', 'c.workspace_id IS NOT DISTINCT FROM $2::uuid'];
   const values: unknown[] = [accountId, workspaceId];
   let paramIndex = 3;
 
@@ -247,7 +254,8 @@ export async function listConversations(
 
   const queryValues = [...values];
 
-  let orderClause = 'c.last_message_at DESC NULLS LAST, c.created_at DESC';
+  // Pinned conversations float to the top (Chatwoot pin-to-top parity).
+  let orderClause = 'c.is_pinned DESC, c.last_message_at DESC NULLS LAST, c.created_at DESC';
   if (search) {
     orderClause = `ts_rank(c.search_vector, websearch_to_tsquery('english', $${queryValues.length + 1})) DESC, ` + orderClause;
     queryValues.push(search);
@@ -310,7 +318,7 @@ export async function getConversation(
        ORDER BY m.created_at DESC
        LIMIT 1
      ) lm ON true
-     WHERE c.id::text = $1 AND c.account_id = $2 AND c.workspace_id = $3`,
+     WHERE c.id::text = $1 AND c.account_id = $2 AND c.workspace_id IS NOT DISTINCT FROM $3::uuid`,
     [id, accountId, workspaceId],
   );
 
@@ -332,7 +340,7 @@ export async function getMessages(
   const conditions: string[] = [
     'm.conversation_id::text = $1',
     'c.account_id = $2',
-    'c.workspace_id = $3',
+    'c.workspace_id IS NOT DISTINCT FROM $3::uuid',
   ];
   const values: unknown[] = [conversationId, accountId, workspaceId];
   let paramIndex = 4;
@@ -381,7 +389,7 @@ export async function sendMessage(
   userId: string,
 ): Promise<Message> {
   const convoCheck = await pg.query<{ id: string }>(
-    'SELECT id FROM conversations WHERE id::text = $1 AND account_id = $2 AND workspace_id = $3',
+    'SELECT id FROM conversations WHERE id::text = $1 AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $3::uuid',
     [conversationId, accountId, workspaceId],
   );
   if (convoCheck.rows.length === 0) {
@@ -395,8 +403,8 @@ export async function sendMessage(
   const sender = senderData.rows[0] ?? { display_name: 'Agent', email: '' };
 
   const result = await pg.query<MessageRow>(
-    `INSERT INTO messages (conversation_id, direction, body, html_body, sender_data, workspace_id)
-     VALUES ($1, $2, $3, $4, $5, $6)
+    `INSERT INTO messages (conversation_id, direction, body, html_body, sender_data, workspace_id, is_private, metadata)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
      RETURNING *`,
     [
       conversationId,
@@ -405,6 +413,10 @@ export async function sendMessage(
       payload.html_body ?? null,
       JSON.stringify({ name: sender.display_name, email: sender.email }),
       workspaceId,
+      payload.isPrivate ?? false,
+      // Attachments (Chatwoot parity): stored with the message as data URLs;
+      // read back by mapMessage.metadata.attachments.
+      JSON.stringify(payload.attachments?.length ? { attachments: payload.attachments } : {}),
     ],
   );
 
@@ -449,6 +461,10 @@ export async function updateConversation(
     sets.push(`is_starred = $${paramIndex++}`);
     values.push(payload.is_starred);
   }
+  if (payload.is_pinned !== undefined) {
+    sets.push(`is_pinned = $${paramIndex++}`);
+    values.push(payload.is_pinned);
+  }
 
   if (sets.length === 1) {
     const existing = await getConversation(pg, id, accountId, workspaceId);
@@ -458,7 +474,7 @@ export async function updateConversation(
   const result = await pg.query<ConversationRow>(
     `UPDATE conversations
      SET ${sets.join(', ')}
-     WHERE id::text = $1 AND account_id = $2 AND workspace_id = $3
+     WHERE id::text = $1 AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $3::uuid
      RETURNING *`,
     values,
   );
@@ -477,7 +493,7 @@ export async function seedConversationIfEmpty(
   userId: string,
 ): Promise<void> {
   const existing = await pg.query<{ count: string }>(
-    'SELECT COUNT(*)::int AS count FROM conversations WHERE account_id = $1 AND workspace_id = $2',
+    'SELECT COUNT(*)::int AS count FROM conversations WHERE account_id = $1 AND workspace_id IS NOT DISTINCT FROM $2::uuid',
     [accountId, workspaceId],
   );
   if (parseInt(existing.rows[0]?.count ?? '0', 10) > 0) return;

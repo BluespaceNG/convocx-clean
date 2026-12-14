@@ -1,8 +1,12 @@
 import { z } from 'zod';
 
+// Mixpost-first: separate providers stay separate (matches Mixpost
+// SocialProviders identifiers). Generic/manual-only providers ride the
+// website platform until their adapter lands.
 export const SUPPORTED_PLATFORMS = [
-  'email', 'telegram', 'facebook', 'instagram', 'twitter',
-  'whatsapp', 'tiktok', 'sms', 'voice', 'website', 'linkedin',
+  'email', 'telegram', 'facebook', 'facebook_group', 'instagram',
+  'twitter', 'whatsapp', 'tiktok', 'sms', 'voice', 'website', 'linkedin',
+  'linkedin_page', 'threads', 'mastodon', 'bluesky', 'youtube', 'pinterest',
 ] as const;
 
 // Required credential fields per platform. Only Meta channels (the F-02
@@ -62,7 +66,7 @@ export const updateChannelSchema = z.object({
 // (routes/whatsappOAuth.ts) but is kept off OAUTH_PLATFORMS because its connect
 // is a client-side SDK handoff rather than a redirect-URI OAuth dialog.
 // Email uses the ConvoCX-owned Gmail OAuth flow (PRD D4, FR-3.2.5).
-export const OAUTH_PLATFORMS = ['tiktok', 'facebook', 'instagram', 'email'] as const;
+export const OAUTH_PLATFORMS = ['tiktok', 'facebook', 'instagram', 'email', 'twitter'] as const;
 
 export const oauthAuthorizeSchema = z.object({
   platform: z.enum(OAUTH_PLATFORMS, {

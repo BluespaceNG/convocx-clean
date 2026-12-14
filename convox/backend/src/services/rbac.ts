@@ -13,7 +13,7 @@ export const ROLE_LABELS: Record<string, string> = {
   super_admin_s2: 'Super Admin (Stage 2)',
 };
 
-export const SSO_PROVIDERS = ['google', 'microsoft', 'oidc'] as const;
+export const SSO_PROVIDERS = ['google', 'microsoft', 'oidc', 'allpost'] as const;
 export type SsoProvider = (typeof SSO_PROVIDERS)[number];
 
 export interface RoleSummary {

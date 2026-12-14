@@ -3,7 +3,7 @@
 // update stream and per-conversation message streams, and routes events to
 // handlers for live inbox updates + toast notifications.
 
-import { useEffect, useRef, useCallback } from 'react';
+import { useEffect, useRef, useCallback, useState } from 'react';
 import { getToken } from './api';
 import type { Conversation, Message } from './types';
 
@@ -12,12 +12,18 @@ export interface WsEvent {
   message?: Message;
   conversation?: Conversation;
   userId?: string;
+  /** Typing broadcast (collision detection). */
+  conversationId?: string;
+  displayName?: string;
+  at?: number;
 }
 
 interface UseInboxSocketOptions {
   token: string | null;
   enabled?: boolean;
   onMessage?: (msg: Message) => void;
+  onMessageUpdate?: (msg: Message) => void;
+  onTyping?: (typing: { userId: string; displayName: string; conversationId: string; at: number }) => void;
   onConversationUpdate?: (conversation: Conversation) => void;
   onAuthenticated?: (userId: string) => void;
 }
@@ -29,6 +35,8 @@ export function useInboxSocket({
   token,
   enabled = true,
   onMessage,
+  onMessageUpdate,
+  onTyping,
   onConversationUpdate,
   onAuthenticated,
 }: UseInboxSocketOptions) {
@@ -36,8 +44,11 @@ export function useInboxSocket({
   const retryCount = useRef(0);
   const reconnectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mounted = useRef(true);
-  const handlersRef = useRef({ onMessage, onConversationUpdate, onAuthenticated });
-  handlersRef.current = { onMessage, onConversationUpdate, onAuthenticated };
+  const [status, setStatus] = useState<'connecting' | 'live' | 'reconnecting' | 'idle'>(
+    enabled && token ? 'connecting' : 'idle',
+  );
+  const handlersRef = useRef({ onMessage, onMessageUpdate, onTyping, onConversationUpdate, onAuthenticated });
+  handlersRef.current = { onMessage, onMessageUpdate, onTyping, onConversationUpdate, onAuthenticated };
 
   const connect = useCallback(() => {
     if (!enabled || !token) return;
@@ -50,6 +61,7 @@ export function useInboxSocket({
 
     ws.onopen = () => {
       retryCount.current = 0;
+      if (mounted.current) setStatus('live');
       ws.send(JSON.stringify({ type: 'auth', token }));
     };
 
@@ -63,6 +75,17 @@ export function useInboxSocket({
         if (data.type === 'new_message' && data.message) {
           handlersRef.current.onMessage?.(data.message);
         }
+        if (data.type === 'message_updated' && data.message) {
+          handlersRef.current.onMessageUpdate?.(data.message);
+        }
+        if (data.type === 'typing' && data.conversationId && data.userId) {
+          handlersRef.current.onTyping?.({
+            userId: data.userId,
+            displayName: data.displayName ?? 'Someone',
+            conversationId: data.conversationId,
+            at: data.at ?? Date.now(),
+          });
+        }
         if (data.type === 'conversation_updated' && data.conversation) {
           handlersRef.current.onConversationUpdate?.(data.conversation);
         }
@@ -74,6 +97,7 @@ export function useInboxSocket({
     ws.onclose = () => {
       wsRef.current = null;
       if (!mounted.current || !enabled) return;
+      if (mounted.current) setStatus('reconnecting');
       const delay = Math.min(BASE_DELAY * 2 ** retryCount.current, MAX_BACKOFF);
       retryCount.current += 1;
       reconnectTimer.current = setTimeout(connect, delay);
@@ -86,6 +110,7 @@ export function useInboxSocket({
 
   useEffect(() => {
     mounted.current = true;
+    if (enabled && token && status === 'idle') setStatus('connecting');
     connect();
     return () => {
       mounted.current = false;
@@ -93,16 +118,34 @@ export function useInboxSocket({
       wsRef.current?.close();
       wsRef.current = null;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [connect]);
 
-  return { connected: wsRef.current?.readyState === WebSocket.OPEN };
+  /** Subscribe the open conversation so per-thread events (new_message,
+   *  message_updated, typing) reach the client even without the account
+   *  fallback. Re-sends automatically after reconnects. */
+  const subscribedRef = useRef<string[]>([]);
+  const sendSubscriptions = useCallback(() => {
+    if (wsRef.current?.readyState === WebSocket.OPEN && subscribedRef.current.length > 0) {
+      wsRef.current.send(JSON.stringify({ type: 'subscribe', conversationIds: subscribedRef.current }));
+    }
+  }, []);
+  const subscribe = useCallback((conversationIds: string[]) => {
+    subscribedRef.current = conversationIds;
+    sendSubscriptions();
+  }, []);
+  // After every (re)connect, re-establish subscriptions once authenticated.
+  useEffect(() => {
+    if (status === 'live') sendSubscriptions();
+  }, [status, sendSubscriptions]);
+
+  return { connected: status === 'live', status, subscribe };
 }
 
 export function subscribeToConversations(ws: WebSocket | null, conversationIds: string[]) {
   if (!ws || ws.readyState !== WebSocket.OPEN || conversationIds.length === 0) return;
   ws.send(JSON.stringify({ type: 'subscribe', conversationIds }));
 }
-
 export function useInboxSocketHelpers() {
   return { getToken };
 }

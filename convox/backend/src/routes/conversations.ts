@@ -4,10 +4,15 @@ import type { RedisClientType } from 'redis';
 import { authMiddleware } from '../middleware/auth';
 import { AuthenticatedRequest } from '../middleware/types';
 import { logger } from '../config/logger';
+import { dispatchWebhook } from './outgoingWebhooks';
+import type { Pool as PgPool } from 'pg';
 // LEGAL: native inbox only - external provider removed.
 import { listConversations as localListConversations, getConversation as localGetConversation, updateConversation as localUpdateConversation, markConversationRead as localMarkConversationRead, sendMessage as localSendMessage, getMessages as localGetMessages } from '../services/conversations';
 import { sendEmailReply } from '../services/emailIngest';
 import { sendWhatsAppReply } from '../services/whatsappIngest';
+import { storeAttachmentBestEffort } from '../services/objectStore';
+import { sendInstagramMessage, sendMessengerMessage, sendMetaAttachment, sendMetaReaction } from '../services/metaGraph';
+import { decryptCredentials } from '../utils/crypto';
 import type { Conversation } from '../models/conversations';
 import { validate } from '../validation';
 import { sendMessageSchema, updateConversationSchema } from '../validation/conversations';
@@ -81,8 +86,15 @@ conversationsRouter.get('/', async (req: AuthenticatedRequest, res: Response) =>
       return;
     }
   } catch (err: any) {
+    // B-3.1 never-500: a backend outage is the one case that returns 500,
+    // but never with a raw driver message — stable code + request id for
+    // correlation. Malformed input is handled upstream (400/404/422).
     logger.error({ err }, 'Failed to list conversations');
-    res.status(500).json({ error: err.message || 'Failed to fetch conversations' });
+    res.status(500).json({
+      error: 'Could not load conversations — please retry.',
+      code: 'CONVERSATIONS_UNAVAILABLE',
+      ...(req.requestId ? { requestId: req.requestId } : {}),
+    });
   }
 });
 
@@ -92,7 +104,7 @@ conversationsRouter.get('/inboxes', async (req: AuthenticatedRequest, res: Respo
     // LEGAL: inboxes are native channels. Kept for API compat.
     const pg = req.db ?? (req.app.locals.pg as Pool);
     const result = await pg.query(
-      'SELECT id, name, platform FROM channels WHERE account_id = $1 AND workspace_id = $2 AND is_active = true ORDER BY created_at DESC',
+      'SELECT id, name, platform FROM channels WHERE account_id = $1 AND workspace_id IS NOT DISTINCT FROM $2::uuid AND is_active = true ORDER BY created_at DESC',
       [req.auth!.accountId, req.auth!.workspaceId ?? null],
     );
     res.json({ inboxes: result.rows.map((r: { id: string; name: string; platform: string }) => ({ id: r.id, name: r.name, channel_type: r.platform })) });
@@ -162,8 +174,39 @@ conversationsRouter.get('/:id/messages', async (req: AuthenticatedRequest, res: 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const { body, content } = req.body;
+    const { body, content, isPrivate } = req.body as { body?: string; content?: string; isPrivate?: boolean };
+    const rawAttachments = (req.body as { attachments?: Array<{ filename?: string; contentType?: string; dataBase64?: string }> }).attachments;
+    // Chatwoot parity: base64 attachments persist with the message as data
+    // URLs under metadata.attachments (text still goes to the provider).
+    // Chatwoot parity: attachment bytes land in object storage (SeaweedFS);
+    // the message stores a proxied URL instead of a giant base64 blob.
+    const attachments: Array<{ fileType: string; dataUrl: string; name?: string; extension?: string; fileSize?: number }> = [];
+    for (const a of rawAttachments ?? []) {
+      if (!a || typeof a.dataBase64 !== 'string' || a.dataBase64.length === 0 || typeof a.contentType !== 'string') continue;
+      try {
+        const buffer = Buffer.from(a.dataBase64, 'base64');
+        const extension = (a.filename ?? '').includes('.') ? (a.filename ?? '').split('.').pop() : undefined;
+        const key = `inbox/${req.params.id}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${extension ?? 'bin'}`;
+        const stored = await storeAttachmentBestEffort(key, buffer, a.contentType, `data:${a.contentType};base64,${a.dataBase64}`, a.filename);
+        attachments.push(stored);
+      } catch {
+        continue;
+      }
+    }
     const messageBody = (body || content || '').trim();
+    if (isPrivate) {
+      // LibreDesk/Chatwoot parity: private note — stored locally with the
+      // is_private flag, never sent to any provider (no adapter call).
+      const pg = req.db ?? (req.app.locals.pg as Pool);
+      const accountId = req.auth!.accountId;
+      const message = await localSendMessage(pg, req.params.id, accountId, req.auth!.workspaceId ?? null, { body: messageBody, isPrivate: true, attachments }, req.auth!.userId);
+      const redis: RedisClientType = req.app.locals.redis;
+      const event = JSON.stringify({ type: 'new_message', message });
+      redis.publish(`conversation:${req.params.id}:messages`, event).catch((e) => logger.error({ err: e }, 'Redis publish failed'));
+      redis.publish(`account:${accountId}:updates`, event).catch((e) => logger.error({ err: e }, 'Redis account publish failed'));
+      res.status(201).json(message);
+      return;
+    }
 
     const pg = req.db ?? (req.app.locals.pg as Pool);
     const accountId = req.auth!.accountId;
@@ -177,12 +220,147 @@ conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (re
         res.status(400).json({ error: 'Conversation has no channel to reply through' });
         return;
       }
-      const channel = await pg.query<{ id: string; platform: string; credentials: Record<string, unknown> }>(
-        'SELECT id, platform, credentials FROM channels WHERE id = $1',
+      const channel = await pg.query<{
+        id: string;
+        platform: string;
+        credentials: Record<string, unknown>;
+        platform_metadata: Record<string, unknown>;
+      }>(
+        'SELECT id, platform, credentials, platform_metadata FROM channels WHERE id = $1',
         [localConvo.channel_id],
       );
       if (channel.rows.length === 0) {
         res.status(404).json({ error: 'Channel not found' });
+        return;
+      }
+
+      // B-2 borrowed channel: credentials stay vaulted in Mixpost, so there
+      // is no local provider call to make. Persist the outbound message
+      // locally (queued for bridge delivery in the M2 wiring follow-up) and
+      // report accepted. Never 500: borrowed rows always resolve here.
+      const borrowedMeta = channel.rows[0].platform_metadata as { borrowed?: boolean; mixpostAccountUuid?: string } | null;
+      if (borrowedMeta?.borrowed) {
+        if (!borrowedMeta.mixpostAccountUuid) {
+          res.status(422).json({
+            error: 'This borrowed channel lost its AllPost link — re-link it from Channels.',
+            code: 'BORROW_LINK_MISSING',
+          });
+          return;
+        }
+        const message = await localSendMessage(pg, localConvo.id, accountId, workspaceId, { body: messageBody, attachments }, req.auth!.userId);
+        await pg.query('UPDATE messages SET metadata = metadata || $1 WHERE id = $2', [
+          JSON.stringify({ borrowed: true, mixpostAccountUuid: borrowedMeta.mixpostAccountUuid, bridgeStatus: 'queued' }),
+          message.id,
+        ]);
+
+        const redis: RedisClientType = req.app.locals.redis;
+        const event = JSON.stringify({ type: 'new_message', message });
+        const convoUpdate = JSON.stringify({
+          type: 'conversation_updated',
+          conversation: { id: localConvo.id, last_message_preview: message.body?.slice(0, 120), last_message_at: message.created_at },
+        });
+        redis.publish(`conversation:${localConvo.id}:messages`, event).catch((e) => logger.error({ err: e }, 'Redis publish failed'));
+        redis.publish(`account:${accountId}:updates`, event).catch((e) => logger.error({ err: e }, 'Redis account publish failed'));
+        redis.publish(`conversation:${localConvo.id}:updates`, convoUpdate).catch((e) => logger.error({ err: e }, 'Redis convo update publish failed'));
+
+        void dispatchWebhook(
+          (req.app.locals.pg as PgPool),
+          accountId,
+          workspaceId,
+          'message.sent',
+          { conversationId: localConvo.id, messageId: message.id, channelPlatform: channel.rows[0].platform, body: messageBody, borrowed: true },
+        ).catch(() => {});
+
+        res.status(202).json({ ...message, bridgeStatus: 'queued' });
+        return;
+      }
+
+      // Meta (Messenger / Instagram DM, FR-3.2.2/3.2.3): reply via the Send
+      // API with the channel's page token. Recipient is the thread's PSID /
+      // IGSID — stored as the trailing segment of external_id
+      // (meta:{pageId}:{senderId}) by the webhook ingest.
+      if (channel.rows[0].platform === 'facebook' || channel.rows[0].platform === 'instagram') {
+        const meta = channel.rows[0].platform_metadata as { pageId?: string; instagramAccountId?: string | null } | null;
+        let pageAccessToken: string | undefined;
+        try {
+          const decrypted = decryptCredentials(channel.rows[0].credentials as Record<string, unknown>) as Record<string, string | undefined>;
+          pageAccessToken = typeof decrypted.pageAccessToken === 'string' ? decrypted.pageAccessToken : undefined;
+        } catch {
+          pageAccessToken = undefined;
+        }
+        if (!pageAccessToken) {
+          res.status(422).json({
+            error: 'This Meta channel is not connected via OAuth — reconnect it from Channels.',
+            code: 'META_OAUTH_REQUIRED',
+          });
+          return;
+        }
+        const convoExt = String(localConvo.external_id ?? '');
+        const recipientId = convoExt.startsWith('meta:') ? convoExt.split(':')[2] : '';
+        if (!recipientId) {
+          res.status(422).json({ error: 'This conversation has no Meta recipient id yet.' });
+          return;
+        }
+        // Attachments first (Send API can't combine attachment + text);
+        // the caption text follows as its own message.
+        let sent: { messageId?: string; error?: string } = {};
+        const metaPageId = channel.rows[0].platform === 'instagram'
+          ? (meta?.instagramAccountId || meta?.pageId || '')
+          : (meta?.pageId || '');
+        for (let ai = 0; ai < attachments.length; ai++) {
+          const raw = (rawAttachments ?? [])[ai];
+          if (!raw || typeof raw.dataBase64 !== 'string') continue;
+          sent = await sendMetaAttachment(metaPageId, pageAccessToken, recipientId, {
+            buffer: Buffer.from(raw.dataBase64, 'base64'),
+            contentType: raw.contentType ?? 'application/octet-stream',
+            filename: raw.filename ?? `attachment-${ai}`,
+          });
+          if (sent.error) {
+            res.status(502).json({ error: sent.error, code: 'META_SEND_FAILED' });
+            return;
+          }
+        }
+        if (messageBody) {
+          sent = channel.rows[0].platform === 'instagram'
+            ? await sendInstagramMessage(metaPageId, pageAccessToken, recipientId, messageBody)
+            : await sendMessengerMessage(pageAccessToken, recipientId, messageBody);
+          if (sent.error) {
+            res.status(502).json({ error: sent.error, code: 'META_SEND_FAILED' });
+            return;
+          }
+        }
+        const message = await localSendMessage(pg, localConvo.id, accountId, workspaceId, { body: messageBody, attachments }, req.auth!.userId);
+        if (sent.messageId) {
+          await pg.query('UPDATE messages SET external_id = $1 WHERE id = $2', [sent.messageId, message.id]);
+        }
+        const redis: RedisClientType = req.app.locals.redis;
+        const event = JSON.stringify({ type: 'new_message', message });
+        const convoUpdate = JSON.stringify({
+          type: 'conversation_updated',
+          conversation: { id: localConvo.id, last_message_preview: message.body?.slice(0, 120), last_message_at: message.created_at },
+        });
+        redis.publish(`conversation:${localConvo.id}:messages`, event).catch((e) => logger.error({ err: e }, 'Redis publish failed'));
+        redis.publish(`account:${accountId}:updates`, event).catch((e) => logger.error({ err: e }, 'Redis account publish failed'));
+        redis.publish(`conversation:${localConvo.id}:updates`, convoUpdate).catch((e) => logger.error({ err: e }, 'Redis convo update publish failed'));
+        void dispatchWebhook(
+          (req.app.locals.pg as PgPool),
+          accountId,
+          workspaceId,
+          'message.sent',
+          { conversationId: localConvo.id, messageId: message.id, channelPlatform: channel.rows[0].platform, body: messageBody },
+        ).catch(() => {});
+        res.status(201).json(message);
+        return;
+      }
+
+      // Provider channels need a text caption for provider delivery; the
+      // attachments still persist locally with the message. Local-only
+      // channels (website widget, private notes) accept attachments alone.
+      if (['twitter', 'tiktok', 'email'].includes(channel.rows[0].platform) && !messageBody) {
+        res.status(422).json({
+          error: 'Add a short text caption — attachments to this channel deliver alongside text.',
+          code: 'ATTACHMENTS_TEXT_REQUIRED',
+        });
         return;
       }
 
@@ -204,10 +382,21 @@ conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (re
             created_by: null,
           },
           { id: localConvo.id, external_id: localConvo.external_id, subject: localConvo.subject },
-          { to, body: messageBody },
+          {
+            to,
+            body: messageBody,
+            // Composer-provided subject/cc/bcc (Chatwoot email reply parity).
+            subject: (req.body as { subject?: string }).subject,
+            cc: (req.body as { cc?: string }).cc
+              ? String((req.body as { cc?: string }).cc).split(/[,;\s]+/).filter(Boolean)
+              : undefined,
+            bcc: (req.body as { bcc?: string }).bcc
+              ? String((req.body as { bcc?: string }).bcc).split(/[,;\s]+/).filter(Boolean)
+              : undefined,
+          },
         );
 
-        const message = await localSendMessage(pg, localConvo.id, accountId, workspaceId, { body: messageBody }, req.auth!.userId);
+        const message = await localSendMessage(pg, localConvo.id, accountId, workspaceId, { body: messageBody, attachments }, req.auth!.userId);
         if (reply.gmailMessageId) {
           await pg.query('UPDATE messages SET external_id = $1, metadata = metadata || $2 WHERE id = $3', [
             reply.gmailMessageId,
@@ -226,6 +415,72 @@ conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (re
         redis.publish(`account:${accountId}:updates`, event).catch((e) => logger.error({ err: e }, 'Redis account publish failed'));
         redis.publish(`conversation:${localConvo.id}:updates`, convoUpdate).catch((e) => logger.error({ err: e }, 'Redis convo update publish failed'));
 
+        res.status(201).json(message);
+        return;
+      }
+
+      if (channel.rows[0].platform === 'twitter') {
+        // Native X DM send (OAuth user context). Falls back to honest 422
+        // when the channel predates X OAuth (manual keys only).
+        const { sendXDM } = await import('../services/xdm.js');
+        const { getXAccessToken } = await import('./xOAuth.js');
+        const creds = channel.rows[0].credentials as Record<string, unknown>;
+        const token = await getXAccessToken(creds);
+        if (!token || typeof creds.accessToken !== 'string') {
+          res.status(422).json({
+            error: 'This X channel uses manual keys — reconnect via X OAuth to enable DMs.',
+            code: 'X_OAUTH_REQUIRED',
+          });
+          return;
+        }
+        const convoExt = String(localConvo.external_id ?? '');
+        const convoId = convoExt.startsWith('x:') ? convoExt.slice(2).split(':')[0] : '';
+        if (!convoId) {
+          res.status(422).json({ error: 'This X conversation has no DM thread yet (mentions only).' });
+          return;
+        }
+        const sent = await sendXDM(token, convoId, messageBody);
+        if (sent.error) {
+          res.status(502).json({ error: sent.error });
+          return;
+        }
+        const message = await localSendMessage(pg, localConvo.id, accountId, workspaceId, { body: messageBody, attachments }, req.auth!.userId);
+        await pg.query('UPDATE messages SET external_id = $1 WHERE id = $2', [sent.eventId ?? null, message.id]);
+        const redis: RedisClientType = req.app.locals.redis;
+        const event = JSON.stringify({ type: 'new_message', message });
+        redis.publish(`conversation:${localConvo.id}:messages`, event).catch((e) => logger.error({ err: e }, 'Redis publish failed'));
+        redis.publish(`account:${accountId}:updates`, event).catch((e) => logger.error({ err: e }, 'Redis account publish failed'));
+        res.status(201).json(message);
+        return;
+      }
+
+      if (channel.rows[0].platform === 'tiktok') {
+        const { sendTikTokMessage } = await import('../services/tiktokdm.js');
+        const creds = channel.rows[0].credentials as Record<string, unknown>;
+        const token = typeof creds.accessToken === 'string' ? creds.accessToken : '';
+        if (!token) {
+          res.status(422).json({
+            error: 'This TikTok channel is not connected via Business Messaging — reconnect it.',
+            code: 'TIKTOK_OAUTH_REQUIRED',
+          });
+          return;
+        }
+        const convoExt = String(localConvo.external_id ?? '');
+        const convoId = convoExt.startsWith('tiktok:') ? convoExt.slice(7) : '';
+        if (!convoId) {
+          res.status(422).json({ error: 'This TikTok conversation has no DM thread yet.' });
+          return;
+        }
+        const sent = await sendTikTokMessage(token, convoId, messageBody);
+        if (!sent.ok) {
+          res.status(502).json({ error: sent.error });
+          return;
+        }
+        const message = await localSendMessage(pg, localConvo.id, accountId, workspaceId, { body: messageBody, attachments }, req.auth!.userId);
+        const redis: RedisClientType = req.app.locals.redis;
+        const event = JSON.stringify({ type: 'new_message', message });
+        redis.publish(`conversation:${localConvo.id}:messages`, event).catch((e) => logger.error({ err: e }, 'Redis publish failed'));
+        redis.publish(`account:${accountId}:updates`, event).catch((e) => logger.error({ err: e }, 'Redis account publish failed'));
         res.status(201).json(message);
         return;
       }
@@ -256,6 +511,11 @@ conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (re
             template: template?.name
               ? { name: template.name, language: template.language || 'en_US', components: template.components }
               : undefined,
+            attachments: (rawAttachments ?? []).map((a) => ({
+              buffer: Buffer.from(a.dataBase64 ?? '', 'base64'),
+              contentType: a.contentType ?? 'application/octet-stream',
+              filename: a.filename ?? 'attachment',
+            })),
           },
         );
 
@@ -272,7 +532,7 @@ conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (re
           return;
         }
 
-        const message = await localSendMessage(pg, localConvo.id, accountId, workspaceId, { body: messageBody }, req.auth!.userId);
+        const message = await localSendMessage(pg, localConvo.id, accountId, workspaceId, { body: messageBody, attachments }, req.auth!.userId);
         if (reply.messageId) {
           await pg.query('UPDATE messages SET external_id = $1, metadata = metadata || $2 WHERE id = $3', [
             reply.messageId,
@@ -291,12 +551,29 @@ conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (re
         redis.publish(`account:${accountId}:updates`, event).catch((e) => logger.error({ err: e }, 'Redis account publish failed'));
         redis.publish(`conversation:${localConvo.id}:updates`, convoUpdate).catch((e) => logger.error({ err: e }, 'Redis convo update publish failed'));
 
+        // Fire-and-forget webhook (message.sent).
+        void dispatchWebhook(
+          (req.app.locals.pg as PgPool),
+          accountId,
+          workspaceId,
+          'message.sent',
+          { conversationId: localConvo.id, messageId: message.id, channelPlatform: channel.rows[0].platform, body: messageBody },
+        ).catch(() => {});
+
         res.status(201).json(message);
         return;
       }
 
       // Non-email local channel: persist the outbound message locally.
-      const message = await localSendMessage(pg, localConvo.id, accountId, workspaceId, { body: messageBody }, req.auth!.userId);
+      const message = await localSendMessage(pg, localConvo.id, accountId, workspaceId, { body: messageBody, attachments }, req.auth!.userId);
+      // Fire-and-forget webhook (message.sent).
+      void dispatchWebhook(
+        (req.app.locals.pg as PgPool),
+        accountId,
+        workspaceId,
+        'message.sent',
+        { conversationId: localConvo.id, messageId: message.id, channelPlatform: channel.rows[0].platform, body: messageBody },
+      ).catch(() => {});
       const redis: RedisClientType = req.app.locals.redis;
       const event = JSON.stringify({ type: 'new_message', message });
       redis.publish(`conversation:${localConvo.id}:messages`, event).catch((e) => logger.error({ err: e }, 'Redis publish failed'));
@@ -328,6 +605,23 @@ conversationsRouter.post('/:id/toggle-status', async (req: AuthenticatedRequest,
     const nextStatus = current.status === 'resolved' ? 'open' : 'resolved';
     await localUpdateConversation(pg, req.params.id, accountId, workspaceId, { status: nextStatus });
 
+    if (nextStatus === 'resolved') {
+      // CSAT survey (shared resolve hook) + webhook below.
+      try {
+        const { sendCsatOnResolve } = await import('../services/csat');
+        void sendCsatOnResolve(req.app.locals.pg as PgPool, req.app.locals.redis as RedisClientType, String(req.params.id))
+          .catch((e) => logger.warn({ err: e }, 'CSAT survey hook failed (toggle-status)'));
+      } catch { /* best-effort */ }
+      // Fire-and-forget webhook (conversation.resolved).
+      void dispatchWebhook(
+        (req.app.locals.pg as PgPool),
+        accountId,
+        workspaceId,
+        'conversation.resolved',
+        { conversationId: String(req.params.id) },
+      ).catch(() => {});
+    }
+
     const redis: RedisClientType = req.app.locals.redis;
     const event = JSON.stringify({ type: 'conversation_updated', conversation: { id: String(req.params.id), status: nextStatus } });
     redis.publish(`conversation:${req.params.id}:updates`, event).catch((e) => logger.error({ err: e }, 'Redis publish failed'));
@@ -346,19 +640,34 @@ conversationsRouter.patch('/:id', validate(updateConversationSchema), async (req
     const pg = req.db ?? (req.app.locals.pg as Pool);
     const accountId = req.auth!.accountId;
     const workspaceId = req.auth!.workspaceId ?? null;
-    const { status, priority, assigned_to, is_archived, is_starred } = req.body;
+    const { status, priority, assigned_to, is_archived, is_starred, is_pinned } = req.body;
 
+    const previous = await localGetConversation(pg, req.params.id, accountId, workspaceId);
     const updated = await localUpdateConversation(pg, req.params.id, accountId, workspaceId, {
       status,
       priority,
       assigned_to,
       is_archived,
       is_starred,
+      is_pinned,
     });
 
     if (!updated) {
       res.status(404).json({ error: 'Conversation not found' });
       return;
+    }
+
+    // CSAT (Chatwoot parity): resolving sends the survey (shared hook —
+    // also used by toggle-status and macro resolve actions).
+    if (status === 'resolved' && previous && previous.status !== 'resolved') {
+      try {
+        const { sendCsatOnResolve } = await import('../services/csat');
+        const redis: RedisClientType = req.app.locals.redis;
+        void sendCsatOnResolve(req.app.locals.pg as Pool, redis, updated.id)
+          .catch((e) => logger.warn({ err: e }, 'CSAT survey hook failed'));
+      } catch (e) {
+        logger.warn({ err: e }, 'CSAT survey hook failed');
+      }
     }
 
     res.json(updated);
@@ -389,6 +698,66 @@ conversationsRouter.post('/:id/archive', async (req: AuthenticatedRequest, res: 
   } catch (err: any) {
     logger.error({ err }, 'Failed to toggle archive');
     res.status(500).json({ error: err.message || 'Failed to toggle archive' });
+  }
+});
+
+// POST /:id/messages/:messageId/reaction — agent emoji reaction (Chatwoot
+// parity): reacts on the provider (Messenger reaction API) and stores the
+// agent's emoji on the message. `emoji: null` removes the reaction.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+conversationsRouter.post('/:id/messages/:messageId/reaction', async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+  try {
+    const pg = req.db ?? (req.app.locals.pg as Pool);
+    const { emoji } = req.body as { emoji?: string | null };
+    const message = await pg.query<{ id: string; external_id: string | null; metadata: Record<string, unknown>; conversation_id: string }>(
+      'SELECT id, external_id, metadata, conversation_id FROM messages WHERE id::text = $1 AND conversation_id::text = $2 LIMIT 1',
+      [req.params.messageId, req.params.id],
+    );
+    if (!message.rows[0]) {
+      res.status(404).json({ error: 'Message not found' });
+      return;
+    }
+    const providerMid = message.rows[0].external_id;
+    const convo = await pg.query<{ channel_id: string; external_id: string | null }>(
+      'SELECT channel_id, external_id FROM conversations WHERE id::text = $1 LIMIT 1',
+      [req.params.id],
+    );
+    const channel = convo.rows[0];
+    const metaReaction = emoji ? String(emoji) : null;
+
+    // Store locally first (works for every channel; provider reaction is best-effort)
+    const meta = { ...(message.rows[0].metadata ?? {}), agentReaction: metaReaction };
+    await pg.query('UPDATE messages SET metadata = $2 WHERE id = $1', [message.rows[0].id, meta]);
+
+    if (channel?.channel_id) {
+      const ch = await pg.query<{ platform: string; credentials: Record<string, unknown>; platform_metadata: Record<string, unknown> }>(
+        'SELECT platform, credentials, platform_metadata FROM channels WHERE id = $1',
+        [channel.channel_id],
+      );
+      if (ch.rows[0]?.platform === 'facebook' || ch.rows[0]?.platform === 'instagram') {
+        try {
+          const decrypted = decryptCredentials(ch.rows[0].credentials as Record<string, unknown>) as Record<string, string>;
+          const recipientId = String(channel.external_id ?? '').split(':')[2] ?? '';
+          if (decrypted.pageAccessToken && recipientId && providerMid) {
+            const pageId = ch.rows[0].platform === 'instagram'
+              ? (ch.rows[0].platform_metadata?.instagramAccountId as string ?? ch.rows[0].platform_metadata?.pageId as string ?? '')
+              : (ch.rows[0].platform_metadata?.pageId as string ?? '');
+            const r = await sendMetaReaction(pageId, decrypted.pageAccessToken, recipientId, providerMid, emoji ? String(emoji) : '');
+            if (!r.ok) logger.warn({ err: r.error }, 'Provider reaction failed (stored locally)');
+          }
+        } catch (err) {
+          logger.warn({ err }, 'Provider reaction failed (stored locally)');
+        }
+      }
+    }
+
+    const redis: RedisClientType = req.app.locals.redis;
+    const event = JSON.stringify({ type: 'message_updated', message: { id: message.rows[0].id, conversation_id: message.rows[0].conversation_id, metadata: meta } });
+    redis.publish(`conversation:${message.rows[0].conversation_id}:messages`, event).catch(() => {});
+    res.status(200).json({ ok: true, reaction: metaReaction });
+  } catch (err: unknown) {
+    logger.error({ err }, 'Reaction failed');
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Reaction failed' });
   }
 });
 

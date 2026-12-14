@@ -98,6 +98,10 @@ export interface WhatsAppEmbeddedConfig {
   configured: boolean;
   appId: string | null;
   version: string | null;
+  /** Meta-hosted Embedded Signup landing URL — one-click popup, no SDK. */
+  onboardUrl: string | null;
+  /** Backend holds a system-user token, so the browser never pastes one. */
+  hasSystemToken: boolean;
   note: string;
 }
 
@@ -107,14 +111,22 @@ export function getWhatsAppEmbeddedConfig(): WhatsAppEmbeddedConfig {
       configured: false,
       appId: null,
       version: null,
+      onboardUrl: null,
+      hasSystemToken: false,
       note: 'Meta app not configured (FACEBOOK_APP_ID / FACEBOOK_APP_SECRET). See CON-836 runbook §2.',
     };
   }
+  const configId = process.env.WHATSAPP_CONFIG_ID || '';
+  const onboardUrl = configId
+    ? `https://business.facebook.com/messaging/whatsapp/onboard/?app_id=${config.meta.appId}&config_id=${configId}&extras=${encodeURIComponent(JSON.stringify({ sessionInfoVersion: '3', version: 'v4' }))}`
+    : null;
   return {
     configured: true,
     appId: config.meta.appId,
     version: config.meta.apiVersion.replace('v', ''),
-    note: 'WhatsApp Embedded Signup is available. The frontend renders Meta\'s SDK and posts the system-user token back to /api/channels/whatsapp/embedded/connect.',
+    onboardUrl,
+    hasSystemToken: Boolean(process.env.WHATSAPP_SYSTEM_USER_TOKEN),
+    note: 'WhatsApp Embedded Signup is available. The frontend opens Meta\'s hosted onboarding and posts the session back to /api/channels/oauth/whatsapp/embedded/connect.',
   };
 }
 
@@ -137,6 +149,34 @@ async function graphGet<T>(path: string, params: Record<string, string | undefin
     };
     err.code = json.error?.code;
     err.errorSubcode = json.error?.error_subcode;
+    throw err;
+  }
+  return json;
+}
+
+async function graphPost<T>(path: string, body: Record<string, unknown>): Promise<T> {
+  const url = buildWhatsAppGraphUrl(config.meta.apiVersion, path, {});
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const json = (await res.json().catch(() => ({}))) as T & { error?: { message?: string; code?: number } };
+  if (!res.ok || json.error?.message) {
+    const err = new Error(json.error?.message || `WhatsApp Graph API POST ${path} failed: ${res.status}`) as Error & { code?: number };
+    err.code = json.error?.code;
+    throw err;
+  }
+  return json;
+}
+
+async function graphDelete<T>(path: string, params: Record<string, string | undefined>): Promise<T> {
+  const url = buildWhatsAppGraphUrl(config.meta.apiVersion, path, params);
+  const res = await fetch(url, { method: 'DELETE' });
+  const json = (await res.json().catch(() => ({}))) as T & { error?: { message?: string; code?: number } };
+  if (!res.ok || json.error?.message) {
+    const err = new Error(json.error?.message || `WhatsApp Graph API DELETE ${path} failed: ${res.status}`) as Error & { code?: number };
+    err.code = json.error?.code;
     throw err;
   }
   return json;
@@ -246,6 +286,7 @@ export async function sendWhatsAppMessage(
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(30_000),
   });
   const json = (await res.json().catch(() => ({}))) as {
     messages?: Array<{ id?: string }>;
@@ -254,6 +295,75 @@ export async function sendWhatsAppMessage(
   if (!res.ok || json.error?.message) {
     return {
       error: json.error?.message || `WhatsApp message send failed: ${res.status}`,
+      code: json.error?.code,
+      errorSubcode: json.error?.error_subcode,
+    };
+  }
+  return { messageId: json.messages?.[0]?.id };
+}
+
+/**
+ * Upload media to the WhatsApp Cloud API and return its media id
+ * (WhatsApp attachments: POST /{phone-number-id}/media, multipart).
+ */
+export async function uploadWhatsAppMedia(
+  phoneNumberId: string,
+  accessToken: string,
+  file: { buffer: Buffer; contentType: string; filename: string },
+): Promise<{ mediaId?: string; error?: string }> {
+  const url = buildWhatsAppGraphUrl(config.meta.apiVersion, `/${phoneNumberId}/media`, {
+    access_token: accessToken,
+  });
+  const form = new FormData();
+  form.append('file', new Blob([new Uint8Array(file.buffer)], { type: file.contentType }), file.filename);
+  form.append('messaging_product', 'whatsapp');
+  form.append('type', file.contentType);
+  const res = await fetch(url, { method: 'POST', body: form, signal: AbortSignal.timeout(60_000) });
+  const json = (await res.json().catch(() => ({}))) as { id?: string; error?: { message?: string } };
+  if (!res.ok || json.error?.message) {
+    return { error: json.error?.message || `WhatsApp media upload failed: ${res.status}` };
+  }
+  return { mediaId: json.id };
+}
+
+const WA_MEDIA_TYPE: Record<string, string> = {
+  image: 'image',
+  audio: 'audio',
+  video: 'video',
+  file: 'document',
+};
+
+/**
+ * Send a media message (WhatsApp attachments both ways, Chatwoot parity):
+ * type image|audio|video|document with the uploaded media id + caption.
+ */
+export async function sendWhatsAppMedia(
+  phoneNumberId: string,
+  accessToken: string,
+  to: string,
+  media: { type: string; mediaId: string; caption?: string },
+): Promise<WhatsAppSendResult> {
+  const url = buildWhatsAppGraphUrl(config.meta.apiVersion, `/${phoneNumberId}/messages`, {
+    access_token: accessToken,
+  });
+  const waType = WA_MEDIA_TYPE[media.type] ?? 'document';
+  const payload: Record<string, unknown> = { id: media.mediaId };
+  if (media.caption && waType !== 'audio' && waType !== 'sticker') payload.caption = media.caption;
+
+  const body = { messaging_product: 'whatsapp', recipient_type: 'individual', to, type: waType, [waType]: payload };
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(30_000),
+  });
+  const json = (await res.json().catch(() => ({}))) as {
+    messages?: Array<{ id?: string }>;
+    error?: { message?: string; code?: number; error_subcode?: number };
+  };
+  if (!res.ok || json.error?.message) {
+    return {
+      error: json.error?.message || `WhatsApp media send failed: ${res.status}`,
       code: json.error?.code,
       errorSubcode: json.error?.error_subcode,
     };
@@ -292,6 +402,55 @@ export async function listWhatsAppTemplates(
     language: t.language ?? '',
     components: t.components ?? [],
   }));
+}
+
+/**
+ * Create a message template on the WABA (Meta reviews it; status becomes
+ * PENDING then APPROVED/REJECTED). Body supports {{1}} style placeholder
+ * tokens; optional footer and quick-reply buttons.
+ */
+export async function createWhatsAppTemplate(
+  wabaId: string,
+  accessToken: string,
+  input: { name: string; category: string; language: string; bodyText: string; headerText?: string; footerText?: string; exampleText?: string },
+): Promise<WhatsAppTemplate> {
+  const components: Array<Record<string, unknown>> = [
+    { type: 'BODY', text: input.bodyText },
+  ];
+  if (input.headerText) components.push({ type: 'HEADER', format: 'TEXT', text: input.headerText });
+  if (input.footerText) components.push({ type: 'FOOTER', text: input.footerText });
+  if (input.exampleText) {
+    const example = { body_text: input.exampleText.split('{{') };
+    components.push({ type: 'EXAMPLE', example });
+  }
+  const json = await graphPost<{ id?: string; status?: string; category?: string }>(`/${wabaId}/message_templates`, {
+    access_token: accessToken,
+    name: input.name,
+    category: input.category,
+    language: input.language,
+    components,
+  });
+  return {
+    id: json.id ?? '',
+    name: input.name,
+    status: json.status ?? 'PENDING',
+    category: json.category ?? input.category,
+    language: input.language,
+    components,
+  };
+}
+
+/** Delete a message template from the WABA. */
+export async function deleteWhatsAppTemplate(
+  wabaId: string,
+  accessToken: string,
+  name: string,
+): Promise<{ deleted: boolean }> {
+  await graphDelete<{ success?: boolean }>(`/${wabaId}/message_templates`, {
+    access_token: accessToken,
+    name,
+  });
+  return { deleted: true };
 }
 
 /**

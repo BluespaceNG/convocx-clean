@@ -160,8 +160,9 @@ describe('whatsappOAuthRouter', () => {
 
       expect(res.status).toBe(201);
       expect(res.body.connected).toBe(true);
-      const insertSql = db.query.mock.calls[0][0] as string;
-      expect(insertSql).toContain('INSERT INTO channels');
+      const writeSql = db.query.mock.calls.map((c: unknown[]) => String(c[0]))
+        .find((s: string) => s.includes('INSERT INTO channels') || s.includes('UPDATE channels'));
+      expect(writeSql).toBeTruthy();
     });
 
     it('resolves the phone number from the WABA when not provided', async () => {

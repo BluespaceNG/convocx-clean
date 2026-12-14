@@ -6,11 +6,20 @@ import { AuthenticatedRequest, PLAN_LIMITS } from '../middleware/types';
 import type { Db } from '../services/conversations';
 import { logger } from '../config/logger';
 // Native channels only - external inbox provider removed for legal clean-room.
-import { encryptCredentials } from '../utils/crypto';
+import { encryptCredentials, decryptCredentials } from '../utils/crypto';
+import { dispatchWebhook } from './outgoingWebhooks';
+import { z } from 'zod';
 import { validate } from '../validation';
 import { createChannelSchema, updateChannelSchema } from '../validation/channels';
 import { validatePageAccessToken } from '../services/metaGraph';
 import { pollWorkspaceEmailChannels } from '../services/emailIngest';
+import {
+  createMixpostQueryFn,
+  fetchAllpostSocialAccounts,
+  mixpostProviderToPlatform,
+  providerUserIdForConvoxUser,
+  validateTelegramBotToken,
+} from '../services/allpost';
 
 export const channelsRouter: Router = Router();
 
@@ -58,7 +67,7 @@ channelsRouter.get('/', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const result = await pg.query<ChannelRow>(
       `SELECT * FROM channels
-       WHERE account_id = $1 AND workspace_id = $2
+       WHERE account_id = $1 AND workspace_id IS NOT DISTINCT FROM $2
        ORDER BY created_at DESC`,
       [auth.accountId, auth.workspaceId ?? null],
     );
@@ -80,7 +89,7 @@ channelsRouter.get('/status', async (req: AuthenticatedRequest, res: Response) =
   try {
     const result = await pg.query<ChannelRow>(
       `SELECT * FROM channels
-       WHERE account_id = $1 AND workspace_id = $2
+       WHERE account_id = $1 AND workspace_id IS NOT DISTINCT FROM $2
        ORDER BY created_at DESC`,
       [auth.accountId, auth.workspaceId ?? null],
     );
@@ -98,6 +107,191 @@ channelsRouter.get('/status', async (req: AuthenticatedRequest, res: Response) =
   }
 });
 
+/* B-2 Connections borrowing (F-17, no double-connect).
+ * GET /allpost-accounts — catalog of the SSO user's own AllPost workspaces'
+ * connected social accounts (uuid/name/provider/avatar, authorized flag).
+ * No tokens leave Mixpost; the vault stays there. 403 when the caller never
+ * linked AllPost SSO (link first), 502 when the Mixpost read replica is
+ * unreachable — never a silent empty list.
+ */
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+channelsRouter.get('/allpost-accounts', async (req: AuthenticatedRequest, res: Response) => {
+  const auth = req.auth!;
+  const pg: Pool = req.app.locals.pg as Pool;
+  try {
+    const providerUserId = await providerUserIdForConvoxUser(pg, auth.userId);
+    if (!providerUserId) {
+      res.status(403).json({
+        error: 'AllPost SSO not linked — connect with AllPost first, then borrow its connections.',
+        code: 'ALLPOST_NOT_LINKED',
+      });
+      return;
+    }
+    const accounts = await fetchAllpostSocialAccounts(providerUserId, await createMixpostQueryFn());
+    // Enterprise gate (Services → per-platform toggle): admin decides which
+    // social types the inbox supports. Defaults ON when never configured.
+    const { rows: settingRows } = await pg.query<{ key: string; value: unknown }>(
+      "SELECT key, value FROM platform_settings WHERE key LIKE 'channel.%.enabled'",
+    );
+    const enabledByPlatform: Record<string, boolean> = {};
+    for (const row of settingRows) {
+      const m = /^channel\.(.+)\.enabled$/.exec(row.key);
+      if (!m) continue;
+      try {
+        enabledByPlatform[m[1]] = JSON.parse(String(row.value)) as boolean;
+      } catch {
+        enabledByPlatform[m[1]] = row.value === true as boolean;
+      }
+    }
+    const { isBorrowable, inboxCapability } = await import('../services/allpost.js');
+    res.json({
+      accounts: accounts.map((a) => {
+        const platform = mixpostProviderToPlatform(a.provider);
+        const cap = platform ? inboxCapability(platform) : { messaging: false, comments: false, note: 'Unknown provider' };
+        const adminEnabled = platform ? (enabledByPlatform[platform] ?? true) : true;
+        return {
+          ...a,
+          platform,
+          manageable: true,
+          manageUrl: 'https://app.allpost.co/in/accounts',
+          inboxCapable: platform ? isBorrowable(platform) : false,
+          capabilityNote: cap.note,
+          adminEnabled,
+          // Borrowable only when the provider does inbox AND admin allows it.
+          borrowable: (platform ? isBorrowable(platform) : false) && adminEnabled,
+        };
+      }),
+    });
+  } catch (err) {
+    logger.error({ err }, 'Failed to list AllPost social accounts');
+    res.status(502).json({ error: 'Could not reach AllPost — try again shortly.' });
+  }
+});
+
+// POST /allpost-link — adopt one borrowed AllPost social account as a native
+// channel row (credentials stay vaulted in Mixpost; the row records the
+// source uuid + provider id so sends/receives route through the bridge).
+// Idempotent per (account, workspace): re-linking returns the existing row.
+/* eslint-disable @typescript-eslint/no-explicit-any */
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+channelsRouter.post('/allpost-link', async (req: AuthenticatedRequest, res: Response) => {
+  const parsed = z
+    .object({
+      mixpostAccountUuid: z.string().min(1, 'mixpostAccountUuid is required'),
+      name: z.string().min(1).max(200).optional(),
+    })
+    .safeParse(req.body);
+  if (!parsed.success) {
+    res.status(422).json({
+      error: 'Validation failed',
+      code: 'VALIDATION_ERROR',
+      details: parsed.error.issues.map((e) => ({ field: e.path.join('.'), message: e.message })),
+    });
+    return;
+  }
+  const auth = req.auth!;
+  const pg: Pool = req.app.locals.pg as Pool;
+  try {
+    const { mixpostAccountUuid, name } = parsed.data;
+      const providerUserId = await providerUserIdForConvoxUser(pg, auth.userId);
+      if (!providerUserId) {
+        res.status(403).json({
+          error: 'AllPost SSO not linked — connect with AllPost first, then borrow its connections.',
+          code: 'ALLPOST_NOT_LINKED',
+        });
+        return;
+      }
+      const accounts = await fetchAllpostSocialAccounts(providerUserId, await createMixpostQueryFn());
+      const source = accounts.find((a) => a.uuid === mixpostAccountUuid);
+      if (!source) {
+        res.status(404).json({ error: 'That AllPost account is not in your workspaces (or was disconnected there).' });
+        return;
+      }
+      if (!source.authorized) {
+        res.status(422).json({
+          error: 'That AllPost account needs re-authorizing in AllPost first.',
+          code: 'SOURCE_UNAUTHORIZED',
+          manageUrl: 'https://app.allpost.co/in/accounts',
+        });
+        return;
+      }
+      const platform = mixpostProviderToPlatform(source.provider);
+      if (!platform) {
+        res.status(422).json({
+          error: `AllPost provider "${source.provider}" has no inbox equivalent yet — connect it natively instead.`,
+          code: 'UNSUPPORTED_PROVIDER',
+        });
+        return;
+      }
+      // Capability + enterprise gates: publishing-only providers and
+      // admin-disabled platforms cannot be borrowed (explains why, links
+      // back to AllPost where the account stays fully usable).
+      const { isBorrowable: gateBorrowable, inboxCapability: gateCap } = await import('../services/allpost.js');
+      if (!gateBorrowable(platform)) {
+        res.status(422).json({
+          error: `AllPost ${source.provider} has no messaging in the inbox (${gateCap(platform).note}) — manage it in AllPost.`,
+          code: 'NO_INBOX_CAPABILITY',
+          manageUrl: 'https://app.allpost.co/in/accounts',
+        });
+        return;
+      }
+      const { rows: gateRows } = await pg.query<{ value: unknown }>(
+        'SELECT value FROM platform_settings WHERE key = $1',
+        [`channel.${platform}.enabled`],
+      );
+      if (gateRows.length > 0) {
+        let allowed = true;
+        try {
+          allowed = JSON.parse(String(gateRows[0].value)) as boolean;
+        } catch {
+          allowed = gateRows[0].value === true as boolean;
+        }
+        if (!allowed) {
+          res.status(422).json({
+            error: `Your admin has disabled ${platform} channels in Services — ask them to enable it.`,
+            code: 'PLATFORM_DISABLED',
+          });
+          return;
+        }
+      }
+      // Idempotent: same source + workspace returns the existing row.
+      const existing = await pg.query<ChannelRow>(
+        `SELECT * FROM channels WHERE account_id = $1 AND workspace_id IS NOT DISTINCT FROM $2
+         AND platform_metadata->>'mixpostAccountUuid' = $3 LIMIT 1`,
+        [auth.accountId, auth.workspaceId ?? null, source.uuid],
+      );
+      if (existing.rows[0]) {
+        res.json({ channel: mapChannel(existing.rows[0]), reused: true });
+        return;
+      }
+      const channelName = (name?.trim() || source.name || `${source.provider} account`).slice(0, 200);
+      const metadata = {
+        borrowed: true,
+        borrowedFrom: 'allpost',
+        mixpostAccountUuid: source.uuid,
+        mixpostWorkspaceUuid: source.workspaceUuid,
+        mixpostProvider: source.provider,
+        mixpostProviderId: source.providerId,
+        avatarUrl: source.avatarUrl ?? null,
+        manageUrl: 'https://app.allpost.co/in/accounts',
+      };
+      // Borrowed rows carry no credentials by design: the vault stays in
+      // Mixpost; sends/receives route through the bridge keyed by uuid.
+      const created = await pg.query<ChannelRow>(
+        `INSERT INTO channels (name, platform, platform_metadata, credentials, is_active,
+          connection_status, last_connected_at, account_id, workspace_id)
+         VALUES ($1, $2, $3::jsonb, $4::jsonb, true, 'connected', NOW(), $5, $6)
+         RETURNING *`,
+        [channelName, platform, JSON.stringify(metadata), JSON.stringify({}), auth.accountId, auth.workspaceId ?? null],
+      );
+      res.status(201).json({ channel: mapChannel(created.rows[0]), reused: false });
+    } catch (err) {
+      logger.error({ err }, 'Failed to link AllPost social account');
+      res.status(502).json({ error: 'Could not reach AllPost — try again shortly.' });
+    }
+  },
+);
+
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 channelsRouter.get('/:id', async (req: AuthenticatedRequest, res: Response) => {
   const auth = req.auth!;
@@ -105,7 +299,7 @@ channelsRouter.get('/:id', async (req: AuthenticatedRequest, res: Response) => {
 
   try {
     const result = await pg.query<ChannelRow>(
-      'SELECT * FROM channels WHERE id::text = $1 AND account_id = $2 AND workspace_id = $3',
+      'SELECT * FROM channels WHERE id::text = $1 AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $3',
       [req.params.id, auth.accountId, auth.workspaceId ?? null],
     );
 
@@ -130,8 +324,13 @@ channelsRouter.post('/', validate(createChannelSchema), async (req: Authenticate
     const { name, platform, credentials } = req.body;
 
     const limits = PLAN_LIMITS[auth.plan.tier];
+    // B-2: borrowed rows (adopted AllPost connections) never consume plan
+    // quota — capacity was already paid for in AllPost. Only native,
+    // directly-connected channels count against the limit.
     const countResult = await pg.query<{ count: number }>(
-      'SELECT COUNT(*)::int AS count FROM channels WHERE account_id = $1 AND workspace_id = $2 AND is_active = true',
+      `SELECT COUNT(*)::int AS count FROM channels
+       WHERE account_id = $1 AND workspace_id IS NOT DISTINCT FROM $2 AND is_active = true
+       AND COALESCE(platform_metadata->>'borrowed', 'false') <> 'true'`,
       [auth.accountId, auth.workspaceId ?? null],
     );
     const currentCount = countResult.rows[0]?.count ?? 0;
@@ -180,6 +379,29 @@ channelsRouter.post('/', validate(createChannelSchema), async (req: Authenticate
       }
     }
 
+    // Telegram: verify the bot token with getMe before accepting, and capture
+    // the bot identity. Hard-fail on rejection (wrong/revoked token), proceed
+    // unverified only when Telegram itself is unreachable. Without this the
+    // UI reports success while nothing can ever send or receive.
+    if (platform === 'telegram' && typeof credentials?.botToken === 'string' && credentials.botToken.trim()) {
+      const validation = await validateTelegramBotToken(credentials.botToken.trim());
+      if (validation.valid) {
+        platformMetadata = {
+          botId: validation.botId,
+          botUsername: validation.botUsername,
+          botName: validation.botName,
+        };
+      } else if (validation.reachable) {
+        res.status(422).json({
+          error: validation.error || 'Bot token is invalid',
+          code: 'TELEGRAM_TOKEN_INVALID',
+        });
+        return;
+      } else {
+        logger.warn({ platform }, 'Telegram API unreachable during manual connect, proceeding with unverified token');
+      }
+    }
+
     // LEGAL: no external inbox provisioning. Channel is native-only.
 
     const encryptedCredentials = credentials
@@ -195,6 +417,15 @@ channelsRouter.post('/', validate(createChannelSchema), async (req: Authenticate
 
     logger.info({ channelId: result.rows[0].id, platform }, 'Channel created (native)');
 
+    // Fire-and-forget webhook (channel.connected).
+    void dispatchWebhook(
+      (req.app.locals.pg as Pool),
+      auth.accountId,
+      auth.workspaceId ?? null,
+      'channel.connected',
+      { channelId: result.rows[0].id, name, platform },
+    ).catch(() => {});
+
     res.status(201).json({ channel: mapChannel(result.rows[0]) });
   } catch (err) {
     logger.error({ err }, 'Failed to create channel');
@@ -209,7 +440,7 @@ channelsRouter.patch('/:id', validate(updateChannelSchema), async (req: Authenti
 
   try {
     const existing = await pg.query<ChannelRow>(
-      'SELECT * FROM channels WHERE id::text = $1 AND account_id = $2 AND workspace_id = $3',
+      'SELECT * FROM channels WHERE id::text = $1 AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $3',
       [req.params.id, auth.accountId, auth.workspaceId ?? null],
     );
 
@@ -218,7 +449,7 @@ channelsRouter.patch('/:id', validate(updateChannelSchema), async (req: Authenti
       return;
     }
 
-    const { name, credentials } = req.body;
+    const { name, credentials, group } = req.body;
     const sets: string[] = ['updated_at = NOW()'];
     const values: unknown[] = [req.params.id, auth.accountId, auth.workspaceId ?? null];
     let paramIndex = 4;
@@ -228,16 +459,35 @@ channelsRouter.patch('/:id', validate(updateChannelSchema), async (req: Authenti
       values.push(name);
     }
 
+    if (group !== undefined) {
+      const groupName = group === null || group === '' ? null : String(group).slice(0, 60);
+      const meta = { ...(existing.rows[0].platform_metadata ?? {}), group: groupName };
+      sets.push(`platform_metadata = $${paramIndex++}`);
+      values.push(JSON.stringify(meta));
+    }
+
     if (credentials !== undefined) {
-      const encryptedCredentials = encryptCredentials(credentials);
+      // Merge semantics: the client sends only the changed keys (it cannot
+      // decrypt the stored blob), so merge into the existing credentials
+      // before re-encrypting. An empty-string value deletes the key.
+      const existingCreds = decryptCredentials(existing.rows[0].credentials) as Record<string, unknown>;
+      const merged: Record<string, unknown> = { ...existingCreds };
+      for (const [k, v] of Object.entries(credentials as Record<string, unknown>)) {
+        if (v === '' || v == null) delete merged[k];
+        else merged[k] = v;
+      }
+      const encryptedCredentials = encryptCredentials(merged);
       sets.push(`credentials = $${paramIndex++}`);
       values.push(JSON.stringify(encryptedCredentials));
+
+      // A credentials update re-validates the channel's connected flag.
+      sets.push(`connection_status = 'connected'`);
 
       // LEGAL: credentials stored locally only.
     }
 
     const result = await pg.query<ChannelRow>(
-      `UPDATE channels SET ${sets.join(', ')} WHERE id::text = $1 AND account_id = $2 AND workspace_id = $3 RETURNING *`,
+      `UPDATE channels SET ${sets.join(', ')} WHERE id::text = $1 AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $3 RETURNING *`,
       values,
     );
 
@@ -255,7 +505,7 @@ channelsRouter.delete('/:id', async (req: AuthenticatedRequest, res: Response) =
 
   try {
     const existing = await pg.query<ChannelRow>(
-      'SELECT * FROM channels WHERE id::text = $1 AND account_id = $2 AND workspace_id = $3',
+      'SELECT * FROM channels WHERE id::text = $1 AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $3',
       [req.params.id, auth.accountId, auth.workspaceId ?? null],
     );
 
@@ -264,14 +514,26 @@ channelsRouter.delete('/:id', async (req: AuthenticatedRequest, res: Response) =
       return;
     }
 
-    // LEGAL: external inbox removed. Soft-deactivate locally only.
+    // Mixpost parity: deleting an account removes the row (AccountDeleted
+    // event, conversations stay). We hard-delete so removed tiles never
+    // linger; conversations keep their history via channel_id SET NULL.
+    // LEGAL: local row only, no external provider call.
 
     await pg.query(
-      'UPDATE channels SET is_active = false, connection_status = $1, connection_error = $2, updated_at = NOW() WHERE id = $3 AND account_id = $4 AND workspace_id = $5',
-      ['disconnected', 'Channel removed by user', req.params.id, auth.accountId, auth.workspaceId ?? null],
+      'DELETE FROM channels WHERE id = $1 AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $3',
+      [req.params.id, auth.accountId, auth.workspaceId ?? null],
     );
 
-    res.json({ disconnected: true });
+    // Fire-and-forget webhook (channel.deleted).
+    void dispatchWebhook(
+      (req.app.locals.pg as Pool),
+      auth.accountId,
+      auth.workspaceId ?? null,
+      'channel.deleted',
+      { channelId: existing.rows[0].id, name: existing.rows[0].name, platform: existing.rows[0].platform },
+    ).catch(() => {});
+
+    res.json({ deleted: true });
   } catch (err) {
     logger.error({ err }, 'Failed to disconnect channel');
     res.status(500).json({ error: 'Failed to disconnect channel' });
@@ -285,7 +547,7 @@ channelsRouter.post('/:id/reconnect', async (req: AuthenticatedRequest, res: Res
 
   try {
     const existing = await pg.query<ChannelRow>(
-      'SELECT * FROM channels WHERE id::text = $1 AND account_id = $2 AND workspace_id = $3',
+      'SELECT * FROM channels WHERE id::text = $1 AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $3',
       [req.params.id, auth.accountId, auth.workspaceId ?? null],
     );
 
@@ -297,13 +559,13 @@ channelsRouter.post('/:id/reconnect', async (req: AuthenticatedRequest, res: Res
     // LEGAL: native reconnect - mark connected locally. Provider re-auth happens via credentials update.
     await pg.query(
       `UPDATE channels
-       SET connection_status = 'connected', last_connected_at = NOW(), connection_error = NULL, updated_at = NOW()
-       WHERE id::text = $1 AND account_id = $2 AND workspace_id = $3`,
+       SET connection_status = 'connected', is_active = true, last_connected_at = NOW(), connection_error = NULL, updated_at = NOW()
+       WHERE id::text = $1 AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $3`,
       [req.params.id, auth.accountId, auth.workspaceId ?? null],
     );
 
     const updated = await pg.query<ChannelRow>(
-      'SELECT * FROM channels WHERE id::text = $1 AND account_id = $2 AND workspace_id = $3',
+      'SELECT * FROM channels WHERE id::text = $1 AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $3',
       [req.params.id, auth.accountId, auth.workspaceId ?? null],
     );
 
@@ -321,7 +583,7 @@ channelsRouter.get('/:id/health', async (req: AuthenticatedRequest, res: Respons
 
   try {
     const result = await pg.query<ChannelRow>(
-      'SELECT * FROM channels WHERE id::text = $1 AND account_id = $2 AND workspace_id = $3',
+      'SELECT * FROM channels WHERE id::text = $1 AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $3',
       [req.params.id, auth.accountId, auth.workspaceId ?? null],
     );
 
@@ -331,6 +593,33 @@ channelsRouter.get('/:id/health', async (req: AuthenticatedRequest, res: Respons
     }
 
     const channel = result.rows[0];
+
+    // Email channels: run a REAL credential check so a wrong password shows
+    // up here instead of a green light (found 2026-12-08: a staging channel
+    // reported 'connected' while its IMAP/SMTP auth actually failed).
+    if (channel.platform === 'email') {
+      const creds = decryptCredentials(channel.credentials) as Record<string, string>;
+      try {
+        if (creds.refreshToken) {
+          const { refreshTokenForChannel } = await import('../services/emailIngest');
+          await refreshTokenForChannel(channel as never);
+          res.json({ channelId: channel.id, connected: true, status: 'connected' });
+        } else if (creds.imapPassword) {
+          const { checkImapConnection } = await import('../services/imapIngest');
+          const check = await checkImapConnection(channel as never);
+          if (check.ok) {
+            res.json({ channelId: channel.id, connected: true, status: 'connected' });
+          } else {
+            res.json({ channelId: channel.id, connected: false, status: 'auth_failed', error: check.error ?? 'IMAP authentication failed' });
+          }
+        } else {
+          res.json({ channelId: channel.id, connected: false, status: 'missing_credentials', error: 'Email channel has no usable credentials' });
+        }
+      } catch (err: any) {
+        res.json({ channelId: channel.id, connected: false, status: 'auth_failed', error: err.message ?? 'Email authentication failed' });
+      }
+      return;
+    }
 
     // LEGAL: native health - connection_status is the source of truth.
     res.json({
@@ -495,12 +784,64 @@ channelsRouter.get('/platforms/list', async (_req: AuthenticatedRequest, res: Re
       {
         id: 'linkedin',
         name: 'LinkedIn',
-        description: 'LinkedIn Page messages',
+        description: 'LinkedIn profile + pages (matches Mixpost Linkedin + Linkedin Page)',
         icon: 'linkedin',
         fields: [
           { key: 'pageId', label: 'LinkedIn Page ID', type: 'text', required: true },
           { key: 'accessToken', label: 'Access Token', type: 'password', required: true },
         ],
+      },
+      {
+        id: 'linkedin_page',
+        name: 'LinkedIn Page',
+        description: 'Dedicated LinkedIn Page connection (Mixpost parity)',
+        icon: 'linkedin',
+        fields: [
+          { key: 'pageId', label: 'LinkedIn Page ID', type: 'text', required: true },
+          { key: 'accessToken', label: 'Access Token', type: 'password', required: true },
+        ],
+      },
+      {
+        id: 'facebook_group',
+        name: 'Facebook Group',
+        description: 'Facebook Group (Mixpost AddFacebookGroup parity)',
+        icon: 'facebook',
+        fields: [],
+      },
+      {
+        id: 'threads',
+        name: 'Threads',
+        description: 'Threads (Mixpost AddThreadsAccount parity)',
+        icon: 'threads',
+        fields: [],
+      },
+      {
+        id: 'mastodon',
+        name: 'Mastodon',
+        description: 'Mastodon instance (Mixpost AddMastodonAccount parity)',
+        icon: 'mastodon',
+        fields: [],
+      },
+      {
+        id: 'bluesky',
+        name: 'Bluesky',
+        description: 'Bluesky (borrowed from AllPost until native adapter lands)',
+        icon: 'chat',
+        fields: [],
+      },
+      {
+        id: 'youtube',
+        name: 'YouTube',
+        description: 'YouTube (Mixpost AddYoutubeAccount parity — Google service)',
+        icon: 'youtube',
+        fields: [],
+      },
+      {
+        id: 'pinterest',
+        name: 'Pinterest',
+        description: 'Pinterest (Mixpost AddPinterestAccount parity)',
+        icon: 'pinterest',
+        fields: [],
       },
     ],
   });

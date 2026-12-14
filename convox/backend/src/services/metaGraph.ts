@@ -53,35 +53,31 @@ export function metaGraphUrl(version: string, path: string, query: Record<string
   return `${GRAPH_BASE}/${version}${path}?${qs.toString()}`;
 }
 
-export function buildInstagramAuthorizeUrl(state: string): string {
+export function buildInstagramAuthorizeUrl(state: string, redirectUri: string = config.meta.redirectUri): string {
+  // pages_messaging is required on the linked Page for IG DMs to arrive via
+  // the Messenger Platform (instagram_manage_messages alone is not enough —
+  // without it, DMs like the ones just tested never reach any webhook or
+  // inbox sync). Re-auth is needed for existing grants to pick it up.
+  // Scope set = Mixpost MetaProvider getSupportedScopeList (default branch)
+  // PLUS pages_messaging for IG DMs (Messenger Platform delivery) — Mixpost
+  // lacks it, which is exactly why Mixpost-ingested DMs need our receiver.
   const scope = [
+    'business_management',
+    'pages_show_list',
+    'read_insights',
+    'pages_manage_posts',
+    'pages_read_engagement',
+    'pages_manage_engagement',
     'instagram_basic',
-    'instagram_manage_messages',
+    'instagram_content_publish',
+    'instagram_manage_insights',
     'instagram_manage_comments',
-    'pages_show_list',
-    'pages_read_engagement',
-    'business_management',
-  ].join(',');
-  const qs = new URLSearchParams({
-    client_id: config.meta.appId,
-    redirect_uri: config.meta.redirectUri,
-    scope,
-    state,
-    response_type: 'code',
-  });
-  return `https://www.facebook.com/${config.meta.apiVersion}/dialog/oauth?${qs.toString()}`;
-}
-
-export function buildMessengerAuthorizeUrl(state: string): string {
-  const scope = [
+    'instagram_manage_messages',
     'pages_messaging',
-    'pages_show_list',
-    'pages_read_engagement',
-    'business_management',
   ].join(',');
   const qs = new URLSearchParams({
     client_id: config.meta.appId,
-    redirect_uri: config.meta.redirectUri,
+    redirect_uri: redirectUri,
     scope,
     state,
     response_type: 'code',
@@ -89,11 +85,57 @@ export function buildMessengerAuthorizeUrl(state: string): string {
   return `https://www.facebook.com/${config.meta.apiVersion}/dialog/oauth?${qs.toString()}`;
 }
 
-export async function exchangeCodeForToken(code: string): Promise<MetaTokenResponse> {
+export function buildMessengerAuthorizeUrl(state: string, redirectUri: string = config.meta.redirectUri): string {
+  // Same Mixpost alignment note as Instagram: publishing scopes mirror
+  // MetaProvider so reconnects grant what Mixpost expects, pages_messaging
+  // added so Messenger DMs flow to webhooks.
+  const scope = [
+    'business_management',
+    'pages_show_list',
+    'read_insights',
+    'pages_manage_posts',
+    'pages_read_engagement',
+    'pages_manage_engagement',
+    'pages_messaging',
+  ].join(',');
+  const qs = new URLSearchParams({
+    client_id: config.meta.appId,
+    redirect_uri: redirectUri,
+    scope,
+    state,
+    response_type: 'code',
+  });
+  return `https://www.facebook.com/${config.meta.apiVersion}/dialog/oauth?${qs.toString()}`;
+}
+
+/**
+ * Granted-scope capture (scope self-service): debug the user token and record
+ * which permissions Meta actually granted, so Channels can show them instead
+ * of anyone guessing from the authorize URL. Best-effort — returns [] when
+ * the debug call fails; the connect must never fail because of this.
+ */
+export async function getGrantedScopes(userToken: string): Promise<string[]> {
+  try {
+    if (!config.meta.appId || !config.meta.appSecret) return [];
+    const url = metaGraphUrl(config.meta.apiVersion, '/debug_token', {
+      input_token: userToken,
+      access_token: `${config.meta.appId}|${config.meta.appSecret}`,
+    });
+    const res = await fetch(url);
+    if (!res.ok) return [];
+    const json = (await res.json().catch(() => null)) as { data?: { scopes?: unknown } } | null;
+    const scopes = json?.data?.scopes;
+    return Array.isArray(scopes) ? scopes.filter((s): s is string => typeof s === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function exchangeCodeForToken(code: string, redirectUri: string = config.meta.redirectUri): Promise<MetaTokenResponse> {
   const url = metaGraphUrl(config.meta.apiVersion, '/oauth/access_token', {
     client_id: config.meta.appId,
     client_secret: config.meta.appSecret,
-    redirect_uri: config.meta.redirectUri,
+    redirect_uri: redirectUri,
     code,
   });
 
@@ -224,6 +266,7 @@ export async function sendInstagramMessage(
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(30_000),
   });
   const json = (await res.json().catch(() => ({}))) as { message_id?: string; error?: { message?: string } };
   if (!res.ok || json.error?.message) {
@@ -315,10 +358,86 @@ export async function sendMessengerMessage(
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(30_000),
   });
   const json = (await res.json().catch(() => ({}))) as { message_id?: string; error?: { message?: string } };
   if (!res.ok || json.error?.message) {
     return { error: json.error?.message || `Meta message send failed: ${res.status}` };
   }
   return { messageId: json.message_id };
+}
+
+/**
+ * Upload an attachment and send it (Meta attachments both ways, Chatwoot
+ * parity): POST /{pageId}/message_attachments (multipart) → attachment_id,
+ * then a send with the attachment payload. Text is delivered as a follow-up
+ * text message (Send API can't combine both).
+ */
+export async function sendMetaAttachment(
+  pageId: string,
+  pageAccessToken: string,
+  recipientId: string,
+  file: { buffer: Buffer; contentType: string; filename: string },
+): Promise<{ messageId?: string; error?: string }> {
+  const uploadUrl = metaGraphUrl(config.meta.apiVersion, `/${pageId}/message_attachments`, {
+    access_token: pageAccessToken,
+  });
+  const form = new FormData();
+  form.append(
+    'message',
+    JSON.stringify({ attachment: { type: file.contentType.startsWith('image/') ? 'image' : file.contentType.startsWith('audio/') ? 'audio' : file.contentType.startsWith('video/') ? 'video' : 'file', is_reusable: true } }),
+  );
+  form.append('filedata', new Blob([new Uint8Array(file.buffer)], { type: file.contentType }), file.filename);
+  const uploadRes = await fetch(uploadUrl, { method: 'POST', body: form, signal: AbortSignal.timeout(60_000) });
+  const uploadJson = (await uploadRes.json().catch(() => ({}))) as { attachment_id?: string; error?: { message?: string } };
+  if (!uploadRes.ok || uploadJson.error?.message || !uploadJson.attachment_id) {
+    return { error: uploadJson.error?.message || `Meta attachment upload failed: ${uploadRes.status}` };
+  }
+
+  const sendUrl = metaGraphUrl(config.meta.apiVersion, `/${pageId}/messages`, { access_token: pageAccessToken });
+  const sendBody = {
+    recipient: { id: recipientId },
+    message: {
+      attachment: {
+        type: file.contentType.startsWith('image/') ? 'image' : file.contentType.startsWith('audio/') ? 'audio' : file.contentType.startsWith('video/') ? 'video' : 'file',
+        payload: { attachment_id: uploadJson.attachment_id },
+      },
+    },
+  };
+  const sendRes = await fetch(sendUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(sendBody),
+    signal: AbortSignal.timeout(30_000),
+  });
+  const sendJson = (await sendRes.json().catch(() => ({}))) as { message_id?: string; error?: { message?: string } };
+  if (!sendRes.ok || sendJson.error?.message) {
+    return { error: sendJson.error?.message || `Meta attachment send failed: ${sendRes.status}` };
+  }
+  return { messageId: sendJson.message_id };
+}
+
+/** Send an emoji reaction (Messenger reaction API, Chatwoot agent-reaction parity). */
+export async function sendMetaReaction(
+  pageId: string,
+  pageAccessToken: string,
+  recipientId: string,
+  mid: string,
+  emoji: string,
+): Promise<{ ok: boolean; error?: string }> {
+  const url = metaGraphUrl(config.meta.apiVersion, `/${pageId}/messages`, { access_token: pageAccessToken });
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      recipient: { id: recipientId },
+      sender_action: 'reaction',
+      reaction: { mid, action: 'react', emoji },
+    }),
+  });
+  const json = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
+  if (!res.ok || json.error?.message) {
+    return { ok: false, error: json.error?.message || `Meta reaction failed: ${res.status}` };
+  }
+  return { ok: true };
 }

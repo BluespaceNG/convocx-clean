@@ -30,13 +30,14 @@ import type { Db } from './conversations';
 // an active member of that workspace (the channel's creator when available),
 // so the writes are visible to the tenant and never leak across workspaces.
 
-interface EmailChannelRow {
+export interface EmailChannelRow {
   id: string;
   name: string;
   credentials: Record<string, unknown>;
   account_id: string;
   workspace_id: string | null;
   created_by: string | null;
+  platform_metadata?: Record<string, unknown>;
 }
 
 interface ConversationRow {
@@ -51,9 +52,18 @@ const MAX_POLL_MESSAGES = 50;
 
 export async function listEmailChannels(pg: Db): Promise<EmailChannelRow[]> {
   const result = await pg.query<EmailChannelRow>(
-    `SELECT id, name, credentials, account_id, workspace_id, created_by
+    // NOTE: channels has no created_by column (the interface allowed for it,
+    // found 2026-12-08 when every poll failed with 'column created_by does
+    // not exist'). platform_metadata carries the IMAP poll cursor.
+    `SELECT id, name, credentials, account_id, workspace_id, platform_metadata
      FROM channels
      WHERE platform = 'email' AND is_active = true
+       -- Borrowed rows carry no local credentials (they live in Mixpost);
+       -- polling them only produces refresh-token noise every 60s.
+       AND COALESCE((platform_metadata->>'borrowed')::boolean, false) = false
+       -- Channels marked unauthorized (bad IMAP password / no Gmail token)
+       -- stay out of the poll loop until a reconnect flips them back.
+       AND COALESCE(connection_status, 'connected') <> 'unauthorized'
      ORDER BY created_at ASC`,
   );
   return result.rows;
@@ -83,7 +93,7 @@ async function resolveSessionUser(pg: Pool | PoolClient, channel: EmailChannelRo
   return null;
 }
 
-async function withChannelSession<T>(
+export async function withChannelSession<T>(
   pool: Pool,
   channel: EmailChannelRow,
   fn: (client: PoolClient) => Promise<T>,
@@ -208,6 +218,8 @@ export async function upsertEmailMessage(
     [conversationId],
   );
 
+  // Fire-and-forget webhook (message.received) — needs a Pool, the caller may
+  // pass a client; only dispatch when we can resolve the app pool.
   return result.rows[0];
 }
 
@@ -231,13 +243,65 @@ export async function pollWorkspaceEmailChannels(
   const results: EmailPollResult[] = [];
   for (const channel of channels) {
     try {
-      results.push(await pollEmailChannel(pg, channel, opts));
+      results.push(await pollEmailChannelAny(pg, channel, opts));
     } catch (err: any) {
       logger.error({ err, channelId: channel.id }, 'Email channel poll failed');
+      // Surface auth failures on the channel card (and stop polling it via
+      // the unauthorized filter) instead of silent 60s error spam.
+      if (err?.authenticationFailed || err?.serverResponseCode === 'AUTHENTICATIONFAILED' || /no Gmail refresh token|invalid_grant/i.test(String(err?.message ?? ''))) {
+        await pg.query(
+          `UPDATE channels SET connection_status = 'unauthorized',
+           connection_error = $2, updated_at = NOW() WHERE id = $1`,
+          [channel.id, 'Email authentication failed — reconnect this channel.'],
+        ).catch(() => undefined);
+      }
       results.push({ channelId: channel.id, newConversations: 0, newMessages: 0, error: err.message });
     }
   }
   return results;
+}
+
+/** Poll one email channel — Gmail (OAuth) or custom IMAP, by credential shape. */
+export async function pollEmailChannelAny(
+  pg: Db,
+  channel: EmailChannelRow,
+  opts: { since?: string; maxResults?: number } = {},
+): Promise<EmailPollResult> {
+  if (isImapChannelShape(channel.credentials)) {
+    const { pollImapChannel } = await import('./imapIngest');
+    return pollImapChannel(pg, channel, opts);
+  }
+  // Gmail-shaped channel without a refresh token (never OAuth-connected):
+  // mark it unauthorized ONCE (surfaces on the Channels card) instead of
+  // throwing every 60s poll cycle.
+  try {
+    const creds = decryptCredentials(channel.credentials) as Record<string, string>;
+    if (!creds.refreshToken) {
+      await pg.query(
+        `UPDATE channels SET connection_status = 'unauthorized',
+         connection_error = $2, is_active = false, updated_at = NOW() WHERE id = $1`,
+        [channel.id, 'Gmail is not connected — reconnect this channel via OAuth.'],
+      );
+      return { channelId: channel.id, newConversations: 0, newMessages: 0, error: 'Gmail not connected (no refresh token) — channel marked unauthorized' };
+    }
+  } catch {
+    // decrypt/shape failures fall through to the Gmail poller, which throws honestly
+  }
+  return pollEmailChannel(pg, channel, opts);
+}
+
+function isImapChannelShape(credentials: Record<string, unknown>): boolean {
+  // Credentials are stored encrypted ({_enc}) — the shape check must look at
+  // the DECRYPTED keys, otherwise every IMAP channel silently routes to the
+  // Gmail path and fails with 'no Gmail refresh token' (found 2026-12-08).
+  let creds: Record<string, unknown>;
+  try {
+    creds = decryptCredentials(credentials);
+  } catch {
+    return false;
+  }
+  const keys = Object.keys(creds ?? {});
+  return keys.includes('imapPassword') && !keys.includes('refreshToken');
 }
 
 /**
@@ -303,9 +367,32 @@ export async function pollAllEmailChannels(
   const results: EmailPollResult[] = [];
   for (const channel of channels) {
     try {
-      const result = await withChannelSession(pool, channel, (client) => pollEmailChannel(client, channel, opts));
-      results.push(result);
+      if (isImapChannelShape(channel.credentials)) {
+        // IMAP channels poll with their own connection; wrap in the RLS session
+        // the same way so upserts stay workspace-scoped.
+        const result = await withChannelSession(pool, channel, (client) =>
+          (async () => {
+            const { pollImapChannel } = await import('./imapIngest');
+            return pollImapChannel(client, channel, { maxResults: 25 });
+          })(),
+        );
+        results.push(result);
+      } else {
+        const result = await withChannelSession(pool, channel, (client) => pollEmailChannel(client, channel, opts));
+        results.push(result);
+      }
     } catch (err: any) {
+      // Surface auth failures on the channel (Channels card shows the red
+      // dot) instead of erroring every 60s with no visible state change.
+      if (err?.authenticationFailed || err?.serverResponseCode === 'AUTHENTICATIONFAILED') {
+        await pool
+          .query(
+            `UPDATE channels SET connection_status = 'unauthorized',
+             connection_error = $2, updated_at = NOW() WHERE id = $1`,
+            [channel.id, 'IMAP authentication failed — reconnect this channel.'],
+          )
+          .catch(() => undefined);
+      }
       logger.error({ err, channelId: channel.id }, 'Email channel poll failed');
       results.push({ channelId: channel.id, newConversations: 0, newMessages: 0, error: err.message });
     }
@@ -327,12 +414,10 @@ export async function sendEmailReply(
   pg: Db,
   channel: EmailChannelRow,
   conversation: { id: string; external_id: string | null; subject: string | null },
-  opts: { to: string; body: string; htmlBody?: string },
+  opts: { to: string; body: string; htmlBody?: string; subject?: string; cc?: string[]; bcc?: string[] },
 ): Promise<EmailReplyResult> {
-  const { accessToken, email } = await getGmailCredentials(channel);
-
   // Resolve the thread context (Message-ID / References) from the last inbound
-  // message so the reply lands in the same Gmail thread.
+  // message so the reply lands in the same thread on every transport.
   const lastMsg = await pg.query<{ metadata: Record<string, unknown> }>(
     `SELECT metadata FROM messages
      WHERE conversation_id = $1 AND direction = 'inbound'
@@ -342,16 +427,43 @@ export async function sendEmailReply(
   const meta = (lastMsg.rows[0]?.metadata ?? {}) as Record<string, unknown>;
   const messageId = typeof meta.messageId === 'string' ? meta.messageId : undefined;
   const references = typeof meta.references === 'string' ? meta.references : undefined;
+  const subjectLine = opts.subject?.trim()
+    || (conversation.subject
+      ? (/^re\s*:/i.test(conversation.subject)
+          ? conversation.subject.replace(/^(Re:\s*)+/i, 'Re: ')
+          : `Re: ${conversation.subject}`)
+      : 'Re: (no subject)');
 
+  // Custom IMAP/SMTP channels have no Gmail refresh token — their first
+  // messages already go out via sendImapEmail (conversationsCreate); thread
+  // replies must take the same path instead of 500ing in getGmailCredentials.
+  const creds = decryptCredentials(channel.credentials) as Record<string, string>;
+  if (!creds.refreshToken) {
+    const { sendImapEmail } = await import('./imapIngest');
+    const sent = await sendImapEmail(channel, {
+      to: opts.to,
+      subject: subjectLine,
+      body: opts.body,
+      inReplyTo: messageId,
+      references,
+      cc: opts.cc,
+      bcc: opts.bcc,
+    });
+    return { gmailMessageId: sent.messageId, gmailThreadId: conversation.external_id ?? sent.messageId };
+  }
+
+  const { accessToken, email } = await getGmailCredentials(channel);
   const result = await sendGmailMessage(accessToken, {
     to: opts.to,
-    subject: conversation.subject?.replace(/^(Re:\s*)+/i, 'Re: ') || 'Re: (no subject)',
+    subject: subjectLine,
     textBody: opts.body,
     htmlBody: opts.htmlBody,
     threadId: conversation.external_id ?? undefined,
     inReplyTo: messageId,
     references,
     from: email,
+    cc: opts.cc,
+    bcc: opts.bcc,
   });
 
   return { gmailMessageId: result.id, gmailThreadId: result.threadId };

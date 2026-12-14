@@ -82,6 +82,8 @@ export interface GmailSendOptions {
   inReplyTo?: string;
   references?: string;
   from: string;
+  cc?: string[];
+  bcc?: string[];
 }
 
 export function isGmailConfigured(): boolean {
@@ -90,10 +92,10 @@ export function isGmailConfigured(): boolean {
 
 export const gmailConfigured = isGmailConfigured;
 
-export function buildGmailAuthorizeUrl(state: string): string {
+export function buildGmailAuthorizeUrl(state: string, redirectUri: string = config.gmail.redirectUri): string {
   const qs = new URLSearchParams({
     client_id: config.gmail.clientId,
-    redirect_uri: config.gmail.redirectUri,
+    redirect_uri: redirectUri,
     scope: config.gmail.scopes.join(' '),
     state,
     response_type: 'code',
@@ -103,12 +105,12 @@ export function buildGmailAuthorizeUrl(state: string): string {
   return `${OAUTH_AUTH_BASE}?${qs.toString()}`;
 }
 
-export async function exchangeGmailCodeForToken(code: string): Promise<GmailTokenResponse> {
+export async function exchangeGmailCodeForToken(code: string, redirectUri: string = config.gmail.redirectUri): Promise<GmailTokenResponse> {
   const body = new URLSearchParams({
     code,
     client_id: config.gmail.clientId,
     client_secret: config.gmail.clientSecret,
-    redirect_uri: config.gmail.redirectUri,
+    redirect_uri: redirectUri,
     grant_type: 'authorization_code',
   });
   const res = await fetch(OAUTH_TOKEN_BASE, {
@@ -306,6 +308,8 @@ export function buildRawMessage(opts: GmailSendOptions): string {
     'Content-Type: text/plain; charset=UTF-8',
     'Content-Transfer-Encoding: 8bit',
   ];
+  if (opts.cc?.length) headers.push(`Cc: ${opts.cc.join(', ')}`);
+  if (opts.bcc?.length) headers.push(`Bcc: ${opts.bcc.join(', ')}`);
   if (opts.inReplyTo) headers.push(`In-Reply-To: ${opts.inReplyTo}`);
   if (opts.references) headers.push(`References: ${opts.references}`);
   const date = new Date().toUTCString();

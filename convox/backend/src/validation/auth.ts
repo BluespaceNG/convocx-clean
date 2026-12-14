@@ -15,3 +15,12 @@ export const loginSchema = z.object({
 export const createWorkspaceSchema = z.object({
   name: z.string().min(1, 'Workspace name is required').max(100),
 });
+
+export const forgotPasswordSchema = z.object({
+  email: z.string().email('Invalid email address').max(255),
+});
+
+export const resetPasswordSchema = z.object({
+  token: z.string().min(1).max(255),
+  password: z.string().min(8, 'Password must be at least 8 characters').max(128),
+});

@@ -8,6 +8,21 @@ import type { Db } from '../services/conversations';
 
 export const accountRouter: Router = Router();
 
+/** Best-effort avatar lookup — never breaks the account payload (tests and
+ *  older databases may not have the column or the pool). */
+async function accountAvatarUrl(pg: Pool | Db | undefined, accountId: string): Promise<string | null> {
+  if (!pg) return null;
+  try {
+    const r = await (pg as Pool).query<{ avatar_url: string | null }>(
+      'SELECT avatar_url FROM accounts WHERE id = $1',
+      [accountId],
+    );
+    return r.rows[0]?.avatar_url ?? null;
+  } catch {
+    return null;
+  }
+}
+
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 accountRouter.use(authMiddleware(true));
 
@@ -27,6 +42,7 @@ accountRouter.get('/', async (req: AuthenticatedRequest, res: Response): Promise
   res.json({
     accountId: auth.accountId,
     accountName: auth.accountName,
+    avatarUrl: await accountAvatarUrl(req.db ?? (req.app.locals.pg as Pool | undefined), auth.accountId),
     userEmail: auth.userEmail,
     role: auth.role,
     roleLabel: auth.roleLabel,

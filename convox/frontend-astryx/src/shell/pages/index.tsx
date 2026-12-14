@@ -4,7 +4,28 @@
 
 import type { ComponentType } from 'react';
 import { InboxPage, type InboxPageProps } from '../../inbox/InboxPage';
-import { StubPage } from './StubPage';
+import { ChannelsPage, type ChannelsPageProps } from './ChannelsPage';
+import { ServicesPage, type ServicesPageProps } from './ServicesPage';
+import { LabelsPage, type LabelsPageProps } from './LabelsPage';
+import { TeamsPage, type TeamsPageProps } from './TeamsPage';
+import { ContactsPage, type ContactsPageProps } from './ContactsPage';
+import { ReportsPage, type ReportsPageProps } from './ReportsPage';
+import { BillingPage, type BillingPageProps } from './BillingPage';
+import { TemplatesPage, type TemplatesPageProps } from './TemplatesPage';
+import { CannedPage, type CannedPageProps } from './CannedPage';
+import { CampaignsPage, type CampaignsPageProps } from './CampaignsPage';
+import { NotificationsPage, type NotificationsPageProps } from './NotificationsPage';
+import { KnowledgePage, type KnowledgePageProps } from './KnowledgePage';
+import { CsatPage, type CsatPageProps } from './CsatPage';
+import { HelpPage, type HelpPageProps } from './HelpPage';
+import { ApiPage, type ApiPageProps } from './ApiPage';
+import { AdminConsolePage, type AdminConsolePageProps } from './AdminConsolePage';
+import { WorkspaceSettingsPage, type WorkspaceSettingsPageProps } from './WorkspaceSettingsPage';
+import { MySettingsPage, type MySettingsPageProps } from './MySettingsPage';
+import { EnterpriseConsolePage, type EnterpriseConsolePageProps } from './EnterpriseConsolePage';
+import { IntegrationsPage, type IntegrationsPageProps } from './IntegrationsPage';
+import { BrandVoicePage, type BrandVoicePageProps } from './BrandVoicePage';
+import { WebhooksPage, type WebhooksPageProps } from './WebhooksPage';
 
 export interface RoutedPageProps {
   mode: 'dark' | 'light';
@@ -13,29 +34,31 @@ export interface RoutedPageProps {
 
 type PageMap = Record<string, ComponentType<RoutedPageProps>>;
 
-function stubPage(title: string, description: string, note?: string): ComponentType<RoutedPageProps> {
-  return () => <StubPage title={title} description={description} note={note} />;
-}
-
 export const PAGES: PageMap = {
   inbox: (props: RoutedPageProps) => <InboxPage {...(props as InboxPageProps)} />,
-  contacts: stubPage(
-    'Contacts & CRM',
-    'People, organisations and deal context across every channel.',
-    'Contact list and CRM pipeline are in a later phase.',
-  ),
-  teams: stubPage('Teams', 'Manage your support team, roles and routing.'),
-  reports: stubPage('Reports', 'First response, resolution, volume and CSAT analytics.'),
-  templates: stubPage('Message Templates', 'Canned responses and message templates for consistent replies.'),
-  canned: stubPage('Canned Responses', 'Saved replies your team can drop into any conversation.'),
-  channels: stubPage('Channels', 'Connect WhatsApp, Messenger, Instagram, email, SMS and web chat.'),
-  labels: stubPage('Tags & Labels', 'Organise conversations with tags and labels.'),
-  knowledge: stubPage('Knowledge Base', 'Shared answers and help-centre content.'),
-  csat: stubPage('CSAT', 'Customer satisfaction surveys and feedback.'),
-  notifications: stubPage('Notifications', 'Activity across your workspace.'),
-  help: stubPage('Help Centre', 'Guides and support resources.'),
-  settings: stubPage('Settings', 'Profile, security, business hours, SLA and AI preferences.'),
-  billing: stubPage('Billing', 'Plans, currency and payment methods.'),
+  channels: (props: RoutedPageProps) => <ChannelsPage {...(props as ChannelsPageProps)} />,
+  services: (props: RoutedPageProps) => <ServicesPage {...(props as ServicesPageProps)} />,
+  contacts: (props: RoutedPageProps) => <ContactsPage {...(props as ContactsPageProps)} />,
+  teams: (props: RoutedPageProps) => <TeamsPage {...(props as TeamsPageProps)} />,
+  reports: (props: RoutedPageProps) => <ReportsPage {...(props as ReportsPageProps)} />,
+  templates: (props: RoutedPageProps) => <TemplatesPage {...(props as TemplatesPageProps)} />,
+  canned: (props: RoutedPageProps) => <CannedPage {...(props as CannedPageProps)} />,
+  campaigns: (props: RoutedPageProps) => <CampaignsPage {...(props as CampaignsPageProps)} />,
+  labels: (props: RoutedPageProps) => <LabelsPage {...(props as LabelsPageProps)} />,
+  knowledge: (props: RoutedPageProps) => <KnowledgePage {...(props as KnowledgePageProps)} />,
+  csat: (props: RoutedPageProps) => <CsatPage {...(props as CsatPageProps)} />,
+  notifications: (props: RoutedPageProps) => <NotificationsPage {...(props as NotificationsPageProps)} />,
+  help: (props: RoutedPageProps) => <HelpPage {...(props as HelpPageProps)} />,
+  settings: (props: RoutedPageProps) => <WorkspaceSettingsPage {...(props as WorkspaceSettingsPageProps)} />,
+  billing: (props: RoutedPageProps) => <BillingPage {...(props as BillingPageProps)} />,
+  api: (props: RoutedPageProps) => <ApiPage {...(props as ApiPageProps)} />,
+  integrations: (props: RoutedPageProps) => <IntegrationsPage {...(props as IntegrationsPageProps)} />,
+  super: (props: RoutedPageProps) => <AdminConsolePage {...(props as AdminConsolePageProps)} />,
+  workspace: (props: RoutedPageProps) => <WorkspaceSettingsPage {...(props as WorkspaceSettingsPageProps)} />,
+  'my-settings': (props: RoutedPageProps) => <MySettingsPage {...(props as MySettingsPageProps)} />,
+  enterprise: (props: RoutedPageProps) => <EnterpriseConsolePage {...(props as EnterpriseConsolePageProps)} />,
+  brandvoice: (props: RoutedPageProps) => <BrandVoicePage {...(props as BrandVoicePageProps)} />,
+  webhooks: (props: RoutedPageProps) => <WebhooksPage {...(props as WebhooksPageProps)} />,
 };
 
 export function pageFor(name: string): ComponentType<RoutedPageProps> {

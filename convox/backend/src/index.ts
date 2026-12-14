@@ -12,22 +12,42 @@ import { accountRouter } from './routes/account';
 import { plansRouter } from './routes/plans';
 import { teamRouter } from './routes/team';
 import { conversationsRouter } from './routes/conversations';
+import { conversationsCreateRouter } from './routes/conversationsCreate';
+import { workspaceSettingsRouter } from './routes/workspaceSettings';
+import { outgoingWebhooksRouter, dispatchWebhook } from './routes/outgoingWebhooks';
+import { workspaceManageRouter } from './routes/workspaceManage';
+import { adminConsoleRouter } from './routes/adminConsole';
+import { enterpriseRouter } from './routes/enterprise';
 import { channelsRouter } from './routes/channels';
 import { metaOAuthRouter } from './routes/metaOAuth';
 import { gmailOAuthRouter } from './routes/gmailOAuth';
 import { whatsappOAuthRouter } from './routes/whatsappOAuth';
+import { xOAuthRouter } from './routes/xOAuth';
+import { tiktokOAuthRouter } from './routes/tiktokOAuth';
+import { contactsRouter } from './routes/contacts';
+import { macrosRouter } from './routes/macros';
 import { labelsRouter } from './routes/labels';
 import { webhooksRouter } from './routes/webhooks';
 import { widgetRouter } from './routes/widget';
 import { errorsRouter } from './routes/errors';
 import { adminRouter } from './routes/admin';
+import { templatesRouter, campaignsRouter, aiRouter } from './routes/campaigns';
 import { deployRouter } from './routes/deploy';
 import { internalRouter } from './routes/internal';
 import { rbacRouter } from './routes/rbac';
+import { inboxCollabRouter } from './routes/inboxCollab';
+import { csatRouter } from './routes/csat';
+import { apiTokensRouter } from './routes/apiTokens';
+import { knowledgeRouter } from './routes/knowledge';
+import { reportsRouter } from './routes/reports';
 import { createPostgresPool } from './db/postgres';
 import { createRedisClient } from './db/redis';
+import { pollAllEmailChannels } from './services/emailIngest';
+import { syncBorrowedInbox } from './services/allpostInbox';
+import { allpostEnabled, createMixpostQueryFn } from './services/allpost';
 import { createWebSocketServer } from './ws/server';
 import { requestIdMiddleware } from './middleware/requestId';
+import { oauthSettingsMiddleware } from './middleware/oauthSettings';
 import { metricsMiddleware } from './middleware/metrics';
 import { generalLimiter } from './middleware/rateLimit';
 import { metricsRouter } from './routes/metrics';
@@ -74,24 +94,53 @@ app.use(express.urlencoded({ limit: config.maxBodySize, extended: true }));
 
 app.use(generalLimiter);
 
+// Hydrate admin-managed OAuth credentials (platform_settings `oauth.*`) onto
+// config before any router can build an authorize URL or exchange a token —
+// Mixpost ServiceManager parity (DB-stored service config, env fallback).
+app.use(oauthSettingsMiddleware as unknown as RequestHandler);
+
 app.use('/api/metrics', metricsRouter);
+app.use('/api', inboxCollabRouter);
+app.use('/api/csat', csatRouter);
+app.use('/api/knowledge', knowledgeRouter);
+app.use('/api/reports', reportsRouter);
 app.use('/api/health', healthRouter);
 app.use('/api/auth', authRouter);
 app.use('/api/plans', plansRouter);
 app.use('/api/billing', billingRouter);
+app.use('/api/account/tokens', apiTokensRouter);
 app.use('/api/account', accountRouter);
 app.use('/api/teams', teamRouter);
 app.use('/api/conversations', conversationsRouter);
-app.use('/api/channels', channelsRouter);
+app.use('/api/conversations', conversationsCreateRouter);
+app.use('/api/settings/workspace', workspaceSettingsRouter);
+app.use('/api/webhooks-out', outgoingWebhooksRouter);
+app.use('/api/auth/workspaces-managed', workspaceManageRouter);
+app.use('/api/admin/console', adminConsoleRouter);
+app.use('/api/enterprise', enterpriseRouter);
+// OAuth routers BEFORE channelsRouter: channelsRouter applies authMiddleware
+// globally, so a Meta/Gmail redirect (plain browser GET, no Bearer) to
+// /api/channels/oauth/callback would otherwise be rejected with 401
+// "Authentication required" before reaching the callback handler. The
+// authorize/status endpoints keep their own authMiddleware, so they stay
+// protected; only the provider callback is public (signed state JWT).
 app.use('/api/channels/oauth', metaOAuthRouter);
 app.use('/api/channels/oauth', gmailOAuthRouter);
 app.use('/api/channels/oauth', whatsappOAuthRouter);
+app.use('/api/channels/oauth', xOAuthRouter);
+app.use('/api/channels/oauth', tiktokOAuthRouter);
+app.use('/api/contacts', contactsRouter);
+app.use('/api/macros', macrosRouter);
+app.use('/api/channels', channelsRouter);
 app.use('/api/labels', labelsRouter);
 app.use('/api/webhooks', webhooksRouter);
 app.use('/api/widget', widgetRouter);
 app.use('/api/errors', errorsRouter);
 app.use('/api/internal', internalRouter);
 app.use('/api/admin', adminRouter);
+app.use('/api/templates', templatesRouter);
+app.use('/api/campaigns', campaignsRouter);
+app.use('/api/ai', aiRouter);
 app.use('/api/deploy', deployRouter);
 app.use('/api/rbac', rbacRouter);
 
@@ -121,18 +170,163 @@ async function start(): Promise<void> {
     await redis.ping();
     logger.info('Redis connected');
 
+    (globalThis as { __convoxPgPool?: typeof pgPool }).__convoxPgPool = pgPool;
     app.locals.pg = pgPool;
+    app.locals.dispatchWebhook = dispatchWebhook;
     app.locals.redis = redis;
 
     const httpServer = http.createServer(app);
     createWebSocketServer(httpServer, redis);
 
+    // ── Email ingestion poller (Gmail OAuth + custom IMAP channels) ──────
+    // Nothing polled inbound mail before (frontend PRD FR-2.4 gap): the
+    // poller functions existed but no scheduler called them, so connected
+    // email channels never received mail. Poll every 60s, skipping overlaps.
+    let emailPollBusy = false;
+    const emailPollTimer = setInterval(() => {
+      if (emailPollBusy) return;
+      emailPollBusy = true;
+      void pollAllEmailChannels(pgPool)
+        .then((results) => {
+          const withMail = results.filter((r) => r.newMessages > 0);
+          if (withMail.length > 0) {
+            logger.info({ channels: withMail }, 'Email poll delivered new mail');
+          }
+        })
+        .catch((err: unknown) => logger.error({ err }, 'Email poll failed'))
+        .finally(() => {
+          emailPollBusy = false;
+        });
+    }, 60_000);
+    emailPollTimer.unref?.();
+
+    // ── Borrowed AllPost inbox bridge (M2 inbound, CON-921) ──────────────
+    // Borrowed channels link by Mixpost uuid; without this nothing pulled
+    // Mixpost DMs/comments into native conversations, so the inbox stayed
+    // empty after "connected successfully". Polls every 60s (staggered from
+    // the email poller), per-channel cursors in platform_metadata, overlap
+    // guard, never throws the batch.
+    let borrowedPollBusy = false;
+    let mixpostQuery: Awaited<ReturnType<typeof createMixpostQueryFn>> | null = null;
+    const borrowedPollTimer = setInterval(() => {
+      if (borrowedPollBusy || !allpostEnabled()) return;
+      borrowedPollBusy = true;
+      void (async () => {
+        try {
+          mixpostQuery ??= await createMixpostQueryFn();
+          const results = await syncBorrowedInbox(pgPool, mixpostQuery, { redis });
+          const withMail = results.filter((r) => r.newMessages > 0);
+          if (withMail.length > 0) {
+            logger.info({ channels: withMail }, 'Borrowed inbox delivered new messages');
+          }
+          const failed = results.filter((r) => r.error);
+          for (const f of failed) {
+            logger.warn({ channelId: f.channelId, error: f.error }, 'Borrowed inbox channel sync failed');
+          }
+        } catch (err: unknown) {
+          logger.error({ err }, 'Borrowed inbox poll failed');
+        } finally {
+          borrowedPollBusy = false;
+        }
+      })();
+    }, 60_000);
+    borrowedPollTimer.unref?.();
+
     const server = httpServer.listen(config.port, config.host, () => {
       logger.info({ port: config.port }, `ConvoCX API server running`);
     });
 
+    // ── X DM + Bluesky pollers (native adapters) ────────────────────────
+    // X needs no webhook (activity subscriptions are partner-gated); poll
+    // per channel every 120s. Bluesky has no webhooks at all — poll every
+    // ~5min per their guidance. Both best-effort, overlap-guarded.
+    let xPollBusy = false;
+    const xPollTimer = setInterval(() => {
+      if (xPollBusy) return;
+      xPollBusy = true;
+      void (async () => {
+        try {
+          const { rows } = await pgPool.query<{ id: string; name: string; account_id: string; workspace_id: string | null; credentials: Record<string, unknown> }>(
+            "SELECT id, name, account_id, workspace_id, credentials FROM channels WHERE is_active = true AND platform = 'twitter' AND credentials::text LIKE '%accessToken%'"
+          );
+          const { pollXChannel } = await import('./routes/xOAuth.js');
+          for (const ch of rows) {
+            try {
+              const r = await pollXChannel(pgPool, redis, ch);
+              if (r.newMessages > 0) logger.info({ channelId: ch.id, ...r }, 'X DM poll delivered');
+            } catch (err) {
+              logger.warn({ err, channelId: ch.id }, 'X DM channel poll failed');
+            }
+          }
+        } catch (err) {
+          logger.error({ err }, 'X DM poll failed');
+        } finally {
+          xPollBusy = false;
+        }
+      })();
+    }, 120_000);
+    xPollTimer.unref?.();
+
+    let bskyPollBusy = false;
+    const bskyPollTimer = setInterval(() => {
+      if (bskyPollBusy) return;
+      bskyPollBusy = true;
+      void (async () => {
+        try {
+          const { pollBlueskyInbox } = await import('./services/blueskydm.js');
+          const { rows } = await pgPool.query<{ id: string; account_id: string; workspace_id: string | null }>(
+            "SELECT id, account_id, workspace_id FROM channels WHERE is_active = true AND platform = 'bluesky' LIMIT 5"
+          );
+          if (rows.length === 0) return;
+          const inbox = await pollBlueskyInbox(30);
+          for (const { convo, messages } of inbox) {
+            const target = rows[0];
+            const convoExt = `bsky:${convo.convoId}`;
+            const existing = await pgPool.query<{ id: string }>(
+              'SELECT id FROM conversations WHERE channel_id = $1 AND external_id = $2 LIMIT 1',
+              [target.id, convoExt],
+            );
+            let convoId = existing.rows[0]?.id;
+            if (!convoId) {
+              const created = await pgPool.query<{ id: string }>(
+                `INSERT INTO conversations (channel_id, external_id, subject, status, priority, participant_data, last_message_at, account_id, workspace_id)
+                 VALUES ($1, $2, $3, 'open', 'normal', $4, NOW(), $5, $6) RETURNING id`,
+                [target.id, convoExt, `Bluesky — ${convo.members.slice(0, 2).join(', ')}`.slice(0, 200), JSON.stringify({ members: convo.members }), target.account_id, target.workspace_id],
+              );
+              convoId = created.rows[0].id;
+            }
+            for (const m of messages) {
+              const seen = await pgPool.query('SELECT id FROM messages WHERE conversation_id = $1 AND external_id = $2 LIMIT 1', [convoId, m.id]);
+              if (seen.rows[0]) continue;
+              const ins = await pgPool.query<{ id: string }>(
+                `INSERT INTO messages (conversation_id, external_id, direction, body, metadata, sender_data, workspace_id, created_at, delivered_at)
+                 VALUES ($1, $2, 'inbound', $3, $4, $5, $6, $7, $7) RETURNING id`,
+                [convoId, m.id, m.text, JSON.stringify({ bluesky: { convoId: convo.convoId, senderDid: m.senderDid } }), JSON.stringify({ name: m.senderDid, type: 'contact' }), target.workspace_id, m.sentAt],
+              );
+              const msgEvent = JSON.stringify({ type: 'new_message', message: { id: ins.rows[0].id, conversation_id: convoId, direction: 'inbound', body: m.text, created_at: m.sentAt } });
+              const convoEvent = JSON.stringify({ type: 'conversation_updated', conversation: { id: convoId, last_message_preview: m.text.slice(0, 120), last_message_at: m.sentAt } });
+              await Promise.all([
+                redis.publish(`conversation:${convoId}:messages`, msgEvent),
+                redis.publish(`conversation:${convoId}:updates`, convoEvent),
+                redis.publish(`account:${target.account_id}:updates`, convoEvent),
+              ].map((q) => Promise.resolve(q).catch((e) => logger.error({ err: e }, 'Bluesky Redis publish failed'))));
+            }
+          }
+        } catch (err) {
+          logger.error({ err }, 'Bluesky poll failed');
+        } finally {
+          bskyPollBusy = false;
+        }
+      })();
+    }, 300_000);
+    bskyPollTimer.unref?.();
+
     const shutdown = async () => {
       logger.info('Shutting down...');
+      clearInterval(emailPollTimer);
+      clearInterval(borrowedPollTimer);
+      clearInterval(xPollTimer);
+      clearInterval(bskyPollTimer);
       server.close();
       await redis.quit();
       await pgPool.end();

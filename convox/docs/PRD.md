@@ -70,12 +70,12 @@ Single source of truth: `convox/frontend/src/design-tokens.css`
 * B-3.3 Outbound: email via Gmail API/owned sending, WhatsApp via Cloud API
   (24h window + templates enforced), other channels via native adapters.
 
-### B-4 Billing (combined)
-* B-4.1 Single Stripe customer per workspace; **Allpost Pro = Social + Inbox**.
+### B-4 Billing (combined, Paystack)
+* B-4.1 Single Paystack customer per workspace; **Allpost Pro = Social + Inbox**.
   Inbox checks Allpost entitlement; it never charges directly.
 * B-4.2 Plan limits already in code (channels, users, conversations/day) are
   enforced and surfaced with upgrade prompts.
-* B-4.3 Solo product/price exists in Stripe as dormant (for Phase 4); no UI.
+* B-4.3 Solo product/price exists in Paystack as dormant (for Phase 4); no UI.
 
 ### B-5 Brand & UX
 * B-5.1 Allpost token system is the only live theme (this file's §1 source).

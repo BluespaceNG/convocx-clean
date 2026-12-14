@@ -63,7 +63,7 @@ describe('labels service', () => {
       pg.query.mockResolvedValueOnce({ rows: [labelRow] });
       const label = await createLabel(pg as any, 'ws-1', 'VIP', '#f59e0b', 'user-1');
       expect(label.name).toBe('VIP');
-      expect(pg.query.mock.calls[0][1]).toEqual(['ws-1', 'VIP', '#f59e0b', 'user-1']);
+      expect(pg.query.mock.calls[0][1]).toEqual(['ws-1', 'VIP', '#f59e0b', 'user-1', 'label']);
     });
   });
 

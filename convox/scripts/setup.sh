@@ -25,7 +25,7 @@ echo "Installing backend dependencies..."
 
 # Install frontend dependencies
 echo "Installing frontend dependencies..."
-(cd "${CONVOX_DIR}/frontend" && npm install)
+(cd "${CONVOX_DIR}/frontend-astryx" && npm install)
 
 # Start dev infrastructure
 echo ""
@@ -37,7 +37,7 @@ echo "Setup complete."
 echo ""
 echo "Start development:"
 echo "  cd convox/backend && npm run dev"
-echo "  cd convox/frontend && npm run dev"
+echo "  cd convox/frontend-astryx && npm run dev"
 echo ""
 echo "Start full Docker stack:"
 echo "  docker compose -f convox/docker/docker-compose.yml up -d"

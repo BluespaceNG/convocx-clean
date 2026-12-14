@@ -6,11 +6,27 @@ import { v4 as uuidv4 } from 'uuid';
 import { config } from '../config';
 import { logger } from '../config/logger';
 import { authMiddleware } from '../middleware/auth';
+import { ensureDefaultWorkspace } from '../services/workspaceProvision';
 import { authLoginLimiter, authRegisterLimiter } from '../middleware/rateLimit';
 import { AuthenticatedRequest, PLAN_LIMITS } from '../middleware/types';
 import { getUserRbac, SSO_PROVIDERS, type SsoProvider, type UserRbac } from '../services/rbac';
+import {
+  allpostEnabled,
+  buildAllpostAuthorizeUrl,
+  createMixpostQueryFn,
+  createPkcePair,
+  exchangeAllpostCode,
+  fetchAllpostIdentity,
+  linkOrCreateConvoxUser,
+  resolveAllpostRedirectUri,
+  signAllpostState,
+  verifyAllpostAccessToken,
+  verifyAllpostState,
+} from '../services/allpost';
 import { validate } from '../validation';
-import { registerSchema, loginSchema, createWorkspaceSchema } from '../validation/auth';
+import { registerSchema, loginSchema, createWorkspaceSchema, forgotPasswordSchema, resetPasswordSchema } from '../validation/auth';
+import nodemailer from 'nodemailer';
+import { createHash } from 'crypto';
 
 export const authRouter: Router = Router();
 
@@ -72,16 +88,20 @@ authRouter.post('/register', authRegisterLimiter, validate(registerSchema), asyn
 
     const account = accountResult.rows[0];
 
+    // Provision the default workspace row immediately — without it every
+    // workspace-scoped insert (labels, contacts…) gets a NULL workspace.
+    const workspaceId = await ensureDefaultWorkspace(client, account.id, account.name);
+
     const userResult = await client.query<{
       id: string;
       email: string;
       display_name: string;
       role: string;
     }>(
-      `INSERT INTO users (email, password_hash, display_name, role, account_id, verification_token)
-       VALUES ($1, $2, $3, 'workspace_admin', $4, $5)
+      `INSERT INTO users (email, password_hash, display_name, role, account_id, workspace_id, verification_token)
+       VALUES ($1, $2, $3, 'workspace_admin', $4, $6, $5)
        RETURNING id, email, display_name, role`,
-      [email.toLowerCase().trim(), passwordHash, displayName || accountName, account.id, verificationToken],
+      [email.toLowerCase().trim(), passwordHash, displayName || accountName, account.id, verificationToken, workspaceId],
     );
 
     await client.query('COMMIT');
@@ -122,6 +142,90 @@ authRouter.post('/register', authRegisterLimiter, validate(registerSchema), asyn
   } catch (err: unknown) {
     logger.error({ err }, 'Registration failed');
     res.status(500).json({ error: 'Registration failed' });
+  }
+});
+
+// POST /forgot-password — anti-enumeration: always 200 generic. When the
+// account exists we mint a hashed, expiring token and email the reset link
+// (SMTP env); without SMTP the link is logged server-side for ops.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+authRouter.post('/forgot-password', authLoginLimiter, validate(forgotPasswordSchema), async (req: Request, res: Response): Promise<void> => {
+  const { email } = req.body as { email: string };
+  const pg: Pool = req.app.locals.pg as Pool;
+  try {
+    const found = await pg.query<{ id: string }>(
+      'SELECT id FROM users WHERE email = $1 LIMIT 1',
+      [email.toLowerCase().trim()],
+    );
+    const user = found.rows[0];
+    if (user) {
+      const token = uuidv4();
+      const tokenHash = createHash('sha256').update(token).digest('hex');
+      await pg.query(
+        `UPDATE password_reset_tokens SET used_at = NOW() WHERE user_id = $1 AND used_at IS NULL`,
+        [user.id],
+      );
+      await pg.query(
+        `INSERT INTO password_reset_tokens (user_id, token_hash, expires_at)
+         VALUES ($1, $2, NOW() + INTERVAL '1 hour')`,
+        [user.id, tokenHash],
+      );
+      const link = `${config.frontendUrl}/#/reset-password?token=${token}`;
+      if (process.env.SMTP_HOST) {
+        try {
+          const port = Number(process.env.SMTP_PORT ?? 587);
+          const transporter = nodemailer.createTransport({
+            host: process.env.SMTP_HOST,
+            port,
+            secure: port === 465,
+            requireTLS: port !== 465,
+            auth: process.env.SMTP_USER ? { user: process.env.SMTP_USER, pass: process.env.SMTP_PASSWORD ?? '' } : undefined,
+            connectionTimeout: 10_000,
+          });
+          await transporter.sendMail({
+            from: process.env.MAIL_FROM || 'ConvoCX <no-reply@convocx.com>',
+            to: email,
+            subject: 'Reset your ConvoCX password',
+            text: `We received a request to reset your password.\n\n${link}\n\nThis link expires in 1 hour. If you did not request this, ignore this email.`,
+          });
+        } catch (err) {
+          logger.warn({ err }, 'Password reset email failed (link logged)');
+          logger.info({ email, resetLink: link }, 'Password reset link (SMTP unavailable)');
+        }
+      } else {
+        logger.info({ email, resetLink: link }, 'Password reset link (SMTP not configured)');
+      }
+    }
+  } catch (err) {
+    logger.error({ err }, 'Forgot-password failed');
+  }
+  res.json({ ok: true, message: 'If an account exists for that email, a reset link is on its way.' });
+});
+
+// POST /reset-password — consume a reset token and set a new password.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+authRouter.post('/reset-password', authLoginLimiter, validate(resetPasswordSchema), async (req: Request, res: Response): Promise<void> => {
+  const { token, password } = req.body as { token: string; password: string };
+  const pg: Pool = req.app.locals.pg as Pool;
+  const tokenHash = createHash('sha256').update(token).digest('hex');
+  try {
+    const found = await pg.query<{ id: string; user_id: string; expires_at: string }>(
+      `SELECT id, user_id, expires_at FROM password_reset_tokens
+       WHERE token_hash = $1 AND used_at IS NULL LIMIT 1`,
+      [tokenHash],
+    );
+    const row = found.rows[0];
+    if (!row || new Date(row.expires_at).getTime() < Date.now()) {
+      res.status(400).json({ error: 'This password reset link is invalid or has expired.' });
+      return;
+    }
+    const passwordHash = await bcrypt.hash(password, 12);
+    await pg.query('UPDATE users SET password_hash = $1, verified = true, updated_at = NOW() WHERE id = $2', [passwordHash, row.user_id]);
+    await pg.query('UPDATE password_reset_tokens SET used_at = NOW() WHERE id = $1', [row.id]);
+    res.json({ ok: true });
+  } catch (err) {
+    logger.error({ err }, 'Reset-password failed');
+    res.status(500).json({ error: 'Failed to reset password' });
   }
 });
 
@@ -234,6 +338,88 @@ authRouter.get('/verify', async (req: Request, res: Response): Promise<void> => 
   }
 });
 
+// PATCH /api/auth/me — user settings (display name; avatar optional data URL).
+authRouter.patch(
+  '/me',
+  // @ts-expect-error TS2769 — Express v5 router overload incompatibility
+  authMiddleware(true),
+  async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+    const pg: Pool = req.app.locals.pg;
+    const { displayName, avatar } = req.body as { displayName?: string; avatar?: string | null };
+    try {
+      const sets: string[] = ['updated_at = NOW()'];
+      const values: unknown[] = [];
+      let i = 1;
+      if (displayName !== undefined) {
+        const trimmed = String(displayName).trim();
+        if (!trimmed || trimmed.length > 120) {
+          res.status(422).json({ error: 'Display name is required (max 120 chars)' });
+          return;
+        }
+        sets.push(`display_name = $${i++}`);
+        values.push(trimmed);
+      }
+      if (avatar !== undefined) {
+        if (avatar === null || avatar === '') {
+          sets.push(`avatar_url = NULL`);
+        } else if (typeof avatar === 'string' && avatar.startsWith('data:image/') && avatar.length <= 1_500_000) {
+          sets.push(`avatar_url = $${i++}`);
+          values.push(avatar);
+        } else {
+          res.status(422).json({ error: 'Avatar must be an image data URL up to ~1.5MB' });
+          return;
+        }
+      }
+      values.push(req.auth!.userId);
+      const { rows } = await pg.query<{ id: string; email: string; display_name: string; avatar_url: string | null }>(
+        `UPDATE users SET ${sets.join(', ')} WHERE id = $${i++} RETURNING id, email, display_name, avatar_url`,
+        values,
+      );
+      if (rows.length === 0) {
+        res.status(404).json({ error: 'User not found' });
+        return;
+      }
+      res.json({ user: rows[0] });
+    } catch (err: unknown) {
+      logger.error({ err }, 'Failed to update user settings');
+      res.status(500).json({ error: 'Failed to update profile' });
+    }
+  },
+);
+
+// POST /api/auth/change-password — user settings (requires the current one).
+authRouter.post(
+  '/change-password',
+  // @ts-expect-error TS2769 — Express v5 router overload incompatibility
+  authMiddleware(true),
+  async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+    const pg: Pool = req.app.locals.pg;
+    const { currentPassword, newPassword } = req.body as { currentPassword?: string; newPassword?: string };
+    if (!newPassword || String(newPassword).length < 8) {
+      res.status(422).json({ error: 'New password must be at least 8 characters' });
+      return;
+    }
+    try {
+      const row = await pg.query<{ password_hash: string }>(
+        'SELECT password_hash FROM users WHERE id = $1',
+        [req.auth!.userId],
+      );
+      const valid = row.rows[0] ? await bcrypt.compare(String(currentPassword ?? ''), row.rows[0].password_hash) : false;
+      if (!valid) {
+        res.status(401).json({ error: 'Current password is incorrect' });
+        return;
+      }
+      const hash = await bcrypt.hash(String(newPassword), 12);
+      await pg.query('UPDATE users SET password_hash = $2, updated_at = NOW() WHERE id = $1', [req.auth!.userId, hash]);
+      logger.info({ userId: req.auth!.userId }, 'Password changed');
+      res.json({ changed: true });
+    } catch (err: unknown) {
+      logger.error({ err }, 'Failed to change password');
+      res.status(500).json({ error: 'Failed to change password' });
+    }
+  },
+);
+
 authRouter.get(
   '/me',
   // @ts-expect-error TS2769 — Express v5 router overload incompatibility
@@ -322,9 +508,11 @@ authRouter.post(
         );
         const account = accountResult.rows[0];
 
+        const newWorkspaceId = await ensureDefaultWorkspace(client, account.id, account.name);
+
         await client.query(
-          `UPDATE users SET account_id = $1, updated_at = NOW() WHERE id = $2`,
-          [account.id, auth.userId],
+          `UPDATE users SET account_id = $1, workspace_id = $3, updated_at = NOW() WHERE id = $2`,
+          [account.id, auth.userId, newWorkspaceId],
         );
         await client.query('COMMIT');
 
@@ -374,6 +562,10 @@ const SSO_PROVIDER_META: Record<SsoProvider, { name: string; authUrl: string }> 
     name: 'Generic OIDC',
     authUrl: 'https://oidc.example.com/authorize',
   },
+  allpost: {
+    name: 'AllPost',
+    authUrl: 'https://app.allpost.co/in/oauth/authorize',
+  },
 };
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
@@ -381,6 +573,52 @@ authRouter.get('/sso/:provider/start', async (req: Request, res: Response): Prom
   const { provider } = req.params;
   if (!SSO_PROVIDERS.includes(provider as SsoProvider)) {
     res.status(400).json({ error: `Unsupported SSO provider: ${provider}` });
+    return;
+  }
+
+  // AllPost is the one live provider (bundle SSO, PRD B-1.1): Mixpost ships a
+  // native OAuth2 server (authorize + token, PKCE S256, scope `api`). The
+  // other three remain stubs until their integrations land.
+  if (provider === 'allpost') {
+    if (!allpostEnabled()) {
+      res.json({
+        provider,
+        configured: false,
+        message: 'AllPost SSO is not configured yet — set ALLPOST_* env.',
+        authUrl: `${config.allpost.issuer}/oauth/authorize`,
+        clientId: null,
+        redirectUri: null,
+        state: null,
+      });
+      return;
+    }
+    // Per-host callback: the Host header decides the redirect URI (allowlisted,
+    // must match a URI registered on the Mixpost client exactly). This keeps
+    // the token + linked mark on the origin the user started from — a static
+    // single-host URI would strand inbox.allpost.co users on staging.
+    const redirectUri = resolveAllpostRedirectUri(req.get('host'));
+    if (!redirectUri) {
+      res.status(400).json({ provider, error: 'Unknown host for AllPost SSO' });
+      return;
+    }
+    const { verifier, challenge } = createPkcePair();
+    const state = signAllpostState({ nonce: uuidv4(), verifier });
+    const authUrl = buildAllpostAuthorizeUrl({
+      issuer: config.allpost.issuer,
+      clientId: config.allpost.clientId,
+      redirectUri,
+      state,
+      challenge,
+    });
+    res.json({
+      provider,
+      configured: true,
+      message: 'Redirect to AllPost to sign in.',
+      authUrl,
+      clientId: config.allpost.clientId,
+      redirectUri,
+      state,
+    });
     return;
   }
 
@@ -403,6 +641,56 @@ authRouter.get('/sso/:provider/callback', async (req: Request, res: Response): P
 
   if (!SSO_PROVIDERS.includes(provider as SsoProvider)) {
     res.status(400).json({ error: `Unsupported SSO provider: ${provider}` });
+    return;
+  }
+
+  // AllPost live callback: code + PKCE verifier → Mixpost token → verify →
+  // read-only identity lookup → find-or-create ConvoCX user → redirect to the
+  // SPA with the session token in the hash (never in server logs). Start and
+  // finish stay on the same host (per-host registered callbacks) so the token
+  // and linked mark land on the origin the user is actually browsing.
+  if (provider === 'allpost') {
+    if (!allpostEnabled()) {
+      res.status(501).json({ provider, message: 'AllPost SSO is not configured yet — set ALLPOST_* env.' });
+      return;
+    }
+    const redirectUri = resolveAllpostRedirectUri(req.get('host'));
+    const finishHost = redirectUri ? new URL(redirectUri).host : null;
+    const finish = (hash: string) =>
+      finishHost
+        ? res.redirect(`https://${finishHost}/#${hash}`)
+        : res.status(400).json({ provider, error: 'Unknown host for AllPost SSO' });
+    if (!redirectUri) {
+      res.status(400).json({ provider, error: 'Unknown host for AllPost SSO' });
+      return;
+    }
+    const { code, state, error, error_description } = req.query;
+    if (error) {
+      finish(`sso=error&reason=${encodeURIComponent(String(error_description || error))}`);
+      return;
+    }
+    if (!code || !state) {
+      res.status(400).json({ error: 'Missing OAuth code or state' });
+      return;
+    }
+    const oauth = verifyAllpostState(String(state));
+    if (!oauth) {
+      res.status(400).json({ error: 'Invalid or expired OAuth state' });
+      return;
+    }
+    try {
+      const { accessToken } = await exchangeAllpostCode(String(code), oauth.verifier, redirectUri);
+      const sub = verifyAllpostAccessToken(accessToken);
+      const identity = await fetchAllpostIdentity(sub, await createMixpostQueryFn());
+      const pg: Pool = req.app.locals.pg;
+      const linked = await linkOrCreateConvoxUser(pg, identity);
+      const token = generateToken(linked.userId, linked.email, linked.accountId);
+      await pg.query('UPDATE users SET updated_at = NOW() WHERE id = $1', [linked.userId]);
+      finish(`sso=done&token=${token}`);
+    } catch (err) {
+      logger.error({ err }, 'AllPost SSO callback failed');
+      finish('sso=error&reason=' + encodeURIComponent('AllPost sign-in failed — please try again or use email sign-in.'));
+    }
     return;
   }
 

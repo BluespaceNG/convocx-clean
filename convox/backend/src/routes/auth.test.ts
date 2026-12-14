@@ -177,6 +177,9 @@ describe('POST /api/auth/register', () => {
       .mockResolvedValueOnce({
         rows: [{ id: 'acct-1', name: 'TestCo', plan: 'starter', plan_status: 'active', created_at: '2025-01-01T00:00:00Z' }],
       })
+      .mockResolvedValueOnce({ rows: [] }) // SELECT workspaces (ensureDefaultWorkspace)
+      .mockResolvedValueOnce({ rows: [{ id: 'ws-1' }] }) // INSERT workspace
+      .mockResolvedValueOnce({}) // UPDATE accounts.workspace_id
       .mockResolvedValueOnce({
         rows: [{ id: 'user-1', email: 'new@test.com', display_name: 'TestCo', role: 'workspace_admin' }],
       })
@@ -537,6 +540,9 @@ describe('POST /api/auth/workspaces', () => {
     queryMock
       .mockResolvedValueOnce({}) // BEGIN
       .mockResolvedValueOnce({ rows: [{ id: 'acct-2', name: 'New Co' }] }) // INSERT account
+      .mockResolvedValueOnce({ rows: [] }) // SELECT workspaces (ensureDefaultWorkspace)
+      .mockResolvedValueOnce({ rows: [{ id: 'ws-2' }] }) // INSERT workspace
+      .mockResolvedValueOnce({}) // UPDATE accounts.workspace_id
       .mockResolvedValueOnce({ rows: [] }) // UPDATE user
       .mockResolvedValueOnce({}); // COMMIT
     // getUserRbac queries

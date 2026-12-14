@@ -1,9 +1,8 @@
 // ConvoCX unified inbox — conversation thread + reply composer (CON-845).
 // Middle pane: message list with read receipts, plus the reply composer.
 
-import { Fragment, useEffect, useRef } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Avatar,
   Button,
   ChatComposer,
   ChatMessage,
@@ -12,8 +11,14 @@ import {
   ChatMessageMetadata,
   Divider,
   EmptyState,
+  Selector,
 } from '@astryxdesign/core';
-import type { Conversation, Message } from './types';
+import { api } from './api';
+import { useAuth } from './auth';
+import { uiIcon } from '../brand/uiIcons';
+import { AvatarCircle } from '../brand/AvatarCircle';
+import { AiSettingsDialog } from './AiSettingsDialog';
+import type { Conversation, ConversationStatus, Message } from './types';
 
 function senderOf(m: Message): 'user' | 'assistant' {
   return m.direction === 'outbound' ? 'user' : 'assistant';
@@ -62,26 +67,296 @@ function ArchiveIcon() {
   );
 }
 
+function CogIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="3" />
+      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+    </svg>
+  );
+}
+
+function SparkIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z" />
+      <path d="M19 15l.9 2.4L22 18.3l-2.1.9L19 21l-.9-1.8-2.1-.9 2.1-.9L19 15z" />
+    </svg>
+  );
+}
+
 interface ThreadProps {
   conversation: Conversation | null;
   messages: Message[];
   loading: boolean;
   sending: boolean;
-  onSend: (body: string) => void;
+  onSend: (body: string, extras?: { attachments?: Array<{ filename: string; contentType: string; dataBase64: string }>; subject?: string; cc?: string; bcc?: string; template?: { name: string; language?: string } }) => void;
   onBack?: () => void;
   canSend: boolean;
   onToggleStar?: () => void;
   onToggleArchive?: () => void;
+  /** Header status dropdown (replaces the static status pill). */
+  onStatusChange?: (status: ConversationStatus) => void;
+  /** Other agents typing in this conversation (collision detection). */
+  typingUsers?: Array<{ userId: string; displayName: string; at: number }>;
+  onReact?: (messageId: string, emoji: string | null) => void;
 }
 
-export function ConversationThread({ conversation, messages, loading, sending, onSend, onBack, canSend, onToggleStar, onToggleArchive }: ThreadProps) {
+
+export function ConversationThread({ conversation, messages, loading, sending, onSend, onBack, canSend, onToggleStar, onToggleArchive, onStatusChange, privateNote, onPrivateNoteChange, typingUsers = [], onReact }: ThreadProps & { privateNote: boolean; onPrivateNoteChange: (v: boolean) => void }) {
   const listRef = useRef<HTMLDivElement>(null);
+  const [draft, setDraft] = useState('');
+  const [, setSuggesting] = useState(false);
+  const [suggestError, setSuggestError] = useState<string | null>(null);
+  const [summary, setSummary] = useState<string | null>(null);
+  const [summarising, setSummarising] = useState(false);
+  const [summaryError, setSummaryError] = useState<string | null>(null);
+  const [summaryOpen, setSummaryOpen] = useState(false);
+  const [aiSettingsOpen, setAiSettingsOpen] = useState(false);
+  const [attachments, setAttachments] = useState<Array<{ filename: string; contentType: string; dataBase64: string; fileType: string; dataUrl: string }>>([]);
+  const [emojiOpen, setEmojiOpen] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [reactionFor, setReactionFor] = useState<string | null>(null);
+  const [subject, setSubject] = useState('');
+  const [cc, setCc] = useState('');
+  const [bcc, setBcc] = useState('');
+  const [templateName, setTemplateName] = useState('');
+  const [templates, setTemplates] = useState<Array<{ name: string; language?: string; status?: string }>>([]);
+  const [templatesOpen, setTemplatesOpen] = useState(false);
+  const [canned, setCanned] = useState<Array<{ id: string; name: string; body: string }>>([]);
+  const taRef = useRef<HTMLTextAreaElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
 
   useEffect(() => {
     if (listRef.current) {
       listRef.current.scrollTop = listRef.current.scrollHeight;
     }
   }, [messages.length, conversation?.id]);
+
+  // WhatsApp templates load when a WhatsApp thread opens.
+  useEffect(() => {
+    if (conversation?.channel_platform === 'whatsapp' && conversation.channel_id) {
+      api.listWhatsAppTemplates(conversation.channel_id)
+        .then((r) => setTemplates((r.templates ?? []) as Array<{ name: string; language?: string; status?: string }>))
+        .catch(() => setTemplates([]));
+    } else {
+      setTemplates([]);
+    }
+  }, [conversation?.id, conversation?.channel_platform, conversation?.channel_id]);
+
+  // Canned responses (Chatwoot '/'-triggered CannedResponse picker).
+  useEffect(() => {
+    api.listTemplates().then((r) => setCanned(r.templates.map((tpl) => ({ id: tpl.id, name: tpl.name, body: tpl.body }))))
+      .catch(() => setCanned([]));
+  }, []);
+
+  // Reset composer + AI state when the conversation changes.
+  useEffect(() => {
+    setDraft('');
+    setSuggestError(null);
+    setSummary(null);
+    setSummaryError(null);
+    setSummaryOpen(false);
+    setAttachments([]);
+    setEmojiOpen(false);
+    setSubject('');
+    setCc('');
+    setBcc('');
+    setTemplateName('');
+    setTemplatesOpen(false);
+    // Email: prefill the subject with the ongoing conversation's subject
+    // (still editable — Chatwoot reply parity).
+    setSubject(
+      conversation?.channel_platform === 'email'
+        ? (conversation.subject ?? '').replace(/^(Re:\s*)+/i, '')
+        : '',
+    );
+  }, [conversation?.id]);
+
+  // ── Composer helpers (Chatwoot rich-text parity) ────────────────────
+  const { user: authUser } = useAuth();
+  const lastTypingRef = useRef(0);
+  const notifyTyping = useCallback(() => {
+    if (!conversation) return;
+    // Throttle: one event per 3s per thread (was one POST per keystroke).
+    const now = Date.now();
+    if (now - lastTypingRef.current < 3000) return;
+    lastTypingRef.current = now;
+    const name = authUser?.displayName || authUser?.email || 'Agent';
+    api.sendTyping(conversation.id, name).catch(() => {});
+  }, [conversation, authUser]);
+
+  const cannedMatches = draft.startsWith('/') && !privateNote
+    ? canned.filter((c) => `/${c.name}`.toLowerCase().startsWith(draft.split(' ')[0].toLowerCase()) || c.name.toLowerCase().startsWith(draft.slice(1).toLowerCase())).slice(0, 6)
+    : [];
+
+  // Macro replies arrive from the contact panel (window event) — drop the
+  // composed reply into the composer draft instead of discarding it.
+  useEffect(() => {
+    const onMacro = (ev: Event) => {
+      const body = (ev as CustomEvent<{ body?: string }>).detail?.body;
+      if (!body) return;
+      setDraft((prev) => (prev.trim() ? `${prev}\n${body}` : body));
+      requestAnimationFrame(() => taRef.current?.focus());
+    };
+    window.addEventListener('ccx:macro-reply', onMacro);
+    return () => window.removeEventListener('ccx:macro-reply', onMacro);
+  }, []);
+
+  const taSelection = () => {
+    const ta = taRef.current;
+    if (!ta) return { start: draft.length, end: draft.length };
+    return { start: ta.selectionStart ?? draft.length, end: ta.selectionEnd ?? draft.length };
+  };
+
+  const setDraftWithFocus = (value: string, selStart: number, selEnd: number) => {
+    setDraft(value);
+    requestAnimationFrame(() => {
+      const ta = taRef.current;
+      if (ta) {
+        ta.focus();
+        ta.setSelectionRange(selStart, selEnd);
+      }
+    });
+  };
+
+  const wrapSelection = (before: string, after = before, placeholder = '') => {
+    const { start, end } = taSelection();
+    const sel = draft.slice(start, end) || placeholder;
+    const value = `${draft.slice(0, start)}${before}${sel}${after}${draft.slice(end)}`;
+    setDraftWithFocus(value, start + before.length, start + before.length + sel.length);
+  };
+
+  const prefixLines = (prefix: string) => {
+    const { start, end } = taSelection();
+    const block = draft.slice(start, end) || draft; // no selection → whole draft
+    const offset = draft.slice(0, start).length - (draft.slice(start, end) ? 0 : start);
+    void offset;
+    const lines = block.split('\n').map((l) => (l.startsWith(prefix) ? l : `${prefix}${l}`)).join('\n');
+    const value = draft.slice(start, end) !== ''
+      ? `${draft.slice(0, start)}${lines}${draft.slice(end)}`
+      : `${draft}${draft && !draft.endsWith('\n') ? '\n' : ''}${lines}`;
+    setDraftWithFocus(value, start, start + lines.length);
+  };
+
+  const insertAtCursor = (text: string) => {
+    const { start, end } = taSelection();
+    const value = `${draft.slice(0, start)}${text}${draft.slice(end)}`;
+    setDraftWithFocus(value, start + text.length, start + text.length);
+  };
+
+  const submit = () => {
+    const isEmail = conversation?.channel_platform === 'email';
+    const isWhatsApp = conversation?.channel_platform === 'whatsapp';
+    if (!draft.trim() && attachments.length === 0 && !(isWhatsApp && templateName)) return;
+    onSend(
+      draft.trim(),
+      {
+        ...(attachments.length
+          ? { attachments: attachments.map((a) => ({ filename: a.filename, contentType: a.contentType, dataBase64: a.dataBase64 })) }
+          : {}),
+        ...(isEmail && subject.trim() ? { subject: subject.trim() } : {}),
+        ...(isEmail && cc.trim() ? { cc: cc.trim() } : {}),
+        ...(isEmail && bcc.trim() ? { bcc: bcc.trim() } : {}),
+        ...(isWhatsApp && templateName ? { template: { name: templateName, language: 'en_US' } } : {}),
+      },
+    );
+    setDraft('');
+    setAttachments([]);
+    setEmojiOpen(false);
+    setTemplateName('');
+  };
+
+  const addFiles = (files: FileList | null) => {
+    if (!files) return;
+    Array.from(files).slice(0, 5).forEach((file) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const dataUrl = String(reader.result ?? '');
+        const base64 = dataUrl.split(',')[1] ?? '';
+        setAttachments((prev) => [...prev, {
+          filename: file.name,
+          contentType: file.type || 'application/octet-stream',
+          dataBase64: base64,
+          fileType: file.type.startsWith('image/') ? 'image' : file.type.startsWith('audio/') ? 'audio' : file.type.startsWith('video/') ? 'video' : 'file',
+          dataUrl,
+        }]);
+      };
+      reader.readAsDataURL(file);
+    });
+  };
+
+  const toggleRecording = async () => {
+    if (recording && recorderRef.current) {
+      recorderRef.current.stop();
+      setRecording(false);
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const recorder = new MediaRecorder(stream);
+      chunksRef.current = [];
+      recorder.ondataavailable = (e) => chunksRef.current.push(e.data);
+      recorder.onstop = () => {
+        const blob = new Blob(chunksRef.current, { type: recorder.mimeType || 'audio/webm' });
+        const reader = new FileReader();
+        reader.onload = () => {
+          const dataUrl = String(reader.result ?? '');
+          setAttachments((prev) => [...prev, {
+            filename: `voice-note-${Date.now()}.webm`,
+            contentType: blob.type || 'audio/webm',
+            dataBase64: dataUrl.split(',')[1] ?? '',
+            fileType: 'audio',
+            dataUrl,
+          }]);
+        };
+        reader.readAsDataURL(blob);
+        stream.getTracks().forEach((tr) => tr.stop());
+      };
+      recorder.start();
+      recorderRef.current = recorder;
+      setRecording(true);
+    } catch {
+      // mic denied — no-op (composer stays usable)
+    }
+  };
+
+  const suggestReply = async () => {
+    if (!conversation) return;
+    setSuggesting(true);
+    setSuggestError(null);
+    try {
+      const { suggestions, source } = await api.aiSuggest(conversation.id);
+      if ((suggestions ?? []).length > 0) {
+        setDraft(suggestions[0]);
+        if (source === 'rules') setSuggestError('AI service not configured — suggestion from your saved templates.');
+      } else {
+        setSuggestError('No suggestion available for this conversation yet.');
+      }
+    } catch (err: unknown) {
+      setSuggestError(err instanceof Error ? err.message : 'Suggestion failed');
+    } finally {
+      setSuggesting(false);
+    }
+  };
+
+  const summarise = async () => {
+    if (!conversation) return;
+    setSummarising(true);
+    setSummaryError(null);
+    setSummaryOpen(true);
+    try {
+      const { summary: text } = await api.aiSummarise(conversation.id);
+      setSummary(text ?? '');
+    } catch (err: unknown) {
+      setSummaryError(err instanceof Error ? err.message : 'Summarisation failed');
+      setSummary(null);
+    } finally {
+      setSummarising(false);
+    }
+  };
 
   if (!conversation) {
     return (
@@ -104,16 +379,55 @@ export function ConversationThread({ conversation, messages, loading, sending, o
             <Button label="Back to inbox" variant="ghost" size="sm" onClick={onBack} />
           </span>
         )}
-        <Avatar name={displayName} size="md" />
+        <AvatarCircle name={displayName} size={36} tone="customer" />
         <div style={{ minWidth: 0 }}>
           <div className="ccx-thread__name">{displayName}</div>
           <div className="ccx-thread__meta">
-            <span className={`ccx-status ccx-status--${conversation.status}`}>{conversation.status}</span>
+            {typingUsers.length > 0 && (
+              <span className="ccx-thread__typing" data-testid="thread-typing">
+                {typingUsers.map((u) => u.displayName.split(' ')[0]).join(', ')} {typingUsers.length === 1 ? 'is' : 'are'} typing…
+              </span>
+            )}
+            {onStatusChange ? (
+              <Selector
+                label="Status"
+                isLabelHidden
+                value={conversation.status}
+                onChange={(v) => onStatusChange(v as ConversationStatus)}
+                options={[
+                  { value: 'open', label: 'Open' },
+                  { value: 'pending', label: 'Pending' },
+                  { value: 'resolved', label: 'Resolved' },
+                ]}
+                size="sm"
+                data-testid="thread-status-selector"
+              />
+            ) : (
+              <span className={`ccx-status ccx-status--${conversation.status}`}>{conversation.status}</span>
+            )}
             {conversation.channel_name && <span>{conversation.channel_name}</span>}
             {(conversation.unread_count ?? 0) > 0 && <span>{conversation.unread_count} unread</span>}
           </div>
         </div>
         <div className="ccx-thread__actions">
+          <Button
+            label={summarising ? 'Summarising…' : 'Summarise conversation'}
+            isIconOnly
+            variant={summary ? 'primary' : 'ghost'}
+            size="sm"
+            icon={<SparkIcon />}
+            onClick={() => void summarise()}
+            data-testid="thread-summarise"
+          />
+          <Button
+            label="AI settings"
+            isIconOnly
+            variant="ghost"
+            size="sm"
+            icon={<CogIcon />}
+            onClick={() => setAiSettingsOpen(true)}
+            data-testid="thread-ai-settings"
+          />
           {onToggleStar && (
             <Button
               label={conversation.is_starred ? 'Unstar conversation' : 'Star conversation'}
@@ -141,6 +455,29 @@ export function ConversationThread({ conversation, messages, loading, sending, o
         </div>
       </div>
 
+      {summaryOpen && (
+        <div className="ccx-thread__summary" data-testid="thread-summary-panel">
+          <div className="ccx-thread__summary-head">
+            <span className="ccx-thread__summary-title">AI summary</span>
+            <button
+              type="button"
+              className="ccx-thread__summary-close"
+              onClick={() => setSummaryOpen(false)}
+              aria-label="Close summary"
+            >
+              ×
+            </button>
+          </div>
+          {summarising ? (
+            <p className="ccx-thread__summary-text">Summarising conversation…</p>
+          ) : summaryError ? (
+            <p className="ccx-thread__summary-text ccx-thread__summary-text--error">{summaryError}</p>
+          ) : (
+            <p className="ccx-thread__summary-text">{summary}</p>
+          )}
+        </div>
+      )}
+
       <div className="ccx-thread__body" ref={listRef} data-testid="inbox-thread-messages">
         {loading && messages.length === 0 && (
           <div className="ccx-thread__state">Loading messages…</div>
@@ -164,10 +501,23 @@ export function ConversationThread({ conversation, messages, loading, sending, o
                   )}
                   <ChatMessage
                     sender={sender}
-                    avatar={<Avatar name={senderInfo.name ?? (m.direction === 'outbound' ? 'You' : displayName)} size="md" />}
+                    avatar={<AvatarCircle
+                      tone={m.direction === 'outbound' ? 'agent' : 'customer'}
+                      name={m.direction === 'outbound'
+                        ? (senderInfo.name && senderInfo.name !== 'You' ? senderInfo.name : 'Agent')
+                        : (senderInfo.name && !/^\d+$/.test(senderInfo.name) && senderInfo.name.length < 40 ? senderInfo.name : displayName)}
+                      src={(senderInfo as { avatarUrl?: string; avatar_url?: string }).avatarUrl ?? (senderInfo as { avatar_url?: string }).avatar_url}
+                    />}
                   >
+                    {/* Mixpost MessageCard treatment (verified 2026-12-07):
+                        inbound = ghost row (avatar + name + text, no panel);
+                        outbound = square primary-50 wash panel, full column
+                        width. Keeps core components; styling via ccx classes
+                        so Astryx upgrades can't silently regress it. */}
                     <ChatMessageBubble
-                      name={m.direction === 'outbound' ? 'You' : senderInfo.name ?? displayName}
+                      variant={m.direction === 'outbound' ? 'filled' : 'ghost'}
+                      className={`${m.direction === 'outbound' ? 'ccx-msg-outbound' : 'ccx-msg-inbound'}${m.is_private ? ' ccx-msg-private' : ''}`}
+                      width={m.direction === 'outbound' ? '100%' : undefined}
                       metadata={
                         <ChatMessageMetadata
                           timestamp={formatTime(m.created_at)}
@@ -175,7 +525,74 @@ export function ConversationThread({ conversation, messages, loading, sending, o
                         />
                       }
                     >
-                      {m.body || ''}
+                      {(() => {
+                        const meta = (m.metadata ?? {}) as { meta?: { replyTo?: { mid: string; snippet: string | null }; reaction?: string }; agentReaction?: string | null; attachments?: Array<{ fileType: string; dataUrl: string; name?: string; fileSize?: number }> };
+                        const quoted = meta.meta?.replyTo;
+                        const reactions = [meta.meta?.reaction, meta.agentReaction].filter(Boolean) as string[];
+                        return (
+                          <>
+                            {quoted && (
+                              <div className="ccx-msg__quoted" data-testid={`msg-quote-${m.id}`}>
+                                <span className="ccx-msg__quoted-bar" />
+                                <span className="ccx-msg__quoted-text">{quoted.snippet ?? quoted.mid}</span>
+                              </div>
+                            )}
+                            {m.is_private && (
+                              <span className="ccx-msg__note-caption">
+                                {uiIcon('lock', 11)}
+                                <span>Private note{senderInfo.name ? ` · ${senderInfo.name}` : ''}</span>
+                              </span>
+                            )}
+                            {(m.body || '')}
+                            {(meta.attachments ?? []).length ? (
+                              <div className="ccx-msg__attachments">
+                                {(meta.attachments ?? []).map((a, i) => (
+                                  a.fileType === 'image'
+                                    ? <img key={i} className="ccx-msg__attachment-img" src={a.dataUrl} alt={a.name ?? 'attachment'} />
+                                    : a.fileType === 'audio'
+                                      ? <audio key={i} className="ccx-msg__attachment-audio" controls src={a.dataUrl} />
+                                      : <a key={i} className="ccx-msg__attachment-file" href={a.dataUrl} download={a.name}>{uiIcon('paperclip', 13)}{a.name ?? 'attachment'}</a>
+                                ))}
+                              </div>
+                            ) : null}
+                            {reactions.length > 0 && (
+                              <span className="ccx-msg__reactions" data-testid={`msg-reactions-${m.id}`}>
+                                {reactions.map((r, i) => <span key={i} className="ccx-msg__reaction-chip">{r}</span>)}
+                              </span>
+                            )}
+                    {/* Agent reaction (Chatwoot parity): hover picker reacts on
+                        the provider too (Messenger reaction API). */}
+                    {!m.is_private && onReact && (
+                              <span className="ccx-msg__react-wrap">
+                      <button
+                        type="button"
+                        className="ccx-msg__react-btn"
+                        title="React"
+                        aria-label={`React to message ${m.id}`}
+                        onClick={() => setReactionFor(reactionFor === m.id ? null : m.id)}
+                        data-testid={`msg-react-btn-${m.id}`}
+                      >
+                        ☺
+                      </button>
+                      {reactionFor === m.id && (
+                        <span className="ccx-msg__react-pop" data-testid={`msg-react-pop-${m.id}`}>
+                          {['👍', '❤️', '😂', '😮', '😢', '🙏'].map((e) => (
+                            <button
+                              key={e}
+                              type="button"
+                              onClick={() => { onReact?.(m.id, e); setReactionFor(null); }}
+                              data-testid={`msg-react-${m.id}-${e}`}
+                            >
+                              {e}
+                            </button>
+                          ))}
+                                </span>
+                              )}
+                              </span>
+                            )}
+                          </>
+                        );
+                      })()}
                     </ChatMessageBubble>
                   </ChatMessage>
                 </Fragment>
@@ -186,12 +603,172 @@ export function ConversationThread({ conversation, messages, loading, sending, o
       </div>
 
       <div className="ccx-thread__composer" data-testid="inbox-composer">
+        <div className="ccx-thread__tabs" role="tablist" aria-label="Reply mode">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={!privateNote}
+            className={!privateNote ? 'is-active' : ''}
+            onClick={() => onPrivateNoteChange(false)}
+            data-testid="composer-tab-reply"
+          >
+            Reply
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={privateNote}
+            className={privateNote ? 'is-active is-private' : 'is-private'}
+            onClick={() => onPrivateNoteChange(true)}
+            data-testid="composer-tab-note"
+          >
+            Private note
+          </button>
+        </div>
+        {conversation?.channel_platform === 'email' && !privateNote && (
+          <div className="ccx-composer__email-fields" data-testid="composer-email-fields">
+            <input className="ccx-composer__field" placeholder="Subject" value={subject} onChange={(e) => setSubject(e.target.value)} data-testid="composer-subject" />
+            <div className="ccx-composer__email-row">
+              <input className="ccx-composer__field" placeholder="Cc" value={cc} onChange={(e) => setCc(e.target.value)} data-testid="composer-cc" />
+              <input className="ccx-composer__field" placeholder="Bcc" value={bcc} onChange={(e) => setBcc(e.target.value)} data-testid="composer-bcc" />
+            </div>
+          </div>
+        )}
+        {conversation?.channel_platform === 'whatsapp' && !privateNote && templates.length > 0 && (
+          <div className="ccx-composer__wa-templates" data-testid="composer-wa-templates">
+            <button type="button" className="ccx-composer__tool" onClick={() => setTemplatesOpen((v) => !v)} data-testid="composer-template-toggle">
+              📋 Templates ({templates.length})
+            </button>
+            {templateName && <span className="ccx-composer__tpl-active">{templateName}</span>}
+            {templatesOpen && (
+              <div className="ccx-composer__tpl-pop">
+                {templates.map((tpl) => (
+                  <button
+                    key={tpl.name}
+                    type="button"
+                    className="ccx-composer__canned-item"
+                    onClick={() => { setTemplateName(tpl.name); setTemplatesOpen(false); }}
+                    data-testid={`composer-tpl-${tpl.name}`}
+                  >
+                    <span className="ccx-composer__canned-name">{tpl.name}</span>
+                    <span className="ccx-composer__canned-body">{tpl.status ?? 'approved'} · {tpl.language ?? 'en_US'}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+        {cannedMatches.length > 0 && (
+          <div className="ccx-composer__canned" data-testid="composer-canned">
+            {cannedMatches.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                className="ccx-composer__canned-item"
+                onClick={() => { setDraft(c.body); setDraftWithFocus(c.body, c.body.length, c.body.length); }}
+                data-testid={`composer-canned-${c.id}`}
+              >
+                <span className="ccx-composer__canned-name">{c.name}</span>
+                <span className="ccx-composer__canned-body">{c.body.slice(0, 80)}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        <AiSettingsDialog open={aiSettingsOpen} onOpenChange={setAiSettingsOpen} />
         <ChatComposer
-          onSubmit={onSend}
+          value={draft}
+          onChange={setDraft}
+          onSubmit={() => submit()}
           isDisabled={!canSend || sending}
-          placeholder={canSend ? 'Type your reply…' : 'Reconnecting…'}
+          placeholder={
+            privateNote
+              ? 'Private note — only your team sees this. @mention teammates.'
+              : canSend
+                ? "Shift + enter for a new line. Start with '/' for a canned response."
+                : 'Reconnecting…'
+          }
           density="compact"
+          className={privateNote ? 'ccx-composer--note' : undefined}
           status={sending ? { type: 'warning', message: 'Sending…' } : undefined}
+          /* Rich-text formatting (Chatwoot parity): selection wrapping. */
+          headerActions={
+            <div className="ccx-composer__fmt" role="toolbar" aria-label="Formatting">
+              <button type="button" className="ccx-composer__fmt-btn ccx-composer__fmt-btn--bold" title="Bold" onClick={() => wrapSelection('**')} data-testid="composer-bold">{uiIcon('bold', 14)}</button>
+              <button type="button" className="ccx-composer__fmt-btn ccx-composer__fmt-btn--italic" title="Italic" onClick={() => wrapSelection('_')} data-testid="composer-italic">{uiIcon('italic', 14)}</button>
+              <button type="button" className="ccx-composer__fmt-btn" title="Link" onClick={() => wrapSelection('[', '](https://)', 'label')} data-testid="composer-link">{uiIcon('link', 14)}</button>
+              <button type="button" className="ccx-composer__fmt-btn" title="Quote" onClick={() => prefixLines('> ')} data-testid="composer-quote">{uiIcon('quote', 14)}</button>
+              <button type="button" className="ccx-composer__fmt-btn" title="Bulleted list" onClick={() => prefixLines('- ')} data-testid="composer-ul">{uiIcon('listUl', 14)}</button>
+              <button type="button" className="ccx-composer__fmt-btn" title="Numbered list" onClick={() => { let n = 1; const { start, end } = taSelection(); const block = draft.slice(start, end) || draft; const lines = block.split('\n').map((l) => (l.startsWith(`${n}. `) ? l : `${n++}. ${l}`)).join('\n'); const value = draft.slice(start, end) !== '' ? `${draft.slice(0, start)}${lines}${draft.slice(end)}` : `${draft}${draft && !draft.endsWith('\n') ? '\n' : ''}${lines}`; setDraftWithFocus(value, start, start + lines.length); }} data-testid="composer-ol">{uiIcon('listOl', 14)}</button>
+              <button type="button" className="ccx-composer__fmt-btn" title="Code" onClick={() => wrapSelection('`')} data-testid="composer-code">{uiIcon('code', 14)}</button>
+            </div>
+          }
+          /* Attachments preview drawer (Chatwoot parity). */
+          drawer={attachments.length > 0 ? (
+            <div className="ccx-composer__drawer" data-testid="composer-attachments">
+              {attachments.map((a, i) => (
+                <span className="ccx-composer__chip" key={`${a.filename}-${i}`}>
+                  {a.fileType === 'image' && a.dataUrl ? <img src={a.dataUrl} alt={a.filename} /> : <span className="ccx-composer__chip-icon">{uiIcon(a.fileType === 'audio' ? 'mic' : 'paperclip', 13)}</span>}
+                  <span className="ccx-composer__chip-name" title={a.filename}>{a.fileType === 'audio' ? 'Voice note' : a.filename}</span>
+                  <button type="button" aria-label={`Remove ${a.filename}`} onClick={() => setAttachments((prev) => prev.filter((_, j) => j !== i))}>×</button>
+                </span>
+              ))}
+            </div>
+          ) : undefined}
+          /* Left footer: emoji · attach · voice · AI (Chatwoot footer parity). */
+          footerActions={
+            <div className="ccx-composer__tools" role="toolbar" aria-label="Composer tools">
+              <div className="ccx-composer__emoji-wrap">
+                <button type="button" className="ccx-composer__tool" title="Emoji" aria-label="Emoji" onClick={() => setEmojiOpen((v) => !v)} data-testid="composer-emoji">{uiIcon('emoji', 17)}</button>
+                {emojiOpen && (
+                  <div className="ccx-composer__emoji" data-testid="composer-emoji-panel">
+                    {['👍','🙏','😊','🎉','❤️','😂','😮','😢','🔥','✅','❌','⚡','🚀','👏','💯','🤝','👀','🙏🏽','😅','🥳','💡','📎','📞','📧','⏰','📌','🔒','🤖','🫶','🌟','🛠️','📞'].map((e) => (
+                      <button key={e} type="button" className="ccx-composer__emoji-item" onClick={() => { insertAtCursor(e); setEmojiOpen(false); }}>{e}</button>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <button type="button" className="ccx-composer__tool" title="Attach file" aria-label="Attach file" onClick={() => fileInputRef.current?.click()} data-testid="composer-attach">{uiIcon('paperclip', 17)}</button>
+              <button type="button" className={`ccx-composer__tool${recording ? ' is-recording' : ''}`} title={recording ? 'Stop recording' : 'Record voice note'} aria-label="Voice note" onClick={() => void toggleRecording()} data-testid="composer-voice">{uiIcon('mic', 17)}</button>
+              <button type="button" className="ccx-composer__tool ccx-composer__tool--ai" title="AI suggest reply" aria-label="AI assist" onClick={() => void suggestReply()} data-testid="composer-ai">{uiIcon('sparkles', 17)}<span>AI</span></button>
+              {suggestError && <span className="ccx-thread__composer-note">{suggestError}</span>}
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                style={{ display: 'none' }}
+                onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }}
+                aria-hidden="true"
+              />
+            </div>
+          }
+          /* Custom input: cursor-aware rich text + Ctrl/Cmd+Enter shortcut. */
+          input={
+            <textarea
+              ref={taRef}
+              className="ccx-composer__input"
+              value={draft}
+              onChange={(e) => { setDraft(e.target.value); notifyTyping(); }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                  e.preventDefault();
+                  submit();
+                }
+              }}
+              disabled={!canSend || sending}
+              rows={3}
+              data-testid="composer-input"
+            />
+          }
+          sendButton={
+            <Button
+              label={privateNote ? 'Add note' : 'Send'}
+              variant="primary"
+              size="sm"
+              isDisabled={!canSend || sending || (!draft.trim() && attachments.length === 0 && !(conversation?.channel_platform === 'whatsapp' && templateName))}
+              onClick={() => submit()}
+              data-testid="composer-send"
+            />
+          }
         />
       </div>
     </div>

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { Pool } from 'pg';
 import {
+  listConversations,
   getConversation,
   getMessages,
   sendMessage,
@@ -13,6 +14,28 @@ function mockPool(queryImpl: (...args: any[]) => any): Pool {
 }
 
 const now = new Date().toISOString();
+
+describe('listConversations (NULL-workspace visibility)', () => {
+  it('matches account-level conversations when auth workspace is NULL', async () => {
+    // Regression: `workspace_id = NULL` matched nothing, so users created
+    // through OAuth without a workspace never saw their inbound DMs.
+    const rows = [{
+      id: 'conv-1', channel_id: 'ch-1', channel_name: 'Messenger — GBA',
+      channel_platform: 'facebook', external_id: 'meta:p:t', subject: '',
+      status: 'open', priority: 'normal', assigned_to: null, assigned_to_name: null,
+      participant_data: {}, last_message_at: now, last_message_preview: 'Hello here',
+      last_message_direction: 'inbound', account_id: 'acc-1',
+      is_archived: false, is_starred: false, created_at: now, updated_at: now,
+    }];
+    const pg = mockPool(() => Promise.resolve({ rows, rowCount: 1, total: '1' }));
+
+    await listConversations(pg, 'acc-1', null, {});
+
+    const sql = (pg.query as ReturnType<typeof vi.fn>).mock.calls[0][0] as string;
+    expect(sql).toContain('c.workspace_id IS NOT DISTINCT FROM $2::uuid');
+    expect(sql).not.toMatch(/c\.workspace_id = \$2/);
+  });
+});
 
 describe('getConversation', () => {
   it('returns mapped conversation when found', async () => {

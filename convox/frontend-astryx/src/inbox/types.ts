@@ -29,6 +29,7 @@ export interface Conversation {
   workspace_id?: string | null;
   is_archived: boolean;
   is_starred: boolean;
+  is_pinned: boolean;
   unread_count?: number;
   last_read_at?: string | null;
   labels?: ConversationLabel[];
@@ -58,16 +59,63 @@ export interface Message {
   html_body: string | null;
   metadata: Record<string, unknown>;
   sender_data: Record<string, unknown>;
+  is_private?: boolean;
   attachments?: MessageAttachment[];
   delivered_at: string | null;
   read_at?: string | null;
   created_at: string;
 }
 
+export type PlanTier = 'starter' | 'growth' | 'business';
+
+export interface PlanInfo {
+  tier: PlanTier;
+  name: string;
+  monthly: number;
+  annual: number;
+  currency: string;
+  limits: { users?: number; channels?: number; conversations?: number; [k: string]: unknown };
+}
+
 export interface Label {
   id: string;
   name: string;
   color: string;
+  /** 'label' = coloured conversation group; 'tag' = plain keyword chip. */
+  kind?: 'label' | 'tag';
+}
+
+export interface Channel {
+  id: string;
+  name: string;
+  platform: string;
+  platformMetadata?: Record<string, unknown> | null;
+  isActive: boolean;
+  connectionStatus: string;
+  portalInboxId: number | null;
+  connectionError?: string | null;
+  lastConnectedAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ChannelPlatformField {
+  key: string;
+  label: string;
+  type: 'text' | 'email' | 'number' | 'password';
+  required?: boolean;
+  placeholder?: string;
+  default?: string;
+}
+
+export interface ChannelPlatform {
+  id: string;
+  name: string;
+  description?: string;
+  icon?: string;
+  oauth?: boolean;
+  oauthPlatform?: string;
+  fields?: ChannelPlatformField[];
 }
 
 export interface TeamMember {
@@ -116,4 +164,109 @@ export interface MeResponse {
     plan: string;
     planStatus?: string;
   };
+}
+/** Workspace message template (email / SMS / canned reply / broadcast body). */
+export interface MessageTemplate {
+  id: string;
+  platform: 'inline' | 'email' | 'sms' | 'whatsapp' | string;
+  category: string;
+  name: string;
+  subject?: string | null;
+  body: string;
+  created_at: string;
+  updated_at: string;
+}
+
+/** WhatsApp template as returned by Meta's Cloud API (with approval status). */
+export interface WhatsAppTemplate {
+  id: string;
+  name: string;
+  status: string; // PENDING | APPROVED | REJECTED | PAUSED
+  category: string;
+  language: string;
+  components: Array<Record<string, unknown>>;
+}
+
+/** Broadcast campaign to a segment (label) over a channel. */
+export interface Campaign {
+  id: string;
+  name: string;
+  channel_id: string | null;
+  template_id: string | null;
+  segment_label_id: string | null;
+  body: string;
+  status: 'draft' | 'sent' | 'failed' | string;
+  total: number;
+  sent: number;
+  failed: number;
+  template_name?: string | null;
+  segment_name?: string | null;
+  channel_name?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** A platform user as seen by a super admin (impersonation target). */
+export interface SuperAdminUser {
+  id: string;
+  email: string;
+  displayName: string;
+  role: string;
+  accountName?: string | null;
+  createdAt: string;
+}
+
+export interface UnifiedContact {
+  id: string;
+  name: string;
+  email?: string | null;
+  phone?: string | null;
+  avatar_url?: string | null;
+  channels: string[];
+  identities: number;
+  conversations: number;
+  last_activity_at?: string | null;
+  created_at?: string;
+  /** Chatwoot ContactInfo parity (stored in additional_attributes). */
+  title?: string | null;
+  company?: string | null;
+  location?: string | null;
+  social?: { facebook?: string; twitter?: string; linkedin?: string; github?: string };
+}
+
+export interface ContactIdentity {
+  channel_id: string | null;
+  source_id: string;
+  provider: string;
+  channel_name?: string | null;
+  channel_platform?: string | null;
+}
+
+export interface ContactConversationRef {
+  id: string;
+  subject?: string | null;
+  channel_name?: string | null;
+  channel_platform?: string | null;
+  last_message_at?: string | null;
+  status: string;
+}
+
+export interface ContactNote {
+  id: string;
+  body: string;
+  author_id?: string | null;
+  created_at: string;
+}
+
+export interface ContactDetail extends Omit<UnifiedContact, 'identities' | 'conversations'> {
+  identities: ContactIdentity[];
+  conversations: ContactConversationRef[];
+  notes: ContactNote[];
+}
+
+export interface Macro {
+  id: string;
+  name: string;
+  replyBody: string;
+  actions: Array<Record<string, unknown>>;
 }

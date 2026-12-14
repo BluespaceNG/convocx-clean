@@ -1,0 +1,471 @@
+import { Router } from 'express';
+import { Pool } from 'pg';
+import { z } from 'zod';
+import { authMiddleware } from '../middleware/auth';
+import type { AuthenticatedRequest } from '../middleware/types';
+import { validate } from '../validation';
+import type { Db } from '../services/conversations';
+import { logger } from '../config/logger';
+import { sendMessage as localSendMessage } from '../services/conversations';
+import { sendWhatsAppReply } from '../services/whatsappIngest';
+import { sendEmailReply } from '../services/emailIngest';
+import { dispatchWebhook } from './outgoingWebhooks';
+import { getWorkspaceSetting } from './workspaceSettings';
+
+const templatesRouter = Router();
+const campaignsRouter = Router();
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+templatesRouter.use(authMiddleware(true));
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+campaignsRouter.use(authMiddleware(true));
+
+const templateSchema = z.object({
+  platform: z.enum(['inline', 'email', 'sms', 'whatsapp']).optional(),
+  category: z.string().max(60).optional(),
+  name: z.string().min(1).max(160),
+  subject: z.string().max(255).optional(),
+  body: z.string().min(1),
+});
+
+const campaignSchema = z.object({
+  name: z.string().min(1).max(160),
+  channelId: z.string().uuid(),
+  templateId: z.string().uuid().optional(),
+  segmentLabelId: z.string().uuid().nullable().optional(),
+  body: z.string().min(1).optional(),
+});
+
+const campaignSendSchema = z.object({});
+
+// ── Templates CRUD ───────────────────────────────────────────────────────
+
+  // @ts-expect-error TS2769 — Express v5 router overload incompatibility
+templatesRouter.get('/', async (req: AuthenticatedRequest, res) => {
+  const pg: Db = (req.db ?? (req.app.locals.pg as Pool)) as Pool;
+  const { category, platform } = req.query as { category?: string; platform?: string };
+  const rows = await pg.query(
+    `SELECT * FROM message_templates
+     WHERE account_id = $1 AND ($2::uuid IS NULL OR workspace_id = $2)
+       AND ($3::text IS NULL OR category = $3) AND ($4::text IS NULL OR platform = $4)
+     ORDER BY updated_at DESC`,
+    [req.auth!.accountId, req.auth!.workspaceId, category ?? null, platform ?? null],
+  );
+  res.json({ templates: rows.rows });
+});
+
+  // @ts-expect-error TS2769 — Express v5 router overload incompatibility
+templatesRouter.post('/', validate(templateSchema), async (req: AuthenticatedRequest, res) => {
+  const pg: Db = (req.db ?? (req.app.locals.pg as Pool)) as Pool;
+  const { platform = 'inline', category = 'General', name, subject, body } = req.body;
+  const result = await pg.query(
+    `INSERT INTO message_templates (account_id, workspace_id, platform, category, name, subject, body, created_by)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
+    [req.auth!.accountId, req.auth!.workspaceId, platform, category, name, subject ?? null, body, req.auth!.userId],
+  );
+  res.status(201).json({ template: result.rows[0] });
+});
+
+  // @ts-expect-error TS2769 — Express v5 router overload incompatibility
+templatesRouter.patch('/:id', validate(templateSchema.partial()), async (req: AuthenticatedRequest, res) => {
+  const pg: Db = (req.db ?? (req.app.locals.pg as Pool)) as Pool;
+  const { platform, category, name, subject, body } = req.body;
+  const result = await pg.query(
+    `UPDATE message_templates SET
+       platform = COALESCE($3, platform), category = COALESCE($4, category),
+       name = COALESCE($5, name), subject = COALESCE($6, subject),
+       body = COALESCE($7, body), updated_at = NOW()
+     WHERE id = $1 AND account_id = $2 RETURNING *`,
+    [req.params.id, req.auth!.accountId, platform ?? null, category ?? null, name ?? null, subject ?? null, body ?? null],
+  );
+  if (result.rows.length === 0) {
+    res.status(404).json({ error: 'Template not found' });
+    return;
+  }
+  res.json({ template: result.rows[0] });
+});
+
+  // @ts-expect-error TS2769 — Express v5 router overload incompatibility
+templatesRouter.delete('/:id', async (req: AuthenticatedRequest, res) => {
+  const pg: Db = (req.db ?? (req.app.locals.pg as Pool)) as Pool;
+  const { rowCount } = await pg.query(
+    'DELETE FROM message_templates WHERE id = $1 AND account_id = $2',
+    [req.params.id, req.auth!.accountId],
+  );
+  if (!rowCount) {
+    res.status(404).json({ error: 'Template not found' });
+    return;
+  }
+  res.json({ deleted: true });
+});
+
+// ── Campaigns ────────────────────────────────────────────────────────────
+
+  // @ts-expect-error TS2769 — Express v5 router overload incompatibility
+campaignsRouter.get('/', async (req: AuthenticatedRequest, res) => {
+  const pg: Db = (req.db ?? (req.app.locals.pg as Pool)) as Pool;
+  const result = await pg.query(
+    `SELECT c.*, t.name AS template_name, l.name AS segment_name, ch.name AS channel_name
+     FROM campaigns c
+     LEFT JOIN message_templates t ON t.id = c.template_id
+     LEFT JOIN labels l ON l.id = c.segment_label_id
+     LEFT JOIN channels ch ON ch.id = c.channel_id
+     WHERE c.account_id = $1 AND ($2::uuid IS NULL OR c.workspace_id = $2)
+     ORDER BY c.created_at DESC`,
+    [req.auth!.accountId, req.auth!.workspaceId],
+  );
+  res.json({ campaigns: result.rows });
+});
+
+  // @ts-expect-error TS2769 — Express v5 router overload incompatibility
+campaignsRouter.get('/:id', async (req: AuthenticatedRequest, res) => {
+  const pg: Db = (req.db ?? (req.app.locals.pg as Pool)) as Pool;
+  const result = await pg.query(
+    'SELECT * FROM campaigns WHERE id = $1 AND account_id = $2',
+    [req.params.id, req.auth!.accountId],
+  );
+  if (result.rows.length === 0) {
+    res.status(404).json({ error: 'Campaign not found' });
+    return;
+  }
+  res.json({ campaign: result.rows[0] });
+});
+
+  // @ts-expect-error TS2769 — Express v5 router overload incompatibility
+campaignsRouter.post('/', validate(campaignSchema), async (req: AuthenticatedRequest, res) => {
+  const pg: Db = (req.db ?? (req.app.locals.pg as Pool)) as Pool;
+  const { name, channelId, templateId, segmentLabelId = null, body } = req.body;
+  let finalBody = body ?? null;
+  let subject: string | null = null;
+  if (templateId) {
+    const t = await pg.query('SELECT subject, body FROM message_templates WHERE id = $1 AND account_id = $2', [templateId, req.auth!.accountId]);
+    if (t.rows.length === 0) {
+      res.status(404).json({ error: 'Template not found' });
+      return;
+    }
+    finalBody = finalBody ?? t.rows[0].body;
+    subject = t.rows[0].subject ?? null;
+  }
+  if (!finalBody) {
+    res.status(400).json({ error: 'Provide a template or a message body' });
+    return;
+  }
+  const result = await pg.query(
+    `INSERT INTO campaigns (account_id, workspace_id, name, channel_id, template_id, segment_label_id, body, created_by)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
+    [req.auth!.accountId, req.auth!.workspaceId, name, channelId, templateId ?? null, segmentLabelId, finalBody, req.auth!.userId],
+  );
+  if (subject) {
+    await pg.query('UPDATE campaigns SET body = body WHERE id = $1', [result.rows[0].id]);
+  }
+  res.status(201).json({ campaign: result.rows[0] });
+});
+
+// Send: fan out to matching conversations via the channel's real send path.
+  // @ts-expect-error TS2769 — Express v5 router overload incompatibility
+campaignsRouter.post('/:id/send', validate(campaignSendSchema), async (req: AuthenticatedRequest, res) => {
+  const pg: Db = req.db ?? (req.app.locals.pg as Pool);
+  const redis = req.app.locals.redis as { publish: (ch: string, msg: string) => Promise<unknown> } | undefined;
+  const auth = req.auth!;
+
+  const campaignResult = await pg.query(
+    'SELECT * FROM campaigns WHERE id = $1 AND account_id = $2',
+    [req.params.id, auth.accountId],
+  );
+  if (campaignResult.rows.length === 0) {
+    res.status(404).json({ error: 'Campaign not found' });
+    return;
+  }
+  const campaign = campaignResult.rows[0];
+
+  const recipients = await pg.query<{ id: string; channel_id: string | null }>(
+    `SELECT c.id, c.channel_id
+     FROM conversations c
+     LEFT JOIN conversation_labels cl ON cl.conversation_id = c.id AND cl.label_id = $3
+     WHERE c.account_id = $1 AND c.channel_id = $2
+       AND ($3::uuid IS NULL OR cl.label_id = $3)
+       AND c.is_archived = false`,
+    [auth.accountId, campaign.channel_id, campaign.segment_label_id],
+  );
+
+  let sent = 0;
+  let failed = 0;
+  const errors: string[] = [];
+
+  for (const recipient of recipients.rows) {
+    try {
+      const convo = await pg.query(
+        'SELECT id, external_id, subject, participant_data FROM conversations WHERE id = $1',
+        [recipient.id],
+      );
+      const convoRow = convo.rows[0];
+      const channel = await pg.query<{ id: string; platform: string; credentials: Record<string, unknown> }>(
+        'SELECT id, platform, credentials FROM channels WHERE id = $1',
+        [campaign.channel_id],
+      );
+      if (channel.rows.length === 0) throw new Error('Channel not found');
+      const platform = channel.rows[0].platform;
+
+      if (platform === 'whatsapp') {
+        const participant = (convoRow.participant_data ?? {}) as Record<string, unknown>;
+        const to = (participant.phone as string) || (participant.name as string) || '';
+        if (!to) throw new Error('No recipient phone on conversation');
+        const result = await sendWhatsAppReply(
+          pg,
+          {
+            id: channel.rows[0].id,
+            name: 'WhatsApp',
+            credentials: channel.rows[0].credentials,
+            account_id: auth.accountId,
+            workspace_id: auth.workspaceId,
+            created_by: null,
+          },
+          { id: recipient.id },
+          { to, body: campaign.body },
+        );
+        if (result.error) throw new Error(result.error);
+      } else if (platform === 'email') {
+        const participant = (convoRow.participant_data ?? {}) as Record<string, unknown>;
+        const to = (participant.email as string) || '';
+        if (!to) throw new Error('No recipient email on conversation');
+        await sendEmailReply(
+          pg,
+          { id: channel.rows[0].id, name: 'Email', credentials: channel.rows[0].credentials, account_id: auth.accountId, workspace_id: auth.workspaceId, created_by: null },
+          { id: recipient.id, external_id: convoRow.external_id, subject: convoRow.subject },
+          { to, body: campaign.body },
+        );
+      }
+      // website/local + others: outbound message inserted directly (widget + inbox read it)
+
+      await localSendMessage(pg, recipient.id, auth.accountId, auth.workspaceId, { body: campaign.body }, auth.userId);
+      sent += 1;
+    } catch (err: unknown) {
+      failed += 1;
+      errors.push(err instanceof Error ? err.message : 'send failed');
+      logger.warn({ err, campaignId: campaign.id }, 'Campaign recipient failed');
+    }
+  }
+
+  const result = await pg.query(
+    `UPDATE campaigns SET status = 'sent', total = $3, sent = $4, failed = $5, updated_at = NOW()
+     WHERE id = $1 AND account_id = $2 RETURNING *`,
+    [campaign.id, auth.accountId, recipients.rows.length, sent, failed],
+  );
+  if (redis) {
+    await redis.publish('convox:events', JSON.stringify({ type: 'campaign.sent', campaignId: campaign.id, sent, failed })).catch(() => {});
+  }
+  // Fire-and-forget webhook (campaign.sent).
+  const campaignPg = req.app.locals.pg as Pool;
+  void dispatchWebhook(campaignPg, auth.accountId, auth.workspaceId, 'campaign.sent', {
+    campaignId: campaign.id, name: campaign.name, total: recipients.rows.length, sent, failed,
+  }).catch(() => {});
+  logger.info({ campaignId: campaign.id, sent, failed }, 'Campaign sent');
+  res.json({ campaign: result.rows[0], errors: errors.slice(0, 5) });
+});
+
+// ── AI assistance (reply suggestions, call/conv summarisation) ──────────
+// Uses the OpenAI-compatible chat completions API when OPENAI_API_KEY is
+// set; otherwise falls back to rule-based suggestions from the workspace's
+// own message_templates (keyword match on the last inbound message).
+const aiRouter = Router();
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+aiRouter.use(authMiddleware(true));
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+aiRouter.post('/suggest', async (req: AuthenticatedRequest, res) => {
+  const pg: Pool = (req.db ?? (req.app.locals.pg as Pool)) as Pool;
+  const { conversationId } = req.body as { conversationId?: string };
+  try {
+    const messages = conversationId
+      ? await pg.query('SELECT direction, body FROM messages WHERE conversation_id = $1 ORDER BY created_at DESC LIMIT 6', [conversationId])
+      : { rows: [] };
+    const lastInbound = [...messages.rows].reverse().find((m) => m.direction === 'inbound');
+    const lastText = String(lastInbound?.body ?? '').slice(0, 400);
+
+    const apiKey = process.env.OPENAI_API_KEY;
+    if (apiKey) {
+      // Brand Voice (workspace setting) shapes the assistant's system prompt.
+      const bv = await getWorkspaceSetting<Record<string, unknown> | null>(pg, req.auth!.workspaceId, 'brandvoice', null);
+      const voiceBits: string[] = [];
+      if (bv) {
+        if (bv.businessName) voiceBits.push(`You are replying on behalf of ${bv.businessName}.`);
+        if (bv.mission) voiceBits.push(`Business mission: ${bv.mission}`);
+        if (bv.industry) voiceBits.push(`Industry: ${bv.industry}`);
+        if (bv.personality) voiceBits.push(`Brand personality: ${bv.personality}`);
+        if (bv.targetAudience) voiceBits.push(`Audience: ${bv.targetAudience}`);
+        if (bv.toneFormality) voiceBits.push(`Formality (0-10): ${bv.toneFormality}`);
+        if (bv.tonePlayfulness) voiceBits.push(`Playfulness (0-10): ${bv.tonePlayfulness}`);
+        if (bv.toneDepth) voiceBits.push(`Technical depth (0-10): ${bv.toneDepth}`);
+      }
+      const systemPrompt = voiceBits.length > 0
+        ? `You are a customer-support assistant. Suggest a short, helpful reply to the latest inbound message. Reply with the reply text only. ${voiceBits.join(' ')}`
+        : 'You are a customer-support assistant. Suggest a short, helpful reply to the latest inbound message. Reply with the reply text only.';
+      const aiRes = await fetch('https://api.openai.com/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+        body: JSON.stringify({
+          model: process.env.OPENAI_MODEL ?? 'gpt-4o-mini',
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: lastText || 'Suggest a greeting for a new conversation.' },
+          ],
+          max_tokens: 120,
+        }),
+      });
+      if (aiRes.ok) {
+        const json = (await aiRes.json()) as { choices?: Array<{ message?: { content?: string } }> };
+        const text = json.choices?.[0]?.message?.content?.trim();
+        if (text) {
+          res.json({ suggestions: [text], source: 'ai' });
+          return;
+        }
+      }
+    }
+
+    const t = await pg.query(
+      `SELECT name, body FROM message_templates WHERE account_id = $1 AND ($2::uuid IS NULL OR workspace_id = $2) ORDER BY updated_at DESC LIMIT 20`,
+      [req.auth!.accountId, req.auth!.workspaceId],
+    );
+    const matches = t.rows.filter((r) => {
+      const b = String(r.body).toLowerCase();
+      return lastText.split(/\W+/).some((w) => w.length > 3 && b.includes(w));
+    });
+    res.json({ suggestions: matches.slice(0, 3).map((r) => String(r.body)), source: 'rules' });
+  } catch (err: unknown) {
+    logger.error({ err }, 'AI suggest failed');
+    res.status(500).json({ error: 'Suggestion failed' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+aiRouter.post('/summarise', async (req: AuthenticatedRequest, res) => {
+  const pg: Pool = (req.db ?? (req.app.locals.pg as Pool)) as Pool;
+  const { conversationId } = req.body as { conversationId?: string };
+  try {
+    const messages = await pg.query('SELECT direction, body FROM messages WHERE conversation_id = $1 ORDER BY created_at ASC LIMIT 50', [conversationId]);
+    const transcript = messages.rows.map((m) => `${m.direction === 'inbound' ? 'Customer' : 'Agent'}: ${m.body}`).join('\n');
+    const apiKey = process.env.OPENAI_API_KEY;
+    if (!apiKey) {
+      res.status(501).json({ error: 'AI summarisation requires OPENAI_API_KEY on the server', code: 'AI_NOT_CONFIGURED' });
+      return;
+    }
+    const aiRes = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+      body: JSON.stringify({
+        model: process.env.OPENAI_MODEL ?? 'gpt-4o-mini',
+        messages: [
+          { role: 'system', content: 'Summarise this customer conversation in 2-3 sentences. Note any open issues.' },
+          { role: 'user', content: transcript },
+        ],
+        max_tokens: 160,
+      }),
+    });
+    const json = (await aiRes.json()) as { choices?: Array<{ message?: { content?: string } }> };
+    const summary = json.choices?.[0]?.message?.content?.trim();
+    if (!summary) {
+      res.status(502).json({ error: 'AI summarisation failed' });
+      return;
+    }
+    res.json({ summary });
+  } catch (err: unknown) {
+    logger.error({ err }, 'AI summarise failed');
+    res.status(500).json({ error: 'Summarisation failed' });
+  }
+});
+
+// Brand Voice autocomplete (AllPost parity) — fills mission/personality from
+// the business name + industry via OpenAI. 501 when OPENAI_API_KEY is unset
+// so the UI can show the honest 'requires the AI key' state.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+aiRouter.post('/brandvoice/autocomplete', async (req: AuthenticatedRequest, res) => {
+  const { businessName, industry, mission } = req.body as { businessName?: string; industry?: string; mission?: string };
+  const apiKey = process.env.OPENAI_API_KEY;
+  if (!apiKey) {
+    res.status(501).json({ error: 'AI autocomplete requires OPENAI_API_KEY on the server', code: 'AI_NOT_CONFIGURED' });
+    return;
+  }
+  try {
+    const aiRes = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+      body: JSON.stringify({
+        model: process.env.OPENAI_MODEL ?? 'gpt-4o-mini',
+        messages: [
+          { role: 'system', content: 'Fill in a customer-support brand voice profile. Reply with ONLY a JSON object: {"mission": "...", "personality": "...", "targetAudience": "..."}. Keep each value under 40 words.' },
+          { role: 'user', content: `Business: ${businessName ?? ''}. Industry: ${industry ?? ''}. Existing mission (may be empty): ${mission ?? ''}` },
+        ],
+        max_tokens: 220,
+      }),
+    });
+    const json = (await aiRes.json()) as { choices?: Array<{ message?: { content?: string } }> };
+    const text = json.choices?.[0]?.message?.content?.trim() ?? '';
+    const match = text.match(/\{[\s\S]*\}/);
+    if (!match) {
+      res.status(502).json({ error: 'AI autocomplete failed' });
+      return;
+    }
+    res.json(JSON.parse(match[0]));
+  } catch (err: unknown) {
+    logger.error({ err }, 'Brand voice autocomplete failed');
+    res.status(500).json({ error: 'AI autocomplete failed' });
+  }
+});
+
+// Brand Voice test — generate a sample message using the workspace's saved
+// brand voice (AllPost 'Test Your Brand Voice'). 501 when no OPENAI_API_KEY.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+aiRouter.post('/brandvoice/test', async (req: AuthenticatedRequest, res) => {
+  const pg: Pool = (req.db ?? (req.app.locals.pg as Pool)) as Pool;
+  const { prompt } = req.body as { prompt?: string };
+  const apiKey = process.env.OPENAI_API_KEY;
+  if (!apiKey) {
+    res.status(501).json({ error: 'AI generation requires OPENAI_API_KEY on the server', code: 'AI_NOT_CONFIGURED' });
+    return;
+  }
+  try {
+    const bv = await getWorkspaceSetting<Record<string, unknown> | null>(pg, req.auth!.workspaceId, 'brandvoice', null);
+    const bits: string[] = [];
+    if (bv) {
+      if (bv.businessName) bits.push(`Business: ${bv.businessName}`);
+      if (bv.mission) bits.push(`Mission: ${bv.mission}`);
+      if (bv.industry) bits.push(`Industry: ${bv.industry}`);
+      if (bv.personality) bits.push(`Personality: ${bv.personality}`);
+      if (bv.toneFormality != null) bits.push(`Formality (0-10): ${bv.toneFormality}`);
+      if (bv.tonePlayfulness != null) bits.push(`Playfulness (0-10): ${bv.tonePlayfulness}`);
+      if (bv.toneDepth != null) bits.push(`Technical depth (0-10): ${bv.toneDepth}`);
+      if (bv.emojiUsage) bits.push(`Emoji usage: ${bv.emojiUsage}`);
+      if (bv.hashtagStrategy) bits.push(`Hashtag strategy: ${bv.hashtagStrategy}`);
+      if (Array.isArray(bv.wordsToAvoid) && bv.wordsToAvoid.length) bits.push(`Words to avoid: ${(bv.wordsToAvoid as string[]).join(', ')}`);
+      if (Array.isArray(bv.preferredCtas) && bv.preferredCtas.length) bits.push(`Preferred CTAs: ${(bv.preferredCtas as string[]).join(', ')}`);
+      if (Array.isArray(bv.examplePosts) && bv.examplePosts.length) bits.push(`Example posts for voice reference:\n${(bv.examplePosts as string[]).slice(0, 3).join('\n---\n')}`);
+    }
+    const aiRes = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+      body: JSON.stringify({
+        model: process.env.OPENAI_MODEL ?? 'gpt-4o-mini',
+        messages: [
+          { role: 'system', content: `Write a customer message in this brand's voice. Reply with the message text only. ${bits.join(' ')}` },
+          { role: 'user', content: prompt || 'Write a friendly check-in message to a customer.' },
+        ],
+        max_tokens: 200,
+      }),
+    });
+    const json = (await aiRes.json()) as { choices?: Array<{ message?: { content?: string } }> };
+    const text = json.choices?.[0]?.message?.content?.trim();
+    if (!text) {
+      res.status(502).json({ error: 'AI generation failed' });
+      return;
+    }
+    res.json({ text });
+  } catch (err: unknown) {
+    logger.error({ err }, 'Brand voice test failed');
+    res.status(500).json({ error: 'AI generation failed' });
+  }
+});
+
+export { templatesRouter, campaignsRouter, aiRouter };
+
+// ── AI ───────────────────────────────────────────────────────────────────

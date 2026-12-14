@@ -2,12 +2,13 @@
 // Composes the queue, thread, composer, details, command bar, and toasts as the
 // routed content of the app shell. The shell owns the top nav + side nav.
 
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import { useAuth } from './auth';
 import { useInbox } from './useInbox';
 import { ConversationQueue } from './ConversationQueue';
 import { ConversationThread } from './ConversationThread';
 import { ConversationDetails } from './ConversationDetails';
+import { ContactPanel } from './ContactPanel';
 import { CommandBar } from './CommandBar';
 import { Notifications } from './Notifications';
 import './inbox.css';
@@ -25,20 +26,37 @@ export function InboxPage({ mode }: InboxPageProps) {
   const [sending, setSending] = useState(false);
 
   const { selectedId, selectedConversation } = inbox;
+  const [privateNote, setPrivateNote] = useState(false);
 
   const focusSearch = useCallback(() => {
     document.querySelector<HTMLInputElement>('[data-testid="inbox-queue"] input[type="text"]')?.focus();
   }, []);
 
-  const handleSend = useCallback(async (body: string) => {
-    if (!body.trim()) return;
+  const handleSend = useCallback(async (
+    body: string,
+    extras?: {
+      attachments?: Array<{ filename: string; contentType: string; dataBase64: string }>;
+      subject?: string; cc?: string; bcc?: string;
+      template?: { name: string; language?: string };
+    },
+  ) => {
+    const attachments = extras?.attachments;
+    if (!body.trim() && !(attachments && attachments.length) && !extras?.template) return;
     setSending(true);
     try {
-      await inbox.sendMessage(body);
+      await inbox.sendMessage(body, {
+        ...(privateNote ? { isPrivate: true } : {}),
+        ...(attachments?.length ? { attachments } : {}),
+        ...(extras?.subject ? { subject: extras.subject } : {}),
+        ...(extras?.cc ? { cc: extras.cc } : {}),
+        ...(extras?.bcc ? { bcc: extras.bcc } : {}),
+        ...(extras?.template ? { template: extras.template } : {}),
+      });
+      if (privateNote) setPrivateNote(false);
     } finally {
       setSending(false);
     }
-  }, [inbox]);
+  }, [inbox, privateNote]);
 
   const handleAssign = useCallback((userId: string | null) => {
     if (!selectedId) return;
@@ -61,10 +79,68 @@ export function InboxPage({ mode }: InboxPageProps) {
     focusSearch,
   };
 
+  // Column collapse (LibreDesk-style): collapse the queue or the single
+  // side pane to give the thread the full width. State is per-session.
+  const [queueCollapsed, setQueueCollapsed] = useState(false);
+  const [detailsCollapsed, setDetailsCollapsed] = useState(false);
+
+  // Resizable columns: drag handles widen/narrow the queue and side panes;
+  // widths persist per browser. Double-click a handle resets to default.
+  const WIDTHS_KEY = 'convox.inboxWidths';
+  const readWidths = () => {
+    try {
+      const raw = JSON.parse(localStorage.getItem(WIDTHS_KEY) ?? '{}') as { queue?: number; side?: number };
+      return {
+        queue: Math.min(560, Math.max(220, raw.queue ?? 340)),
+        side: Math.min(560, Math.max(240, raw.side ?? 320)),
+      };
+    } catch {
+      return { queue: 340, side: 320 };
+    }
+  };
+  const [widths, setWidths] = useState(readWidths);
+  const dragRef = useRef<{ side: 'queue' | 'side'; startX: number; startW: number; handle: HTMLElement } | null>(null);
+  const [dragging, setDragging] = useState<'queue' | 'side' | null>(null);
+
+  useEffect(() => {
+    try { localStorage.setItem(WIDTHS_KEY, JSON.stringify(widths)); } catch { /* storage unavailable */ }
+  }, [widths]);
+
+  const startDrag = (side: 'queue' | 'side') => (e: ReactPointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const handle = e.currentTarget;
+    handle.setPointerCapture(e.pointerId);
+    dragRef.current = { side, startX: e.clientX, startW: side === 'queue' ? widths.queue : widths.side, handle };
+    setDragging(side);
+  };
+  const moveDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const d = dragRef.current;
+    if (!d) return;
+    const dx = e.clientX - d.startX;
+    if (d.side === 'queue') {
+      setWidths((w) => ({ ...w, queue: Math.min(560, Math.max(220, d.startW + dx)) }));
+    } else {
+      setWidths((w) => ({ ...w, side: Math.min(560, Math.max(240, d.startW - dx)) }));
+    }
+  };
+  const endDrag = () => {
+    dragRef.current = null;
+    setDragging(null);
+  };
+
   return (
     <>
+      {/* B-3.2 fit-and-finish: surface realtime connectivity instead of
+          silently going stale. Warning tone only while reconnecting; idle
+          (no token) and live states render nothing. */}
+      {inbox.realtimeStatus === 'reconnecting' && (
+        <div className="ccx-realtime-banner" role="status" data-testid="inbox-realtime-reconnecting">
+          Connection lost — reconnecting live updates…
+        </div>
+      )}
       <div
-        className={`ccx-inbox${selectedId ? ' has-thread' : ''}`}
+        className={`ccx-inbox${selectedId ? ' has-thread' : ''}${queueCollapsed ? ' queue-collapsed' : ''}${detailsCollapsed ? ' details-collapsed' : ''}`}
+        style={{ '--ccx-queue-w': `${widths.queue}px`, '--ccx-side-w': `${widths.side}px` } as CSSProperties}
         data-theme-test={mode}
         data-testid="ccx-inbox"
       >
@@ -76,7 +152,34 @@ export function InboxPage({ mode }: InboxPageProps) {
           filters={inbox.filters}
           onFiltersChange={(f) => inbox.setFilters((prev) => ({ ...prev, ...f }))}
           onSelect={inbox.selectConversation}
+          onTogglePin={(id) => inbox.togglePin(id)}
           onRetry={inbox.fetchConversations}
+        />
+
+        <button
+          type="button"
+          className="ccx-inbox__collapse ccx-inbox__collapse--left"
+          onClick={() => setQueueCollapsed((v) => !v)}
+          aria-label={queueCollapsed ? 'Show conversation list' : 'Hide conversation list'}
+          aria-expanded={!queueCollapsed}
+          title={queueCollapsed ? 'Show conversation list' : 'Hide conversation list'}
+          data-testid="inbox-collapse-left"
+        >
+          {queueCollapsed ? '»' : '«'}
+        </button>
+
+        <div
+          className={`ccx-inbox__resize ccx-inbox__resize--left${dragging === 'queue' ? ' is-dragging' : ''}`}
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize conversation list"
+          title="Drag to resize · double-click to reset"
+          data-testid="inbox-resize-queue"
+          onPointerDown={startDrag('queue')}
+          onPointerMove={moveDrag}
+          onPointerUp={endDrag}
+          onPointerCancel={endDrag}
+          onDoubleClick={() => setWidths((w) => ({ ...w, queue: 340 }))}
         />
 
         <ConversationThread
@@ -85,25 +188,62 @@ export function InboxPage({ mode }: InboxPageProps) {
           loading={inbox.messagesLoading}
           sending={sending}
           onSend={handleSend}
+          privateNote={privateNote}
+          onPrivateNoteChange={setPrivateNote}
           onBack={() => inbox.selectConversation(null)}
           canSend={!!token}
           onToggleStar={() => selectedId && inbox.toggleStar(selectedId)}
           onToggleArchive={() => selectedId && inbox.toggleArchive(selectedId)}
+          typingUsers={inbox.typingUsers.filter((u) => u.conversationId === selectedId)}
+          onReact={(messageId, emoji) => selectedId && inbox.reactToMessage(selectedId, messageId, emoji)}
+          onStatusChange={handleStatusChange}
         />
 
-        <ConversationDetails
-          conversation={selectedConversation}
-          team={inbox.team}
-          labels={inbox.labels}
-          currentUserId={null}
-          onStatusChange={handleStatusChange}
-          onAssign={handleAssign}
-          onToggleLabel={(label) => selectedId && (selectedConversation?.labels?.some((l) => l.id === label.id)
-            ? inbox.removeLabel(selectedId, label.id)
-            : inbox.assignLabel(selectedId, label))}
-          onToggleStar={() => selectedId && inbox.toggleStar(selectedId)}
-          onToggleArchive={() => selectedId && inbox.toggleArchive(selectedId)}
+        <button
+          type="button"
+          className="ccx-inbox__collapse ccx-inbox__collapse--right"
+          onClick={() => setDetailsCollapsed((v) => !v)}
+          aria-label={detailsCollapsed ? 'Show side panel' : 'Hide side panel'}
+          aria-expanded={!detailsCollapsed}
+          title={detailsCollapsed ? 'Show side panel' : 'Hide side panel'}
+          data-testid="inbox-collapse-right"
+        >
+          {detailsCollapsed ? '«' : '»'}
+        </button>
+
+        <div
+          className={`ccx-inbox__resize ccx-inbox__resize--right${dragging === 'side' ? ' is-dragging' : ''}`}
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize side panel"
+          title="Drag to resize · double-click to reset"
+          data-testid="inbox-resize-side"
+          onPointerDown={startDrag('side')}
+          onPointerMove={moveDrag}
+          onPointerUp={endDrag}
+          onPointerCancel={endDrag}
+          onDoubleClick={() => setWidths((w) => ({ ...w, side: 320 }))}
         />
+
+        {/* Single side pane (Chatwoot ContactPanel parity): contact
+            identity first, then conversation details — one scroll column. */}
+        <div className="ccx-inbox__side" data-testid="inbox-side">
+          <ContactPanel
+            conversationId={selectedId}
+            onGoConversation={inbox.selectConversation}
+          />
+          <ConversationDetails
+            conversation={selectedConversation}
+            team={inbox.team}
+            labels={inbox.labels}
+            currentUserId={null}
+            onAssign={handleAssign}
+            onPriorityChange={(p) => selectedId && inbox.updateConversation(selectedId, { priority: p ?? undefined })}
+            onToggleLabel={(label) => selectedId && (selectedConversation?.labels?.some((l) => l.id === label.id)
+              ? inbox.removeLabel(selectedId, label.id)
+              : inbox.assignLabel(selectedId, label))}
+          />
+        </div>
       </div>
 
       <CommandBar

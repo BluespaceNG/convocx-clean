@@ -29,6 +29,7 @@ vi.mock('../services/metaGraph', () => ({
   exchangeForLongLivedToken: vi.fn(),
   getUserPages: vi.fn(),
   getInstagramBusinessAccount: vi.fn(),
+  getGrantedScopes: vi.fn(),
 }));
 
 // LEGAL: no external inbox mock - OAuth channels are native-only.
@@ -94,7 +95,11 @@ describe('metaOAuthRouter', () => {
       expect(res.status).toBe(200);
       expect(res.body.platform).toBe('instagram');
       expect(res.body.url).toContain('https://www.facebook.com/dialog/oauth');
-      expect(metaGraph.buildInstagramAuthorizeUrl).toHaveBeenCalledWith(expect.any(String));
+      // Per-host callback with legacy fallback (supertest host is not allowlisted).
+      expect(metaGraph.buildInstagramAuthorizeUrl).toHaveBeenCalledWith(
+        expect.any(String),
+        'https://staging.convocx.com/api/channels/oauth/callback',
+      );
     });
 
     it('returns 503 when Meta is not configured', async () => {
@@ -149,11 +154,16 @@ describe('metaOAuthRouter', () => {
         { id: 'page-1', name: 'ConvoCX', accessToken: 'page-token', instagramBusinessAccount: { id: 'ig-1', username: 'convocx' } },
       ]);
       vi.mocked(metaGraph.getInstagramBusinessAccount).mockResolvedValue({ id: 'ig-1', username: 'convocx' });
+      vi.mocked(metaGraph.getGrantedScopes).mockResolvedValue(['instagram_basic', 'instagram_manage_messages']);
 
+      const queries: Array<{ sql: string; params: unknown[] }> = [];
       const app = createApp();
       app.locals.pg = {
         connect: () => Promise.resolve({
-          query: vi.fn().mockResolvedValue({ rows: [{ id: 'ch-1' }] }),
+          query: vi.fn(async (sql: string, ...rest: unknown[][]) => {
+            queries.push({ sql, params: (rest[0] ?? []) as unknown[] });
+            return { rows: [{ id: 'ch-1' }] };
+          }),
           release: vi.fn(),
         }),
       };
@@ -172,6 +182,59 @@ describe('metaOAuthRouter', () => {
 
       expect(res.status).toBe(302);
       expect(res.headers.location).toContain('meta=connected');
+      // Scope capture: the granted list lands on platform_metadata.
+      // Upsert (dedupe fix): write is INSERT (new asset) or UPDATE (reconnect);
+      // name is param 0 in both, platform_metadata param 2 (insert) / 1 (update).
+      const insert = queries.find((q) => q.sql.includes('INSERT INTO channels'));
+      const write = insert ?? queries.find((q) => q.sql.includes('UPDATE channels'));
+      expect(write).toBeDefined();
+      const metadata = JSON.parse(String(write!.params[insert ? 2 : 1]));
+      expect(metadata.grantedScopes).toEqual(['instagram_basic', 'instagram_manage_messages']);
+      expect(typeof metadata.grantedAt).toBe('string');
+      // Profile naming (Mixpost parity): name follows the granted IG profile.
+      expect(String(write!.params[0])).toContain('convocx');
+      expect(metadata.pageId).toBe('page-1');
+      expect(metadata.pageName).toBe('ConvoCX');
+      expect(metadata.instagramAccountId).toBe('ig-1');
+      expect(metadata.instagramUsername).toBe('convocx');
+    });
+
+    it('names Messenger channels after the granted Page', async () => {
+      vi.mocked(metaGraph.exchangeCodeForToken).mockResolvedValue({ access_token: 'short' } as any);
+      vi.mocked(metaGraph.exchangeForLongLivedToken).mockResolvedValue({ access_token: 'long' } as any);
+      vi.mocked(metaGraph.getUserPages).mockResolvedValue([
+        { id: 'page-9', name: 'Google Business Group Abeokuta', accessToken: 'page-token' },
+      ]);
+      vi.mocked(metaGraph.getGrantedScopes).mockResolvedValue(['pages_messaging']);
+
+      const queries: Array<{ sql: string; params: unknown[] }> = [];
+      const app = createApp();
+      app.locals.pg = {
+        connect: () => Promise.resolve({
+          query: vi.fn(async (sql: string, ...rest: unknown[][]) => {
+            queries.push({ sql, params: (rest[0] ?? []) as unknown[] });
+            return { rows: [{ id: 'ch-2' }] };
+          }),
+          release: vi.fn(),
+        }),
+      };
+
+      const jwt = require('jsonwebtoken');
+      const state = jwt.sign(
+        { accountId: 'acct-1', workspaceId: 'ws-1', userId: 'user-1', channelName: 'Messenger — connecting…', platform: 'facebook' },
+        mockConfig.jwt.secret,
+        { expiresIn: '10m' },
+      );
+
+      const res = await request(app)
+        .get('/api/channels/oauth/callback')
+        .query({ code: 'auth-code', state });
+
+      expect(res.status).toBe(302);
+      const insert = queries.find((q) => q.sql.includes('INSERT INTO channels'));
+      const write = insert ?? queries.find((q) => q.sql.includes('UPDATE channels'));
+      expect(String(write!.params[0])).toBe('Messenger — Google Business Group Abeokuta');
+      expect(JSON.parse(String(write!.params[insert ? 2 : 1])).pageId).toBe('page-9');
     });
 
     it('redirects to denied when Meta returns an error', async () => {

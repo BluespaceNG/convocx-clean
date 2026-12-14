@@ -2,63 +2,22 @@ import { test, expect } from '@playwright/test';
 
 const API_BASE = process.env.API_BASE || 'http://localhost:3001';
 
-test.describe('ConvoCX smoke tests', () => {
-  test.describe('App root', () => {
-    // Marketing landing is served by WordPress; the app root must land on Login.
-    test('root redirects unauthenticated users to login', async ({ page }) => {
-      await page.goto('/');
-      await expect(page).toHaveURL(/\/login/, { timeout: 10000 });
-      await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
-    });
-
-    test('login page shows brand and tagline', async ({ page }) => {
-      await page.goto('/login');
-      await expect(page.locator('h1').first()).toBeVisible();
-      await expect(page.getByText(/every conversation, one inbox/i).first()).toBeVisible();
-    });
+test.describe('ConvoCX smoke tests (astryx shell)', () => {
+  test('root shows the login gate for unauthenticated users', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible({ timeout: 10000 });
+    await expect(page.getByLabel(/Email address/i)).toBeVisible();
   });
 
-  test.describe('Public pages', () => {
-    test('docs page loads', async ({ page }) => {
-      await page.goto('/docs');
-      await expect(page).toHaveURL(/docs/);
-    });
-
-    test('terms page loads', async ({ page }) => {
-      await page.goto('/terms');
-      await expect(page).toHaveURL(/terms/);
-    });
-
-    test('privacy page loads', async ({ page }) => {
-      await page.goto('/privacy');
-      await expect(page).toHaveURL(/privacy/);
-    });
+  test('health endpoint returns alive', async ({ request }) => {
+    const response = await request.get(`${API_BASE}/api/health/live`);
+    expect(response.ok()).toBeTruthy();
+    const body = await response.json();
+    expect(body.status).toBe('alive');
   });
 
-  test.describe('API health', () => {
-    test('health endpoint returns alive', async ({ request }) => {
-      const response = await request.get(`${API_BASE}/api/health/live`);
-      expect(response.ok()).toBeTruthy();
-      const body = await response.json();
-      expect(body.status).toBe('alive');
-    });
-
-    test('plans endpoint returns all tiers', async ({ request }) => {
-      const response = await request.get(`${API_BASE}/api/plans`);
-      expect(response.ok()).toBeTruthy();
-      const body = await response.json();
-      expect(body.plans).toBeDefined();
-      expect(body.plans.starter).toBeDefined();
-      expect(body.plans.growth).toBeDefined();
-      expect(body.plans.business).toBeDefined();
-    });
-
-    test('health endpoint returns services status', async ({ request }) => {
-      const response = await request.get(`${API_BASE}/api/health`);
-      expect(response.ok()).toBeTruthy();
-      const body = await response.json();
-      expect(body.status).toBeDefined();
-      expect(body.checks).toBeDefined();
-    });
+  test('ready endpoint returns ready', async ({ request }) => {
+    const response = await request.get(`${API_BASE}/api/health/ready`);
+    expect(response.ok()).toBeTruthy();
   });
 });

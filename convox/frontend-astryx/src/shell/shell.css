@@ -7,11 +7,29 @@
 }
 
 .ccx-page__title {
-  font-family: var(--font-family-heading, Inter, sans-serif);
-  font-size: 24px;
-  font-weight: 700;
-  color: var(--color-text-primary, #0a0a14);
+  font-family: var(--font-family-heading);
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 600;
+  color: var(--color-text-primary);
   margin: 0 0 4px;
+}
+
+/* Page header: title block left, primary action right (Mixpost PageHeader:
+   title left, actions right). Wraps on narrow viewports. */
+.ccx-page__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 8px;
+}
+
+@media (max-width: 768px) {
+  .ccx-page__head {
+    flex-direction: column;
+    align-items: stretch;
+  }
 }
 
 .ccx-shell__drawer-head {
@@ -35,6 +53,107 @@
   flex-direction: column;
   gap: 8px;
   padding: 4px 4px 10px;
+}
+
+/* ── AllPost chrome parity (Mixpost Default layout, verified 2026-12-08) ──
+   Structure: the bar's LEFT cell (240px = the sidebar column) holds
+   [logo / workspace name ▾]; the page name is the bar's true centre; the
+   right is the profile cluster. The left cell carries the divider on its
+   inline end so the SAME 1px line continues into the sidebar divider
+   below — one straight vertical line at x=240 (Mixpost: `border-e
+   border-border xl:aside`). The bar's border-b runs the full width and
+   meets the vertical line at the corner. The sidebar itself starts
+   directly with its content (no duplicated brand row). */
+[data-testid="shell-topnav"] {
+  position: relative; /* anchor for the dropdown panels */
+  height: var(--spacing-nav);
+  min-height: var(--spacing-nav);
+  margin-block: 0;
+  padding: 0 12px 0 0; /* end padding so the right cluster never touches the edge; the left cell stays flush at x=0 */
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-background-popover);
+  box-shadow: none; /* flat — no elevation, AllPost topbar is a plain bar */
+}
+
+[data-testid="shell-topnav"] .ccx-shell__top-left {
+  width: var(--sidebar-width);
+  min-width: var(--sidebar-width);
+  height: var(--spacing-nav);
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-inline: 12px;
+  border-inline-end: 1px solid var(--color-border);
+  flex-shrink: 0;
+  margin: 0;
+}
+
+/* The workspace name never stretches outside the 240px cell: Mixpost
+   truncates (`truncate font-semibold text-xs`) with the chevron-up-down
+   pinned after it. */
+[data-testid="shell-topnav"] .ccx-shell__top-left [data-testid="shell-workspace-switcher"] {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+[data-testid="shell-topnav"] .ccx-shell__top-left [data-testid="shell-workspace-switcher"] > *:first-child,
+[data-testid="shell-topnav"] .ccx-shell__top-left [data-testid="shell-workspace-switcher"] span {
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[data-testid="shell-topnav"] .ccx-shell__top-left [data-testid="shell-workspace-switcher"] {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* Page title: left-aligned after the workspace cell, regular weight,
+   body-size text (AllPost topnav is plain text, not a heading). */
+.ccx-shell__page-title {
+  display: inline-flex;
+  align-items: center;
+  margin-inline-start: 4px;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 400;
+  color: var(--color-text-primary);
+}
+
+/* Profile trigger: [chevron-up-down][avatar], no name text. */
+.ccx-shell__profile-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-text-secondary);
+}
+
+[data-testid="shell-sidenav"] {
+  width: var(--sidebar-width);
+  background: var(--color-background-popover);
+}
+
+/* Dropdown panels anchored to topbar triggers: the anchored popover sizes
+   itself against the trigger column, which collapses icon-only triggers
+   (44px) to an icon-only menu. AllPost menus are fixed-width panels. */
+[data-testid="shell-topnav"] .astryx-popover {
+  width: 260px;
+}
+
+/* The profile panel opens LEFTWARD from the bar's right edge (AllPost):
+   the anchor positioning otherwise extends it past the viewport. The
+   wrapper is the sibling of the profile trigger inside the end cluster. */
+[data-testid='shell-topnav'] div:has([data-testid='shell-profile-menu']) > [style*='position-anchor'] {
+  position: fixed !important;
+  position-area: none !important;
+  position-try-fallbacks: none !important;
+  left: auto !important;
+  right: 0 !important;
+  top: var(--spacing-nav) !important;
+  width: 260px !important;
+  min-width: 260px !important;
 }
 
 .ccx-shell__workspace-form {
@@ -67,4 +186,116 @@
   .ccx-thread__back {
     display: inline-flex;
   }
+}
+
+/* ── AllPost sidebar parity (Mixpost MenuItem/MenuGroupHeader) ─────────
+   Verified 2026-12-07 against vendor sources + live Custom theme.
+   - Item: 8px padding, -8px horizontal margin, 12px icon gap, square,
+     14px/500 primary label, 20px secondary icon, 200ms bg transition.
+   - Hover: neutral wash; selected: neutral-strong wash (Mixpost uses
+     black-alpha neutrals, NOT the green tint). aria-current="page" is the
+     stable selected hook (core sets it; atomic classes are obfuscated).
+   - Group header: 12px/500/secondary, 12px below, 24px above non-first.
+   Stable hooks only: testid container, role=group, aria-current. No core
+   class names referenced, so Astryx upgrades can't silently break this. */
+[data-testid="shell-sidenav"] a,
+[data-testid="shell-sidenav"] button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px;
+  margin-left: -8px;
+  margin-right: -8px;
+  border-radius: 0;
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 500;
+  color: var(--color-text-primary);
+  transition: background-color 200ms ease-in-out;
+}
+
+[data-testid="shell-sidenav"] a svg,
+[data-testid="shell-sidenav"] button svg {
+  color: var(--color-text-secondary);
+  flex-shrink: 0;
+}
+
+[data-testid="shell-sidenav"] a:hover,
+[data-testid="shell-sidenav"] button:hover {
+  background: var(--control-nav-hover);
+}
+
+[data-testid="shell-sidenav"] a[aria-current="page"],
+[data-testid="shell-sidenav"] button[aria-current="page"] {
+  background: var(--control-nav-active);
+}
+
+[data-testid="shell-sidenav"] div[role="group"] > span:first-child > span:first-child {
+  display: block;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-text-secondary);
+  margin: 0 0 12px;
+}
+
+[data-testid="shell-sidenav"] div[role="group"] + div[role="group"] {
+  margin-top: 24px;
+}
+/* Shell splash while the profile restores (deep-link admin gating). */
+.ccx-shell__loading {
+  position: fixed;
+  inset: 0;
+  background: var(--color-background-body);
+}
+
+/* Shell splash while the profile restores (deep-link admin gating). */
+.ccx-shell__loading {
+  position: fixed;
+  inset: 0;
+  background: var(--color-background-body);
+}
+
+/* Workspace switcher initial avatar (AllPost colored-initial style) */
+.ccx-shell__ws-avatar {
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-sm, 4px);
+  background: var(--color-primary-500);
+  color: var(--brand-white);
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+/* Profile menu header: name over email (AllPost) */
+.ccx-shell__profile-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+}
+
+.ccx-shell__profile-header-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.ccx-shell__profile-header-text strong {
+  font-size: 13px;
+  color: var(--color-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ccx-shell__profile-header-text span {
+  font-size: 11.5px;
+  color: var(--color-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

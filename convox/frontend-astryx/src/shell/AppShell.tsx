@@ -8,11 +8,9 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   AppShell,
   TopNav,
-  TopNavHeading,
   SideNav,
   SideNavSection,
   SideNavItem,
-  SideNavHeading,
   MobileNav,
   Button,
   TextInput,
@@ -24,33 +22,83 @@ import {
 } from '@astryxdesign/core';
 import { ChatBubbleLogo, CONVOX_WORDMARK } from '../brand/Logo';
 import { useAuth } from '../inbox/auth';
-import { api } from '../inbox/api';
+import { api, tokenPayload, setToken } from '../inbox/api';
 import { useHashRoute, routeByName, DEFAULT_ROUTE, type ShellRoute } from './router';
 import { usePageMeta } from './usePageMeta';
-import { visibleNavSections, isAdminRole } from './navigation';
+import { visibleNavSections, isAdminRole, isSuperAdminRole } from './navigation';
 import { pageFor } from './pages';
+import { ComposeConversationDialog } from './pages/ComposeConversation';
 import './shell.css';
+import './pages/pages.css';
 
 export interface ShellProps {
   mode: 'dark' | 'light';
   onToggleMode: () => void;
 }
 
-const strokeIcon = (children: React.ReactNode, size = 16) => (
+// Icons — the exact Heroicons (v2, 24 outline, stroke 1.5) AllPost ships.
+// Mixpost renders these at 20px (size-5) in nav items and menus with
+// text-fg-neutral-secondary; the separator slash is Mixpost's own mark.
+const strokeIcon = (children: React.ReactNode, size = 20) => (
   <svg
     width={size}
     height={size}
     viewBox="0 0 24 24"
     fill="none"
     stroke="currentColor"
-    strokeWidth="2"
+    strokeWidth="1.5"
     strokeLinecap="round"
     strokeLinejoin="round"
     aria-hidden="true"
+    focusable="false"
   >
     {children}
   </svg>
 );
+
+function SlashSeparatorIcon() {
+  return strokeIcon(<path d="m9 20.247 6-16.5" />, 16);
+}
+
+function ChevronDownMiniIcon() {
+  return strokeIcon(<path d="M5.22 8.22a.75.75 0 0 1 1.06 0L10 11.94l3.72-3.72a.75.75 0 1 1 1.06 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L5.22 9.28a.75.75 0 0 1 0-1.06Z" />, 16);
+}
+
+function ChevronUpDownIcon() {
+  return strokeIcon(<path d="M8.25 15 12 18.75 15.75 15m-7.5-6L12 5.25 15.75 9" />, 16);
+}
+
+function PlusIcon() {
+  return strokeIcon(<path d="M12 4.5v15m7.5-7.5h-15" />);
+}
+
+
+
+/* Icons below are the EXACT paths from the AllPost vendor bundle. */
+function CreditCardIcon() {
+  return strokeIcon(<path d="M2.5 4A1.5 1.5 0 0 0 1 5.5V6h18v-.5A1.5 1.5 0 0 0 17.5 4h-15ZM19 8.5H1v6A1.5 1.5 0 0 0 2.5 16h15a1.5 1.5 0 0 0 1.5-1.5v-6ZM3 13.25a.75.75 0 0 1 .75-.75h1.5a.75.75 0 0 1 0 1.5h-1.5a.75.75 0 0 1-.75-.75Zm4.75-.75a.75.75 0 0 0 0 1.5h3.5a.75.75 0 0 0 0-1.5h-3.5Z" />);
+}
+
+function CogIcon() {
+  return strokeIcon(<path d="M7.84 1.804A1 1 0 0 1 8.82 1h2.36a1 1 0 0 1 .98.804l.331 1.652a6.993 6.993 0 0 1 1.929 1.115l1.598-.54a1 1 0 0 1 1.186.447l1.18 2.044a1 1 0 0 1-.205 1.251l-1.267 1.113a7.047 7.047 0 0 1 0 2.228l1.267 1.113a1 1 0 0 1 .206 1.25l-1.18 2.045a1 1 0 0 1-1.187.447l-1.598-.54a6.993 6.993 0 0 1-1.929 1.115l-.33 1.652a1 1 0 0 1-.98.804H8.82a1 1 0 0 1-.98-.804l-.331-1.652a6.993 6.993 0 0 1-1.929-1.115l-1.598.54a1 1 0 0 1-1.186-.447l-1.18-2.044a1 1 0 0 1 .205-1.251l1.267-1.114a7.05 7.05 0 0 1 0-2.227L1.821 7.773a1 1 0 0 1-.206-1.25l1.18-2.045a1 1 0 0 1 1.187-.447l1.598.54A6.992 6.992 0 0 1 7.51 3.456l.33-1.652ZM10 13a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z" />);
+}
+
+
+function DocSearchIcon() {
+  return strokeIcon(<path d="M19.5 14.25v-2.625a3.375 3.375 0 0 0-3.375-3.375h-1.5A1.125 1.125 0 0 1 13.5 7.125v-1.5a3.375 3.375 0 0 0-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 0 0-9-9Z" />);
+}
+
+function PuzzleIcon() {
+  return strokeIcon(<path d="M13.5 16.875h3.375m0 0h3.375m-3.375 0V13.5m0 3.375v3.375M6 10.5h2.25a2.25 2.25 0 0 0 2.25-2.25V6a2.25 2.25 0 0 0-2.25-2.25H6A2.25 2.25 0 0 0 3.75 6v2.25A2.25 2.25 0 0 0 6 10.5Zm0 9.75h2.25A2.25 2.25 0 0 0 10.5 18v-2.25a2.25 2.25 0 0 0-2.25-2.25H6a2.25 2.25 0 0 0-2.25 2.25V18A2.25 2.25 0 0 0 6 20.25Zm9.75-9.75H18a2.25 2.25 0 0 0 2.25-2.25V6A2.25 2.25 0 0 0 18 3.75h-2.25A2.25 2.25 0 0 0 13.5 6v2.25a2.25 2.25 0 0 0 2.25 2.25Z" />);
+}
+
+function AdminConsoleIcon() {
+  return strokeIcon(<path d="M4 16.5v-13h-.25a.75.75 0 0 1 0-1.5h12.5a.75.75 0 0 1 0 1.5H16v13h.25a.75.75 0 0 1 0 1.5h-3.5a.75.75 0 0 1-.75-.75v-2.5a.75.75 0 0 0-.75-.75h-2.5a.75.75 0 0 0-.75.75v2.5a.75.75 0 0 1-.75.75h-3.5a.75.75 0 0 1 0-1.5H4Zm3-11a.5.5 0 0 1 .5-.5h1a.5.5 0 0 1 .5.5v1a.5.5 0 0 1-.5.5h-1a.5.5 0 0 1-.5-.5v-1ZM7.5 9a.5.5 0 0 0-.5.5v1a.5.5 0 0 0 .5.5h1a.5.5 0 0 0 .5-.5v-1a.5.5 0 0 0-.5-.5h-1ZM11 5.5a.5.5 0 0 1 .5-.5h1a.5.5 0 0 1 .5.5v1a.5.5 0 0 1-.5.5h-1a.5.5 0 0 1-.5-.5v-1Zm.5 3.5a.5.5 0 0 0-.5.5v1a.5.5 0 0 0 .5.5h1a.5.5 0 0 0 .5-.5v-1a.5.5 0 0 0-.5-.5h-1Z" />);
+}
+
+function SignOutIcon() {
+  return strokeIcon(<path d="M3 4.25A2.25 2.25 0 0 1 5.25 2h5.5A2.25 2.25 0 0 1 13 4.25v2a.75.75 0 0 1-1.5 0v-2a.75.75 0 0 0-.75-.75h-5.5a.75.75 0 0 0-.75.75v11.5c0 .414.336.75.75.75h5.5a.75.75 0 0 0 .75-.75v-2a.75.75 0 0 1 1.5 0v2A2.25 2.25 0 0 1 10.75 18h-5.5A2.25 2.25 0 0 1 3 15.75V4.25Z" />);
+}
 
 function SunIcon() {
   return strokeIcon(
@@ -72,17 +120,14 @@ function MoonIcon() {
   return strokeIcon(<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />);
 }
 
-function PlusIcon() {
-  return strokeIcon(<><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></>);
-}
 
-function ChevronDownIcon() {
-  return strokeIcon(<path d="M6 9l6 6 6-6" />, 14);
-}
 
-function CheckIcon() {
-  return strokeIcon(<path d="M20 6L9 17l-5-5" />);
-}
+
+
+
+
+
+
 
 /** Open-conversation count for the Inbox nav badge (LibreDesk-style queue
  * counts). Best-effort: a failed fetch simply renders no badge. */
@@ -170,31 +215,21 @@ function ThemeToggle({ mode, onToggleMode }: { mode: 'dark' | 'light'; onToggleM
   );
 }
 
-function ProfileMenu() {
-  const { user, logout } = useAuth();
-  const name = user?.displayName || user?.email || 'Agent';
-  const email = user?.email ?? '';
-
-  return (
-    <DropdownMenu
-      data-testid="shell-profile-menu"
-      menuWidth={240}
-      button={{
-        label: name,
-        icon: <Avatar name={name} size="sm" />,
-        variant: 'ghost',
-      }}
-    >
-      <DropdownMenuItem label={email} isDisabled />
-      <DropdownMenuDivider />
-      <DropdownMenuItem label="Sign out" variant="destructive" onClick={logout} />
-    </DropdownMenu>
-  );
+/** Workspace menu — AllPost topbar-left (sequence + icons from the live
+ *  screenshots): [workspace header] Settings, Subscription, then
+ *  "Switch workspaces" + the workspace list, then "Create workspace". */
+/** Top-left label: the workspace name normally, the console name while a
+ *  console page is open (AllPost: 'Admin Console' in the top-left). */
+function consoleLabel(routeName: string, wsName: string): string {
+  if (routeName === 'super' || routeName.startsWith('admin')) return 'Admin Console';
+  if (routeName === 'enterprise') return 'Enterprise Console';
+  return wsName;
 }
 
-function WorkspaceSwitcher() {
+function WorkspaceMenu({ routeName }: { routeName: string }) {
   const { user, createWorkspace } = useAuth();
-  const wsName = user?.accountName || 'Workspace';
+  const { navigate } = useHashRoute();
+  const wsName = consoleLabel(routeName, user?.accountName || 'Workspace');
   const [open, setOpen] = useState(false);
   const [prompting, setPrompting] = useState(false);
   const [name, setName] = useState('');
@@ -221,11 +256,23 @@ function WorkspaceSwitcher() {
         label: wsName,
         size: 'sm',
         variant: 'ghost',
-        endContent: <ChevronDownIcon />,
+        endContent: <ChevronDownMiniIcon />,
       }}
     >
-      <DropdownMenuItem label={wsName} icon={<CheckIcon />} isDisabled />
+      {(routeName === 'super' || routeName === 'enterprise') && (
+        <DropdownMenuItem label="Back to workspace" onClick={() => navigate('/inbox')} data-testid="shell-menu-back" />
+      )}
       <DropdownMenuDivider />
+      <DropdownMenuItem label="Settings" icon={<CogIcon />} onClick={() => navigate('/workspace')} data-testid="shell-menu-settings" />
+      <DropdownMenuItem label="Subscription" icon={<CreditCardIcon />} onClick={() => navigate('/workspace?section=subscription')} data-testid="shell-menu-billing" />
+      <DropdownMenuDivider />
+      <DropdownMenuItem label="Switch workspaces" isDisabled />
+      <DropdownMenuItem
+        label={wsName}
+        icon={<span className="ccx-shell__ws-avatar" aria-hidden="true">{wsName.charAt(0).toUpperCase()}</span>}
+        onClick={() => setOpen(false)}
+        data-testid="shell-menu-current-workspace"
+      />
       {prompting ? (
         <div className="ccx-shell__workspace-form" data-testid="shell-workspace-create">
           <TextInput
@@ -244,14 +291,114 @@ function WorkspaceSwitcher() {
           <Button label="Create workspace" variant="primary" size="sm" onClick={() => void submit()} />
         </div>
       ) : (
-        <DropdownMenuItem label="Add new workspace" icon={<PlusIcon />} hasCloseOnSelect={false} onClick={() => setPrompting(true)} />
+        <DropdownMenuItem
+          label="Create workspace"
+          icon={<PlusIcon />}
+          hasCloseOnSelect={false}
+          onClick={() => setPrompting(true)}
+          className="ccx-menu-create"
+          data-testid="shell-menu-create-workspace"
+        />
       )}
     </DropdownMenu>
   );
 }
 
+/** Profile menu — AllPost topbar-right (sequence + icons from the live
+ *  screenshots): [avatar + name + email header] Admin Console, My Settings,
+ *  API, Integrations, Sign Out. Trigger is [chevron][avatar] — no name. */
+function ProfileMenu() {
+  const { user, logout } = useAuth();
+  const { navigate } = useHashRoute();
+  const name = user?.displayName || user?.email || 'Agent';
+  const email = user?.email ?? '';
+  const isSuperAdmin = isSuperAdminRole(user?.role);
+  const impersonation = useImpersonation();
+
+  return (
+    <DropdownMenu
+      data-testid="shell-profile-menu"
+      menuWidth={250}
+      button={{
+        // icon-only: the chevron sits left of the avatar, no name text
+        label: name,
+        isIconOnly: true,
+        variant: 'ghost',
+        icon: (
+          <span className="ccx-shell__profile-trigger" aria-hidden="true">
+            <ChevronUpDownIcon />
+            <Avatar name={name} size="sm" />
+          </span>
+        ),
+      }}
+    >
+      {/* AllPost header: name, then email underneath */}
+      <div className="ccx-shell__profile-header" data-testid="shell-menu-profile-header">
+        <Avatar name={name} size="md" />
+        <span className="ccx-shell__profile-header-text">
+          <strong>{name}</strong>
+          <span>{email}</span>
+        </span>
+      </div>
+      {/* Mixpost parity: impersonating badge right under the identity (their
+          warning Badge), plus stop-impersonating as the LAST item so Sign Out
+          stays logout-only. */}
+      {impersonation.email && (
+        <div className="ccx-shell__impersonating" data-testid="shell-menu-impersonating">
+          <span className="ccx-shell__impersonating-badge">Impersonating</span>
+          <span className="ccx-shell__impersonating-email">{impersonation.email}</span>
+        </div>
+      )}
+      <DropdownMenuDivider />
+      {isSuperAdmin && (
+        <DropdownMenuItem label="Admin Console" icon={<AdminConsoleIcon />} onClick={() => navigate('/super')} data-testid="shell-menu-admin" />
+      )}
+      {isSuperAdmin && (
+        <DropdownMenuItem label="Enterprise Console" icon={<PuzzleIcon />} onClick={() => navigate('/enterprise')} data-testid="shell-menu-enterprise" />
+      )}
+      {/* My Settings = USER settings (profile + password), not workspace */}
+      <DropdownMenuItem label="My Settings" icon={<CogIcon />} onClick={() => navigate('/my-settings')} data-testid="shell-menu-my-settings" />
+      <DropdownMenuItem label="API" icon={<DocSearchIcon />} onClick={() => navigate('/api')} data-testid="shell-menu-api" />
+      <DropdownMenuItem label="Integrations" icon={<PuzzleIcon />} onClick={() => navigate('/integrations')} data-testid="shell-menu-integrations" />
+      {impersonation.email && (
+        <DropdownMenuItem label="Stop impersonating" icon={<SignOutIcon />} onClick={impersonation.exit} data-testid="shell-menu-stop-impersonation" />
+      )}
+      <DropdownMenuDivider />
+      <DropdownMenuItem label="Sign Out" variant="destructive" icon={<SignOutIcon />} onClick={logout} />
+    </DropdownMenu>
+  );
+}
+
+const IMPERSONATION_PREV_KEY = 'convox_prev_token';
+
+/** True when the current session token is an impersonation session
+ *  (issued by the super admin console; audited with impersonatedBy). */
+function useImpersonation(): { email: string | null; exit: () => void } {
+  const payload = tokenPayload();
+  const email = typeof payload?.email === 'string' ? payload.email : null;
+  const impersonating = payload != null && 'impersonatedBy' in payload;
+  const exit = () => {
+    try {
+      const prev = localStorage.getItem(IMPERSONATION_PREV_KEY);
+      if (prev) {
+        localStorage.removeItem(IMPERSONATION_PREV_KEY);
+        setToken(prev);
+      } else {
+        setToken(null);
+      }
+    } catch {
+      setToken(null);
+    }
+    window.location.hash = '#/inbox';
+    window.location.reload();
+  };
+  return { email: impersonating ? email : null, exit };
+}
+
 export function Shell({ mode, onToggleMode }: ShellProps) {
   const { user } = useAuth();
+  const impersonation = useImpersonation();
+  const [composeOpen, setComposeOpen] = useState(false);
   const { path, navigate } = useHashRoute();
   const openConversations = useOpenConversationCount();
   const counts = useMemo(() => {
@@ -264,31 +411,65 @@ export function Shell({ mode, onToggleMode }: ShellProps) {
   let route: ShellRoute = routeByName(routeName);
   // Route-level role gating (least privilege): admin-only pages fall back to
   // the inbox for non-admin roles, matching the nav menu gating.
-  const adminOnly = ['teams', 'channels', 'templates', 'canned', 'labels', 'knowledge', 'csat', 'settings', 'billing'].includes(route.name);
+  const adminOnly = ['teams', 'channels', 'templates', 'canned', 'labels', 'knowledge', 'csat', 'settings', 'billing', 'services', 'super', 'workspace'].includes(route.name);
   const isAdmin = isAdminRole(user?.role);
   if (adminOnly && !isAdmin) {
     route = routeByName(DEFAULT_ROUTE);
+  }
+  // Super-admin-only pages bounce non-super-admins with a clear notice
+  // instead of an API 403 (Services / Super Admin console).
+  if (['services', 'super', 'enterprise', 'integrations'].includes(route.name) && !isSuperAdminRole(user?.role)) {
+    route = { ...routeByName(DEFAULT_ROUTE) };
   }
   usePageMeta(route.title, route.description);
 
   // A role-gated nav item may be hidden for the current role; fall back to the
   // inbox route when the hash points at a hidden/unknown page.
   useEffect(() => {
+    if (!user) return; // hold the redirect until the profile restores
     if (route.name === routeName) return;
     navigate(`#/${route.name}`);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [routeName, route.name]);
+  }, [routeName, route.name, user]);
 
   const Page = pageFor(route.name);
 
+  // Deep-link gate: the profile restores asynchronously after boot. Gating
+  // admin routes before it resolves would bounce every direct admin load to
+  // the inbox. Placed AFTER every hook so the render order stays stable.
+  if (!user) {
+    return <div className="ccx-shell__loading" data-testid="shell-loading" aria-busy="true" />;
+  }
+
   return (
+    <>
+    {impersonation.email && (
+      <div className="ccx-impersonation-banner" data-testid="impersonation-banner">
+        <span>
+          Impersonating <strong>{impersonation.email}</strong> — actions are audited against your super admin account.
+        </span>
+        <Button label="Exit impersonation" variant="ghost" size="sm" onClick={impersonation.exit} data-testid="impersonation-exit" />
+      </div>
+    )}
     <AppShell
       height="fill"
       contentPadding={0}
+      // variant="section": nav areas get the surface background and the
+      // 1px --color-border dividers (sidebar | body, bar | content) — the
+      // classic AllPost chrome instead of the seamless default.
+      variant="section"
       topNav={
         <TopNav
           label="Top navigation"
-          heading={<TopNavHeading heading={route.title} />}
+          data-testid="shell-topnav"
+          heading={
+            <div className="ccx-shell__top-left">
+              <ChatBubbleLogo size={20} />
+              <SlashSeparatorIcon />
+              <WorkspaceMenu routeName={path.replace(/^\//, '')} />
+            </div>
+          }
+          startContent={<span className="ccx-shell__page-title">{route.title}</span>}
           endContent={
             <>
               <ThemeToggle mode={mode} onToggleMode={onToggleMode} />
@@ -299,18 +480,8 @@ export function Shell({ mode, onToggleMode }: ShellProps) {
       }
       sideNav={
         <SideNav
-          header={
-            <div className="ccx-shell__side-head">
-              <SideNavHeading
-                icon={<ChatBubbleLogo size={20} />}
-                heading="ConvoCX"
-                headingHref="#/inbox"
-              />
-              <WorkspaceSwitcher />
-            </div>
-          }
-          topContent={<SideActions onNewConversation={() => navigate('#/inbox')} />}
           data-testid="shell-sidenav"
+          topContent={<SideActions onNewConversation={() => setComposeOpen(true)} />}
         >
           <NavContent currentPath={path} counts={counts} />
         </SideNav>
@@ -332,7 +503,7 @@ export function Shell({ mode, onToggleMode }: ShellProps) {
             width={320}
             data-testid="shell-mobile-nav"
           >
-            <SideActions onNewConversation={() => navigate('#/inbox')} />
+            <SideActions onNewConversation={() => setComposeOpen(true)} />
             <NavContent currentPath={path} counts={counts} />
           </MobileNav>
         ),
@@ -340,5 +511,7 @@ export function Shell({ mode, onToggleMode }: ShellProps) {
     >
       <Page mode={mode} onToggleMode={onToggleMode} />
     </AppShell>
+    <ComposeConversationDialog open={composeOpen} onOpenChange={setComposeOpen} />
+    </>
   );
 }

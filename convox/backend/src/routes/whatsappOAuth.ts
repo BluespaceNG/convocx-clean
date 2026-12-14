@@ -10,9 +10,12 @@ import {
   validateWhatsAppPhoneNumber,
   listWhatsAppPhoneNumbers,
   listWhatsAppTemplates,
+  createWhatsAppTemplate,
+  deleteWhatsAppTemplate,
   isWhatsAppConfigured,
 } from '../services/whatsapp';
 import { encryptCredentials, decryptCredentials } from '../utils/crypto';
+import { upsertOAuthChannel } from '../services/channelUpsert';
 // LEGAL: native channels only - external inbox provider removed.
 
 // WhatsApp Meta Cloud API connect (PRD v6.1 FR-3.2.3, D4). ConvoCX owns the
@@ -65,15 +68,50 @@ whatsappOAuthRouter.post('/whatsapp/embedded/connect', authMiddleware(true), asy
       channelName?: string;
     };
 
-    if (!wabaId || !systemUserAccessToken) {
-      res.status(422).json({ error: 'wabaId and systemUserAccessToken are required' });
+    // WABA id: the popup session provides it. When only the phone number id
+    // is known (manual finish), there is NO Graph edge from a phone number
+    // back to its WABA (the whatsapp_business_account field does not exist),
+    // so connect PNID-only: validate the number itself and store wabaId as
+    // '' — sends/webhooks key off phoneNumberId; template listing (which
+    // needs the WABA) degrades gracefully until the WABA id is supplied.
+    const wabaIdResolved = wabaId ?? '';
+    let pnVerifiedName: string | undefined;
+    if (!wabaIdResolved && phoneNumberId) {
+      try {
+        const token = systemUserAccessToken || process.env.WHATSAPP_SYSTEM_USER_TOKEN || '';
+        const pnRes = await fetch(`https://graph.facebook.com/v21.0/${phoneNumberId}?fields=display_phone_number,verified_name,status,platform_type&access_token=${encodeURIComponent(token)}`, { signal: AbortSignal.timeout(15_000) });
+        const json = (await pnRes.json().catch(() => ({}))) as { display_phone_number?: string; verified_name?: string; status?: string; error?: { message?: string } };
+        if (json.error?.message) {
+          res.status(422).json({ error: `Phone number lookup failed: ${json.error.message}`, code: 'WHATSAPP_PHONE_INVALID' });
+          return;
+        }
+        pnVerifiedName = json.verified_name;
+        if (!phoneNumber && json.display_phone_number) {
+          (req.body as { phoneNumber?: string }).phoneNumber = json.display_phone_number;
+        }
+      } catch {
+        // network hiccup — fall through; phone validation below also probes
+      }
+    }
+    if (!wabaIdResolved && !phoneNumberId) {
+      res.status(422).json({ error: 'wabaId or phoneNumberId is required' });
+      return;
+    }
+    // Token: the popup session flow omits it — the backend holds a system
+    // user token (WHATSAPP_SYSTEM_USER_TOKEN) so the browser never pastes one.
+    const systemToken = systemUserAccessToken || process.env.WHATSAPP_SYSTEM_USER_TOKEN || '';
+    if (!systemToken) {
+      res.status(422).json({ error: 'No WhatsApp system user token configured (WHATSAPP_SYSTEM_USER_TOKEN) and none supplied', code: 'WHATSAPP_TOKEN_MISSING' });
       return;
     }
 
     // Validate the WABA token against the Graph API (hard-fail on definitive
     // rejection; proceed on network failure and store the channel as
-    // unverified for the user to retry via reconnect).
-    const waba = await validateWhatsAppWaba(wabaId, systemUserAccessToken);
+    // unverified for the user to retry via reconnect). PNID-only connects
+    // skip this — the phone-number probe above is the validation.
+    const waba = wabaIdResolved
+      ? await validateWhatsAppWaba(wabaIdResolved, systemToken)
+      : { valid: true, reachable: true, name: pnVerifiedName ?? '', id: '' };
     if (!waba.valid && waba.reachable) {
       res.status(422).json({ error: waba.error || 'WABA token is invalid', code: 'WHATSAPP_WABA_INVALID' });
       return;
@@ -83,7 +121,7 @@ whatsappOAuthRouter.post('/whatsapp/embedded/connect', authMiddleware(true), asy
     let resolvedPhoneNumberId = phoneNumberId;
     let resolvedPhoneNumber = phoneNumber;
     if (!resolvedPhoneNumberId) {
-      const numbers = await listWhatsAppPhoneNumbers(wabaId, systemUserAccessToken);
+      const numbers = await listWhatsAppPhoneNumbers(wabaIdResolved, systemToken);
       if (numbers.length === 0) {
         res.status(422).json({ error: 'No WhatsApp phone number is attached to this WABA. Add one in Meta Business Manager first.' });
         return;
@@ -94,7 +132,7 @@ whatsappOAuthRouter.post('/whatsapp/embedded/connect', authMiddleware(true), asy
 
     // Validate the phone number id pair when provided explicitly.
     if (phoneNumberId && phoneNumberId === resolvedPhoneNumberId) {
-      const validation = await validateWhatsAppPhoneNumber(resolvedPhoneNumberId, systemUserAccessToken);
+      const validation = await validateWhatsAppPhoneNumber(resolvedPhoneNumberId, systemToken);
       if (!validation.valid && validation.reachable) {
         res.status(422).json({ error: validation.error || 'Phone number is invalid', code: 'WHATSAPP_PHONE_INVALID' });
         return;
@@ -103,16 +141,16 @@ whatsappOAuthRouter.post('/whatsapp/embedded/connect', authMiddleware(true), asy
     }
 
     const credentials: Record<string, string> = {
-      accessToken: systemUserAccessToken,
-      phoneNumberId: resolvedPhoneNumberId,
+      accessToken: systemToken,
+      phoneNumberId: resolvedPhoneNumberId ?? '',
       phoneNumber: resolvedPhoneNumber || '',
-      businessAccountId: wabaId,
+      businessAccountId: wabaIdResolved,
       displayPhoneNumber: resolvedPhoneNumber || '',
-      wabaId,
+      wabaId: wabaIdResolved,
       businessName: businessName || waba.name || '',
     };
 
-    const name = channelName || `WhatsApp — ${businessName || waba.name || resolvedPhoneNumber || wabaId}`;
+    const name = channelName || `WhatsApp — ${businessName || waba.name || resolvedPhoneNumber || wabaIdResolved}`;
 
     const encryptedCredentials = encryptCredentials(credentials);
 
@@ -120,28 +158,24 @@ whatsappOAuthRouter.post('/whatsapp/embedded/connect', authMiddleware(true), asy
     // with app.workspace_id / app.user_id GUCs set for this request; reuse it
     // directly so channel writes are visible to the tenant and never leak.
     const client = req.db ?? (req.app.locals.pg as Pool);
-    await client.query(
-      `INSERT INTO channels (name, platform, platform_metadata, credentials, is_active, connection_status, account_id, workspace_id)
-       VALUES ($1, $2, $3, $4, true, $5, $6, $7)
-       RETURNING id`,
-      [
-        name,
-        'whatsapp',
-        JSON.stringify({
-          oauth: true,
-          embedded: true,
-          platform: 'whatsapp',
-          wabaId,
-          businessName: businessName || waba.name,
-          phoneNumber: resolvedPhoneNumber,
-          phoneNumberId: resolvedPhoneNumberId,
-        }),
-        JSON.stringify(encryptedCredentials),
-        'connected',
-        auth.accountId,
-        auth.workspaceId,
-      ],
-    );
+    await upsertOAuthChannel({
+      client,
+      accountId: auth.accountId,
+      workspaceId: auth.workspaceId,
+      platform: 'whatsapp',
+      name,
+      metadata: {
+        oauth: true,
+        embedded: true,
+        platform: 'whatsapp',
+        wabaId,
+        businessName: businessName || waba.name,
+        phoneNumber: resolvedPhoneNumber,
+        phoneNumberId: resolvedPhoneNumberId,
+      },
+      encryptedCredentials,
+      identityKey: 'phoneNumberId',
+    });
 
     // LEGAL: native-only channels. No external inbox provisioning.
 
@@ -182,5 +216,78 @@ whatsappOAuthRouter.get('/whatsapp/:channelId/templates', authMiddleware(true), 
   } catch (err: any) {
     logger.error({ err }, 'Failed to list WhatsApp templates');
     res.status(502).json({ error: err.message || 'Failed to list WhatsApp templates' });
+  }
+});
+
+// POST /whatsapp/:channelId/templates — create a template on the connected
+// WABA. Meta reviews it; approval status shows up in GET templates (PENDING →
+// APPROVED/REJECTED), so the UI can show it without visiting Meta developers.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+whatsappOAuthRouter.post('/whatsapp/:channelId/templates', authMiddleware(true), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const auth = req.auth!;
+    const pg: Db = req.db ?? (req.app.locals.pg as Pool);
+    const channelResult = await pg.query<{ credentials: Record<string, unknown>; platform_metadata: Record<string, unknown> }>(
+      'SELECT credentials, platform_metadata FROM channels WHERE id = $1 AND account_id = $2 AND workspace_id = $3',
+      [req.params.channelId, auth.accountId, auth.workspaceId ?? null],
+    );
+    if (channelResult.rows.length === 0) {
+      res.status(404).json({ error: 'Channel not found' });
+      return;
+    }
+    const creds = decryptCredentials(channelResult.rows[0].credentials) as Record<string, string>;
+    const wabaId = creds.wabaId || creds.businessAccountId || (channelResult.rows[0].platform_metadata?.wabaId as string | undefined);
+    if (!wabaId || !creds.accessToken) {
+      res.status(400).json({ error: 'Channel is missing WABA credentials' });
+      return;
+    }
+    const { name, category = 'UTILITY', language = 'en_US', body, header, footer, example } = req.body as {
+      name?: string; category?: string; language?: string; body?: string; header?: string; footer?: string; example?: string;
+    };
+    if (!name || !body) {
+      res.status(422).json({ error: 'Template name and body are required' });
+      return;
+    }
+    const template = await createWhatsAppTemplate(wabaId, creds.accessToken, {
+      name: name.toLowerCase().replace(/[^a-z0-9_]/g, '_'),
+      category,
+      language,
+      bodyText: body,
+      headerText: header,
+      footerText: footer,
+      exampleText: example,
+    });
+    res.status(201).json({ template });
+  } catch (err: any) {
+    logger.error({ err }, 'Failed to create WhatsApp template');
+    res.status(502).json({ error: err.message || 'Failed to create WhatsApp template' });
+  }
+});
+
+// DELETE /whatsapp/:channelId/templates/:name — delete a template on the WABA.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+whatsappOAuthRouter.delete('/whatsapp/:channelId/templates/:name', authMiddleware(true), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const auth = req.auth!;
+    const pg: Db = req.db ?? (req.app.locals.pg as Pool);
+    const channelResult = await pg.query<{ credentials: Record<string, unknown>; platform_metadata: Record<string, unknown> }>(
+      'SELECT credentials, platform_metadata FROM channels WHERE id = $1 AND account_id = $2 AND workspace_id = $3',
+      [req.params.channelId, auth.accountId, auth.workspaceId ?? null],
+    );
+    if (channelResult.rows.length === 0) {
+      res.status(404).json({ error: 'Channel not found' });
+      return;
+    }
+    const creds = decryptCredentials(channelResult.rows[0].credentials) as Record<string, string>;
+    const wabaId = creds.wabaId || creds.businessAccountId || (channelResult.rows[0].platform_metadata?.wabaId as string | undefined);
+    if (!wabaId || !creds.accessToken) {
+      res.status(400).json({ error: 'Channel is missing WABA credentials' });
+      return;
+    }
+    const result = await deleteWhatsAppTemplate(wabaId, creds.accessToken, req.params.name);
+    res.json(result);
+  } catch (err: any) {
+    logger.error({ err }, 'Failed to delete WhatsApp template');
+    res.status(502).json({ error: err.message || 'Failed to delete WhatsApp template' });
   }
 });

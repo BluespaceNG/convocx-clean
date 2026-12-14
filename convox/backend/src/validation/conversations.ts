@@ -14,6 +14,10 @@ export const sendMessageSchema = z.object({
   body: z.string().max(10000).optional(),
   content: z.string().max(10000).optional(),
   attachments: z.array(attachmentSchema).max(MAX_ATTACHMENTS).optional(),
+  isPrivate: z.boolean().optional(),
+  subject: z.string().max(500).optional(),
+  cc: z.string().max(2000).optional(),
+  bcc: z.string().max(2000).optional(),
 }).refine(
   (data) =>
     (data.body !== undefined && data.body.trim().length > 0) ||
@@ -28,4 +32,5 @@ export const updateConversationSchema = z.object({
   assigned_to: z.string().uuid().nullable().optional(),
   is_archived: z.boolean().optional(),
   is_starred: z.boolean().optional(),
+  is_pinned: z.boolean().optional(),
 });

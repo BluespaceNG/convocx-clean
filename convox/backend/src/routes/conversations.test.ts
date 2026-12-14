@@ -27,6 +27,16 @@ vi.mock('../middleware/auth', () => ({
   },
 }));
 
+vi.mock('../services/metaGraph', () => ({
+  sendMessengerMessage: vi.fn(),
+  sendInstagramMessage: vi.fn(),
+}));
+
+vi.mock('../utils/crypto', () => ({
+  decryptCredentials: vi.fn(),
+  encryptCredentials: vi.fn(),
+}));
+
 vi.mock('../config/logger', () => ({
   logger: {
     error: vi.fn(),
@@ -314,15 +324,19 @@ describe('GET /api/conversations', () => {
     expect(mockListLocalConversations).toHaveBeenCalled();
   });
 
-  it('handles native listing errors gracefully', async () => {
+  it('handles native listing errors gracefully (stable contract, never raw driver text)', async () => {
     mockListLocalConversations.mockRejectedValue(new Error('Service unavailable'));
 
     const app = await createApp();
     const res = await request(app)
       .get('/api/conversations');
 
+    // B-3.1 never-500 contract: only genuine crashes 500, and then with a
+    // stable code + message (the raw driver text stays in server logs).
     expect(res.status).toBe(500);
-    expect(res.body.error).toContain('Service unavailable');
+    expect(res.body.error).toBe('Could not load conversations — please retry.');
+    expect(res.body.code).toBe('CONVERSATIONS_UNAVAILABLE');
+    expect(res.body.error).not.toContain('Service unavailable');
   });
 });
 
@@ -628,5 +642,166 @@ describe('POST /:id/star', () => {
       .post('/api/conversations/convo-1/star');
 
     expect(res.status).toBe(404);
+  });
+});
+
+describe('POST /:id/messages — borrowed channels (B-2 bridge)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  const borrowedRow = {
+    id: 'ch-borrowed',
+    platform: 'facebook',
+    credentials: {},
+    platform_metadata: { borrowed: true, mixpostAccountUuid: 'a-1', mixpostProvider: 'facebook_page' },
+  };
+
+  it('accepts outbound on a borrowed channel (202 queued, never 500)', async () => {
+    mockLocalGetConversation.mockResolvedValue({
+      id: 'convo-b1',
+      account_id: 'test-account-id',
+      channel_id: 'ch-borrowed',
+      channel_name: 'Bluespace',
+      participant_data: {},
+    });
+    mockLocalSendMessage.mockResolvedValue({
+      id: 'msg-1',
+      body: 'Hello borrowed world',
+      created_at: new Date().toISOString(),
+    });
+    const pgQuery = vi.fn().mockResolvedValue({ rows: [borrowedRow] });
+    const redisPublish = vi.fn().mockResolvedValue(1);
+
+    const app = await createApp();
+    app.locals.pg = { query: pgQuery };
+    app.locals.redis = { publish: redisPublish };
+
+    const res = await request(app)
+      .post('/api/conversations/convo-b1/messages')
+      .send({ body: 'Hello borrowed world' });
+
+    expect(res.status).toBe(202);
+    expect(res.body.bridgeStatus).toBe('queued');
+    expect(pgQuery).toHaveBeenCalledWith(
+      expect.stringContaining('SELECT id, platform, credentials, platform_metadata FROM channels'),
+      expect.anything(),
+    );
+  });
+
+  it('422s when the borrow link is broken (re-link instead of 500)', async () => {
+    mockLocalGetConversation.mockResolvedValue({
+      id: 'convo-b2',
+      account_id: 'test-account-id',
+      channel_id: 'ch-broken',
+      participant_data: {},
+    });
+    const pgQuery = vi.fn().mockResolvedValue({
+      rows: [{ ...borrowedRow, id: 'ch-broken', platform_metadata: { borrowed: true } }],
+    });
+    const app = await createApp();
+    app.locals.pg = { query: pgQuery };
+    app.locals.redis = { publish: vi.fn().mockResolvedValue(1) };
+
+    const res = await request(app)
+      .post('/api/conversations/convo-b2/messages')
+      .send({ body: 'hi' });
+
+    expect(res.status).toBe(422);
+    expect(res.body.code).toBe('BORROW_LINK_MISSING');
+  });
+});
+
+describe('POST /:id/messages — native Meta channels (Send API)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  const metaRow = {
+    id: 'ch-meta',
+    platform: 'facebook',
+    credentials: { _enc: 'cipher-blob' },
+    platform_metadata: { pageId: '157396355175587' },
+  };
+
+  it('sends via Messenger Send API and persists with the message id', async () => {
+    mockLocalGetConversation.mockResolvedValue({
+      id: 'convo-m1',
+      account_id: 'test-account-id',
+      channel_id: 'ch-meta',
+      channel_name: 'Messenger — GBA',
+      external_id: 'meta:157396355175587:4635049006570078',
+      participant_data: {},
+    });
+    mockLocalSendMessage.mockResolvedValue({ id: 'msg-1', body: 'Thank God', created_at: new Date().toISOString() });
+    const { sendMessengerMessage: sendMessenger, sendInstagramMessage: sendInstagram } = await import('../services/metaGraph') as { sendMessengerMessage: ReturnType<typeof vi.fn>; sendInstagramMessage: ReturnType<typeof vi.fn> };
+    sendMessenger.mockResolvedValue({ messageId: 'mid.123' });
+    const { decryptCredentials: decrypt } = await import('../utils/crypto') as { decryptCredentials: ReturnType<typeof vi.fn> };
+    decrypt.mockReturnValue({ pageAccessToken: 'page-token', pageId: '157396355175587' });
+
+    const pgQuery = vi.fn().mockResolvedValue({ rows: [metaRow] });
+    const app = await createApp();
+    app.locals.pg = { query: pgQuery };
+    app.locals.redis = { publish: vi.fn().mockResolvedValue(1) };
+
+    const res = await request(app)
+      .post('/api/conversations/convo-m1/messages')
+      .send({ body: 'Thank God' });
+
+    expect(res.status).toBe(201);
+    expect(sendMessenger).toHaveBeenCalledWith('page-token', '4635049006570078', 'Thank God');
+    const updates = pgQuery.mock.calls.filter((c) => String(c[0]).includes('UPDATE messages SET external_id'));
+    expect(updates.length).toBe(1);
+  });
+
+  it('502s with META_SEND_FAILED when Graph rejects the send', async () => {
+    mockLocalGetConversation.mockResolvedValue({
+      id: 'convo-m2',
+      account_id: 'test-account-id',
+      channel_id: 'ch-meta',
+      external_id: 'meta:157396355175587:4635049006570078',
+      participant_data: {},
+    });
+    const { sendMessengerMessage: sendMessenger, sendInstagramMessage: sendInstagram } = await import('../services/metaGraph') as { sendMessengerMessage: ReturnType<typeof vi.fn>; sendInstagramMessage: ReturnType<typeof vi.fn> };
+    sendMessenger.mockResolvedValue({ error: '(#10) Not authorized' });
+
+    const app = await createApp();
+    app.locals.pg = { query: vi.fn().mockResolvedValue({ rows: [metaRow] }) };
+    app.locals.redis = { publish: vi.fn().mockResolvedValue(1) };
+
+    const res = await request(app)
+      .post('/api/conversations/convo-m2/messages')
+      .send({ body: 'hi' });
+
+    expect(res.status).toBe(502);
+    expect(res.body.code).toBe('META_SEND_FAILED');
+    // Rejected sends are never persisted.
+    expect(mockLocalSendMessage).not.toHaveBeenCalled();
+  });
+
+  it('sends Instagram replies through the IG account id', async () => {
+    mockLocalGetConversation.mockResolvedValue({
+      id: 'convo-m3',
+      account_id: 'test-account-id',
+      channel_id: 'ch-meta',
+      external_id: 'meta:17841411701239246:25109162622060465',
+      participant_data: {},
+    });
+    mockLocalSendMessage.mockResolvedValue({ id: 'msg-3', body: 'Really', created_at: new Date().toISOString() });
+    const sendInstagram = (await import('../services/metaGraph') as { sendInstagramMessage: ReturnType<typeof vi.fn> }).sendInstagramMessage;
+    sendInstagram.mockResolvedValue({ messageId: 'mid.ig' });
+    const { decryptCredentials: decrypt } = await import('../utils/crypto') as { decryptCredentials: ReturnType<typeof vi.fn> };
+    decrypt.mockReturnValue({ pageAccessToken: 'page-token' });
+
+    const app = await createApp();
+    app.locals.pg = { query: vi.fn().mockResolvedValue({ rows: [{ ...metaRow, platform: 'instagram', platform_metadata: { pageId: '157396355175587', instagramAccountId: '17841411701239246' } }] }) };
+    app.locals.redis = { publish: vi.fn().mockResolvedValue(1) };
+
+    const res = await request(app)
+      .post('/api/conversations/convo-m3/messages')
+      .send({ body: 'Really' });
+
+    expect(res.status).toBe(201);
+    expect(sendInstagram).toHaveBeenCalledWith('17841411701239246', 'page-token', '25109162622060465', 'Really');
   });
 });

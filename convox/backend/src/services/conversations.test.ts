@@ -22,7 +22,7 @@ describe('listConversations', () => {
       expect(queries[0]).not.toContain('search_vector');
       expect(queries[0]).not.toContain('websearch_to_tsquery');
       expect(queries[1]).not.toContain('ts_rank');
-      expect(queries[1]).toContain('ORDER BY c.last_message_at DESC NULLS LAST, c.created_at DESC');
+      expect(queries[1]).toContain('ORDER BY c.is_pinned DESC, c.last_message_at DESC NULLS LAST, c.created_at DESC');
     });
 
     it('passes account_id as first parameter', async () => {

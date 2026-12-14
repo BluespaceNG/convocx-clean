@@ -55,6 +55,10 @@ export const config = {
     appSecret: process.env.FACEBOOK_APP_SECRET || process.env.INSTAGRAM_APP_SECRET || '',
     apiVersion: process.env.META_GRAPH_API_VERSION || 'v21.0',
     redirectUri: process.env.META_OAUTH_REDIRECT_URI || '',
+    allowedHosts: (process.env.META_ALLOWED_HOSTS || 'staging.convocx.com,inbox.allpost.co')
+      .split(',')
+      .map((h) => h.trim().toLowerCase())
+      .filter(Boolean),
     webhookVerifyToken: process.env.META_WEBHOOK_VERIFY_TOKEN || '',
     appVerificationStatus: process.env.META_APP_VERIFICATION_STATUS || 'pending',
   },
@@ -66,12 +70,77 @@ export const config = {
     clientId: process.env.GOOGLE_CLIENT_ID || process.env.GMAIL_CLIENT_ID || '',
     clientSecret: process.env.GOOGLE_CLIENT_SECRET || process.env.GMAIL_CLIENT_SECRET || '',
     redirectUri: process.env.GMAIL_OAUTH_REDIRECT_URI || '',
+    allowedHosts: (process.env.GMAIL_ALLOWED_HOSTS || 'staging.convocx.com,inbox.allpost.co')
+      .split(',')
+      .map((h) => h.trim().toLowerCase())
+      .filter(Boolean),
     scopes: (process.env.GMAIL_OAUTH_SCOPES || 'https://www.googleapis.com/auth/gmail.modify')
       .split(/\s+/)
       .filter(Boolean),
   },
 
+  x: {
+    // X DM adapter (OAuth 2.0 PKCE user context, pay-per-use $0.010/DM read).
+    // Empty until the X developer app is approved + budget exists; until
+    // then channels stay manual-key and inbound stays mentions-only.
+    clientId: process.env.X_CLIENT_ID || process.env.TWITTER_CLIENT_ID || '',
+    clientSecret: process.env.X_CLIENT_SECRET || process.env.TWITTER_CLIENT_SECRET || '',
+    redirectUri: process.env.X_OAUTH_REDIRECT_URI || '',
+    allowedHosts: (process.env.X_ALLOWED_HOSTS || 'staging.convocx.com,inbox.allpost.co')
+      .split(',')
+      .map((h) => h.trim().toLowerCase())
+      .filter(Boolean),
+  },
+
+  tiktok: {
+    // TikTok Business Messaging (open beta, VBA + privacy review).
+    clientKey: process.env.TIKTOK_CLIENT_KEY || '',
+    clientSecret: process.env.TIKTOK_CLIENT_SECRET || '',
+    redirectUri: process.env.TIKTOK_OAUTH_REDIRECT_URI || '',
+  },
+  bluesky: {
+    // Bluesky chat.bsky poller: handle + app password WITH the DM grant
+    // (baked in at creation; without it every call is "Bad token scope").
+    handle: process.env.BLUESKY_HANDLE || '',
+    appPassword: process.env.BLUESKY_APP_PASSWORD || '',
+  },
+
   encryptionKey: process.env.ENCRYPTION_KEY || '',
+
+  allpost: {
+    // AllPost (Mixpost) as OAuth2 IdP for bundle SSO (PRD B-1.1, M2).
+    // Mixpost ships a native provider: {issuer}/oauth/authorize + /oauth/token
+    // (authorization_code + PKCE S256, scopes: api). Human step: register a
+    // client at app.allpost.co → Admin → System → OAuth apps with redirect URI
+    // {ALLPOST_REDIRECT_URI}, then set the three secrets below. Empty =
+    // SSO disabled (start/callback return the 501 stub contract).
+    // ALLPOST_JWT_PUBLIC_KEY verifies the access-token signature (RS256);
+    // obtain from Mixpost: SELECT public_key FROM mixpost_oauth_keys LIMIT 1.
+    // MIXPOST_DB_* is a least-privilege read-only MySQL login on CT112 used
+    // ONLY to resolve the token sub → email/name/workspaces for first login.
+    enabled: process.env.ALLPOST_SSO_ENABLED === 'true',
+    issuer: (process.env.ALLPOST_ISSUER || 'https://app.allpost.co/in').replace(/\/$/, ''),
+    clientId: process.env.ALLPOST_CLIENT_ID || '',
+    clientSecret: process.env.ALLPOST_CLIENT_SECRET || '',
+    redirectUri: process.env.ALLPOST_REDIRECT_URI || '',
+    jwtPublicKey: (process.env.ALLPOST_JWT_PUBLIC_KEY || '').replace(/\\n/g, '\n'),
+    // Hosts allowed to initiate/complete SSO. The redirect URI must match a
+    // URI registered on the Mixpost OAuth client EXACTLY, so each public
+    // hostname gets its own callback (staging + inbox preview today; prod
+    // hosts ride the same env at cutover). Unknown hosts get a 400, never a
+    // redirect — the start endpoint must not become an open redirector.
+    allowedHosts: (process.env.ALLPOST_ALLOWED_HOSTS || 'staging.convocx.com,inbox.allpost.co')
+      .split(',')
+      .map((h) => h.trim().toLowerCase())
+      .filter(Boolean),
+    mixpostDb: {
+      host: process.env.MIXPOST_DB_HOST || '',
+      port: parseInt(process.env.MIXPOST_DB_PORT || '3306', 10),
+      database: process.env.MIXPOST_DB_NAME || 'mxbluedb',
+      user: process.env.MIXPOST_DB_USER || '',
+      password: process.env.MIXPOST_DB_PASSWORD || '',
+    },
+  },
 
   deployWebhookSecret: process.env.DEPLOY_WEBHOOK_SECRET || '',
 
