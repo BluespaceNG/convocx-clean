@@ -37,8 +37,6 @@ export function ConversationDetails({
 
   const isAssignedToMe = conversation.assigned_to != null && conversation.assigned_to === currentUserId;
 
-  const crm = (conversation.participant_data ?? {}) as Record<string, unknown>;
-  const crmFields = Object.entries(crm).filter(([k]) => ['company', 'company_name', 'title', 'job_title', 'timezone', 'segment'].includes(k));
 
   return (
     <div className="ccx-inbox__details" data-testid="inbox-details">
@@ -129,28 +127,6 @@ export function ConversationDetails({
           </div>
         )}
       </div>
-
-      <Divider />
-
-      <div className="ccx-details__section" data-testid="inbox-details-crm">
-        <h4>Context</h4>
-        {crmFields.length === 0 ? (
-          <div className="ccx-details__empty">
-            No CRM record linked to this conversation. Connect a contact to see account, title, and lifecycle context here.
-          </div>
-        ) : (
-          crmFields.map(([k, v]) => (
-            <div className="ccx-details__field" key={k}>
-              <span className="k">{k.replace(/_/g, ' ')}</span>
-              <span className="v">{String(v)}</span>
-            </div>
-          ))
-        )}
-      </div>
-
-      <Divider />
-
-
     </div>
   );
 }
