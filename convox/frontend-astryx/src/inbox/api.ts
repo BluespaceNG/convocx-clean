@@ -270,6 +270,18 @@ export const api = {
     return request<{ contacts: UnifiedContact[] }>(`/api/contacts${suffix}`);
   },
 
+  createContact(payload: { name: string; email?: string; phone?: string }): Promise<{ contact: UnifiedContact }> {
+    return request('/api/contacts', { method: 'POST', body: JSON.stringify(payload) });
+  },
+
+  getContact(id: string): Promise<{ contact: UnifiedContact & Record<string, unknown>; identities: ContactIdentity[]; conversations: ContactConversationRef[]; notes: ContactNote[] }> {
+    return request(`/api/contacts/${encodeURIComponent(id)}`);
+  },
+
+  listContactDuplicates(): Promise<{ duplicates: Array<{ matchOn: string; value: string; contacts: Array<{ id: string; name: string; email: string | null; phone: string | null; conversations: number }> }> }> {
+    return request('/api/contacts/duplicates');
+  },
+
   contactForConversation(id: string): Promise<{
     contact: UnifiedContact;
     identities: ContactIdentity[];
@@ -772,6 +784,13 @@ export const api = {
     return request('/api/campaigns', { method: 'POST', body: JSON.stringify(payload) });
   },
 
+  updateCampaign(id: string, patch: { name?: string; channelId?: string; templateId?: string; segmentLabelId?: string | null; body?: string }): Promise<{ campaign: Campaign }> {
+    return request(`/api/campaigns/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
+  },
+
   sendCampaign(id: string): Promise<{ campaign: Campaign; errors?: string[] }> {
     return request(`/api/campaigns/${encodeURIComponent(id)}/send`, { method: 'POST', body: '{}' });
   },
@@ -1092,6 +1111,14 @@ export const api = {
   // ── User settings (My Settings) ────────────────────────────────────────
   updateMe(payload: { displayName?: string; avatar?: string | null }): Promise<{ user: { id: string; display_name: string; avatar_url: string | null } }> {
     return request('/api/auth/me', { method: 'PATCH', body: JSON.stringify(payload) });
+  },
+
+  getNotificationPrefs(): Promise<{ prefs: Record<string, boolean> }> {
+    return request('/api/auth/me/notification-prefs');
+  },
+
+  saveNotificationPrefs(prefs: Record<string, boolean>): Promise<{ prefs: Record<string, boolean> }> {
+    return request('/api/auth/me/notification-prefs', { method: 'PUT', body: JSON.stringify({ prefs }) });
   },
 
   changePassword(payload: { currentPassword: string; newPassword: string }): Promise<{ changed: boolean }> {

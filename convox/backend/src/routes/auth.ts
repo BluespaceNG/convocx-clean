@@ -353,6 +353,44 @@ authRouter.get('/verify', async (req: Request, res: Response): Promise<void> => 
 });
 
 // PATCH /api/auth/me — user settings (display name; avatar optional data URL).
+// GET/PUT /api/auth/me/notification-prefs — server-persisted per-user
+// notification preferences (replaces browser-localStorage-only prefs).
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+authRouter.get('/me/notification-prefs', authMiddleware(true), async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+  const pg: Pool = req.app.locals.pg;
+  try {
+    const { rows } = await pg.query<{ prefs: Record<string, unknown> }>(
+      'SELECT prefs FROM user_prefs WHERE user_id = $1',
+      [req.auth!.userId],
+    );
+    res.json({ prefs: rows[0]?.prefs ?? {} });
+  } catch (err: unknown) {
+    logger.error({ err }, 'Failed to load notification prefs');
+    res.status(500).json({ error: 'Failed to load notification preferences' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+authRouter.put('/me/notification-prefs', authMiddleware(true), async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+  const pg: Pool = req.app.locals.pg;
+  const prefs = (req.body as { prefs?: Record<string, unknown> }).prefs;
+  if (!prefs || typeof prefs !== 'object' || Array.isArray(prefs)) {
+    res.status(422).json({ error: 'prefs object is required' });
+    return;
+  }
+  try {
+    await pg.query(
+      `INSERT INTO user_prefs (user_id, prefs) VALUES ($1, $2::jsonb)
+       ON CONFLICT (user_id) DO UPDATE SET prefs = $2::jsonb, updated_at = NOW()`,
+      [req.auth!.userId, JSON.stringify(prefs)],
+    );
+    res.json({ prefs });
+  } catch (err: unknown) {
+    logger.error({ err }, 'Failed to save notification prefs');
+    res.status(500).json({ error: 'Failed to save notification preferences' });
+  }
+});
+
 authRouter.patch(
   '/me',
   // @ts-expect-error TS2769 — Express v5 router overload incompatibility

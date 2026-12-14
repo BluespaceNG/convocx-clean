@@ -3222,3 +3222,41 @@
   cursor: pointer;
   padding: 0;
 }
+
+/* Knowledge base rich-text editor */
+.ccx-kb__toolbar {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 6px;
+  flex-wrap: wrap;
+}
+
+.ccx-kb__tool {
+  border: 1px solid var(--color-border);
+  background: var(--color-background-card);
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 10px;
+  cursor: pointer;
+  color: var(--color-text-primary);
+  text-transform: capitalize;
+}
+
+.ccx-kb__editor {
+  min-height: 160px;
+  max-height: 320px;
+  overflow-y: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  font-size: 14px;
+  line-height: 1.55;
+  background: var(--color-background-card);
+  color: var(--color-text-primary);
+}
+
+.ccx-kb__editor:focus {
+  outline: 2px solid var(--color-primary-500);
+  outline-offset: 1px;
+}

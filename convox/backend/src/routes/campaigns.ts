@@ -180,7 +180,46 @@ campaignsRouter.post('/', validate(campaignSchema), async (req: AuthenticatedReq
 });
 
 // Send: fan out to matching conversations via the channel's real send path.
-  // @ts-expect-error TS2769 — Express v5 router overload incompatibility
+  // PATCH /campaigns/:id — edit a DRAFT campaign (sent campaigns are immutable).
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+campaignsRouter.patch('/:id', validate(campaignSchema.partial()), async (req: AuthenticatedRequest, res: Response) => {
+  const pg: Db = (req.db ?? (req.app.locals.pg as Pool)) as Pool;
+  const { name, channelId, templateId, segmentLabelId, body } = req.body as {
+    name?: string; channelId?: string; templateId?: string; segmentLabelId?: string | null; body?: string;
+  };
+  const existing = await pg.query<{ id: string; status: string }>(
+    'SELECT id, status FROM campaigns WHERE id = $1 AND account_id = $2',
+    [req.params.id, req.auth!.accountId],
+  );
+  if (!existing.rows[0]) {
+    res.status(404).json({ error: 'Campaign not found' });
+    return;
+  }
+  if (existing.rows[0].status !== 'draft') {
+    res.status(409).json({ error: 'Only draft campaigns can be edited — this campaign has already been sent.' });
+    return;
+  }
+  const sets: string[] = [];
+  const values: unknown[] = [];
+  let i = 1;
+  if (name !== undefined) { sets.push(`name = $${i++}`); values.push(name); }
+  if (channelId !== undefined) { sets.push(`channel_id = $${i++}`); values.push(channelId); }
+  if (templateId !== undefined) { sets.push(`template_id = $${i++}`); values.push(templateId); }
+  if (segmentLabelId !== undefined) { sets.push(`segment_label_id = $${i++}`); values.push(segmentLabelId); }
+  if (body !== undefined) { sets.push(`body = $${i++}`); values.push(body); }
+  if (sets.length === 0) {
+    res.status(422).json({ error: 'Nothing to update' });
+    return;
+  }
+  values.push(req.params.id);
+  const result = await pg.query(
+    `UPDATE campaigns SET ${sets.join(', ')}, updated_at = NOW() WHERE id = $${i} RETURNING *`,
+    values,
+  );
+  res.json({ campaign: result.rows[0] });
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
 campaignsRouter.post('/:id/send', validate(campaignSendSchema), async (req: AuthenticatedRequest, res) => {
   const pg: Db = req.db ?? (req.app.locals.pg as Pool);
   const redis = req.app.locals.redis as { publish: (ch: string, msg: string) => Promise<unknown> } | undefined;

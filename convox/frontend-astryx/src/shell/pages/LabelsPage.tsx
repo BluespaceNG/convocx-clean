@@ -167,6 +167,11 @@ export function LabelsPage(_props: LabelsPageProps) {
         <button type="button" className={tab === 'label' ? 'is-active' : ''} onClick={() => setTab('label')} data-testid="labels-tab-label">Labels</button>
         <button type="button" className={tab === 'tag' ? 'is-active' : ''} onClick={() => setTab('tag')} data-testid="labels-tab-tag">Tags</button>
       </div>
+      <p className="ccx-channels__cred-desc" data-testid="labels-kind-explainer" style={{ flexBasis: '100%', margin: '6px 0 0' }}>
+        {tab === 'label'
+          ? 'Labels are workflow categories for conversations (e.g. VIP, New Order) — coloured chips on inbox rows, used by filters, campaign segments and saved replies.'
+          : 'Tags are lightweight keyword markers for free-form grouping. Both attach to conversations the same way; labels are the curated, coloured set teams filter and segment by.'}
+      </p>
       <Button
         label={tab === 'tag' ? 'New tag' : 'New label'}
         icon={<PlusIcon />}

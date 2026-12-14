@@ -5,14 +5,13 @@
  * (/api/knowledge). Agent facing: articles become suggested links in AI
  * replies.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Button,
   Dialog,
   DialogHeader,
   Layout,
   LayoutContent,
-  TextArea,
   TextInput,
   useToast,
 } from '@astryxdesign/core';
@@ -45,6 +44,28 @@ const SEED: Article[] = [
   },
 ];
 
+const PencilIcon = () => (
+  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M12 20h9" />
+    <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+  </svg>
+);
+const TrashIcon = () => (
+  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107.837.708l1.773 9.22a2.25 2.25 0 0 1-2.206 2.782H5.37a2.25 2.25 0 0 1-2.206-2.782l1.773-9.22c.155-.601.495-.708.837-.708h12.524Zm0 0a48.972 48.972 0 0 0-.713-2.91m0 0a48.998 48.998 0 0 0-1.609-2.91m0 0H9.368m0 0a48.998 48.998 0 0 0-1.609 2.91m0 0a48.972 48.972 0 0 0-.713 2.91" />
+  </svg>
+);
+
+/** Minimal HTML sanitizer for article bodies (rich text stored as HTML):
+ *  strips script/style/iframe, event handlers and javascript: URLs. */
+function sanitizeHtml(html: string): string {
+  return html
+    .replace(/<(script|style|iframe|object|embed)[\s\S]*?<\/\1>/gi, '')
+    .replace(/\son\w+="[^"]*"/gi, '')
+    .replace(/\son\w+='[^']*'/gi, '')
+    .replace(/href\s*=\s*"(javascript:|data:text\/html)[^"]*"/gi, 'href="#"');
+}
+
 export interface KnowledgePageProps {
   mode?: 'dark' | 'light';
   onToggleMode?: () => void;
@@ -59,6 +80,12 @@ export function KnowledgePage(_props: KnowledgePageProps) {
   const [draftTitle, setDraftTitle] = useState('');
   const [draftCategory, setDraftCategory] = useState('General');
   const [draftBody, setDraftBody] = useState('');
+  const [categoryIsNew, setCategoryIsNew] = useState(false);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const categories = useMemo(() => {
+    const set = new Set(articles.map((a) => a.category || 'General'));
+    return [...set].sort();
+  }, [articles]);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState<Article | null>(null);
 
@@ -102,18 +129,19 @@ export function KnowledgePage(_props: KnowledgePageProps) {
 
   const save = async () => {
     const title = draftTitle.trim();
-    if (!title || !draftBody.trim()) {
+    const richBody = bodyRef.current?.innerHTML ?? draftBody;
+    if (!title || !richBody.trim()) {
       toast({ body: 'Article needs a title and a body', type: 'error' });
       return;
     }
     setSaving(true);
     try {
       if (editingId) {
-        await api.updateKnowledge(editingId, { title, category: draftCategory.trim() || 'General', body: draftBody });
+        await api.updateKnowledge(editingId, { title, category: draftCategory.trim() || 'General', body: richBody });
         await load();
         toast({ body: 'Article updated' });
       } else {
-        await api.createKnowledge({ title, category: draftCategory.trim() || 'General', body: draftBody });
+        await api.createKnowledge({ title, category: draftCategory.trim() || 'General', body: richBody });
         await load();
         toast({ body: 'Article created' });
       }
@@ -170,23 +198,26 @@ export function KnowledgePage(_props: KnowledgePageProps) {
                 <div className="ccx-templates__row" key={a.id} data-testid="knowledge-row">
                   <div className="ccx-templates__row-main">
                     <span className="ccx-templates__name">{a.title}</span>
-                    <span className="ccx-templates__body-preview">{a.body}</span>
+                    <span className="ccx-templates__body-preview">{a.body.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()}</span>
                   </div>
                   <span className="ccx-templates__row-actions">
                     <Button
                       label={`Edit ${a.title}`}
+                      isIconOnly
+                      icon={<PencilIcon />}
                       variant="ghost"
                       size="sm"
                       onClick={() => {
                         setEditingId(a.id);
                         setDraftTitle(a.title);
                         setDraftCategory(a.category);
+                        setCategoryIsNew(false);
                         setDraftBody(a.body);
                         setEditorOpen(true);
                       }}
                       data-testid={`knowledge-edit-${a.id}`}
                     />
-                    <Button label={`Delete ${a.title}`} variant="ghost" size="sm" onClick={() => setDeleting(a)} data-testid={`knowledge-delete-${a.id}`} />
+                    <Button label={`Delete ${a.title}`} isIconOnly icon={<TrashIcon />} variant="ghost" size="sm" onClick={() => setDeleting(a)} data-testid={`knowledge-delete-${a.id}`} />
                   </span>
                 </div>
               ))}
@@ -204,11 +235,57 @@ export function KnowledgePage(_props: KnowledgePageProps) {
             <div className="ccx-templates__editor">
               <div className="ccx-templates__editor-row">
                 <TextInput label="Title" value={draftTitle} onChange={setDraftTitle} data-testid="knowledge-title-input" />
-                <TextInput label="Category" value={draftCategory} onChange={setDraftCategory} data-testid="knowledge-category-input" />
+                <label className="ccx-templates__field">
+                  <span className="ccx-templates__field-label">Category</span>
+                  <select
+                    className="ccx-templates__wa-select"
+                    value={categoryIsNew ? '__new__' : draftCategory}
+                    onChange={(e) => {
+                      if (e.target.value === '__new__') {
+                        setCategoryIsNew(true);
+                        setDraftCategory('');
+                      } else {
+                        setCategoryIsNew(false);
+                        setDraftCategory(e.target.value);
+                      }
+                    }}
+                    data-testid="knowledge-category-input"
+                  >
+                    {categories.map((c) => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                    <option value="__new__">＋ New category…</option>
+                  </select>
+                </label>
               </div>
+              {categoryIsNew && (
+                <TextInput label="New category name" value={draftCategory} onChange={setDraftCategory} data-testid="knowledge-category-new" />
+              )}
               <div className="ccx-templates__field">
                 <span className="ccx-templates__field-label">Content</span>
-                <TextArea label="" value={draftBody} onChange={(v) => setDraftBody(v)} data-testid="knowledge-body-input" />
+                <div className="ccx-kb__toolbar">
+                  {(['bold', 'italic'] as const).map((cmd) => (
+                    <button
+                      key={cmd}
+                      type="button"
+                      className="ccx-kb__tool"
+                      onMouseDown={(e) => { e.preventDefault(); document.execCommand(cmd); }}
+                      data-testid={`knowledge-fmt-${cmd}`}
+                    >
+                      {cmd}
+                    </button>
+                  ))}
+                  <button type="button" className="ccx-kb__tool" onMouseDown={(e) => { e.preventDefault(); document.execCommand('formatBlock', false, 'H3'); }} data-testid="knowledge-fmt-h3">Heading</button>
+                  <button type="button" className="ccx-kb__tool" onMouseDown={(e) => { e.preventDefault(); document.execCommand('insertUnorderedList'); }} data-testid="knowledge-fmt-list">List</button>
+                </div>
+                <div
+                  ref={bodyRef}
+                  className="ccx-kb__editor"
+                  contentEditable
+                  suppressContentEditableWarning
+                  data-testid="knowledge-body-input"
+                  dangerouslySetInnerHTML={{ __html: sanitizeHtml(draftBody) }}
+                />
               </div>
               <div className="ccx-channels__cred-actions">
                 <Button label="Cancel" variant="ghost" onClick={() => setEditorOpen(false)} />
