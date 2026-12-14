@@ -10,6 +10,7 @@ import type { Pool as PgPool } from 'pg';
 import { listConversations as localListConversations, getConversation as localGetConversation, updateConversation as localUpdateConversation, markConversationRead as localMarkConversationRead, sendMessage as localSendMessage, getMessages as localGetMessages } from '../services/conversations';
 import { sendEmailReply } from '../services/emailIngest';
 import { sendWhatsAppReply } from '../services/whatsappIngest';
+import { sendWhatsAppReaction } from '../services/whatsapp';
 import { storeAttachmentBestEffort } from '../services/objectStore';
 import { sendInstagramMessage, sendMessengerMessage, sendMetaAttachment, sendMetaReaction } from '../services/metaGraph';
 import { decryptCredentials } from '../utils/crypto';
@@ -718,8 +719,8 @@ conversationsRouter.post('/:id/messages/:messageId/reaction', async (req: Authen
       return;
     }
     const providerMid = message.rows[0].external_id;
-    const convo = await pg.query<{ channel_id: string; external_id: string | null }>(
-      'SELECT channel_id, external_id FROM conversations WHERE id::text = $1 LIMIT 1',
+    const convo = await pg.query<{ channel_id: string; external_id: string | null; participant_data: Record<string, unknown> }>(
+      'SELECT channel_id, external_id, participant_data FROM conversations WHERE id::text = $1 LIMIT 1',
       [req.params.id],
     );
     const channel = convo.rows[0];
@@ -747,6 +748,20 @@ conversationsRouter.post('/:id/messages/:messageId/reaction', async (req: Authen
           }
         } catch (err) {
           logger.warn({ err }, 'Provider reaction failed (stored locally)');
+        }
+      } else if (ch.rows[0]?.platform === 'whatsapp') {
+        // WhatsApp reaction (Cloud API type=reaction) — previously agent
+        // reactions stored locally only and never reached the mobile app.
+        try {
+          const decrypted = decryptCredentials(ch.rows[0].credentials as Record<string, unknown>) as Record<string, string>;
+          const participant = (channel.participant_data ?? {}) as Record<string, unknown>;
+          const to = (participant.phone as string) || String(channel.external_id ?? '').split(':')[2] || '';
+          if (decrypted.accessToken && decrypted.phoneNumberId && to && providerMid) {
+            const r = await sendWhatsAppReaction(decrypted.phoneNumberId, decrypted.accessToken, to, providerMid, emoji ? String(emoji) : '');
+            if (r.error) logger.warn({ err: r.error }, 'WhatsApp provider reaction failed (stored locally)');
+          }
+        } catch (err) {
+          logger.warn({ err }, 'WhatsApp provider reaction failed (stored locally)');
         }
       }
     }
