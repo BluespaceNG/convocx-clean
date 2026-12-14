@@ -56,6 +56,7 @@ export function TeamsPage(_props: TeamsPageProps) {
   const [inviteOpen, setInviteOpen] = useState(false);
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteRole, setInviteRole] = useState<'admin' | 'agent'>('agent');
+  const [inviteLink, setInviteLink] = useState('');
   const [inviting, setInviting] = useState(false);
 
   const load = useCallback(async () => {
@@ -90,11 +91,9 @@ export function TeamsPage(_props: TeamsPageProps) {
     }
     setInviting(true);
     try {
-      await api.inviteMember({ email, role: inviteRole });
-      toast({ body: `Invite sent to ${email}` });
-      setInviteOpen(false);
-      setInviteEmail('');
-      setInviteRole('agent');
+      const res = await api.inviteMember({ email, role: inviteRole });
+      setInviteLink(res.invite.inviteLink ?? '');
+      toast({ body: `Invite created for ${email} — copy the link to send it` });
       void load();
     } catch (err: unknown) {
       toast({ body: err instanceof Error ? err.message : 'Invite failed', type: 'error' });
@@ -180,7 +179,7 @@ export function TeamsPage(_props: TeamsPageProps) {
     <div className={`ccx-teams__invite-modal${inviteOpen ? ' is-open' : ''}`} data-testid="teams-invite-dialog" role="dialog" aria-modal="true" aria-label="Invite member">
       {inviteOpen && (
         <>
-          <button type="button" className="ccx-teams__invite-backdrop" aria-label="Close" onClick={() => setInviteOpen(false)} />
+          <button type="button" className="ccx-teams__invite-backdrop" aria-label="Close" onClick={() => { setInviteOpen(false); setInviteLink(''); }} />
           <div className="ccx-teams__invite-panel">
             <h3 className="ccx-teams__invite-title">Invite member</h3>
             <TextInput
@@ -201,9 +200,16 @@ export function TeamsPage(_props: TeamsPageProps) {
                 <span>Admin</span>
               </label>
             </div>
+            {inviteLink && (
+              <div className="ccx-teams__invite-link" data-testid="teams-invite-link">
+                <span className="ccx-services__label">Invite link (copy & send)</span>
+                <code>{inviteLink}</code>
+                <Button label="Copy link" variant="ghost" size="sm" onClick={() => { void navigator.clipboard?.writeText(inviteLink); }} data-testid="teams-invite-copy-link" />
+              </div>
+            )}
             <div className="ccx-channels__cred-actions">
-              <Button label="Cancel" variant="ghost" onClick={() => setInviteOpen(false)} />
-              <Button label="Send invite" variant="primary" isDisabled={inviting} onClick={() => void invite()} data-testid="teams-invite-send" />
+              <Button label={inviteLink ? 'Done' : 'Cancel'} variant="ghost" onClick={() => { setInviteOpen(false); setInviteLink(''); setInviteEmail(''); setInviteRole('agent'); }} />
+              {!inviteLink && <Button label="Send invite" variant="primary" isDisabled={inviting} onClick={() => void invite()} data-testid="teams-invite-send" />}
             </div>
           </div>
         </>

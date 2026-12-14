@@ -169,8 +169,6 @@ export function InboxPage({ mode }: InboxPageProps) {
             onToggleLabel={(label) => selectedId && (selectedConversation?.labels?.some((l) => l.id === label.id)
               ? inbox.removeLabel(selectedId, label.id)
               : inbox.assignLabel(selectedId, label))}
-            onToggleStar={() => selectedId && inbox.toggleStar(selectedId)}
-            onToggleArchive={() => selectedId && inbox.toggleArchive(selectedId)}
           />
         </div>
       </div>

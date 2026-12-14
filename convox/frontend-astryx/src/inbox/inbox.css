@@ -2039,3 +2039,88 @@
   font-size: 12.5px;
   margin-top: 10px !important;
 }
+
+/* ── Avatars, inbound tint, private-note polish, collapsible sections ─── */
+.ccx-avatar-circle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  flex-shrink: 0;
+  border: 1px solid var(--color-border);
+}
+
+.ccx-avatar-circle--agent {
+  background: var(--color-primary-500);
+  color: var(--text-on-primary);
+  border-color: transparent;
+}
+
+.ccx-avatar-circle--customer {
+  background: var(--color-primary-100);
+  color: var(--color-primary-700);
+  border-color: var(--color-primary-200);
+}
+
+.ccx-avatar-circle--img {
+  object-fit: cover;
+  display: block;
+}
+
+/* Inbound: light brand tint (agent stays solid primary) */
+.ccx-msg-inbound.ccx-msg-inbound {
+  background: var(--color-primary-50);
+  border: 1px solid var(--color-primary-200);
+}
+
+/* Private note: professional amber card with accent bar + caption */
+.ccx-msg-private.ccx-msg-private {
+  background: color-mix(in srgb, var(--color-warning) 13%, var(--color-background-card)) !important;
+  border: 1px solid color-mix(in srgb, var(--color-warning) 38%, transparent) !important;
+  border-inline-start: 3px solid var(--color-warning) !important;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+  color: var(--color-text-primary);
+}
+
+.ccx-msg__note-caption {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--color-warning) 75%, var(--color-text-primary));
+  margin-bottom: 6px;
+}
+
+/* Collapsible contact sections (Conversations / Notes / Macros) */
+.ccx-contact__section-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.ccx-contact__section-toggle h4 {
+  margin: 0;
+}
+
+.ccx-contact__section-chevron {
+  font-size: 11px;
+  color: var(--color-text-muted);
+  transition: transform 150ms ease;
+}
+
+.ccx-contact__section-toggle.is-open .ccx-contact__section-chevron {
+  transform: rotate(90deg);
+}

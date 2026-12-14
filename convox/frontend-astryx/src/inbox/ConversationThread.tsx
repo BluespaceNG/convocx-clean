@@ -3,7 +3,6 @@
 
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Avatar,
   Button,
   ChatComposer,
   ChatMessage,
@@ -16,6 +15,7 @@ import {
 import { api } from './api';
 import { useAuth } from './auth';
 import { uiIcon } from '../brand/uiIcons';
+import { AvatarCircle } from '../brand/AvatarCircle';
 import { AiSettingsDialog } from './AiSettingsDialog';
 import type { Conversation, Message } from './types';
 
@@ -376,7 +376,7 @@ export function ConversationThread({ conversation, messages, loading, sending, o
             <Button label="Back to inbox" variant="ghost" size="sm" onClick={onBack} />
           </span>
         )}
-        <Avatar name={displayName} size="md" />
+        <AvatarCircle name={displayName} size={36} tone="customer" />
         <div style={{ minWidth: 0 }}>
           <div className="ccx-thread__name">{displayName}</div>
           <div className="ccx-thread__meta">
@@ -482,7 +482,13 @@ export function ConversationThread({ conversation, messages, loading, sending, o
                   )}
                   <ChatMessage
                     sender={sender}
-                    avatar={<Avatar name={senderInfo.name ?? (m.direction === 'outbound' ? 'You' : displayName)} size="md" />}
+                    avatar={<AvatarCircle
+                      tone={m.direction === 'outbound' ? 'agent' : 'customer'}
+                      name={m.direction === 'outbound'
+                        ? (senderInfo.name && senderInfo.name !== 'You' ? senderInfo.name : 'Agent')
+                        : (senderInfo.name && !/^\d+$/.test(senderInfo.name) && senderInfo.name.length < 40 ? senderInfo.name : displayName)}
+                      src={(senderInfo as { avatarUrl?: string; avatar_url?: string }).avatarUrl ?? (senderInfo as { avatar_url?: string }).avatar_url}
+                    />}
                   >
                     {/* Mixpost MessageCard treatment (verified 2026-12-07):
                         inbound = ghost row (avatar + name + text, no panel);
@@ -493,7 +499,6 @@ export function ConversationThread({ conversation, messages, loading, sending, o
                       variant={m.direction === 'outbound' ? 'filled' : 'ghost'}
                       className={`${m.direction === 'outbound' ? 'ccx-msg-outbound' : 'ccx-msg-inbound'}${m.is_private ? ' ccx-msg-private' : ''}`}
                       width={m.direction === 'outbound' ? '100%' : undefined}
-                      name={m.is_private ? `Private note · ${senderInfo.name ?? 'Agent'}` : m.direction === 'outbound' ? 'You' : senderInfo.name ?? displayName}
                       metadata={
                         <ChatMessageMetadata
                           timestamp={formatTime(m.created_at)}
@@ -512,6 +517,12 @@ export function ConversationThread({ conversation, messages, loading, sending, o
                                 <span className="ccx-msg__quoted-bar" />
                                 <span className="ccx-msg__quoted-text">{quoted.snippet ?? quoted.mid}</span>
                               </div>
+                            )}
+                            {m.is_private && (
+                              <span className="ccx-msg__note-caption">
+                                {uiIcon('lock', 11)}
+                                <span>Private note{senderInfo.name ? ` · ${senderInfo.name}` : ''}</span>
+                              </span>
                             )}
                             {(m.body || '')}
                             {(meta.attachments ?? []).length ? (

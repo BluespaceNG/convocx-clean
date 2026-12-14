@@ -27,7 +27,6 @@ export function LoginGate() {
   const [password, setPassword] = useState('');
   const [remember, setRemember] = useState(true);
   const [ssoNotice, setSsoNotice] = useState<string | null>(null);
-  const [forgotNotice, setForgotNotice] = useState(false);
   const autoTried = useRef(false);
 
   // Silent SSO (PRD B-1.1): after the first explicit AllPost connection this
@@ -203,20 +202,14 @@ export function LoginGate() {
                     type="button"
                     className="ccx-login__link"
                     onClick={() => {
-                      setForgotNotice(true);
-                      setSsoNotice(null);
+                      window.location.hash = '#/forgot-password';
                     }}
                   >
                     Forgot password?
                   </button>
                 </div>
               )}
-              {forgotNotice && (
-                <Text type="supporting" role="status">
-                  Password reset is on the roadmap — contact your workspace admin or sign in with the account email for now.
-                </Text>
-              )}
-
+              
               {error && (
                 <Text type="supporting" role="alert" style={{ color: 'var(--color-error)' }}>
                   {error}

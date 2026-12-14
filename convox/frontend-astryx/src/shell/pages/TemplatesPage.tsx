@@ -210,7 +210,7 @@ export function TemplatesPage(_props: TemplatesPageProps) {
     setEditorOpen(true);
   };
 
-  const useTemplate = async (t: MessageTemplate) => {
+  const applyTemplate = async (t: MessageTemplate) => {
     try {
       await navigator.clipboard.writeText(t.body);
       toast({ body: 'Template copied — paste it into any conversation or broadcast' });
@@ -363,7 +363,7 @@ export function TemplatesPage(_props: TemplatesPageProps) {
             <div className="ccx-templates__card-body">{previewText(t.body)}</div>
             <div className="ccx-templates__card-actions">
               <span className={`ccx-templates__platform ccx-templates__platform--${t.platform}`}>{t.category || 'General'}</span>
-              <Button label={`Use ${t.name}`} variant="primary" size="sm" onClick={() => void useTemplate(t)} data-testid={`templates-use-${t.id}`} />
+              <Button label={`Use ${t.name}`} variant="primary" size="sm" onClick={() => void applyTemplate(t)} data-testid={`templates-use-${t.id}`} />
             </div>
           </div>
         ))}

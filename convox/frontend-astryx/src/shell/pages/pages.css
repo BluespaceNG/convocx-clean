@@ -2818,3 +2818,44 @@
   font-size: 12px;
   font-weight: 600;
 }
+
+/* ── Public auth pages (join / forgot / reset) ────────────────────────── */
+.ccx-public-auth__fields {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  text-align: left;
+  margin-bottom: 16px;
+}
+
+.ccx-public-auth__fields label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+
+.ccx-public-auth__link {
+  display: inline-block;
+  margin-top: 14px;
+  font-size: 13px;
+  color: var(--color-primary-500);
+  text-decoration: none;
+}
+
+.ccx-public-auth__link:hover { text-decoration: underline; }
+
+.ccx-teams__invite-link {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 12px 0;
+  padding: 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-background-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}

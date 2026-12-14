@@ -534,13 +534,13 @@ export function ChannelsPage(_props: ChannelsPageProps) {
       return;
     }
     let settled = false;
-    let pollTimer: ReturnType<typeof setInterval> | undefined;
+    const pollHolder: { timer?: ReturnType<typeof setInterval> } = {};
     const onMessage = (ev: MessageEvent) => {
       if (!ev.origin.includes('facebook.com')) return;
       const data = ev.data as { event?: string; waba_id?: string; phone_number_id?: string; error?: unknown } | undefined;
       if (!data || data.event !== 'WA_EMBEDDED_SIGNUP') return;
       settled = true;
-      if (pollTimer) clearInterval(pollTimer);
+      if (pollHolder.timer) clearInterval(pollHolder.timer);
       window.removeEventListener('message', onMessage);
       if (!data.waba_id && !data.phone_number_id) {
         toast({ body: 'WhatsApp signup did not return its session — finish manually below.', type: 'error' });
@@ -568,9 +568,9 @@ export function ChannelsPage(_props: ChannelsPageProps) {
     window.addEventListener('message', onMessage);
     // User closed the popup without finishing: release the busy state and
     // offer the manual finish (only when no session was received).
-    pollTimer = setInterval(() => {
+    pollHolder.timer = setInterval(() => {
       if (popup?.closed && !settled) {
-        if (pollTimer) clearInterval(pollTimer);
+        if (pollHolder.timer) clearInterval(pollHolder.timer);
         window.removeEventListener('message', onMessage);
         setEmbeddedBusy(false);
         // Session missed (popup finished outside our window): offer the
