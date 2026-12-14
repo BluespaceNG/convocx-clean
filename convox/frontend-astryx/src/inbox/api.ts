@@ -864,6 +864,13 @@ export const api = {
     return request('/api/enterprise/workspaces', { method: 'POST', body: JSON.stringify(payload) });
   },
 
+  enterpriseSetWorkspacePlan(id: string, plan: 'starter' | 'growth' | 'business' | 'unlimited', status?: 'active' | 'past_due' | 'canceled'): Promise<{ workspace: { id: string; name: string; plan: string; plan_status: string } }> {
+    return request(`/api/enterprise/workspaces/${encodeURIComponent(id)}/plan`, {
+      method: 'PATCH',
+      body: JSON.stringify({ plan, ...(status ? { status } : {}) }),
+    });
+  },
+
   enterpriseWorkspace(id: string): Promise<{
     workspace: { id: string; name: string; plan: string; planStatus?: string; avatarUrl?: string | null; owner?: { display_name: string; email: string } | null; monthly: number };
     users: { id: string; display_name: string; email: string; role: string; created_at: string }[];
