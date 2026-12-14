@@ -18,6 +18,7 @@ import {
   useToast,
 } from '@astryxdesign/core';
 import { api } from '../../inbox/api';
+import { approvedTemplates, buildTemplateComponents, templateVarCount, type WaTemplateLike } from '../../inbox/whatsappTemplates';
 import './pages.css';
 
 export interface ComposeConversationProps {
@@ -36,6 +37,9 @@ export function ComposeConversationDialog({ open, initialChannelId, onOpenChange
   const [subject, setSubject] = useState('');
   const [body, setBody] = useState('');
   const [saving, setSaving] = useState(false);
+  const [waTemplates, setWaTemplates] = useState<WaTemplateLike[]>([]);
+  const [waTemplateName, setWaTemplateName] = useState('');
+  const [waTemplateVars, setWaTemplateVars] = useState<Record<number, string>>({});
 
   useEffect(() => {
     if (!open) return;
@@ -58,13 +62,46 @@ export function ComposeConversationDialog({ open, initialChannelId, onOpenChange
   }, [open, initialChannelId]);
 
   const platform = channels.find((c) => c.id === channelId)?.platform;
+  const isWhatsApp = platform === 'whatsapp';
+  const selectedWaTemplate = waTemplates.find((x) => x.name === waTemplateName) ?? null;
+  const waVarCount = templateVarCount(selectedWaTemplate);
+
+  // WhatsApp: a new conversation always starts outside the 24h window, so
+  // an approved template is required as the first message.
+  useEffect(() => {
+    if (!open || !isWhatsApp || !channelId) {
+      setWaTemplates([]);
+      setWaTemplateName('');
+      setWaTemplateVars({});
+      return;
+    }
+    let cancelled = false;
+    api.listWhatsAppTemplates(channelId)
+      .then((r) => {
+        if (cancelled) return;
+        const list = approvedTemplates((r.templates ?? []) as WaTemplateLike[]);
+        setWaTemplates(list);
+        setWaTemplateName(list[0]?.name ?? '');
+        setWaTemplateVars({});
+      })
+      .catch(() => { if (!cancelled) setWaTemplates([]); });
+    return () => { cancelled = true; };
+  }, [open, isWhatsApp, channelId]);
   const showEmail = platform === 'email';
   const showPhone = platform === 'whatsapp' || platform === 'sms' || platform === 'voice';
   const showExternal = ['telegram', 'facebook', 'instagram', 'tiktok', 'twitter', 'linkedin'].includes(platform ?? '');
 
   const submit = async () => {
-    if (!channelId || !body.trim()) {
-      toast({ body: 'Pick a channel and write a message', type: 'error' });
+    if (!channelId) {
+      toast({ body: 'Pick a channel first', type: 'error' });
+      return;
+    }
+    if (isWhatsApp && !waTemplateName) {
+      toast({ body: waTemplates.length === 0 ? 'No approved WhatsApp templates on this channel — approve one in Meta Business Suite first, then start the conversation with it.' : 'Pick an approved WhatsApp template — new WhatsApp conversations must start with a template (24-hour rule).', type: 'error' });
+      return;
+    }
+    if (!body.trim() && !(isWhatsApp && waTemplateName)) {
+      toast({ body: 'Write a message first', type: 'error' });
       return;
     }
     setSaving(true);
@@ -78,7 +115,10 @@ export function ComposeConversationDialog({ open, initialChannelId, onOpenChange
           externalId: recipient.externalId || undefined,
         },
         subject: subject || undefined,
-        body: body.trim(),
+        body: body.trim() || (waTemplateName ? `Template: ${waTemplateName}` : ''),
+        ...(isWhatsApp && waTemplateName
+          ? { template: { name: waTemplateName, language: selectedWaTemplate?.language || 'en_US', components: buildTemplateComponents(selectedWaTemplate, waTemplateVars) } }
+          : {}),
       });
       toast({ body: 'Conversation started — the message is on its way' });
       onOpenChange(false);
@@ -119,7 +159,43 @@ export function ComposeConversationDialog({ open, initialChannelId, onOpenChange
               {showPhone && <TextInput label="Recipient phone *" value={recipient.phone ?? ''} onChange={(v) => setRecipient((p) => ({ ...p, phone: v }))} data-testid="compose-recipient-phone" />}
               {showExternal && <TextInput label="Recipient chat / user ID *" value={recipient.externalId ?? ''} onChange={(v) => setRecipient((p) => ({ ...p, externalId: v }))} data-testid="compose-recipient-external" />}
               {showEmail && <TextInput label="Subject" value={subject} onChange={setSubject} data-testid="compose-subject" />}
-              <TextArea label="Message" value={body} onChange={(v) => setBody(v)} data-testid="compose-body" />
+              {isWhatsApp && (
+                <>
+                  <label className="ccx-templates__field">
+                    <span className="ccx-templates__field-label">Template (required — starts the conversation)</span>
+                    <select
+                      className="ccx-templates__wa-select"
+                      value={waTemplateName}
+                      onChange={(e) => { setWaTemplateName(e.target.value); setWaTemplateVars({}); }}
+                      data-testid="compose-wa-template"
+                    >
+                      <option value="">Select an approved template…</option>
+                      {waTemplates.map((tpl) => (
+                        <option key={tpl.name} value={tpl.name}>{tpl.name} ({tpl.language || 'en_US'})</option>
+                      ))}
+                    </select>
+                  </label>
+                  <p className="ccx-channels__cred-desc" data-testid="compose-wa-note">
+                    {waTemplates.length === 0
+                      ? 'No approved templates found on this channel yet — create and approve one in Meta Business Suite, then it will appear here.'
+                      : 'WhatsApp only allows template messages to start a conversation. The customer’s reply opens the free-form 24-hour window.'}
+                  </p>
+                  {waVarCount > 0 && (
+                    <div className="ccx-composer__tpl-vars" data-testid="compose-wa-vars">
+                      {Array.from({ length: waVarCount }, (_, i) => i + 1).map((n) => (
+                        <TextInput
+                          key={n}
+                          label={`{{${n}}}`}
+                          value={waTemplateVars[n] ?? ''}
+                          onChange={(v) => setWaTemplateVars((prev) => ({ ...prev, [n]: v }))}
+                          data-testid={`compose-wa-var-${n}`}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
+              <TextArea label={isWhatsApp ? 'Message preview (optional note)' : 'Message'} value={body} onChange={(v) => setBody(v)} data-testid="compose-body" />
               <div className="ccx-channels__cred-actions">
                 <Button label="Cancel" variant="ghost" onClick={() => onOpenChange(false)} />
                 <Button label="Start conversation" variant="primary" isDisabled={saving} onClick={() => void submit()} data-testid="compose-submit" />

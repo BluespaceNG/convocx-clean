@@ -248,19 +248,62 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
         .map(([key, href]) => ({ key, href: href as string }))
     : [];
 
-  // One icon per platform: stored profile links win (clickable); identity-only
-  // platforms render once as plain icons (previously Facebook rendered twice —
-  // once from the stored link, once from the identity).
+  // One icon per platform, always linking to the customer's profile when a
+  // URL can be derived: stored social links win (bare handles get the
+  // platform base), otherwise the identity's source_id maps to a profile
+  // URL (numeric Facebook/WhatsApp ids, handle-like ids for the rest).
+  // Email identities are excluded — the email itself is shown as text with
+  // a copy button in the facts list, an envelope icon would only duplicate it.
   const PLATFORM_ALIASES: Record<string, string> = {
     facebook_page: 'facebook', facebook_group: 'facebook', linkedin_page: 'linkedin', x: 'twitter',
   };
+  const SOCIAL_BASES: Record<string, string> = {
+    facebook: 'https://www.facebook.com/', twitter: 'https://x.com/',
+    linkedin: 'https://www.linkedin.com/in/', github: 'https://github.com/',
+    instagram: 'https://www.instagram.com/', telegram: 'https://t.me/',
+  };
+  const absoluteSocialHref = (key: string, href: string): string => {
+    if (/^https?:\/\//i.test(href)) return href;
+    const base = SOCIAL_BASES[key];
+    return base ? base + href.replace(/^@/, '') : href;
+  };
+  const identityProfileHref = (key: string, sourceId: string): string | undefined => {
+    const id = (sourceId ?? '').trim();
+    if (!id) return undefined;
+    const digits = id.replace(/[^0-9]/g, '');
+    const handleLike = /^[A-Za-z0-9_.-]+$/.test(id) && !/^\d+$/.test(id);
+    switch (key) {
+      case 'facebook':
+        return /^\d+$/.test(id) ? `https://www.facebook.com/profile.php?id=${id}` : undefined;
+      case 'whatsapp':
+        return digits.length >= 7 ? `https://wa.me/${digits}` : undefined;
+      case 'instagram':
+        return handleLike ? `https://www.instagram.com/${id.replace(/^@/, '')}` : undefined;
+      case 'telegram':
+        return handleLike ? `https://t.me/${id.replace(/^@/, '')}` : undefined;
+      case 'twitter':
+        return handleLike ? `https://x.com/${id.replace(/^@/, '')}` : undefined;
+      case 'linkedin':
+        return handleLike ? `https://www.linkedin.com/in/${id}` : undefined;
+      case 'github':
+        return handleLike ? `https://github.com/${id}` : undefined;
+      default:
+        return undefined;
+    }
+  };
   const unifiedSocial = ((): Array<{ key: string; href?: string; title: string }> => {
     const byKey = new Map<string, { key: string; href?: string; title: string }>();
-    for (const s of socialEntries) byKey.set(s.key, { key: s.key, href: s.href, title: s.key });
+    for (const s of socialEntries) {
+      const key = PLATFORM_ALIASES[s.key] ?? s.key;
+      byKey.set(key, { key, href: absoluteSocialHref(key, s.href), title: s.key });
+    }
     for (const idn of detail?.identities ?? []) {
       const raw = idn.channel_platform ?? idn.provider;
       const key = PLATFORM_ALIASES[raw] ?? raw;
-      if (!byKey.has(key)) byKey.set(key, { key, title: idn.channel_name ?? raw });
+      if (key === 'email' || key === 'gmail') continue;
+      if (!byKey.has(key)) {
+        byKey.set(key, { key, href: identityProfileHref(key, idn.source_id), title: idn.channel_name ?? raw });
+      }
     }
     return [...byKey.values()].slice(0, 8);
   })();

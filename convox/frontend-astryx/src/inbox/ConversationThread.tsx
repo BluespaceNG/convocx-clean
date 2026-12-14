@@ -18,6 +18,7 @@ import { useAuth } from './auth';
 import { uiIcon } from '../brand/uiIcons';
 import { AvatarCircle } from '../brand/AvatarCircle';
 import { AiSettingsDialog } from './AiSettingsDialog';
+import { approvedTemplates, buildTemplateComponents, templateVarCount } from './whatsappTemplates';
 import type { Conversation, ConversationStatus, Message } from './types';
 
 function senderOf(m: Message): 'user' | 'assistant' {
@@ -90,7 +91,7 @@ interface ThreadProps {
   messages: Message[];
   loading: boolean;
   sending: boolean;
-  onSend: (body: string, extras?: { attachments?: Array<{ filename: string; contentType: string; dataBase64: string }>; subject?: string; cc?: string; bcc?: string; template?: { name: string; language?: string } }) => void;
+  onSend: (body: string, extras?: { attachments?: Array<{ filename: string; contentType: string; dataBase64: string }>; subject?: string; cc?: string; bcc?: string; template?: { name: string; language?: string; components?: Array<Record<string, unknown>> } }) => void;
   onBack?: () => void;
   canSend: boolean;
   onToggleStar?: () => void;
@@ -121,7 +122,8 @@ export function ConversationThread({ conversation, messages, loading, sending, o
   const [cc, setCc] = useState('');
   const [bcc, setBcc] = useState('');
   const [templateName, setTemplateName] = useState('');
-  const [templates, setTemplates] = useState<Array<{ name: string; language?: string; status?: string }>>([]);
+  const [templates, setTemplates] = useState<Array<{ name: string; language?: string; status?: string; components?: Array<Record<string, unknown>> }>>([]);
+  const [templateVars, setTemplateVars] = useState<Record<number, string>>({});
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const [canned, setCanned] = useState<Array<{ id: string; name: string; body: string }>>([]);
   const taRef = useRef<HTMLTextAreaElement | null>(null);
@@ -139,7 +141,7 @@ export function ConversationThread({ conversation, messages, loading, sending, o
   useEffect(() => {
     if (conversation?.channel_platform === 'whatsapp' && conversation.channel_id) {
       api.listWhatsAppTemplates(conversation.channel_id)
-        .then((r) => setTemplates((r.templates ?? []) as Array<{ name: string; language?: string; status?: string }>))
+        .then((r) => setTemplates(approvedTemplates((r.templates ?? []) as Array<{ name: string; language?: string; status?: string; components?: Array<Record<string, unknown>> }>)))
         .catch(() => setTemplates([]));
     } else {
       setTemplates([]);
@@ -165,6 +167,7 @@ export function ConversationThread({ conversation, messages, loading, sending, o
     setCc('');
     setBcc('');
     setTemplateName('');
+    setTemplateVars({});
     setTemplatesOpen(false);
     // Email: prefill the subject with the ongoing conversation's subject
     // (still editable — Chatwoot reply parity).
@@ -247,10 +250,16 @@ export function ConversationThread({ conversation, messages, loading, sending, o
     setDraftWithFocus(value, start + text.length, start + text.length);
   };
 
+  const waWindow = conversation?.channel_platform === 'whatsapp' ? (conversation.wa_window ?? null) : null;
+  const waClosed = !!waWindow && !waWindow.within24h;
+  const selectedTemplate = templates.find((x) => x.name === templateName) ?? null;
+  const selectedVarCount = templateVarCount(selectedTemplate);
+
   const submit = () => {
     const isEmail = conversation?.channel_platform === 'email';
     const isWhatsApp = conversation?.channel_platform === 'whatsapp';
     if (!draft.trim() && attachments.length === 0 && !(isWhatsApp && templateName)) return;
+    if (isWhatsApp && waClosed && !templateName) return;
     onSend(
       draft.trim(),
       {
@@ -260,13 +269,14 @@ export function ConversationThread({ conversation, messages, loading, sending, o
         ...(isEmail && subject.trim() ? { subject: subject.trim() } : {}),
         ...(isEmail && cc.trim() ? { cc: cc.trim() } : {}),
         ...(isEmail && bcc.trim() ? { bcc: bcc.trim() } : {}),
-        ...(isWhatsApp && templateName ? { template: { name: templateName, language: 'en_US' } } : {}),
+        ...(isWhatsApp && templateName ? { template: { name: templateName, language: selectedTemplate?.language || 'en_US', components: buildTemplateComponents(selectedTemplate, templateVars) } } : {}),
       },
     );
     setDraft('');
     setAttachments([]);
     setEmojiOpen(false);
     setTemplateName('');
+    setTemplateVars({});
   };
 
   const addFiles = (files: FileList | null) => {
@@ -634,6 +644,15 @@ export function ConversationThread({ conversation, messages, loading, sending, o
             </div>
           </div>
         )}
+        {conversation?.channel_platform === 'whatsapp' && !privateNote && waWindow && (
+          <div className={`ccx-composer__wa-window${waClosed ? ' is-closed' : ''}`} data-testid="composer-wa-window">
+            {waClosed ? (
+              <span>WhatsApp 24-hour window closed — pick an approved template to send{templates.length === 0 ? '. No approved templates found for this channel yet.' : '.'}</span>
+            ) : (
+              <span>WhatsApp window open{waWindow.hoursElapsed != null ? ` · ${Math.max(0, 24 - waWindow.hoursElapsed).toFixed(0)}h left` : ''}</span>
+            )}
+          </div>
+        )}
         {conversation?.channel_platform === 'whatsapp' && !privateNote && templates.length > 0 && (
           <div className="ccx-composer__wa-templates" data-testid="composer-wa-templates">
             <button type="button" className="ccx-composer__tool" onClick={() => setTemplatesOpen((v) => !v)} data-testid="composer-template-toggle">
@@ -647,12 +666,26 @@ export function ConversationThread({ conversation, messages, loading, sending, o
                     key={tpl.name}
                     type="button"
                     className="ccx-composer__canned-item"
-                    onClick={() => { setTemplateName(tpl.name); setTemplatesOpen(false); }}
+                    onClick={() => { setTemplateName(tpl.name); setTemplateVars({}); setTemplatesOpen(false); }}
                     data-testid={`composer-tpl-${tpl.name}`}
                   >
                     <span className="ccx-composer__canned-name">{tpl.name}</span>
                     <span className="ccx-composer__canned-body">{tpl.status ?? 'approved'} · {tpl.language ?? 'en_US'}</span>
                   </button>
+                ))}
+              </div>
+            )}
+            {templateName && selectedVarCount > 0 && (
+              <div className="ccx-composer__tpl-vars" data-testid="composer-tpl-vars">
+                {Array.from({ length: selectedVarCount }, (_, i) => i + 1).map((n) => (
+                  <input
+                    key={n}
+                    className="ccx-composer__field"
+                    placeholder={`{{${n}}}`}
+                    value={templateVars[n] ?? ''}
+                    onChange={(e) => setTemplateVars((prev) => ({ ...prev, [n]: e.target.value }))}
+                    data-testid={`composer-tpl-var-${n}`}
+                  />
                 ))}
               </div>
             )}
@@ -764,7 +797,7 @@ export function ConversationThread({ conversation, messages, loading, sending, o
               label={privateNote ? 'Add note' : 'Send'}
               variant="primary"
               size="sm"
-              isDisabled={!canSend || sending || (!draft.trim() && attachments.length === 0 && !(conversation?.channel_platform === 'whatsapp' && templateName))}
+              isDisabled={!canSend || sending || (!draft.trim() && attachments.length === 0 && !(conversation?.channel_platform === 'whatsapp' && templateName)) || (waClosed && !templateName)}
               onClick={() => submit()}
               data-testid="composer-send"
             />
