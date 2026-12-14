@@ -227,6 +227,9 @@ describe('POST /api/auth/register', () => {
       channels: 1,
       conversationsPerDay: 50,
       users: 1,
+      departments: 1,
+      templates: 10,
+      aiCredits: 0,
       features: ['unified_inbox'],
     });
   });
@@ -349,7 +352,10 @@ describe('POST /api/auth/login', () => {
       channels: 5,
       conversationsPerDay: 500,
       users: 5,
-      features: ['unified_inbox', 'analytics', 'canned_responses'],
+      departments: 10,
+      templates: 100,
+      aiCredits: 300,
+      features: ['unified_inbox', 'analytics', 'canned_responses', 'webhooks', 'csat', 'campaigns', 'ai_assist'],
     });
   });
 });

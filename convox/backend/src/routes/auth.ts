@@ -7,6 +7,7 @@ import { config } from '../config';
 import { logger } from '../config/logger';
 import { authMiddleware } from '../middleware/auth';
 import { ensureDefaultWorkspace } from '../services/workspaceProvision';
+import { getPlanLimits } from '../services/planLimits';
 import { authLoginLimiter, authRegisterLimiter } from '../middleware/rateLimit';
 import { AuthenticatedRequest, PLAN_LIMITS } from '../middleware/types';
 import { getUserRbac, SSO_PROVIDERS, type SsoProvider, type UserRbac } from '../services/rbac';
@@ -129,6 +130,9 @@ authRouter.post('/register', authRegisterLimiter, validate(registerSchema), asyn
           channels: limits.channels,
           conversationsPerDay: limits.conversationsPerDay,
           users: limits.users,
+          departments: limits.departments,
+          templates: limits.templates,
+          aiCredits: limits.aiCredits,
           features: limits.features,
         },
       },
@@ -275,7 +279,7 @@ authRouter.post('/login', authLoginLimiter, validate(loginSchema), async (req: R
     const token = generateToken(user.id, user.email, user.account_id);
 
     const rbac = await getUserRbac(pg, user.id);
-    const limits = PLAN_LIMITS[user.plan as keyof typeof PLAN_LIMITS] ?? PLAN_LIMITS.starter;
+    const limits = await getPlanLimits(pg, user.plan);
 
     res.json({
       token,
@@ -294,6 +298,9 @@ authRouter.post('/login', authLoginLimiter, validate(loginSchema), async (req: R
           channels: limits.channels,
           conversationsPerDay: limits.conversationsPerDay,
           users: limits.users,
+          departments: limits.departments,
+          templates: limits.templates,
+          aiCredits: limits.aiCredits,
           features: limits.features,
         },
       },
@@ -447,7 +454,7 @@ authRouter.get(
       }
 
       const user = result.rows[0];
-      const limits = PLAN_LIMITS[auth.plan.tier];
+      const limits = await getPlanLimits(pg, auth.plan.tier);
 
       res.json({
         user: {

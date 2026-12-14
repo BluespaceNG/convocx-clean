@@ -16,6 +16,7 @@ import type { AuthenticatedRequest } from '../middleware/types';
 import type { Db } from '../services/conversations';
 import { logger } from '../config/logger';
 import { authMiddleware } from '../middleware/auth';
+import { getPlanLimits, hasPlanFeature } from '../services/planLimits';
 
 export const outgoingWebhooksRouter: Router = Router();
 
@@ -100,6 +101,11 @@ outgoingWebhooksRouter.post('/', async (req: AuthenticatedRequest, res: Response
   }
   if (!/^https?:\/\//i.test(String(url))) {
     res.status(422).json({ error: 'Callback URL must start with http(s)://' });
+    return;
+  }
+  const planLimits = await getPlanLimits(pg as unknown as Pool, req.auth!.plan.tier);
+  if (!hasPlanFeature(planLimits, 'webhooks')) {
+    res.status(402).json({ error: 'The \'webhooks\' feature is not included in your current plan. Upgrade your plan to use it.', code: 'FEATURE_NOT_INCLUDED', feature: 'webhooks' });
     return;
   }
   const validEvents = (events as string[]).filter((e) => WEBHOOK_EVENTS.includes(e as WebhookEvent));

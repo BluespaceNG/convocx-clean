@@ -504,6 +504,9 @@ function UsageSection() {
     { label: 'Connected channels', used: limits.channels?.used ?? 0, limit: limits.channels?.limit ?? null, hint: 'The maximum number of channels a workspace can connect.' },
     { label: 'Conversations per day', used: limits.conversationsPerDay?.used ?? 0, limit: limits.conversationsPerDay?.limit ?? null, hint: 'New conversations the workspace can start each day.' },
     { label: 'Workspace members', used: limits.users?.used ?? 0, limit: limits.users?.limit ?? null, hint: 'The maximum number of members in a workspace.' },
+    { label: 'Departments', used: limits.departments?.used ?? 0, limit: limits.departments?.limit ?? null, hint: 'Teams (shared inboxes) in this workspace.' },
+    { label: 'Message templates', used: limits.templates?.used ?? 0, limit: limits.templates?.limit ?? null, hint: 'Saved message templates.' },
+    { label: 'AI credits this month', used: limits.aiCredits?.used ?? 0, limit: limits.aiCredits?.limit ?? null, hint: 'AI assist calls used this calendar month.' },
   ] : [];
 
   return (

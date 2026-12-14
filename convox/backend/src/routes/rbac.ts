@@ -273,10 +273,14 @@ rbacRouter.post(
   superAdminStageMiddleware(1),
   async (req: AuthenticatedRequest, res: Response): Promise<void> => {
     const pg: Pool = req.app.locals.pg;
-    const { userId } = req.body as { userId?: string };
+    const { userId, workspaceId } = req.body as { userId?: string; workspaceId?: string };
 
     if (!userId || typeof userId !== 'string') {
       res.status(422).json({ error: 'userId is required' });
+      return;
+    }
+    if (userId === req.auth!.userId) {
+      res.status(403).json({ error: 'You cannot impersonate yourself' });
       return;
     }
 
@@ -295,12 +299,32 @@ rbacRouter.post(
       const targetUser = target.rows[0];
       const accountId = targetUser.account_id ?? req.auth!.accountId;
 
+      // Optional per-workspace impersonation: the workspace must belong to
+      // the target's account and the target must be a member (or it is the
+      // account's home workspace). The auth middleware re-checks this.
+      let impersonateWorkspaceId: string | null = null;
+      if (workspaceId && typeof workspaceId === 'string') {
+        const wsCheck = await pg.query<{ id: string }>(
+          `SELECT w.id FROM workspaces w
+           WHERE w.id = $1 AND w.account_id = $2
+             AND (EXISTS (SELECT 1 FROM workspace_members wm WHERE wm.workspace_id = w.id AND wm.user_id = $3 AND wm.status = 'active')
+                  OR EXISTS (SELECT 1 FROM accounts a WHERE a.workspace_id = w.id AND a.id = $2))`,
+          [workspaceId, accountId, targetUser.id],
+        );
+        if (wsCheck.rows.length === 0) {
+          res.status(422).json({ error: 'User is not a member of that workspace' });
+          return;
+        }
+        impersonateWorkspaceId = workspaceId;
+      }
+
       const impersonationToken = jwt.sign(
         {
           userId: targetUser.id,
           email: targetUser.email,
           accountId,
           // Bound to the impersonating super admin for audit.
+          ...(impersonateWorkspaceId ? { workspaceId: impersonateWorkspaceId } : {}),
           impersonatedBy: req.auth!.userId,
           impersonatedAt: new Date().toISOString(),
         },
@@ -311,7 +335,7 @@ rbacRouter.post(
       const rbac = await getUserRbac(pg, targetUser.id);
 
       logger.info(
-        { superAdminId: req.auth!.userId, targetUserId: targetUser.id },
+        { superAdminId: req.auth!.userId, targetUserId: targetUser.id, workspaceId: impersonateWorkspaceId },
         'Super admin stage 1 impersonation started',
       );
 

@@ -821,10 +821,10 @@ export const api = {
     return request('/api/rbac/users');
   },
 
-  impersonate(userId: string): Promise<{ token: string; user: { id: string; email: string; role: string } }> {
+  impersonate(userId: string, workspaceId?: string): Promise<{ token: string; user: { id: string; email: string; role: string } }> {
     return request('/api/rbac/impersonate', {
       method: 'POST',
-      body: JSON.stringify({ userId }),
+      body: JSON.stringify({ userId, ...(workspaceId ? { workspaceId } : {}) }),
     });
   },
 
@@ -891,8 +891,17 @@ export const api = {
     return request('/api/enterprise/health');
   },
 
-  enterpriseUsers(): Promise<{ users: { id: string; name: string; email: string; avatarUrl?: string | null; workspaces: number; createdAt: string }[] }> {
+  enterpriseUsers(): Promise<{ users: { id: string; name: string; email: string; avatarUrl?: string | null; role?: string; effectiveRole?: string; workspaces: number; createdAt: string }[] }> {
     return request('/api/enterprise/users');
+  },
+
+  enterpriseUser(id: string): Promise<{
+    user: { id: string; name: string; email: string; avatarUrl: string | null; role: string; effectiveRole: string; superAdminStage: number | null; accountId: string; accountName: string; plan: string; createdAt: string };
+    canImpersonate: boolean;
+    linkedProviders: { provider: string; providerUserId: string; providerWorkspaceId: string | null }[];
+    workspaces: { id: string; name: string; accountId: string; accountName: string; plan: string; planStatus: string; role: string; status: string; joinedAt: string | null; isHome: boolean; channels: number; conversations: number; members: number }[];
+  }> {
+    return request(`/api/enterprise/users/${encodeURIComponent(id)}`);
   },
 
   enterpriseCreateUser(payload: { name?: string; email: string; password: string; accountId?: string }): Promise<{ user: { id: string } }> {
@@ -936,15 +945,15 @@ export const api = {
     return request(`/api/enterprise/receipts/${encodeURIComponent(id)}`, { method: 'DELETE' });
   },
 
-  enterprisePlans(): Promise<{ plans: { tier: string; name: string; monthly: string; yearly: string; currency: string; active: boolean; recommended: boolean; sort_order: number; limits?: { channels?: number | null; users?: number | null; conversationsPerDay?: number | null } | null; builtin?: boolean }[] }> {
+  enterprisePlans(): Promise<{ plans: { tier: string; name: string; monthly: string; yearly: string; currency: string; active: boolean; recommended: boolean; sort_order: number; limits?: { channels?: number | null; users?: number | null; conversationsPerDay?: number | null; departments?: number | null; templates?: number | null; aiCredits?: number | null; features?: string[] } | null; builtin?: boolean }[] }> {
     return request('/api/enterprise/plans');
   },
 
-  enterpriseUpsertPlan(payload: { tier: string; name: string; monthly?: number; yearly?: number; active?: boolean; recommended?: boolean; sortOrder?: number; limits?: { channels: number | null; users: number | null; conversationsPerDay: number | null } }): Promise<{ plan: { tier: string } }> {
+  enterpriseUpsertPlan(payload: { tier: string; name: string; monthly?: number; yearly?: number; active?: boolean; recommended?: boolean; sortOrder?: number; limits?: { channels?: number | null; users?: number | null; conversationsPerDay?: number | null; departments?: number | null; templates?: number | null; aiCredits?: number | null; features?: string[] } }): Promise<{ plan: { tier: string } }> {
     return request('/api/enterprise/plans', { method: 'POST', body: JSON.stringify(payload) });
   },
 
-  enterpriseUpdatePlan(tier: string, patch: { active?: boolean; recommended?: boolean; monthly?: number; yearly?: number; limits?: { channels: number | null; users: number | null; conversationsPerDay: number | null } }): Promise<{ updated: boolean }> {
+  enterpriseUpdatePlan(tier: string, patch: { active?: boolean; recommended?: boolean; monthly?: number; yearly?: number; limits?: { channels?: number | null; users?: number | null; conversationsPerDay?: number | null; departments?: number | null; templates?: number | null; aiCredits?: number | null; features?: string[] } }): Promise<{ updated: boolean }> {
     return request(`/api/enterprise/plans/${encodeURIComponent(tier)}`, {
       method: 'PATCH',
       body: JSON.stringify(patch),

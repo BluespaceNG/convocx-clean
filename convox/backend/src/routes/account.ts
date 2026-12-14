@@ -3,6 +3,7 @@ import { Pool } from 'pg';
 import { authMiddleware } from '../middleware/auth';
 import { AuthenticatedRequest } from '../middleware/types';
 import { getPlanLimits } from '../services/planLimits';
+import { getAiCreditsUsed } from '../services/aiCredits';
 import { logger } from '../config/logger';
 import type { Db } from '../services/conversations';
 
@@ -59,6 +60,9 @@ accountRouter.get('/', async (req: AuthenticatedRequest, res: Response): Promise
       channels: limits.channels,
       conversationsPerDay: limits.conversationsPerDay,
       users: limits.users,
+      departments: limits.departments,
+      templates: limits.templates,
+      aiCredits: limits.aiCredits,
       features: limits.features,
     },
     trial: isTrial ? { endsAt: trialEndsAt, daysLeft: trialDaysLeft } : null,
@@ -98,12 +102,23 @@ accountRouter.get('/limits', async (req: AuthenticatedRequest, res: Response): P
 
     const limits = await getPlanLimits((req.app.locals.pg as Pool), auth.plan.tier);
 
+    const deptResult = auth.workspaceId
+      ? await pg.query<{ count: number }>('SELECT COUNT(*)::int AS count FROM teams WHERE workspace_id = $1', [auth.workspaceId])
+      : { rows: [{ count: 0 }] };
+    const tplResult = await pg.query<{ count: number }>(
+      'SELECT COUNT(*)::int AS count FROM message_templates WHERE account_id = $1 AND workspace_id IS NOT DISTINCT FROM $2',
+      [auth.accountId, auth.workspaceId ?? null],
+    );
+
     res.json({
       plan: auth.plan.tier,
       status: auth.plan.status,
       channels: { used: channelsUsed, limit: limits.channels },
       conversationsPerDay: { used: conversationsUsed, limit: limits.conversationsPerDay },
       users: { used: usersUsed, limit: limits.users },
+      departments: { used: deptResult.rows[0]?.count ?? 0, limit: limits.departments },
+      templates: { used: tplResult.rows[0]?.count ?? 0, limit: limits.templates },
+      aiCredits: { used: await getAiCreditsUsed((req.app.locals.pg as Pool), auth.workspaceId), limit: limits.aiCredits },
     });
   } catch (err) {
     logger.error({ err }, 'Failed to fetch plan limits');

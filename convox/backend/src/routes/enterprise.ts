@@ -18,6 +18,7 @@ import { authMiddleware } from '../middleware/auth';
 import { ensureDefaultWorkspace } from '../services/workspaceProvision';
 import { getPlanLimits } from '../services/planLimits';
 import { getMixpostWorkspacePlan, syncPlanToMixpost } from '../services/mixpostPlanSync';
+import { getAiCreditsUsed } from '../services/aiCredits';
 
 export const enterpriseRouter: Router = Router();
 
@@ -150,17 +151,135 @@ enterpriseRouter.get('/health', async (req: AuthenticatedRequest, res: Response)
 enterpriseRouter.get('/users', async (req: AuthenticatedRequest, res: Response) => {
   const pg = req.app.locals.pg as Pool;
   try {
-    const { rows } = await pg.query<{ id: string; display_name: string; email: string; avatar_url: string | null; workspaces: number; created_at: string }>(
-      `SELECT u.id, u.display_name, u.email, u.avatar_url, u.created_at::text,
-              (SELECT COUNT(*)::int FROM accounts a WHERE a.id = u.account_id) AS workspaces
-       FROM users u ORDER BY u.created_at DESC LIMIT 500`,
+    const { rows } = await pg.query<{ id: string; display_name: string; email: string; avatar_url: string | null; role: string; effective_role: string | null; workspaces: number; created_at: string }>(
+      `SELECT u.id, u.display_name, u.email, u.avatar_url, u.role, u.created_at::text,
+              CASE WHEN sa.stage = 1 THEN 'super_admin_s1' WHEN sa.stage = 2 THEN 'super_admin_s2' ELSE NULL END AS effective_role,
+              (SELECT COUNT(*)::int FROM (
+                 SELECT workspace_id FROM workspace_members WHERE user_id = u.id
+                 UNION
+                 SELECT a.workspace_id FROM accounts a WHERE a.id = u.account_id AND a.workspace_id IS NOT NULL
+               ) s) AS workspaces
+       FROM users u LEFT JOIN super_admins sa ON sa.user_id = u.id
+       ORDER BY u.created_at DESC LIMIT 500`,
     );
     res.json({
-      users: rows.map((r) => ({ id: r.id, name: r.display_name, email: r.email, avatarUrl: r.avatar_url, workspaces: r.workspaces, createdAt: r.created_at })),
+      users: rows.map((r) => ({ id: r.id, name: r.display_name, email: r.email, avatarUrl: r.avatar_url, role: r.role, effectiveRole: r.effective_role ?? r.role, workspaces: r.workspaces, createdAt: r.created_at })),
     });
   } catch (err: unknown) {
     logger.error({ err }, 'Failed to list enterprise users');
     res.status(500).json({ error: 'Failed to list users' });
+  }
+});
+
+// GET /users/:id — full user detail for the Enterprise console: profile,
+// effective role, every workspace the user belongs to (memberships + home
+// workspace) with plan/usage counts, linked SSO identities, and whether
+// the caller may impersonate this user (stage-1 supers, never themselves).
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+enterpriseRouter.get('/users/:id', async (req: AuthenticatedRequest, res: Response) => {
+  const pg = req.app.locals.pg as Pool;
+  try {
+    const userRes = await pg.query<{
+      id: string; display_name: string; email: string; avatar_url: string | null;
+      role: string; created_at: string; account_id: string; workspace_id: string | null;
+      account_name: string; plan: string;
+    }>(
+      `SELECT u.id, u.display_name, u.email, u.avatar_url, u.role, u.created_at::text,
+              u.account_id, u.workspace_id, a.name AS account_name, COALESCE(a.plan, 'starter') AS plan
+       FROM users u JOIN accounts a ON a.id = u.account_id WHERE u.id = $1`,
+      [req.params.id],
+    );
+    if (userRes.rows.length === 0) {
+      res.status(404).json({ error: 'User not found' });
+      return;
+    }
+    const u = userRes.rows[0];
+
+    let superAdminStage: number | null = null;
+    try {
+      const sa = await pg.query<{ stage: number }>('SELECT stage FROM super_admins WHERE user_id = $1', [u.id]);
+      superAdminStage = sa.rows[0]?.stage ?? null;
+    } catch { /* super_admins may lag in old DBs */ }
+
+    let linkedProviders: { provider: string; providerUserId: string; providerWorkspaceId: string | null }[] = [];
+    try {
+      const links = await pg.query<{ provider: string; provider_user_id: string; provider_workspace_id: string | null }>(
+        'SELECT provider, provider_user_id, provider_workspace_id FROM sso_links WHERE convox_user_id = $1',
+        [u.id],
+      );
+      linkedProviders = links.rows.map((r) => ({ provider: r.provider, providerUserId: r.provider_user_id, providerWorkspaceId: r.provider_workspace_id }));
+    } catch { /* sso_links best-effort */ }
+
+    interface WsRow {
+      workspace_id: string; workspace_name: string; account_id: string; account_name: string;
+      plan: string; plan_status: string; role_key: string; status: string; joined_at: string | null;
+      channels_count: number; conversations_count: number; members_count: number;
+    }
+    const wsCols = `w.id AS workspace_id, w.name AS workspace_name, a.id AS account_id, a.name AS account_name,
+       COALESCE(a.plan, 'starter') AS plan, a.plan_status,
+       (SELECT COUNT(*)::int FROM channels c WHERE c.workspace_id = w.id) AS channels_count,
+       (SELECT COUNT(*)::int FROM conversations c WHERE c.workspace_id = w.id) AS conversations_count,
+       (SELECT COUNT(*)::int FROM users x WHERE x.account_id = a.id) AS members_count`;
+    const seen = new Set<string>();
+    const workspaces: (WsRow & { isHome: boolean })[] = [];
+    try {
+      const m = await pg.query<WsRow>(
+        `SELECT ${wsCols}, wm.role_key, wm.status, wm.joined_at::text
+         FROM workspace_members wm
+         JOIN workspaces w ON w.id = wm.workspace_id
+         JOIN accounts a ON a.id = w.account_id
+         WHERE wm.user_id = $1 ORDER BY w.name ASC`,
+        [u.id],
+      );
+      for (const r of m.rows) {
+        if (!seen.has(r.workspace_id)) {
+          seen.add(r.workspace_id);
+          workspaces.push({ ...r, isHome: r.workspace_id === (u.workspace_id ?? null) });
+        }
+      }
+    } catch { /* memberships best-effort */ }
+    // Home workspace (account's workspace) when not already a membership row.
+    try {
+      const home = await pg.query<WsRow>(
+        `SELECT ${wsCols}, $3::text AS role_key, 'active' AS status, u.created_at::text AS joined_at
+         FROM users u
+         JOIN accounts a ON a.id = u.account_id
+         JOIN workspaces w ON w.id = a.workspace_id
+         WHERE u.id = $1 AND a.workspace_id IS NOT NULL`,
+        [u.id, null, u.role],
+      );
+      for (const r of home.rows) {
+        if (!seen.has(r.workspace_id)) {
+          seen.add(r.workspace_id);
+          workspaces.push({ ...r, isHome: true });
+        }
+      }
+    } catch { /* home workspace best-effort */ }
+
+    const effectiveRole = superAdminStage === 1 ? 'super_admin_s1'
+      : superAdminStage === 2 ? 'super_admin_s2'
+      : u.role;
+
+    res.json({
+      user: {
+        id: u.id, name: u.display_name, email: u.email, avatarUrl: u.avatar_url,
+        role: u.role, effectiveRole, superAdminStage,
+        accountId: u.account_id, accountName: u.account_name, plan: u.plan,
+        createdAt: u.created_at,
+      },
+      canImpersonate: req.auth!.superAdminStage === 1 && u.id !== req.auth!.userId,
+      linkedProviders,
+      workspaces: workspaces.map((w) => ({
+        id: w.workspace_id, name: w.workspace_name,
+        accountId: w.account_id, accountName: w.account_name,
+        plan: w.plan, planStatus: w.plan_status,
+        role: w.role_key, status: w.status, joinedAt: w.joined_at, isHome: w.isHome,
+        channels: w.channels_count, conversations: w.conversations_count, members: w.members_count,
+      })),
+    });
+  } catch (err: unknown) {
+    logger.error({ err }, 'Failed to load enterprise user detail');
+    res.status(500).json({ error: 'Failed to load user' });
   }
 });
 
@@ -310,8 +429,8 @@ enterpriseRouter.patch('/workspaces/:id/plan', async (req: AuthenticatedRequest,
 enterpriseRouter.get('/workspaces/:id', async (req: AuthenticatedRequest, res: Response) => {
   const pg = req.app.locals.pg as Pool;
   try {
-    const ws = await pg.query<{ id: string; name: string; plan: string; plan_status: string; avatar_url: string | null }>(
-      'SELECT id, name, COALESCE(plan, \'starter\') AS plan, plan_status, avatar_url FROM accounts WHERE id = $1',
+    const ws = await pg.query<{ id: string; name: string; plan: string; plan_status: string; avatar_url: string | null; workspace_id: string | null }>(
+      'SELECT id, name, COALESCE(plan, \'starter\') AS plan, plan_status, avatar_url, workspace_id FROM accounts WHERE id = $1',
       [req.params.id],
     );
     if (ws.rows.length === 0) {
@@ -341,6 +460,19 @@ enterpriseRouter.get('/workspaces/:id', async (req: AuthenticatedRequest, res: R
       [req.params.id],
     );
     const planLimits = await getPlanLimits(pg, ws.rows[0].plan);
+    const extraUsage = { departments: 0, templates: 0, aiCredits: 0 };
+    try {
+      const wsIdForUsage = ws.rows[0].workspace_id ?? null;
+      if (wsIdForUsage) {
+        extraUsage.departments = (await pg.query<{ count: number }>(
+          'SELECT COUNT(*)::int AS count FROM teams WHERE workspace_id = $1', [wsIdForUsage],
+        )).rows[0]?.count ?? 0;
+        extraUsage.aiCredits = await getAiCreditsUsed(pg, wsIdForUsage);
+      }
+      extraUsage.templates = (await pg.query<{ count: number }>(
+        'SELECT COUNT(*)::int AS count FROM message_templates WHERE account_id = $1', [req.params.id],
+      )).rows[0]?.count ?? 0;
+    } catch { /* usage extras are best-effort */ }
     // Linked Mixpost workspace plan (shared-subscription visibility, best-effort).
     let mixpostPlan = null as Awaited<ReturnType<typeof getMixpostWorkspacePlan>>;
     try {
@@ -366,6 +498,9 @@ enterpriseRouter.get('/workspaces/:id', async (req: AuthenticatedRequest, res: R
         channels: { used: usage.channels, limit: planLimits.channels },
         members: { used: usage.members, limit: planLimits.users },
         conversations: { used: usage.conversations, limit: planLimits.conversationsPerDay },
+        departments: { used: extraUsage.departments, limit: planLimits.departments },
+        templates: { used: extraUsage.templates, limit: planLimits.templates },
+        aiCredits: { used: extraUsage.aiCredits, limit: planLimits.aiCredits },
       },
       receipts: receipts.rows,
     });
@@ -473,10 +608,10 @@ enterpriseRouter.get('/plans', async (req: AuthenticatedRequest, res: Response) 
     // even before an admin creates a DB override row (builtin:true rows are
     // saved via POST upsert; limits default to PLAN_LIMITS, null = unlimited).
     const BUILTINS: Record<string, { name: string; monthly: number; yearly: number; limits: Record<string, number | null> }> = {
-      starter: { name: 'Starter', monthly: 0, yearly: 0, limits: { channels: 1, users: 1, conversationsPerDay: 50 } },
-      growth: { name: 'Growth', monthly: 7900, yearly: 79000, limits: { channels: 5, users: 5, conversationsPerDay: 500 } },
-      business: { name: 'Business', monthly: 19500, yearly: 195000, limits: { channels: null, users: null, conversationsPerDay: null } },
-      unlimited: { name: 'Unlimited', monthly: 0, yearly: 0, limits: { channels: null, users: null, conversationsPerDay: null } },
+      starter: { name: 'Starter', monthly: 0, yearly: 0, limits: { channels: 1, users: 1, conversationsPerDay: 50, departments: 1, templates: 10, aiCredits: 0 } },
+      growth: { name: 'Growth', monthly: 7900, yearly: 79000, limits: { channels: 5, users: 5, conversationsPerDay: 500, departments: 10, templates: 100, aiCredits: 300 } },
+      business: { name: 'Business', monthly: 19500, yearly: 195000, limits: { channels: null, users: null, conversationsPerDay: null, departments: null, templates: null, aiCredits: null } },
+      unlimited: { name: 'Unlimited', monthly: 0, yearly: 0, limits: { channels: null, users: null, conversationsPerDay: null, departments: null, templates: null, aiCredits: null } },
     };
     const seen = new Set(rows.map((r: { tier: string }) => r.tier));
     const plans = [...rows];
@@ -507,7 +642,7 @@ enterpriseRouter.post('/plans', async (req: AuthenticatedRequest, res: Response)
     const { rows } = await pg.query<{ tier: string }>(
       `INSERT INTO enterprise_plans (tier, name, monthly, yearly, active, recommended, sort_order, limits)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)
-       ON CONFLICT (tier) DO UPDATE SET name = $2, monthly = $3, yearly = $4, active = $5, recommended = $6, sort_order = $7, limits = $8::jsonb, updated_at = NOW()
+       ON CONFLICT (tier) DO UPDATE SET name = $2, monthly = $3, yearly = $4, active = $5, recommended = $6, sort_order = $7, limits = COALESCE(enterprise_plans.limits, '{}'::jsonb) || $8::jsonb, updated_at = NOW()
        RETURNING tier`,
       [String(tier).toLowerCase().replace(/[^a-z0-9_]/g, '_').slice(0, 30), String(name).slice(0, 60), Number(monthly ?? 0), Number(yearly ?? 0), !!active, !!recommended, Number(sortOrder ?? 0), JSON.stringify(limits ?? {})],
     );
