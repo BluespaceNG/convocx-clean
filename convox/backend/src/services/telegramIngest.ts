@@ -207,7 +207,7 @@ export async function pollTelegramChannel(
 
 export async function pollAllTelegramChannels(pool: Pool, redis: { publish: (channel: string, message: string) => Promise<unknown> } | undefined): Promise<{ channels: number; newMessages: number }> {
   const { rows } = await pool.query<TelegramChannelRow>(
-    `SELECT id, name, credentials, platform_metadata, account_id, workspace_id, created_by
+    `SELECT id, name, credentials, platform_metadata, account_id, workspace_id, NULL::uuid AS created_by
      FROM channels WHERE platform = 'telegram' AND is_active = true
        AND COALESCE(platform_metadata->>'borrowed', 'false') <> 'true'`,
   );
