@@ -23,7 +23,7 @@ import {
 } from '@astryxdesign/core';
 import { api, setToken } from '../../inbox/api';
 import type { Department, TeamMember } from '../../inbox/types';
-import { AddMemberDialog, DepartmentsPanel } from './DepartmentsPanel';
+import { AddMemberDialog, DepartmentsPanel, MemberRowActions } from './DepartmentsPanel';
 import './pages.css';
 
 const SECTIONS = [
@@ -309,7 +309,7 @@ function TeamSection() {
     ) : (
       <table className="ccx-webhooks__table" data-testid="ws-team-table">
         <thead>
-          <tr><th>Name</th><th>Email</th><th>Role</th><th>Departments</th><th>Can approve</th><th>Joined At</th></tr>
+          <tr><th>Name</th><th>Email</th><th>Role</th><th>Departments</th><th>Joined At</th><th>Actions</th></tr>
         </thead>
         <tbody>
           {members.map((m) => (
@@ -318,8 +318,8 @@ function TeamSection() {
               <td>{m.email}</td>
               <td><span className={`ccx-wssettings__role${m.role.includes('admin') ? ' ccx-wssettings__role--admin' : ''}`}>{m.role.includes('admin') ? 'Admin' : 'Agent'}</span></td>
               <td>{(m.departments ?? []).length > 0 ? m.departments!.map((d) => d.name).join(', ') : '—'}</td>
-              <td><span className={`ccx-wssettings__approve${m.role.includes('admin') ? '' : ' ccx-wssettings__approve--no'}`}>{m.role.includes('admin') ? 'Yes' : 'No'}</span></td>
               <td>{m.createdAt ? new Date(m.createdAt).toLocaleDateString() : '—'}</td>
+              <td><MemberRowActions member={m} isAdmin={isAdmin} isSelf={false} onChanged={() => void load()} /></td>
             </tr>
           ))}
         </tbody>
@@ -332,6 +332,7 @@ function TeamSection() {
         content={
           <LayoutContent>
             <div className="ccx-templates__editor">
+              <p className="ccx-channels__cred-desc">Invite: the person joins via email link and sets their own password. Use “Add user” (admins) to create the account instantly with a temporary password instead.</p>
               <TextInput label="Email" placeholder="Enter email address" value={inviteEmail} onChange={setInviteEmail} data-testid="ws-invite-email" />
               <label className="ccx-notifications__pref" data-testid="ws-invite-role-admin">
                 <input type="radio" name="invite-role" checked={inviteRole === 'admin'} onChange={() => setInviteRole('admin')} />

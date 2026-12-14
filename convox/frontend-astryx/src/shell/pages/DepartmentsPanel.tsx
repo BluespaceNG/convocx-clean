@@ -238,6 +238,10 @@ export function AddMemberDialog({ open, onClose, departments, onAdded }: AddMemb
         content={
           <LayoutContent>
             <div className="ccx-templates__editor">
+              <p className="ccx-channels__cred-desc">
+                <strong>Add user</strong> creates the account immediately with a one-time temporary password.
+                Use <strong>Invite member</strong> instead when the person should join via email link and set their own password.
+              </p>
               {tempPassword ? (
                 <>
                   <p className="ccx-channels__cred-desc" data-testid="add-member-done">
@@ -288,3 +292,139 @@ export function AddMemberDialog({ open, onClose, departments, onAdded }: AddMemb
     </Dialog>
   );
 }
+
+
+export interface MemberEditDialogProps {
+  member: TeamMember | null;
+  onClose: () => void;
+  onSaved: () => void;
+}
+
+/** Admin edit for an existing member: display name, role (agent/admin),
+ *  and suspension status. Suspended members cannot sign in or use the API. */
+export function MemberEditDialog({ member, onClose, onSaved }: MemberEditDialogProps) {
+  const toast = useToast();
+  const [displayName, setDisplayName] = useState('');
+  const [role, setRole] = useState<'admin' | 'agent'>('agent');
+  const [status, setStatus] = useState<'active' | 'suspended'>('active');
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (member) {
+      setDisplayName(member.displayName ?? '');
+      setRole(member.role?.includes('admin') ? 'admin' : 'agent');
+      setStatus(member.status === 'suspended' ? 'suspended' : 'active');
+    }
+  }, [member]);
+
+  const save = async () => {
+    if (!member) return;
+    setSaving(true);
+    try {
+      await api.updateTeamMember(member.id, { displayName: displayName.trim() || undefined, role, status });
+      toast({ body: 'Member updated' });
+      onSaved();
+      onClose();
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not update member', type: 'error' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Dialog isOpen={member != null} onOpenChange={(o) => !o && onClose()} width={460}>
+      <Layout
+        header={<DialogHeader title={`Edit member — ${member?.displayName ?? ''}`} onOpenChange={() => onClose()} />}
+        content={
+          <LayoutContent>
+            <div className="ccx-templates__editor">
+              <TextInput label="Display name" value={displayName} onChange={setDisplayName} data-testid="member-edit-name" />
+              <label className="ccx-notifications__pref" data-testid="member-edit-role-agent">
+                <input type="radio" name="member-role" checked={role === 'agent'} onChange={() => setRole('agent')} />
+                <span className="ccx-notifications__pref-text"><strong>Agent</strong><span>Works conversations in the inbox.</span></span>
+              </label>
+              <label className="ccx-notifications__pref" data-testid="member-edit-role-admin">
+                <input type="radio" name="member-role" checked={role === 'admin'} onChange={() => setRole('admin')} />
+                <span className="ccx-notifications__pref-text"><strong>Admin</strong><span>Can manage members, departments and workspace settings.</span></span>
+              </label>
+              <label className="ccx-notifications__pref">
+                <input type="checkbox" checked={status === 'suspended'} onChange={(e) => setStatus(e.target.checked ? 'suspended' : 'active')} data-testid="member-edit-suspended" />
+                <span className="ccx-notifications__pref-text"><strong>Suspend member</strong><span>Blocks sign-in and API access until reactivated. Their conversations stay intact.</span></span>
+              </label>
+              <div className="ccx-channels__cred-actions">
+                <Button label="Cancel" variant="ghost" onClick={onClose} />
+                <Button label="Save changes" variant="primary" isDisabled={saving} onClick={() => void save()} data-testid="member-edit-save" />
+              </div>
+            </div>
+          </LayoutContent>
+        }
+      />
+    </Dialog>
+  );
+}
+
+export interface MemberRowActionsProps {
+  member: TeamMember;
+  isAdmin: boolean;
+  isSelf: boolean;
+  onChanged: () => void;
+}
+
+/** Per-member admin actions for team tables: Edit · Suspend/Activate · Remove. */
+export function MemberRowActions({ member, isAdmin, isSelf, onChanged }: MemberRowActionsProps) {
+  const toast = useToast();
+  const [editing, setEditing] = useState(false);
+  const [confirmRemove, setConfirmRemove] = useState(false);
+  const [busy, setBusy] = useState(false);
+  if (!isAdmin) return <span className="ccx-channels__cred-desc">{member.status === 'suspended' ? 'Suspended' : '—'}</span>;
+  const suspended = member.status === 'suspended';
+
+  const toggleSuspend = async () => {
+    setBusy(true);
+    try {
+      await api.updateTeamMember(member.id, { status: suspended ? 'active' : 'suspended' });
+      toast({ body: suspended ? 'Member reactivated' : 'Member suspended — they can no longer sign in' });
+      onChanged();
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Update failed', type: 'error' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async () => {
+    setBusy(true);
+    try {
+      await api.removeTeamMember(member.id);
+      toast({ body: 'Member removed from workspace' });
+      onChanged();
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Remove failed', type: 'error' });
+      setConfirmRemove(false);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <span className="ccx-departments__add" data-testid={`member-actions-${member.id}`}>
+      <Button label="Edit" variant="ghost" size="sm" onClick={() => setEditing(true)} data-testid={`member-edit-${member.id}`} />
+      {!isSelf && (
+        <Button label={suspended ? 'Activate' : 'Suspend'} variant="ghost" size="sm" isDisabled={busy} onClick={() => void toggleSuspend()} data-testid={`member-suspend-${member.id}`} />
+      )}
+      {!isSelf && (confirmRemove ? (
+        <>
+          <span className="ccx-channels__cred-desc">Remove?</span>
+          <Button label="Remove" variant="destructive" size="sm" isDisabled={busy} onClick={() => void remove()} data-testid={`member-remove-confirm-${member.id}`} />
+          <Button label="Keep" variant="ghost" size="sm" onClick={() => setConfirmRemove(false)} />
+        </>
+      ) : (
+        <Button label="Remove" variant="ghost" size="sm" isDisabled={busy} onClick={() => setConfirmRemove(true)} data-testid={`member-remove-${member.id}`} />
+      ))}
+      {suspended && <span className="ccx-channels__cred-desc">Suspended</span>}
+      <MemberEditDialog member={editing ? member : null} onClose={() => setEditing(false)} onSaved={onChanged} />
+    </span>
+  );
+}
+

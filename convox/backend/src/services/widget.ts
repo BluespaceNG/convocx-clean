@@ -12,6 +12,7 @@ export interface WidgetVisitor {
   name?: string;
   email?: string;
   externalId?: string;
+  phone?: string;
 }
 
 export interface WidgetMessageInput {
@@ -42,6 +43,11 @@ export interface WidgetConfigResult {
   primaryColor: string;
   chatBubble: string;
   siteKey: string;
+  title: string;
+  preChat: {
+    enabled: boolean;
+    fields: Array<{ key: 'name' | 'email' | 'phone'; label: string; required: boolean }>;
+  };
 }
 
 interface ConfigRow {
@@ -50,6 +56,7 @@ interface ConfigRow {
   greeting: string;
   primary_color: string;
   is_active: boolean;
+  platform_metadata?: Record<string, unknown> | null;
 }
 
 /** Resolve branding config for a widget site key (public, no auth). */
@@ -65,13 +72,31 @@ export async function getWidgetConfig(
   const row = result.rows[0];
   if (!row) return null;
 
+  const meta = (row.platform_metadata ?? {}) as Record<string, unknown>;
+  const preChatRaw = (meta.preChat ?? {}) as { enabled?: unknown; fields?: unknown };
+  const defaultFields = [
+    { key: 'name' as const, label: 'Your name', required: false },
+    { key: 'email' as const, label: 'Email address', required: true },
+    { key: 'phone' as const, label: 'Phone (optional)', required: false },
+  ];
+  const fields = Array.isArray(preChatRaw.fields)
+    ? defaultFields.map((d) => {
+        const hit = (preChatRaw.fields as Array<Record<string, unknown>>).find((f) => f.key === d.key);
+        return hit ? { key: d.key, label: String(hit.label || d.label), required: hit.required === true } : d;
+      })
+    : defaultFields;
   return {
     enabled: row.is_active,
     name: row.channel_name || 'ConvoCX',
-    greeting: row.greeting || 'Hi there! How can we help?',
-    primaryColor: row.primary_color || '#1db954', // Allpost brand default
+    greeting: String(meta.greeting ?? row.greeting ?? '') || 'Hi there! How can we help?',
+    primaryColor: String(meta.primaryColor ?? row.primary_color ?? '') || '#1db954',
     chatBubble: '/chat-bubble.svg',
     siteKey,
+    title: String(meta.widgetTitle ?? '') || row.channel_name || 'ConvoCX',
+    preChat: {
+      enabled: preChatRaw.enabled !== false,
+      fields,
+    },
   };
 }
 

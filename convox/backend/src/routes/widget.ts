@@ -18,6 +18,7 @@ import { logger } from '../config/logger';
 import { validate } from '../validation';
 import { ingestWidgetMessage, getWidgetConfig } from '../services/widget';
 import { lookupIpLocation } from '../services/geoIp';
+import { evaluateAutomation } from '../services/automation';
 
 export const widgetRouter: Router = Router();
 
@@ -36,6 +37,7 @@ const widgetMessageSchema = z.object({
     .object({
       name: z.string().max(200).optional(),
       email: z.string().email().max(320).optional(),
+      phone: z.string().max(60).optional(),
       externalId: z.string().max(320).optional(),
     })
     .optional(),
@@ -88,6 +90,15 @@ widgetRouter.post('/messages', validate(widgetMessageSchema), async (req: Reques
     // (only fills an empty location — never overwrites a manual entry).
     void (async () => {
       try {
+        const visitorPhone = (visitor as { phone?: string } | undefined)?.phone;
+        if (visitorPhone) {
+          await pg.query(
+            `UPDATE conversations
+             SET participant_data = COALESCE(participant_data, '{}'::jsonb) || $2::jsonb
+             WHERE id = $1`,
+            [ingest.conversation_id, JSON.stringify({ phone: visitorPhone })],
+          );
+        }
         const ip = visitorIp;
         const location = await lookupIpLocation(ip ?? null);
         if (!location) return;
@@ -111,6 +122,11 @@ widgetRouter.post('/messages', validate(widgetMessageSchema), async (req: Reques
         logger.warn({ err }, 'Widget IP location enrichment failed');
       }
     })();
+
+    void evaluateAutomation(pg, {
+      conversationId: ingest.conversation_id, accountId: ingest.account_id, workspaceId: ingest.workspace_id,
+      channelId: null, body,
+    }).catch(() => undefined);
 
     // Notify the unified inbox the same way agent-side sends do, keyed by the
     // workspace's account so every connected agent session updates live.

@@ -7,6 +7,7 @@
 import type { Pool } from 'pg';
 import type { RedisClientType } from 'redis';
 import { logger } from '../config/logger';
+import { evaluateAutomation } from './automation';
 import { config } from '../config';
 import { verifyMetaWebhookSignature, metaGraphUrl } from './metaGraph';
 import { decryptCredentials } from '../utils/crypto';
@@ -356,6 +357,11 @@ export async function ingestMetaEvent(
       redis.publish(`account:${channel.account_id}:updates`, msgEvent),
     ].map((p) => Promise.resolve(p).catch((e) => logger.error({ err: e }, 'Meta webhook Redis publish failed'))));
   }
+
+  void evaluateAutomation(pg, {
+    conversationId, accountId: channel.account_id, workspaceId: channel.workspace_id,
+    channelId: channel.id, body: event.text,
+  }).catch(() => undefined);
 
   // Facebook only: fetch the human name for the PSID (Chatwoot parity — no
   // raw IDs in the UI). Fire-and-forget; IG has no public sender profile.

@@ -95,7 +95,7 @@ export interface TemplatesPageProps {
 
 export function TemplatesPage(_props: TemplatesPageProps) {
   const toast = useToast();
-  const [tab, setTab] = useState<'templates' | 'canned' | 'whatsapp'>('templates');
+  const [tab, setTab] = useState<'templates' | 'canned' | 'whatsapp' | 'replies'>('templates');
   const [templates, setTemplates] = useState<MessageTemplate[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -332,11 +332,13 @@ export function TemplatesPage(_props: TemplatesPageProps) {
       <button type="button" className={tab === 'templates' ? 'is-active' : ''} onClick={() => setTab('templates')} data-testid="templates-tab-templates">Message Templates</button>
       <button type="button" className={tab === 'canned' ? 'is-active' : ''} onClick={() => setTab('canned')} data-testid="templates-tab-canned">Canned Responses</button>
       <button type="button" className={tab === 'whatsapp' ? 'is-active' : ''} onClick={() => setTab('whatsapp')} data-testid="templates-tab-whatsapp">WhatsApp</button>
+      <button type="button" className={tab === 'replies' ? 'is-active' : ''} onClick={() => setTab('replies')} data-testid="templates-tab-replies">Saved Replies</button>
     </div>
 
     {tab === 'canned' && <CannedPage />}
+    {tab === 'replies' && <SavedRepliesSection />}
 
-    {tab !== 'canned' && (
+    {tab !== 'canned' && tab !== 'replies' && (
     <>
     <div className="ccx-channels__toolbar" style={{ display: tab === 'templates' ? 'flex' : 'none' }}>
       <Button label="New template" icon={<PlusIcon />} variant="primary" onClick={openCreate} data-testid="templates-new" />
@@ -616,3 +618,124 @@ export function TemplatesPage(_props: TemplatesPageProps) {
   </div>
   );
 }
+
+
+/* ── Saved replies (macros): reply text + actions, incl. resolve → CSAT ── */
+function SavedRepliesSection() {
+  const toast = useToast();
+  const [macros, setMacros] = useState<Array<{ id: string; name: string; replyBody: string; actions: Array<Record<string, unknown>> }>>([]);
+  const [labels, setLabels] = useState<Array<{ id: string; name: string }>>([]);
+  const [name, setName] = useState('');
+  const [reply, setReply] = useState('');
+  const [resolve, setResolve] = useState(false);
+  const [priority, setPriority] = useState('');
+  const [labelId, setLabelId] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      const [{ macros: rows }, lbl] = await Promise.all([api.listMacros(), api.listLabels()]);
+      setMacros(rows ?? []);
+      setLabels(lbl.labels ?? []);
+    } catch { /* empty */ }
+  }, []);
+
+  useEffect(() => { void load(); }, [load]);
+
+  const create = async () => {
+    if (!name.trim()) return;
+    setSaving(true);
+    try {
+      const actions: Array<Record<string, unknown>> = [];
+      if (resolve) actions.push({ type: 'resolve' });
+      if (priority) actions.push({ type: 'priority', priority });
+      if (labelId) actions.push({ type: 'label', labelId });
+      await api.createMacro({ name: name.trim(), replyBody: reply, actions });
+      toast({ body: 'Saved reply created' });
+      setName(''); setReply(''); setResolve(false); setPriority(''); setLabelId('');
+      void load();
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not create saved reply', type: 'error' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const destroy = async (id: string) => {
+    try {
+      await api.deleteMacro(id);
+      toast({ body: 'Saved reply deleted' });
+      void load();
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not delete', type: 'error' });
+    }
+  };
+
+  const actionSummary = (m: { actions: Array<Record<string, unknown>> }) =>
+    (m.actions ?? []).map((a) => {
+      if (a.type === 'resolve') return 'Resolve (+CSAT survey)';
+      if (a.type === 'priority') return `Priority: ${String(a.priority ?? '')}`;
+      if (a.type === 'label') {
+        const lbl = labels.find((l) => l.id === a.labelId);
+        return `Label: ${lbl?.name ?? 'label'}`;
+      }
+      if (a.type === 'assign') return 'Assign agent';
+      return String(a.type ?? '');
+    }).join(' · ');
+
+  return (
+    <section data-testid="saved-replies">
+      <div className="ccx-templates__editor" style={{ marginBottom: 16 }}>
+        <p className="ccx-channels__cred-desc">
+          Saved replies drop text into the composer and apply actions (resolve, priority, label) in one click from the contact panel.
+          The <strong>Resolve</strong> action also sends the CSAT survey, exactly like resolving manually.
+          Plain-text canned responses live under the Canned Responses tab.
+        </p>
+        <TextInput label="Name" value={name} onChange={setName} placeholder="e.g. Refund approved + resolve" data-testid="saved-reply-name" />
+        <TextArea label="Reply text (tokens: {{name}}, {{firstName}}, {{email}}, {{phone}})" value={reply} onChange={setReply} rows={3} data-testid="saved-reply-body" />
+        <label className="ccx-notifications__pref">
+          <input type="checkbox" checked={resolve} onChange={(e) => setResolve(e.target.checked)} data-testid="saved-reply-resolve" />
+          <span className="ccx-notifications__pref-text"><strong>Resolve conversation (+ CSAT)</strong><span>Marks the conversation resolved and sends the CSAT survey.</span></span>
+        </label>
+        <div className="ccx-templates__editor-row">
+          <label className="ccx-templates__field">
+            <span className="ccx-templates__field-label">Priority</span>
+            <select className="ccx-templates__wa-select" value={priority} onChange={(e) => setPriority(e.target.value)} data-testid="saved-reply-priority">
+              <option value="">No change</option>
+              <option value="low">Low</option>
+              <option value="normal">Medium</option>
+              <option value="high">High</option>
+              <option value="urgent">Urgent</option>
+            </select>
+          </label>
+          <label className="ccx-templates__field">
+            <span className="ccx-templates__field-label">Label</span>
+            <select className="ccx-templates__wa-select" value={labelId} onChange={(e) => setLabelId(e.target.value)} data-testid="saved-reply-label">
+              <option value="">No label</option>
+              {labels.map((l) => (<option key={l.id} value={l.id}>{l.name}</option>))}
+            </select>
+          </label>
+        </div>
+        <div className="ccx-channels__cred-actions">
+          <Button label="Create saved reply" variant="primary" isDisabled={saving || !name.trim()} onClick={() => void create()} data-testid="saved-reply-create" />
+        </div>
+      </div>
+      <div className="ccx-templates__list" data-testid="saved-replies-list">
+        {macros.length === 0 && <div className="ccx-channels__state">No saved replies yet.</div>}
+        {macros.map((m) => (
+          <div className="ccx-templates__row" key={m.id} data-testid={`saved-reply-${m.id}`}>
+            <div className="ccx-templates__row-main">
+              <span className="ccx-templates__name">{m.name}</span>
+              <span className="ccx-templates__body-preview">{m.replyBody || '(no reply text)'}</span>
+              {actionSummary(m) && <span className="ccx-templates__wa-meta">{actionSummary(m)}</span>}
+            </div>
+            <span className="ccx-templates__row-actions">
+              <Button label={`Delete ${m.name}`} variant="ghost" size="sm" onClick={() => void destroy(m.id)} data-testid={`saved-reply-delete-${m.id}`} />
+            </span>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+

@@ -324,6 +324,23 @@ export const api = {
     });
   },
 
+  // ── Automations (inbound routing rules) ────────────────────────────
+  listAutomations(): Promise<{ rules: Array<{ id: string; name: string; enabled: boolean; channel_id: string | null; channel_name?: string | null; conditions: { keywords?: string[]; tone?: string | null }; actions: Array<Record<string, unknown>>; hits: number; last_matched_at: string | null }> }> {
+    return request('/api/automations');
+  },
+
+  createAutomation(payload: { name: string; enabled?: boolean; channelId?: string | null; conditions?: { keywords?: string[]; tone?: string | null }; actions: Array<Record<string, unknown>> }): Promise<{ rule: { id: string } }> {
+    return request('/api/automations', { method: 'POST', body: JSON.stringify(payload) });
+  },
+
+  updateAutomation(id: string, patch: { enabled?: boolean }): Promise<{ rule: { id: string } }> {
+    return request(`/api/automations/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) });
+  },
+
+  deleteAutomation(id: string): Promise<{ deleted: boolean }> {
+    return request(`/api/automations/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+
   // ── Macros (one-click reply + actions) ────────────────────────────
   listMacros(): Promise<{ macros: Macro[] }> {
     return request('/api/macros');
@@ -490,7 +507,7 @@ export const api = {
 
   updateChannel(
     id: string,
-    payload: { name?: string; credentials?: Record<string, unknown>; group?: string | null },
+    payload: { name?: string; credentials?: Record<string, unknown>; group?: string | null; widgetConfig?: Record<string, unknown> },
   ): Promise<{ channel: Channel }> {
     return request<{ channel: Channel }>(`/api/channels/${encodeURIComponent(id)}`, {
       method: 'PATCH',
@@ -570,6 +587,18 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     });
+  },
+
+  /** Admin member management: edit name/role, suspend or reactivate. */
+  updateTeamMember(id: string, patch: { displayName?: string; role?: 'admin' | 'agent'; status?: 'active' | 'suspended' }): Promise<{ member: TeamMember }> {
+    return request(`/api/teams/members/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
+  },
+
+  removeTeamMember(id: string): Promise<{ removed: boolean }> {
+    return request(`/api/teams/members/${encodeURIComponent(id)}`, { method: 'DELETE' });
   },
 
   /** Direct add: admin creates the agent account now (returns one-time temp password). */

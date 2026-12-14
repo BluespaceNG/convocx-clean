@@ -1,5 +1,6 @@
 import type { Pool } from 'pg';
 import { logger } from '../config/logger';
+import { evaluateAutomation } from './automation';
 import { decryptCredentials } from '../utils/crypto';
 
 export interface WhatsAppInboundEvent {
@@ -282,6 +283,10 @@ export async function ingestWhatsAppEvent(
     ],
   );
   const messageId = inserted.rows[0].id;
+  void evaluateAutomation(pg as unknown as import('pg').Pool, {
+    conversationId, accountId: channel.account_id, workspaceId: channel.workspace_id,
+    channelId: channel.id, body: event.text,
+  }).catch(() => undefined);
 
   await pg.query(
     'UPDATE conversations SET last_message_at = $2, updated_at = NOW() WHERE id = $1',
