@@ -68,24 +68,32 @@ whatsappOAuthRouter.post('/whatsapp/embedded/connect', authMiddleware(true), asy
       channelName?: string;
     };
 
-    // WABA id: the popup session provides it; when only the phone number id
-    // is known (manual finish after a popup session was missed), resolve the
-    // WABA from the phone number via Graph.
-    let wabaIdResolved = wabaId;
+    // WABA id: the popup session provides it. When only the phone number id
+    // is known (manual finish), there is NO Graph edge from a phone number
+    // back to its WABA (the whatsapp_business_account field does not exist),
+    // so connect PNID-only: validate the number itself and store wabaId as
+    // '' — sends/webhooks key off phoneNumberId; template listing (which
+    // needs the WABA) degrades gracefully until the WABA id is supplied.
+    const wabaIdResolved = wabaId ?? '';
+    let pnVerifiedName: string | undefined;
     if (!wabaIdResolved && phoneNumberId) {
       try {
         const token = systemUserAccessToken || process.env.WHATSAPP_SYSTEM_USER_TOKEN || '';
-        const res = await fetch(`https://graph.facebook.com/${'v21.0'}/${phoneNumberId}?fields=whatsapp_business_account,display_phone_number&access_token=${encodeURIComponent(token)}`);
-        const json = (await res.json().catch(() => ({}))) as { whatsapp_business_account?: { id?: string }; display_phone_number?: string };
-        wabaIdResolved = json.whatsapp_business_account?.id;
+        const pnRes = await fetch(`https://graph.facebook.com/v21.0/${phoneNumberId}?fields=display_phone_number,verified_name,status,platform_type&access_token=${encodeURIComponent(token)}`, { signal: AbortSignal.timeout(15_000) });
+        const json = (await pnRes.json().catch(() => ({}))) as { display_phone_number?: string; verified_name?: string; status?: string; error?: { message?: string } };
+        if (json.error?.message) {
+          res.status(422).json({ error: `Phone number lookup failed: ${json.error.message}`, code: 'WHATSAPP_PHONE_INVALID' });
+          return;
+        }
+        pnVerifiedName = json.verified_name;
         if (!phoneNumber && json.display_phone_number) {
           (req.body as { phoneNumber?: string }).phoneNumber = json.display_phone_number;
         }
       } catch {
-        // discovery failed — fall through to validation below
+        // network hiccup — fall through; phone validation below also probes
       }
     }
-    if (!wabaIdResolved) {
+    if (!wabaIdResolved && !phoneNumberId) {
       res.status(422).json({ error: 'wabaId or phoneNumberId is required' });
       return;
     }
@@ -99,8 +107,11 @@ whatsappOAuthRouter.post('/whatsapp/embedded/connect', authMiddleware(true), asy
 
     // Validate the WABA token against the Graph API (hard-fail on definitive
     // rejection; proceed on network failure and store the channel as
-    // unverified for the user to retry via reconnect).
-    const waba = await validateWhatsAppWaba(wabaIdResolved, systemToken);
+    // unverified for the user to retry via reconnect). PNID-only connects
+    // skip this — the phone-number probe above is the validation.
+    const waba = wabaIdResolved
+      ? await validateWhatsAppWaba(wabaIdResolved, systemToken)
+      : { valid: true, reachable: true, name: pnVerifiedName ?? '', id: '' };
     if (!waba.valid && waba.reachable) {
       res.status(422).json({ error: waba.error || 'WABA token is invalid', code: 'WHATSAPP_WABA_INVALID' });
       return;
