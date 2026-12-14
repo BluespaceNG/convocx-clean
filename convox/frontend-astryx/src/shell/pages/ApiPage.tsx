@@ -1,36 +1,21 @@
 /**
  * API — workspace access tokens + endpoint reference.
  *
- * Token management UI: generate / copy / revoke. Tokens are hashed at rest
- * once shown once (standard practice); this UI phase stores them per browser
- * (noted in-page) until the server-side token table lands.
+ * Token management UI: generate / copy / revoke. Tokens are real
+ * server-side credentials (cx_…, SHA-256 hashed at rest, shown once);
+ * the auth middleware resolves them to this workspace's user+account.
  */
 import { useCallback, useEffect, useState } from 'react';
 import { Button, useToast } from '@astryxdesign/core';
+import { api } from '../../inbox/api';
 import './pages.css';
-
-const TOKENS_KEY = 'convox.api-tokens';
 
 interface ApiToken {
   id: string;
   name: string;
-  token: string;
-  created_at: string;
-  last_used?: string | null;
-}
-
-function readTokens(): ApiToken[] {
-  try {
-    return JSON.parse(localStorage.getItem(TOKENS_KEY) ?? '[]') as ApiToken[];
-  } catch {
-    return [];
-  }
-}
-
-function generateToken(): string {
-  const bytes = new Uint8Array(24);
-  crypto.getRandomValues(bytes);
-  return 'cx_' + Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  prefix: string;
+  createdAt: string;
+  lastUsedAt: string | null;
 }
 
 const ENDPOINTS: { method: string; path: string; desc: string }[] = [
@@ -52,51 +37,59 @@ export interface ApiPageProps {
 
 export function ApiPage(_props: ApiPageProps) {
   const toast = useToast();
-  const [tokens, setTokens] = useState<ApiToken[]>(readTokens);
+  const [tokens, setTokens] = useState<ApiToken[]>([]);
   const [newName, setNewName] = useState('');
   const [revealed, setRevealed] = useState<string | null>(null);
+  const [revealedId, setRevealedId] = useState<string | null>(null);
 
-  const persist = (next: ApiToken[]) => {
-    setTokens(next);
+  const load = useCallback(async () => {
     try {
-      localStorage.setItem(TOKENS_KEY, JSON.stringify(next));
-    } catch {
-      // storage unavailable
+      const r = await api.listApiTokens();
+      setTokens(r.tokens ?? []);
+    } catch (err) {
+      toast({ body: err instanceof Error ? err.message : 'Could not load tokens', type: 'error' });
     }
-  };
+  }, [toast]);
 
-  useEffect(() => {
-    if (readTokens().length === 0) {
-      // Nothing to seed — an empty workspace has no tokens.
-    }
-  }, []);
+  useEffect(() => { void load(); }, [load]);
 
-  const create = useCallback(() => {
+  const create = useCallback(async () => {
     const name = newName.trim() || 'Default token';
-    const token = generateToken();
-    persist([
-      { id: `tok-${Date.now()}`, name, token, created_at: new Date().toISOString(), last_used: null },
-      ...tokens,
-    ]);
-    setRevealed(token);
-    setNewName('');
-    toast({ body: 'Token created — copy it now, it is only shown once' });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [newName, tokens, toast]);
+    try {
+      const res = await api.createApiToken(name);
+      setRevealed(res.token);
+      setRevealedId(res.apiToken.id);
+      setNewName('');
+      toast({ body: 'Token created — copy it now, it is only shown once' });
+      await load();
+    } catch (err) {
+      toast({ body: err instanceof Error ? err.message : 'Could not create token', type: 'error' });
+    }
+  }, [load, newName, toast]);
 
   const copy = async (t: ApiToken) => {
+    // Only the just-created token exists in plaintext; older rows are hashed.
+    if (!revealed || t.id !== revealedId) {
+      toast({ body: 'Only the newest token can be copied — create a new one to see its value again.' });
+      return;
+    }
     try {
-      await navigator.clipboard.writeText(t.token);
+      await navigator.clipboard.writeText(revealed);
       toast({ body: 'Token copied to clipboard' });
     } catch {
-      setRevealed(t.id);
+      toast({ body: 'Copy failed — select the token text manually', type: 'error' });
     }
   };
 
-  const revoke = (id: string) => {
-    persist(tokens.filter((t) => t.id !== id));
-    if (revealed === id) setRevealed(null);
-    toast({ body: 'Token revoked' });
+  const revoke = async (id: string) => {
+    try {
+      await api.revokeApiToken(id);
+      if (revealedId === id) { setRevealed(null); setRevealedId(null); }
+      toast({ body: 'Token revoked' });
+      await load();
+    } catch (err) {
+      toast({ body: err instanceof Error ? err.message : 'Revoke failed', type: 'error' });
+    }
   };
 
   return (
@@ -110,7 +103,7 @@ export function ApiPage(_props: ApiPageProps) {
     <div className="ccx-notifications">
       <section className="ccx-notifications__feed">
         <h2 className="ccx-templates__wa-title">Access tokens</h2>
-        <p className="ccx-channels__cred-desc">Saved on this device for this UI phase.</p>
+        <p className="ccx-channels__cred-desc">Server-side API tokens for this workspace (cx_…), hashed at rest. Use as <code>Authorization: Bearer &lt;token&gt;</code>.</p>
         <div className="ccx-api__create">
           <input
             className="ccx-channels__search-input-inline ccx-api__name-input"
@@ -119,11 +112,11 @@ export function ApiPage(_props: ApiPageProps) {
             onChange={(e) => setNewName(e.target.value)}
             data-testid="api-token-name"
           />
-          <Button label="Generate token" variant="primary" onClick={create} data-testid="api-token-generate" />
+          <Button label="Generate token" variant="primary" onClick={() => void create()} data-testid="api-token-generate" />
         </div>
         {revealed && (
           <div className="ccx-api__reveal" data-testid="api-token-reveal">
-            <code>{tokens.find((t) => t.id === revealed)?.token}</code>
+            <code>{revealed}</code>
             <span>Copy it now — it is only shown once.</span>
           </div>
         )}
@@ -136,13 +129,13 @@ export function ApiPage(_props: ApiPageProps) {
                 <div className="ccx-templates__row-main">
                   <span className="ccx-templates__name">{t.name}</span>
                   <span className="ccx-templates__body-preview">
-                    {t.token.slice(0, 8)}…{t.token.slice(-4)}
+                    {t.prefix}…
                   </span>
-                  <span className="ccx-templates__wa-meta">Created {new Date(t.created_at).toLocaleDateString()}</span>
+                  <span className="ccx-templates__wa-meta">Created {new Date(t.createdAt).toLocaleDateString()}</span>
                 </div>
                 <span className="ccx-templates__row-actions">
                   <Button label={`Copy ${t.name}`} variant="ghost" size="sm" onClick={() => void copy(t)} data-testid={`api-token-copy-${t.id}`} />
-                  <Button label={`Revoke ${t.name}`} variant="ghost" size="sm" onClick={() => revoke(t.id)} data-testid={`api-token-revoke-${t.id}`} />
+                  <Button label={`Revoke ${t.name}`} variant="ghost" size="sm" onClick={() => void revoke(t.id)} data-testid={`api-token-revoke-${t.id}`} />
                 </span>
               </div>
             ))}

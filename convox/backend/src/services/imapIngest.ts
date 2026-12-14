@@ -170,7 +170,7 @@ export async function pollImapChannel(
 /** Send an outbound email through the channel's SMTP server. */
 export async function sendImapEmail(
   channel: EmailChannelRow,
-  opts: { to: string; subject: string; body: string; inReplyTo?: string; references?: string },
+  opts: { to: string; subject: string; body: string; inReplyTo?: string; references?: string; cc?: string[]; bcc?: string[] },
 ): Promise<{ messageId: string }> {
   const creds = parseImapCredentials(channel);
   const port = Number(creds.smtpPort ?? 587);
@@ -184,6 +184,8 @@ export async function sendImapEmail(
   const info = await transporter.sendMail({
     from: creds.email,
     to: opts.to,
+    cc: opts.cc?.length ? opts.cc : undefined,
+    bcc: opts.bcc?.length ? opts.bcc : undefined,
     subject: opts.subject,
     text: opts.body,
     inReplyTo: opts.inReplyTo,

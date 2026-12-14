@@ -193,7 +193,9 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
     if (!conversationId) return;
     try {
       const res = await api.runMacro(macro.id, conversationId);
-      void res;
+      if (res.reply) {
+        window.dispatchEvent(new CustomEvent('ccx:macro-reply', { detail: { body: res.reply } }));
+      }
       toast({ body: `Macro "${macro.name}" applied — reply ready in composer` });
     } catch (err: unknown) {
       toast({ body: err instanceof Error ? err.message : 'Could not run macro', type: 'error' });

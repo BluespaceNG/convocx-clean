@@ -24,8 +24,12 @@ import { sendGmailMessage } from '../services/gmail';
 import { refreshTokenForChannel } from '../services/emailIngest';
 import { sendImapEmail } from '../services/imapIngest';
 import { sendWhatsAppMessage } from '../services/whatsapp';
+import { authMiddleware } from '../middleware/auth';
 
 export const conversationsCreateRouter: Router = Router();
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+conversationsCreateRouter.use(authMiddleware(true));
 
 const createSchema = z.object({
   channelId: z.string().uuid(),

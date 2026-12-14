@@ -15,6 +15,7 @@ import bcrypt from 'bcryptjs';
 import type { AuthenticatedRequest } from '../middleware/types';
 import { logger } from '../config/logger';
 import { authMiddleware } from '../middleware/auth';
+import { ensureDefaultWorkspace } from '../services/workspaceProvision';
 import { PLAN_LIMITS } from '../middleware/types';
 
 export const enterpriseRouter: Router = Router();
@@ -228,11 +229,12 @@ enterpriseRouter.post('/workspaces', async (req: AuthenticatedRequest, res: Resp
       `INSERT INTO accounts (name, plan, plan_status) VALUES ($1, 'starter', 'active') RETURNING id, name`,
       [String(name).slice(0, 160)],
     );
+    const provisionedWorkspaceId = await ensureDefaultWorkspace(pg, rows[0].id, rows[0].name);
     // Attach the owner if the email exists (enterprise-created workspace).
     if (ownerEmail) {
       const owner = await pg.query<{ id: string }>('SELECT id FROM users WHERE email = $1', [String(ownerEmail).toLowerCase().trim()]);
       if (owner.rows[0]) {
-        await pg.query('UPDATE users SET account_id = $2 WHERE id = $1', [owner.rows[0].id, rows[0].id]);
+        await pg.query('UPDATE users SET account_id = $2, workspace_id = $3 WHERE id = $1', [owner.rows[0].id, rows[0].id, provisionedWorkspaceId]);
       }
     }
     res.status(201).json({ workspace: rows[0] });

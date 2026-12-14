@@ -14,6 +14,7 @@ import jwt from 'jsonwebtoken';
 import type { Pool as PgPool } from 'pg';
 import { config } from '../config';
 import { logger } from '../config/logger';
+import { ensureDefaultWorkspace } from './workspaceProvision';
 
 export interface AllpostOAuthState {
   nonce: string;
@@ -512,13 +513,14 @@ export async function linkOrCreateConvoxUser(
       [accountName.slice(0, 100)],
     );
     const accountId = accountResult.rows[0].id;
+    const workspaceId = await ensureDefaultWorkspace(client, accountId, accountName);
     // Password logins stay disabled for SSO-provisioned users: unguessable
     // bcrypt placeholder, must use AllPost (or a future password set flow).
     const placeholder = `$2b$12$${crypto.randomBytes(32).toString('base64').replace(/\+/g, '.').slice(0, 53)}`;
     const userResult = await client.query<{ id: string }>(
-      `INSERT INTO users (email, password_hash, display_name, role, account_id, verified)
-       VALUES ($1, $2, $3, 'workspace_admin', $4, true) RETURNING id`,
-      [identity.email, placeholder, identity.displayName.slice(0, 255), accountId],
+      `INSERT INTO users (email, password_hash, display_name, role, account_id, workspace_id, verified)
+       VALUES ($1, $2, $3, 'workspace_admin', $4, $5, true) RETURNING id`,
+      [identity.email, placeholder, identity.displayName.slice(0, 255), accountId, workspaceId],
     );
     const userId = userResult.rows[0].id;
     await client.query(

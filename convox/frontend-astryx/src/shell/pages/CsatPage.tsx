@@ -1,18 +1,15 @@
 /**
  * CSAT — customer satisfaction surveys.
  *
- * Survey settings (send after close / message / rating style) plus a live
- * rollup of rated conversations from workspace data. Survey responses are
- * collected over the conversation channels; the settings are stored per
- * browser for this UI phase (noted in-page).
+ * Survey settings (send after close / message) are persisted server-side
+ * in workspace_settings (key 'csat') and honored by the resolve hook;
+ * the rollup reads real csat_responses via GET /api/csat.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, TextArea } from '@astryxdesign/core';
 import { api } from '../../inbox/api';
 import type { Conversation } from '../../inbox/types';
 import './pages.css';
-
-const CSAT_KEY = 'convox.csat';
 
 interface CsatConfig {
   sendAfterClose: boolean;
@@ -24,14 +21,6 @@ const DEFAULT_CONFIG: CsatConfig = {
   message: 'How did we do? Rate this conversation from 1 to 5.',
 };
 
-function readConfig(): CsatConfig {
-  try {
-    return { ...DEFAULT_CONFIG, ...JSON.parse(localStorage.getItem(CSAT_KEY) ?? '{}') };
-  } catch {
-    return DEFAULT_CONFIG;
-  }
-}
-
 const FACES = ['😡', '🙁', '😐', '🙂', '😍'];
 
 export interface CsatPageProps {
@@ -40,7 +29,7 @@ export interface CsatPageProps {
 }
 
 export function CsatPage(_props: CsatPageProps) {
-  const [config, setConfig] = useState<CsatConfig>(readConfig);
+  const [config, setConfig] = useState<CsatConfig>(DEFAULT_CONFIG);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [rollup, setRollup] = useState<{ total: number; average: number | null; buckets: number[] } | null>(null);
   const [loading, setLoading] = useState(true);
@@ -51,10 +40,13 @@ export function CsatPage(_props: CsatPageProps) {
     setLoading(true);
     setError(null);
     try {
-      const [page, summary] = await Promise.all([
+      const [page, summary, settings] = await Promise.all([
         api.listConversations({ status: 'resolved', limit: 50 }),
-        api.csatSummary()
+        api.csatSummary(),
+        api.workspaceSettings().catch(() => ({})),
       ]);
+      const savedCfg = (settings as { csat?: Partial<CsatConfig> }).csat;
+      if (savedCfg) setConfig({ ...DEFAULT_CONFIG, ...savedCfg });
       setConversations(page.data ?? []);
       setRollup(summary as { total: number; average: number | null; buckets: number[] });
     } catch (err: unknown) {
@@ -88,13 +80,13 @@ export function CsatPage(_props: CsatPageProps) {
     return { rated: rated.length, total: conversations.length, avg, buckets };
   }, [conversations]);
 
-  const saveConfig = (next: CsatConfig) => {
+  const saveConfig = async (next: CsatConfig) => {
     setConfig(next);
-    setSaveState('saved');
     try {
-      localStorage.setItem(CSAT_KEY, JSON.stringify(next));
+      await api.updateWorkspaceSettings({ csat: next });
+      setSaveState('saved');
     } catch {
-      // storage unavailable
+      setError('Could not save CSAT settings');
     }
     setTimeout(() => setSaveState('idle'), 1600);
   };

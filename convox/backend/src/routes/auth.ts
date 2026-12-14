@@ -6,6 +6,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { config } from '../config';
 import { logger } from '../config/logger';
 import { authMiddleware } from '../middleware/auth';
+import { ensureDefaultWorkspace } from '../services/workspaceProvision';
 import { authLoginLimiter, authRegisterLimiter } from '../middleware/rateLimit';
 import { AuthenticatedRequest, PLAN_LIMITS } from '../middleware/types';
 import { getUserRbac, SSO_PROVIDERS, type SsoProvider, type UserRbac } from '../services/rbac';
@@ -85,16 +86,20 @@ authRouter.post('/register', authRegisterLimiter, validate(registerSchema), asyn
 
     const account = accountResult.rows[0];
 
+    // Provision the default workspace row immediately — without it every
+    // workspace-scoped insert (labels, contacts…) gets a NULL workspace.
+    const workspaceId = await ensureDefaultWorkspace(client, account.id, account.name);
+
     const userResult = await client.query<{
       id: string;
       email: string;
       display_name: string;
       role: string;
     }>(
-      `INSERT INTO users (email, password_hash, display_name, role, account_id, verification_token)
-       VALUES ($1, $2, $3, 'workspace_admin', $4, $5)
+      `INSERT INTO users (email, password_hash, display_name, role, account_id, workspace_id, verification_token)
+       VALUES ($1, $2, $3, 'workspace_admin', $4, $6, $5)
        RETURNING id, email, display_name, role`,
-      [email.toLowerCase().trim(), passwordHash, displayName || accountName, account.id, verificationToken],
+      [email.toLowerCase().trim(), passwordHash, displayName || accountName, account.id, verificationToken, workspaceId],
     );
 
     await client.query('COMMIT');
@@ -417,9 +422,11 @@ authRouter.post(
         );
         const account = accountResult.rows[0];
 
+        const newWorkspaceId = await ensureDefaultWorkspace(client, account.id, account.name);
+
         await client.query(
-          `UPDATE users SET account_id = $1, updated_at = NOW() WHERE id = $2`,
-          [account.id, auth.userId],
+          `UPDATE users SET account_id = $1, workspace_id = $3, updated_at = NOW() WHERE id = $2`,
+          [account.id, auth.userId, newWorkspaceId],
         );
         await client.query('COMMIT');
 

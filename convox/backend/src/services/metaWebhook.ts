@@ -87,14 +87,28 @@ export function parseMetaWebhookEvents(payload: unknown): MetaIngestEvent[] {
       if (!senderId || !pageId) continue;
       const ts = item.timestamp ?? Date.now();
 
-      if (item.reaction?.mid) {
+      // Reactions arrive in two shapes: Instagram puts `reaction` at the
+      // messaging-item top level; Messenger nests it under message.reaction
+      // ({mid, action: 'react'|'remove', reaction: 'like'|…, emoji}).
+      const reactionItem = item.reaction?.mid
+        ? { mid: item.reaction.mid, emoji: item.reaction.emoji || item.reaction.reaction || '👍', userId: item.reaction.user_id, remove: false }
+        : (item.message as { reaction?: { mid?: string; action?: string; emoji?: string; reaction?: string } } | undefined)?.reaction?.mid
+          ? {
+              mid: ((item.message as { reaction: { mid: string } }).reaction.mid),
+              emoji: ((item.message as { reaction?: { emoji?: string; reaction?: string } }).reaction?.emoji
+                || (item.message as { reaction?: { emoji?: string; reaction?: string } }).reaction?.reaction || '👍'),
+              userId: undefined as string | undefined,
+              remove: ((item.message as { reaction?: { action?: string } }).reaction?.action === 'remove'),
+            }
+          : null;
+      if (reactionItem?.mid) {
         out.push({
           kind: 'reaction',
           senderId,
           pageId,
-          mid: item.reaction.mid,
-          reaction: item.reaction.emoji || item.reaction.reaction || '👍',
-          userId: item.reaction.user_id,
+          mid: reactionItem.mid,
+          reaction: reactionItem.remove ? '' : reactionItem.emoji,
+          userId: reactionItem.userId,
           timestamp: ts,
         });
         continue;
@@ -361,13 +375,17 @@ export async function applyMetaReaction(
   channel: MetaChannelRow,
   event: MetaReactionEvent,
 ): Promise<boolean> {
+  // Customers react to OUR outbound messages too — match by mid alone.
   const { rows } = await pg.query<{ id: string; metadata: Record<string, unknown>; conversation_id: string }>(
-    'SELECT id, metadata, conversation_id FROM messages WHERE external_id = $1 AND direction = $2 LIMIT 1',
-    [event.mid, 'inbound'],
+    'SELECT id, metadata, conversation_id FROM messages WHERE external_id = $1 LIMIT 1',
+    [event.mid],
   );
   const row = rows[0];
   if (!row) return false;
-  const meta = { ...(row.metadata ?? {}), meta: { ...((row.metadata ?? {}).meta ?? {}), reaction: event.reaction } };
+  const prevMeta = { ...(((row.metadata ?? {}).meta ?? {}) as Record<string, unknown>) };
+  if (event.reaction) prevMeta.reaction = event.reaction;
+  else delete prevMeta.reaction;
+  const meta = { ...(row.metadata ?? {}), meta: prevMeta };
   await pg.query('UPDATE messages SET metadata = $2 WHERE id = $1', [row.id, meta]);
   if (redis) {
     await redis.publish(`conversation:${row.conversation_id}:messages`, JSON.stringify({

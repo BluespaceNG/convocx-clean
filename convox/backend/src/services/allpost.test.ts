@@ -165,6 +165,9 @@ describe('allpost SSO service', () => {
         .fn()
         .mockResolvedValueOnce(undefined) // BEGIN
         .mockResolvedValueOnce({ rows: [{ id: 'a-9' }] }) // account
+        .mockResolvedValueOnce({ rows: [] }) // SELECT workspaces (ensureDefaultWorkspace)
+        .mockResolvedValueOnce({ rows: [{ id: 'ws-9' }] }) // INSERT workspace
+        .mockResolvedValueOnce({ rows: [] }) // UPDATE accounts.workspace_id
         .mockResolvedValueOnce({ rows: [{ id: 'u-9' }] }) // user
         .mockResolvedValueOnce({ rows: [] }) // sso_links
         .mockResolvedValueOnce(undefined); // COMMIT

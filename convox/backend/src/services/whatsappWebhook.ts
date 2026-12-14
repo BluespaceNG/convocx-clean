@@ -11,6 +11,8 @@ export interface WhatsAppInboundEvent {
   text: string;
   timestamp: number;
   messageType: string;
+  /** Inbound media (Cloud API media id — bytes fetched at ingest). */
+  media?: { id: string; mimeType?: string; filename?: string; caption?: string };
 }
 
 export interface WhatsAppStatusEvent {
@@ -33,10 +35,11 @@ interface WhatsAppChange {
       timestamp?: string;
       type?: string;
       text?: { body?: string };
-      image?: { caption?: string };
-      video?: { caption?: string };
-      audio?: { caption?: string };
-      document?: { caption?: string; filename?: string };
+      image?: { id?: string; mime_type?: string; caption?: string };
+      video?: { id?: string; mime_type?: string; caption?: string };
+      audio?: { id?: string; mime_type?: string; caption?: string };
+      document?: { id?: string; mime_type?: string; caption?: string; filename?: string };
+      sticker?: { id?: string; mime_type?: string };
     }>;
     statuses?: Array<{
       id?: string;
@@ -75,6 +78,7 @@ export function parseWhatsAppWebhookEvents(payload: unknown): WhatsAppInboundEve
       }
       for (const m of value.messages ?? []) {
         if (!m.from || !m.id) continue;
+        const mediaObj = m.image ?? m.video ?? m.audio ?? m.document ?? m.sticker;
         out.push({
           phoneNumberId,
           displayPhoneNumber: value.metadata?.display_phone_number,
@@ -84,6 +88,7 @@ export function parseWhatsAppWebhookEvents(payload: unknown): WhatsAppInboundEve
           text: whatsAppBodyText(m),
           timestamp: m.timestamp ? Number(m.timestamp) * 1000 : Date.now(),
           messageType: m.type ?? 'text',
+          ...(mediaObj?.id ? { media: { id: mediaObj.id, mimeType: mediaObj.mime_type, filename: (m.document as { filename?: string } | undefined)?.filename, caption: (mediaObj as { caption?: string }).caption } } : {}),
         });
       }
     }
@@ -197,6 +202,35 @@ export async function ingestWhatsAppEvent(
     return { conversationId, messageId: existingMsg.rows[0].id, created: false };
   }
 
+  // Inbound media: resolve the Cloud API media URL with the channel token,
+  // download the bytes, and persist them in object storage (attachments
+  // both ways — previously inbound WA media arrived as a text label only).
+  const attachments: Array<{ fileType: string; dataUrl: string; name?: string }> = [];
+  if (event.media?.id) {
+    try {
+      const creds = decryptCredentials(channel.credentials ?? {}) as Record<string, string>;
+      const token = creds.accessToken ?? '';
+      const metaRes = await fetch(`https://graph.facebook.com/v21.0/${event.media.id}?access_token=${encodeURIComponent(token)}`, { signal: AbortSignal.timeout(15_000) });
+      const metaJson = (await metaRes.json().catch(() => ({}))) as { url?: string; mime_type?: string; error?: { message?: string } };
+      if (metaJson.url && token) {
+        const fileRes = await fetch(metaJson.url, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(30_000) });
+        if (fileRes.ok) {
+          const buf = Buffer.from(await fileRes.arrayBuffer());
+          const mime = metaJson.mime_type || event.media.mimeType || fileRes.headers.get('Content-Type') || 'application/octet-stream';
+          const ext = mime.split('/')[1]?.split(';')[0] || 'bin';
+          const { storeAttachmentBestEffort } = await import('./objectStore');
+          const stored = await storeAttachmentBestEffort(
+            `whatsapp/${event.phoneNumberId}/${event.messageId}.${ext}`,
+            buf, mime, metaJson.url, event.media.filename,
+          );
+          attachments.push({ fileType: stored.fileType, dataUrl: stored.dataUrl, name: stored.name });
+        }
+      }
+    } catch (err) {
+      logger.warn({ err, wamid: event.messageId }, 'WhatsApp inbound media download failed');
+    }
+  }
+
   const createdAt = new Date(event.timestamp).toISOString();
   const inserted = await pg.query<{ id: string }>(
     `INSERT INTO messages (
@@ -208,7 +242,10 @@ export async function ingestWhatsAppEvent(
       conversationId,
       event.messageId,
       event.text,
-      JSON.stringify({ whatsapp: { phoneNumberId: event.phoneNumberId, from: event.from, type: event.messageType } }),
+      JSON.stringify({
+        whatsapp: { phoneNumberId: event.phoneNumberId, from: event.from, type: event.messageType },
+        ...(attachments.length ? { attachments } : {}),
+      }),
       JSON.stringify({ name: event.contactName || event.from, phone: event.from, type: 'contact' }),
       channel.workspace_id,
       createdAt,
@@ -224,7 +261,7 @@ export async function ingestWhatsAppEvent(
   if (redis) {
     const msgEvent = JSON.stringify({
       type: 'new_message',
-      message: { id: messageId, conversation_id: conversationId, direction: 'inbound', body: event.text, sender_data: { name: event.contactName || event.from }, created_at: createdAt },
+      message: { id: messageId, conversation_id: conversationId, direction: 'inbound', body: event.text, sender_data: { name: event.contactName || event.from }, metadata: attachments.length ? { attachments } : undefined, created_at: createdAt },
     });
     const convoEvent = JSON.stringify({
       type: 'conversation_updated',

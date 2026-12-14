@@ -15,8 +15,12 @@ import crypto from 'crypto';
 import type { AuthenticatedRequest } from '../middleware/types';
 import type { Db } from '../services/conversations';
 import { logger } from '../config/logger';
+import { authMiddleware } from '../middleware/auth';
 
 export const outgoingWebhooksRouter: Router = Router();
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+outgoingWebhooksRouter.use(authMiddleware(true));
 
 export type WebhookEvent =
   | 'conversation.created'

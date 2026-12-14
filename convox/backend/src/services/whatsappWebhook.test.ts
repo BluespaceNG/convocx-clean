@@ -143,3 +143,30 @@ describe('ingestWhatsAppEvent', () => {
     expect(res.created).toBe(false);
   });
 });
+
+describe('parseWhatsAppWebhookEvents — media', () => {
+  it('carries image media id/mime/caption alongside the text', () => {
+    const events = parseWhatsAppWebhookEvents({
+      object: 'whatsapp',
+      entry: [{ changes: [{ field: 'messages', value: {
+        metadata: { phone_number_id: 'pn-1' },
+        contacts: [{ profile: { name: 'Jane' }, wa_id: '2348000000001' }],
+        messages: [{ from: '2348000000001', id: 'wamid.img', timestamp: '1790000000', type: 'image', image: { id: 'media-123', mime_type: 'image/jpeg', caption: 'look at this' } }],
+      } }] }],
+    });
+    expect(events).toHaveLength(1);
+    expect(events[0].media).toEqual(expect.objectContaining({ id: 'media-123', mimeType: 'image/jpeg', caption: 'look at this' }));
+    expect(events[0].text).toBe('look at this');
+  });
+
+  it('carries document filename', () => {
+    const events = parseWhatsAppWebhookEvents({
+      object: 'whatsapp',
+      entry: [{ changes: [{ field: 'messages', value: {
+        metadata: { phone_number_id: 'pn-1' },
+        messages: [{ from: '2348000000001', id: 'wamid.doc', timestamp: '1790000000', type: 'document', document: { id: 'media-9', mime_type: 'application/pdf', filename: 'invoice.pdf' } }],
+      } }] }],
+    });
+    expect(events[0].media?.filename).toBe('invoice.pdf');
+  });
+});

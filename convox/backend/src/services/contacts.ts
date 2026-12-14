@@ -118,11 +118,23 @@ export async function resolveContactForConversation(
     }
   }
 
-  // 4. Create (workspace falls back to the conversation's channel workspace).
+  // 4. Create (workspace falls back: convo -> account -> earliest workspace row).
   const convoWs = await pg.query<{ workspace_id: string | null }>(
     'SELECT workspace_id FROM conversations WHERE id = $1', [conversationId],
   );
-  const wsId = workspaceId ?? convoWs.rows[0]?.workspace_id ?? null;
+  let wsId = workspaceId ?? convoWs.rows[0]?.workspace_id ?? null;
+  if (!wsId) {
+    const accWs = await pg.query<{ workspace_id: string | null }>(
+      'SELECT workspace_id FROM accounts WHERE id = $1', [accountId],
+    );
+    wsId = accWs.rows[0]?.workspace_id ?? null;
+  }
+  if (!wsId) {
+    const anyWs = await pg.query<{ id: string }>(
+      'SELECT id FROM workspaces WHERE account_id = $1 ORDER BY created_at ASC LIMIT 1', [accountId],
+    );
+    wsId = anyWs.rows[0]?.id ?? null;
+  }
   if (!wsId) return null;
   const created = await pg.query<ContactRow>(
     `INSERT INTO contacts (account_id, workspace_id, name, email, phone)

@@ -10,6 +10,8 @@ import {
 import { logger } from '../config/logger';
 import { config } from '../config';
 import { validate } from '../validation';
+import { authMiddleware } from '../middleware/auth';
+import type { AuthenticatedRequest } from '../middleware/types';
 import { checkoutSchema, cancelSchema } from '../validation/billing';
 
 export const billingRouter: Router = Router();
@@ -19,22 +21,30 @@ export const billingRouter: Router = Router();
  * Initializes a Paystack transaction for a subscription plan.
  */
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
-billingRouter.post('/checkout', validate(checkoutSchema), async (req: Request, res: Response) => {
+billingRouter.post('/checkout', authMiddleware(true), validate(checkoutSchema), async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const { accountId, accountName, userEmail, plan, interval } = req.body;
-    const billingInterval: 'month' | 'year' = interval === 'year' ? 'year' : 'month';
+    const auth = req.auth!;
+    const { plan, interval, cycle } = req.body as { plan: string; interval?: string; cycle?: string };
+    const billingInterval: 'month' | 'year' = interval === 'year' || cycle === 'annual' ? 'year' : 'month';
+
+    if (plan === 'unlimited') {
+      res.status(422).json({ error: 'The unlimited plan is provisioned by an administrator — no checkout needed.' });
+      return;
+    }
 
     const frontendUrl = config.frontendUrl || 'http://localhost:3000';
     const result = await initializeTransaction({
-      accountId,
-      accountName,
-      userEmail,
+      accountId: auth.accountId,
+      accountName: auth.accountName,
+      userEmail: auth.userEmail,
       plan: plan as PlanTier,
       interval: billingInterval,
-      callbackUrl: `${frontendUrl}/billing/success`,
+      callbackUrl: `${frontendUrl}/#/billing`,
     });
 
-    res.json({ url: result.url, reference: result.reference });
+    // url + authorization_url + checkout_url: BillingPage reads the latter
+    // two, older clients read url — send all three.
+    res.json({ url: result.url, authorization_url: result.url, checkout_url: result.url, reference: result.reference });
   } catch (err: any) {
     logger.error({ err }, 'Paystack transaction initialization failed');
     res.status(500).json({ error: err.message || 'Failed to initialize transaction' });
@@ -47,9 +57,12 @@ billingRouter.post('/checkout', validate(checkoutSchema), async (req: Request, r
  * Accepts either direct Paystack tokens or looks them up via accountId from DB.
  */
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
-billingRouter.post('/cancel', validate(cancelSchema), async (req: Request, res: Response) => {
+billingRouter.post('/cancel', authMiddleware(true), validate(cancelSchema), async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const { accountId } = req.body;
+    // Account identity comes from the session — a body accountId can only
+    // narrow to the caller's own account (never cancel someone else's).
+    const { accountId: bodyAccountId } = req.body as { accountId?: string };
+    const accountId = bodyAccountId && bodyAccountId === req.auth!.accountId ? bodyAccountId : req.auth!.accountId;
     let { subscriptionCode, emailToken } = req.body;
 
     if (!subscriptionCode || !emailToken) {

@@ -20,6 +20,72 @@ import { sendMessage } from './conversations';
 
 const SURVEY_TEXT = 'How did we do? Rate this conversation from 1 to 5';
 
+export interface CsatConfig {
+  enabled: boolean;
+  message: string;
+}
+
+/** CSAT config lives in workspace_settings KV (key 'csat') — the CSAT page
+ *  saves there, so toggles actually take effect (was localStorage-only). */
+export async function getCsatConfig(pg: Pool, workspaceId: string | null): Promise<CsatConfig> {
+  const defaults: CsatConfig = { enabled: true, message: SURVEY_TEXT };
+  if (!workspaceId) return defaults;
+  try {
+    const { rows } = await pg.query<{ value: unknown }>(
+      "SELECT value FROM workspace_settings WHERE workspace_id = $1 AND key = 'csat' LIMIT 1",
+      [workspaceId],
+    );
+    const raw = rows[0]?.value;
+    const cfg = (typeof raw === 'string' ? JSON.parse(raw) : raw) as { enabled?: boolean; message?: string } | undefined;
+    return {
+      enabled: cfg?.enabled !== false,
+      message: cfg?.message?.trim() ? cfg.message.trim() : SURVEY_TEXT,
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+/**
+ * Shared resolve hook (PATCH status, toggle-status, macro resolve action):
+ * fetch the channel + conversation, then send the survey once.
+ */
+export async function sendCsatOnResolve(
+  pg: Pool,
+  redis: RedisClientType | undefined,
+  conversationId: string,
+): Promise<boolean> {
+  const convo = await pg.query<{ id: string; channel_id: string | null; account_id: string; workspace_id: string | null; participant_data: Record<string, unknown>; external_id: string | null }>(
+    'SELECT id, channel_id, account_id, workspace_id, participant_data, external_id FROM conversations WHERE id = $1 LIMIT 1',
+    [conversationId],
+  );
+  const row = convo.rows[0];
+  if (!row?.channel_id) return false;
+  const realCfg = await getCsatConfig(pg, row.workspace_id);
+  if (!realCfg.enabled) return false;
+  const already = await getCsatStatus(pg, conversationId);
+  if (already.sent) return false;
+  const channel = await pg.query<{ id: string; platform: string; credentials: Record<string, unknown>; platform_metadata: Record<string, unknown> }>(
+    'SELECT id, platform, credentials, platform_metadata FROM channels WHERE id = $1 LIMIT 1',
+    [row.channel_id],
+  );
+  const ch = channel.rows[0];
+  if (!ch) return false;
+  await sendCsatSurvey(pg, redis, {
+    conversationId: row.id,
+    channelId: ch.id,
+    platform: ch.platform,
+    credentials: ch.credentials,
+    platformMetadata: ch.platform_metadata,
+    accountId: row.account_id,
+    workspaceId: row.workspace_id,
+    participant: row.participant_data ?? {},
+    externalId: row.external_id,
+    subject: null,
+  });
+  return true;
+}
+
 export function csatSurveyLink(conversationId: string): string {
   const base = config.frontendUrl || 'https://staging.convocx.com';
   return `${base}/#/csat/${conversationId}`;
@@ -40,8 +106,10 @@ export interface CsarChannelCtx {
 
 /** Best-effort provider delivery of the survey link, local row always. */
 export async function sendCsatSurvey(pg: Pool, redis: RedisClientType | undefined, ctx: CsarChannelCtx): Promise<void> {
+  const cfg = await getCsatConfig(pg, ctx.workspaceId);
+  if (!cfg.enabled) return;
   const link = csatSurveyLink(ctx.conversationId);
-  const text = `${SURVEY_TEXT}: ${link}`;
+  const text = `${cfg.message}: ${link}`;
 
   // Local survey message first — always visible in the thread.
   const message = await sendMessage(pg as never, ctx.conversationId, ctx.accountId, ctx.workspaceId, {
@@ -74,6 +142,15 @@ export async function sendCsatSurvey(pg: Pool, redis: RedisClientType | undefine
           ? await sendInstagramMessage(pageId, creds.pageAccessToken, recipientId, text)
           : await sendMessengerMessage(creds.pageAccessToken, recipientId, text);
         delivered = !r.error;
+      }
+    } else if (ctx.platform === 'email') {
+      const to = (ctx.participant.email as string) || '';
+      if (to) {
+        const { sendEmailReply } = await import('./emailIngest');
+        await sendEmailReply(pg as never, {
+          id: ctx.channelId, name: 'Email', credentials: ctx.credentials, account_id: ctx.accountId, workspace_id: ctx.workspaceId, platform_metadata: ctx.platformMetadata,
+        } as never, { id: ctx.conversationId, external_id: ctx.externalId, subject: ctx.subject }, { to, body: text });
+        delivered = true;
       }
     } else if (ctx.platform === 'whatsapp') {
       const to = (ctx.participant.phone as string) || (ctx.participant.external_id as string) || '';

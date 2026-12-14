@@ -521,11 +521,46 @@ const campaignRows = [
 ];
 
 function pageMockApi() {
+  const kb: Array<Record<string, unknown>> = [];
+  const toks: Array<Record<string, unknown>> = [];
   return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = (init?.method ?? 'GET').toUpperCase();
     const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
     if (url === '/api/csat') return json({ total: 0, average: null, buckets: [0, 0, 0, 0, 0] });
+    if (url === '/api/account/tokens' && method === 'GET') return json({ tokens: toks });
+    if (url === '/api/account/tokens' && method === 'POST') {
+      const row = { id: `tok-${Date.now()}`, name: (JSON.parse(String(init?.body ?? '{}')) as { name?: string }).name ?? 'Token', prefix: 'cx_testtoken', lastUsedAt: null, createdAt: '2026-12-14T00:00:00Z' };
+      toks.unshift(row);
+      return json({ token: 'cx_testtoken1234567890abcdef', apiToken: row }, 201);
+    }
+    if (url.startsWith('/api/account/tokens/') && method === 'DELETE') {
+      const id = url.split('/').pop();
+      const i = toks.findIndex((x) => x.id === id);
+      if (i >= 0) toks.splice(i, 1);
+      return json({ revoked: true });
+    }
+    if (url === '/api/knowledge' && method === 'GET') return json({ articles: kb });
+    if (url === '/api/knowledge' && method === 'POST') {
+      const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+      const article = { id: `kb-${kb.length + 1}`, updated_at: '2026-12-14T00:00:00Z', ...body };
+      kb.unshift(article);
+      return json({ article }, 201);
+    }
+    if (url.startsWith('/api/knowledge/') && method === 'PATCH') {
+      const id = url.split('/').pop();
+      const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+      const found = kb.find((x) => x.id === id);
+      if (found) Object.assign(found, body);
+      return json({ article: found ?? body });
+    }
+    if (url.startsWith('/api/knowledge/') && method === 'DELETE') {
+      const id = url.split('/').pop();
+      const i = kb.findIndex((x) => x.id === id);
+      if (i >= 0) kb.splice(i, 1);
+      return json({ deleted: true });
+    }
+    if (url === '/api/settings/workspace') return json({});
     if (url.startsWith('/api/templates/') && method === 'DELETE') return json({ deleted: true });
     if (url.startsWith('/api/templates') && method === 'POST') {
       const body = JSON.parse(String(init?.body ?? '{}'));
@@ -777,14 +812,15 @@ describe('Notifications / Knowledge / CSAT / Help / API pages', () => {
     expect(screen.getByTestId('help-contact')).toBeTruthy();
   });
 
-  it('ApiPage generates and revokes tokens', () => {
+  it('ApiPage generates and revokes tokens', async () => {
     render(<Harness><ApiPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('api-token-name')).toBeTruthy());
     fireEvent.change(screen.getByTestId('api-token-name'), { target: { value: 'Reporting' } });
     fireEvent.click(screen.getByTestId('api-token-generate'));
-    expect(screen.getByTestId('api-token-reveal')).toBeTruthy();
+    expect(await screen.findByTestId('api-token-reveal')).toBeTruthy();
     expect(screen.getAllByTestId('api-token-row').length).toBe(1);
     fireEvent.click(screen.getByTestId(/api-token-revoke-tok-/));
-    expect(screen.queryByTestId('api-token-row')).toBeNull();
+    await waitFor(() => expect(screen.queryByTestId('api-token-row')).toBeNull());
   });
 });
 

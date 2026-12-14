@@ -10,8 +10,12 @@ import type { Pool } from 'pg';
 import type { AuthenticatedRequest } from '../middleware/types';
 import type { Db } from '../services/conversations';
 import { logger } from '../config/logger';
+import { authMiddleware } from '../middleware/auth';
 
 export const workspaceSettingsRouter: Router = Router();
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+workspaceSettingsRouter.use(authMiddleware(true));
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 workspaceSettingsRouter.get('/', async (req: AuthenticatedRequest, res: Response) => {

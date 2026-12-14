@@ -559,7 +559,7 @@ channelsRouter.post('/:id/reconnect', async (req: AuthenticatedRequest, res: Res
     // LEGAL: native reconnect - mark connected locally. Provider re-auth happens via credentials update.
     await pg.query(
       `UPDATE channels
-       SET connection_status = 'connected', last_connected_at = NOW(), connection_error = NULL, updated_at = NOW()
+       SET connection_status = 'connected', is_active = true, last_connected_at = NOW(), connection_error = NULL, updated_at = NOW()
        WHERE id::text = $1 AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $3`,
       [req.params.id, auth.accountId, auth.workspaceId ?? null],
     );
