@@ -475,6 +475,20 @@ teamRouter.post('/departments', validate(departmentSchema), async (req: Authenti
       res.status(422).json({ error: 'Workspace is not provisioned yet' });
       return;
     }
+    const deptLimits = await getPlanLimits(pg, auth.plan.tier);
+    if (deptLimits.departments !== Infinity) {
+      const deptCount = await pg.query<{ count: number }>(
+        'SELECT COUNT(*)::int AS count FROM teams WHERE workspace_id = $1',
+        [wsId],
+      );
+      if ((deptCount.rows[0]?.count ?? 0) >= deptLimits.departments) {
+        res.status(402).json({
+          error: `Your ${auth.plan.tier} plan allows up to ${deptLimits.departments} department(s). Upgrade your plan to add more teams.`,
+          code: 'PLAN_DEPARTMENT_LIMIT',
+        });
+        return;
+      }
+    }
     const { rows } = await pg.query<{ id: string; name: string; description: string | null }>(
       `INSERT INTO teams (workspace_id, name, description, created_by)
        VALUES ($1, $2, $3, $4) RETURNING id, name, description`,

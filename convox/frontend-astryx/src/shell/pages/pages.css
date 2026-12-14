@@ -3113,3 +3113,18 @@
     flex-wrap: wrap;
   }
 }
+
+/* Plan features editor (Enterprise → Plans) */
+.ccx-plans__features {
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ccx-plans__feature-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 6px 18px;
+}
