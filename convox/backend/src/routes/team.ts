@@ -2,13 +2,15 @@ import { Router, Request, Response } from 'express';
 import { Pool } from 'pg';
 import { v4 as uuidv4 } from 'uuid';
 import bcrypt from 'bcryptjs';
+import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import { config } from '../config';
 import { logger } from '../config/logger';
 import { authMiddleware } from '../middleware/auth';
-import { AuthenticatedRequest, PLAN_LIMITS } from '../middleware/types';
+import { AuthenticatedRequest } from '../middleware/types';
 import { validate } from '../validation';
-import { inviteSchema, joinSchema } from '../validation/team';
+import { getPlanLimits } from '../services/planLimits';
+import { inviteSchema, joinSchema, createMemberSchema, departmentSchema, departmentPatchSchema, departmentMemberSchema } from '../validation/team';
 
 export const teamRouter: Router = Router();
 
@@ -16,6 +18,32 @@ function generateToken(userId: string, email: string, accountId: string): string
   return jwt.sign({ userId, email, accountId }, config.jwt.secret, {
     expiresIn: config.jwt.expiresIn,
   } as jwt.SignOptions);
+}
+
+/** Workspace admins (and super admins) manage members/departments. A missing
+ *  role (legacy tokens/tests) is treated as admin; an explicit agent role is not. */
+function isWorkspaceAdmin(auth: AuthenticatedRequest['auth']): boolean {
+  if (!auth) return false;
+  if (auth.isSuperAdmin) return true;
+  if (!auth.role) return true;
+  return /admin|super/i.test(auth.role);
+}
+
+async function resolveWorkspaceId(pg: Pool, auth: NonNullable<AuthenticatedRequest['auth']>): Promise<string | null> {
+  if (auth.workspaceId) return auth.workspaceId;
+  try {
+    const r = await pg.query<{ workspace_id: string | null }>(
+      'SELECT workspace_id FROM accounts WHERE id = $1',
+      [auth.accountId],
+    );
+    return r.rows[0]?.workspace_id ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function adminOnly(res: Response): void {
+  res.status(403).json({ error: 'Only workspace admins can manage members and departments' });
 }
 
 // ── Public join endpoints (invitee has no session yet) — registered BEFORE
@@ -35,8 +63,9 @@ teamRouter.post('/join', validate(joinSchema), async (req: Request, res: Respons
       role: string;
       expires_at: string;
       workspace_id: string | null;
+      department_id: string | null;
     }>(
-      `SELECT ti.id, ti.account_id, ti.email, ti.role, ti.expires_at, a.workspace_id
+      `SELECT ti.id, ti.account_id, ti.email, ti.role, ti.expires_at, a.workspace_id, ti.department_id
        FROM team_invites ti JOIN accounts a ON a.id = ti.account_id
        WHERE ti.token = $1 AND ti.accepted_at IS NULL`,
       [token],
@@ -67,6 +96,15 @@ teamRouter.post('/join', validate(joinSchema), async (req: Request, res: Respons
       'UPDATE team_invites SET accepted_at = NOW() WHERE id = $1',
       [invite.id],
     );
+
+    // Invited into a department → membership starts with the account.
+    if (invite.department_id && invite.workspace_id) {
+      await pg.query(
+        `INSERT INTO team_members (team_id, user_id, workspace_id)
+         VALUES ($1, $2, $3) ON CONFLICT (team_id, user_id) DO NOTHING`,
+        [invite.department_id, userResult.rows[0].id, invite.workspace_id],
+      ).catch(() => undefined);
+    }
 
     const user = userResult.rows[0];
     const jwtToken = generateToken(user.id, user.email, invite.account_id);
@@ -155,6 +193,23 @@ teamRouter.get('/members', async (req: AuthenticatedRequest, res: Response): Pro
       [auth.accountId],
     );
 
+    // Departments (teams) each member belongs to — shared-inbox groupings.
+    const deptMap = new Map<string, { id: string; name: string }[]>();
+    try {
+      const deptRows = await pg.query<{ user_id: string; team_id: string; name: string }>(
+        `SELECT tm.user_id, tm.team_id, t.name
+         FROM team_members tm JOIN teams t ON t.id = tm.team_id
+         JOIN users u ON u.id = tm.user_id
+         WHERE u.account_id = $1 ORDER BY t.name ASC`,
+        [auth.accountId],
+      );
+      for (const d of deptRows.rows) {
+        const arr = deptMap.get(d.user_id) ?? [];
+        arr.push({ id: d.team_id, name: d.name });
+        deptMap.set(d.user_id, arr);
+      }
+    } catch { /* teams tables may lag in old DBs — members still list */ }
+
     res.json({
       members: result.rows.map((r) => ({
         id: r.id,
@@ -163,6 +218,7 @@ teamRouter.get('/members', async (req: AuthenticatedRequest, res: Response): Pro
         role: r.role,
         avatarUrl: r.avatar_url,
         createdAt: r.created_at,
+        departments: deptMap.get(r.id) ?? [],
       })),
     });
   } catch (err) {
@@ -212,13 +268,30 @@ teamRouter.get('/invites', async (req: AuthenticatedRequest, res: Response): Pro
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 teamRouter.post('/invite', validate(inviteSchema), async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   const auth = req.auth!;
-  const { email, role } = req.body;
+  const { email, role, departmentId } = req.body as { email: string; role?: string; departmentId?: string };
   const inviteRole = role || 'agent';
 
   const pg: Pool = req.app.locals.pg;
 
+  if (!isWorkspaceAdmin(auth)) {
+    adminOnly(res);
+    return;
+  }
+
   try {
-    const limits = PLAN_LIMITS[auth.plan.tier];
+    // Optional department: must exist in this workspace.
+    const wsIdForDept = departmentId ? await resolveWorkspaceId(pg, auth) : null;
+    if (departmentId) {
+      const dept = await pg.query<{ id: string }>(
+        'SELECT id FROM teams WHERE id = $1 AND workspace_id = $2',
+        [departmentId, wsIdForDept],
+      );
+      if (dept.rows.length === 0) {
+        res.status(422).json({ error: 'Department not found in this workspace' });
+        return;
+      }
+    }
+    const limits = await getPlanLimits(pg, auth.plan.tier);
     const countResult = await pg.query<{ count: number }>(
       'SELECT COUNT(*)::int AS count FROM users WHERE account_id = $1',
       [auth.accountId],
@@ -262,9 +335,9 @@ teamRouter.post('/invite', validate(inviteSchema), async (req: AuthenticatedRequ
     const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
 
     await pg.query(
-      `INSERT INTO team_invites (account_id, email, role, token, invited_by, expires_at)
-       VALUES ($1, $2, $3, $4, $5, $6)`,
-      [auth.accountId, email.toLowerCase().trim(), inviteRole, inviteToken, auth.userId, expiresAt],
+      `INSERT INTO team_invites (account_id, email, role, token, invited_by, expires_at, department_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      [auth.accountId, email.toLowerCase().trim(), inviteRole, inviteToken, auth.userId, expiresAt, departmentId ?? null],
     );
 
     logger.info({ inviteToken, email }, 'Team invite created');
@@ -274,6 +347,7 @@ teamRouter.post('/invite', validate(inviteSchema), async (req: AuthenticatedRequ
         email: email.toLowerCase().trim(),
         role: inviteRole,
         expiresAt,
+        departmentId: departmentId ?? null,
         inviteLink: `${config.frontendUrl}/#/join?token=${inviteToken}`,
       },
     });
@@ -291,6 +365,8 @@ teamRouter.delete(
     const auth = req.auth!;
     const { inviteId } = req.params;
     const pg: Pool = req.app.locals.pg;
+
+    if (!isWorkspaceAdmin(auth)) { adminOnly(res); return; }
 
     try {
       const result = await pg.query(
@@ -319,6 +395,8 @@ teamRouter.delete(
     const { userId } = req.params;
     const pg: Pool = req.app.locals.pg;
 
+    if (!isWorkspaceAdmin(auth)) { adminOnly(res); return; }
+
     if (userId === auth.userId) {
       res.status(400).json({ error: 'You cannot remove yourself' });
       return;
@@ -342,3 +420,285 @@ teamRouter.delete(
     }
   },
 );
+
+// ── Departments (teams): shared-inbox groupings of agents ─────────────────
+// A department is a named team inside the workspace (e.g. Support, Sales).
+// Agents (users) can belong to several departments; membership is managed
+// here and also set at invite/add time. Admin-only writes.
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+teamRouter.get('/departments', async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+  const auth = req.auth!;
+  const pg: Pool = req.app.locals.pg;
+  try {
+    const wsId = await resolveWorkspaceId(pg, auth);
+    if (!wsId) {
+      res.json({ departments: [] });
+      return;
+    }
+    const teams = await pg.query<{ id: string; name: string; description: string | null; created_at: string }>(
+      'SELECT id, name, description, created_at FROM teams WHERE workspace_id = $1 ORDER BY name ASC',
+      [wsId],
+    );
+    const memberships = await pg.query<{ team_id: string; user_id: string; email: string; display_name: string }>(
+      `SELECT tm.team_id, tm.user_id, u.email, u.display_name
+       FROM team_members tm JOIN users u ON u.id = tm.user_id
+       WHERE tm.workspace_id = $1 ORDER BY u.display_name ASC`,
+      [wsId],
+    );
+    res.json({
+      departments: teams.rows.map((team) => ({
+        id: team.id,
+        name: team.name,
+        description: team.description,
+        createdAt: team.created_at,
+        members: memberships.rows
+          .filter((m) => m.team_id === team.id)
+          .map((m) => ({ id: m.user_id, email: m.email, displayName: m.display_name })),
+      })),
+    });
+  } catch (err) {
+    logger.error({ err }, 'Failed to fetch departments');
+    res.status(500).json({ error: 'Failed to fetch departments' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+teamRouter.post('/departments', validate(departmentSchema), async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+  const auth = req.auth!;
+  if (!isWorkspaceAdmin(auth)) { adminOnly(res); return; }
+  const pg: Pool = req.app.locals.pg;
+  const { name, description } = req.body as { name: string; description?: string };
+  try {
+    const wsId = await resolveWorkspaceId(pg, auth);
+    if (!wsId) {
+      res.status(422).json({ error: 'Workspace is not provisioned yet' });
+      return;
+    }
+    const { rows } = await pg.query<{ id: string; name: string; description: string | null }>(
+      `INSERT INTO teams (workspace_id, name, description, created_by)
+       VALUES ($1, $2, $3, $4) RETURNING id, name, description`,
+      [wsId, name.trim(), description?.trim() || null, auth.userId],
+    );
+    logger.info({ departmentId: rows[0].id, name: rows[0].name }, 'Department created');
+    res.status(201).json({ department: { ...rows[0], members: [] } });
+  } catch (err: any) {
+    if (err.code === '23505') {
+      res.status(409).json({ error: 'A department with this name already exists' });
+      return;
+    }
+    logger.error({ err }, 'Failed to create department');
+    res.status(500).json({ error: 'Failed to create department' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+teamRouter.patch('/departments/:id', validate(departmentPatchSchema), async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+  const auth = req.auth!;
+  if (!isWorkspaceAdmin(auth)) { adminOnly(res); return; }
+  const pg: Pool = req.app.locals.pg;
+  const { name, description } = req.body as { name?: string; description?: string | null };
+  try {
+    const wsId = await resolveWorkspaceId(pg, auth);
+    const sets: string[] = [];
+    const values: unknown[] = [];
+    let i = 1;
+    if (name !== undefined) { sets.push(`name = $${i++}`); values.push(name.trim()); }
+    if (description !== undefined) { sets.push(`description = $${i++}`); values.push(description?.trim() || null); }
+    if (sets.length === 0) {
+      res.status(422).json({ error: 'Nothing to update' });
+      return;
+    }
+    values.push(req.params.id, wsId);
+    const { rows } = await pg.query<{ id: string; name: string; description: string | null }>(
+      `UPDATE teams SET ${sets.join(', ')}, updated_at = NOW() WHERE id = $${i} AND workspace_id = $${i + 1} RETURNING id, name, description`,
+      values,
+    );
+    if (rows.length === 0) {
+      res.status(404).json({ error: 'Department not found' });
+      return;
+    }
+    res.json({ department: rows[0] });
+  } catch (err: any) {
+    if (err.code === '23505') {
+      res.status(409).json({ error: 'A department with this name already exists' });
+      return;
+    }
+    logger.error({ err }, 'Failed to update department');
+    res.status(500).json({ error: 'Failed to update department' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+teamRouter.delete('/departments/:id', async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+  const auth = req.auth!;
+  if (!isWorkspaceAdmin(auth)) { adminOnly(res); return; }
+  const pg: Pool = req.app.locals.pg;
+  try {
+    const wsId = await resolveWorkspaceId(pg, auth);
+    const { rowCount } = await pg.query(
+      'DELETE FROM teams WHERE id = $1 AND workspace_id = $2',
+      [req.params.id, wsId],
+    );
+    if (!rowCount) {
+      res.status(404).json({ error: 'Department not found' });
+      return;
+    }
+    res.json({ deleted: true });
+  } catch (err) {
+    logger.error({ err }, 'Failed to delete department');
+    res.status(500).json({ error: 'Failed to delete department' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+teamRouter.post('/departments/:id/members', validate(departmentMemberSchema), async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+  const auth = req.auth!;
+  if (!isWorkspaceAdmin(auth)) { adminOnly(res); return; }
+  const pg: Pool = req.app.locals.pg;
+  const { userId } = req.body as { userId: string };
+  try {
+    const wsId = await resolveWorkspaceId(pg, auth);
+    const team = await pg.query<{ id: string }>('SELECT id FROM teams WHERE id = $1 AND workspace_id = $2', [req.params.id, wsId]);
+    if (team.rows.length === 0) {
+      res.status(404).json({ error: 'Department not found' });
+      return;
+    }
+    const user = await pg.query<{ id: string }>(
+      'SELECT id FROM users WHERE id = $1 AND account_id = $2',
+      [userId, auth.accountId],
+    );
+    if (user.rows.length === 0) {
+      res.status(404).json({ error: 'User not found in this workspace' });
+      return;
+    }
+    await pg.query(
+      `INSERT INTO team_members (team_id, user_id, workspace_id)
+       VALUES ($1, $2, $3) ON CONFLICT (team_id, user_id) DO NOTHING`,
+      [req.params.id, userId, wsId],
+    );
+    res.status(201).json({ added: true });
+  } catch (err) {
+    logger.error({ err }, 'Failed to add department member');
+    res.status(500).json({ error: 'Failed to add member' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+teamRouter.delete('/departments/:id/members/:userId', async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+  const auth = req.auth!;
+  if (!isWorkspaceAdmin(auth)) { adminOnly(res); return; }
+  const pg: Pool = req.app.locals.pg;
+  try {
+    const wsId = await resolveWorkspaceId(pg, auth);
+    const { rowCount } = await pg.query(
+      'DELETE FROM team_members WHERE team_id = $1 AND user_id = $2 AND workspace_id = $3',
+      [req.params.id, req.params.userId, wsId],
+    );
+    if (!rowCount) {
+      res.status(404).json({ error: 'Department member not found' });
+      return;
+    }
+    res.json({ removed: true });
+  } catch (err) {
+    logger.error({ err }, 'Failed to remove department member');
+    res.status(500).json({ error: 'Failed to remove member' });
+  }
+});
+
+// ── Direct add: admin creates an agent account immediately ────────────────
+// Unlike an invite, the user exists right away and can sign in with the
+// one-time temporary password returned here (share it securely; password
+// reset flow can rotate it). Counts against the plan users limit.
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+teamRouter.post('/members', validate(createMemberSchema), async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+  const auth = req.auth!;
+  if (!isWorkspaceAdmin(auth)) { adminOnly(res); return; }
+  const pg: Pool = req.app.locals.pg;
+  const { email, displayName, role, departmentId } = req.body as {
+    email: string; displayName: string; role?: string; departmentId?: string;
+  };
+  const memberRole = role || 'agent';
+  const cleanEmail = email.toLowerCase().trim();
+
+  try {
+    const limits = await getPlanLimits(pg, auth.plan.tier);
+    const countResult = await pg.query<{ count: number }>(
+      'SELECT COUNT(*)::int AS count FROM users WHERE account_id = $1',
+      [auth.accountId],
+    );
+    const pendingResult = await pg.query<{ count: number }>(
+      `SELECT COUNT(*)::int AS count FROM team_invites
+       WHERE account_id = $1 AND accepted_at IS NULL AND expires_at > NOW()`,
+      [auth.accountId],
+    );
+    const used = (countResult.rows[0]?.count ?? 0) + (pendingResult.rows[0]?.count ?? 0);
+    if (limits.users !== Infinity && used >= limits.users) {
+      res.status(402).json({
+        error: `Your ${auth.plan.tier} plan allows up to ${limits.users} user(s). Upgrade to add more team members.`,
+      });
+      return;
+    }
+
+    const existing = await pg.query<{ id: string }>('SELECT id FROM users WHERE email = $1', [cleanEmail]);
+    if (existing.rows.length > 0) {
+      res.status(409).json({ error: 'A user with this email already exists' });
+      return;
+    }
+
+    const wsId = await resolveWorkspaceId(pg, auth);
+    if (departmentId) {
+      const dept = await pg.query<{ id: string }>(
+        'SELECT id FROM teams WHERE id = $1 AND workspace_id = $2',
+        [departmentId, wsId],
+      );
+      if (dept.rows.length === 0) {
+        res.status(422).json({ error: 'Department not found in this workspace' });
+        return;
+      }
+    }
+
+    const temporaryPassword = crypto.randomBytes(9).toString('base64url');
+    const passwordHash = await bcrypt.hash(temporaryPassword, 12);
+    const created = await pg.query<{ id: string; email: string; display_name: string; role: string; created_at: string }>(
+      `INSERT INTO users (email, password_hash, display_name, role, account_id, workspace_id)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       RETURNING id, email, display_name, role, created_at`,
+      [cleanEmail, passwordHash, displayName.trim(), memberRole, auth.accountId, wsId],
+    );
+    const member = created.rows[0];
+
+    if (departmentId && wsId) {
+      await pg.query(
+        `INSERT INTO team_members (team_id, user_id, workspace_id)
+         VALUES ($1, $2, $3) ON CONFLICT (team_id, user_id) DO NOTHING`,
+        [departmentId, member.id, wsId],
+      ).catch(() => undefined);
+    }
+
+    const jwtToken = generateToken(member.id, member.email, auth.accountId);
+    logger.info({ userId: member.id, email: cleanEmail, role: memberRole }, 'Team member added directly by admin');
+
+    res.status(201).json({
+      member: {
+        id: member.id,
+        email: member.email,
+        displayName: member.display_name,
+        role: member.role,
+        avatarUrl: null,
+        createdAt: member.created_at,
+        departments: departmentId ? [{ id: departmentId }] : [],
+      },
+      temporaryPassword,
+      token: jwtToken,
+    });
+  } catch (err: any) {
+    if (err.code === '23505') {
+      res.status(409).json({ error: 'A user with this email already exists' });
+      return;
+    }
+    logger.error({ err }, 'Failed to add team member');
+    res.status(500).json({ error: 'Failed to add team member' });
+  }
+});

@@ -413,8 +413,15 @@ function WorkspaceDrilldown({ id, onBack }: { id: string; onBack: () => void }) 
   const savePlan = async () => {
     setSavingPlan(true);
     try {
-      await api.enterpriseSetWorkspacePlan(id, planDraft);
-      toast({ body: `Plan set to ${planNames[planDraft] ?? planDraft}${planDraft === 'unlimited' ? ' — granted without subscription' : ''}` });
+      const res = await api.enterpriseSetWorkspacePlan(id, planDraft);
+      const syncNote = res.mixpostSync
+        ? res.mixpostSync.status === 'synced'
+          ? ' · Mixpost plan synced (same subscription)'
+          : res.mixpostSync.status === 'skipped'
+            ? ` · Mixpost not synced (${res.mixpostSync.detail ?? 'not linked'})`
+            : ' · ⚠ Mixpost sync failed — ConvoCX plan still applied'
+        : '';
+      toast({ body: `Plan set to ${planNames[planDraft] ?? planDraft}${planDraft === 'unlimited' ? ' — granted without subscription' : ''}${syncNote}` });
       await load();
     } catch (err: unknown) {
       toast({ body: err instanceof Error ? err.message : 'Could not change plan', type: 'error' });
@@ -452,6 +459,21 @@ function WorkspaceDrilldown({ id, onBack }: { id: string; onBack: () => void }) 
               {data.workspace.plan !== 'unlimited' && data.workspace.monthly ? ` — ${fmt(data.workspace.monthly)} monthly` : ''}
               {planDraft === 'unlimited' ? ' · Unlimited grants full access with no Paystack subscription.' : ''}
             </span>
+          </span>
+        </div>
+        <div className="ccx-adminconsole__row" data-testid="enterprise-ws-mixpost-plan">
+          <span className="ccx-adminconsole__row-label">Mixpost (AllPost) plan</span>
+          <span className="ccx-adminconsole__row-value">
+            {data.workspace.mixpostPlan ? (
+              <>
+                {data.workspace.mixpostPlan.planName ?? '—'}
+                {data.workspace.mixpostPlan.free ? ' · Free (comped — no platform subscription)' : ''}
+                {data.workspace.mixpostPlan.monthlyAmount ? ` — ${fmt(data.workspace.mixpostPlan.monthlyAmount)} monthly` : ''}
+                <span className="ccx-channels__cred-desc">Shared subscription: assigning a ConvoCX plan above mirrors it to the linked AllPost workspace.</span>
+              </>
+            ) : (
+              <span className="ccx-channels__cred-desc">Not linked to an AllPost workspace (or Mixpost DB unreachable).</span>
+            )}
           </span>
         </div>
         <div className="ccx-adminconsole__row"><span className="ccx-adminconsole__row-label">Owner</span><span className="ccx-adminconsole__row-value">{data.workspace.owner?.display_name ?? '—'} {data.workspace.owner ? `(${data.workspace.owner.email})` : ''}</span></div>
@@ -627,18 +649,43 @@ function ReceiptsSection() {
 /* ── Plans: DB-managed subscription plans ──────────────────────────────── */
 function PlansSection() {
   const toast = useToast();
-  const [plans, setPlans] = useState<Awaited<ReturnType<typeof api.enterprisePlans>>['plans']>([]);
+  type PlanRow = Awaited<ReturnType<typeof api.enterprisePlans>>['plans'][number];
+  const [plans, setPlans] = useState<PlanRow[]>([]);
   const [createOpen, setCreateOpen] = useState(false);
   const [tier, setTier] = useState('');
   const [name, setName] = useState('');
   const [monthly, setMonthly] = useState('0');
   const [yearly, setYearly] = useState('0');
+  // Create-dialog limits (blank = unlimited)
+  const [cChannels, setCChannels] = useState('');
+  const [cUsers, setCUsers] = useState('');
+  const [cCpd, setCCpd] = useState('');
   const [saving, setSaving] = useState(false);
+  // Per-row limit drafts: tier -> {channels, users, conversationsPerDay} strings ('' = unlimited)
+  const [drafts, setDrafts] = useState<Record<string, { channels: string; users: string; conversationsPerDay: string }>>({});
+  const [savingTier, setSavingTier] = useState<string | null>(null);
+
+  const parseLimit = (v: string): number | null => {
+    const s = v.trim();
+    if (s === '' || s.toLowerCase() === 'unlimited' || s === '∞') return null;
+    const n = Number(s);
+    return Number.isFinite(n) && n >= 0 ? Math.trunc(n) : null;
+  };
+  const fmtLimit = (v: number | null | undefined): string => (v === null || v === undefined ? '∞' : String(v));
+  const draftFor = (plan: PlanRow) => drafts[plan.tier] ?? {
+    channels: fmtLimit(plan.limits?.channels),
+    users: fmtLimit(plan.limits?.users),
+    conversationsPerDay: fmtLimit(plan.limits?.conversationsPerDay),
+  };
+  const setDraft = (plan: PlanRow, field: 'channels' | 'users' | 'conversationsPerDay', value: string) => {
+    setDrafts((prev) => ({ ...prev, [plan.tier]: { ...draftFor(plan), [field]: value } }));
+  };
 
   const load = useCallback(async () => {
     try {
       const { plans: rows } = await api.enterprisePlans();
       setPlans(rows ?? []);
+      setDrafts({});
     } catch { /* empty */ }
   }, []);
 
@@ -650,11 +697,14 @@ function PlansSection() {
     if (!tier.trim() || !name.trim()) return;
     setSaving(true);
     try {
-      await api.enterpriseUpsertPlan({ tier: tier.trim(), name: name.trim(), monthly: Number(monthly) || 0, yearly: Number(yearly) || 0, active: true });
-      toast({ body: 'Plan saved — live on the pricing API' });
+      await api.enterpriseUpsertPlan({
+        tier: tier.trim(), name: name.trim(),
+        monthly: Number(monthly) || 0, yearly: Number(yearly) || 0, active: true,
+        limits: { channels: parseLimit(cChannels), users: parseLimit(cUsers), conversationsPerDay: parseLimit(cCpd) },
+      });
+      toast({ body: 'Plan saved — live on the pricing API, limits enforced immediately' });
       setCreateOpen(false);
-      setTier('');
-      setName('');
+      setTier(''); setName(''); setCChannels(''); setCUsers(''); setCCpd('');
       void load();
     } catch (err: unknown) {
       toast({ body: err instanceof Error ? err.message : 'Save failed', type: 'error' });
@@ -663,13 +713,41 @@ function PlansSection() {
     }
   };
 
-  const toggle = async (p: { tier: string; active: boolean }) => {
+  const toggle = async (plan: PlanRow) => {
     try {
-      await api.enterpriseUpdatePlan(p.tier, { active: !p.active });
-      toast({ body: !p.active ? 'Plan enabled' : 'Plan disabled' });
+      await api.enterpriseUpdatePlan(plan.tier, { active: !plan.active });
+      toast({ body: !plan.active ? 'Plan enabled' : 'Plan disabled' });
       void load();
     } catch (err: unknown) {
       toast({ body: err instanceof Error ? err.message : 'Update failed', type: 'error' });
+    }
+  };
+
+  const saveLimits = async (plan: PlanRow) => {
+    const d = draftFor(plan);
+    const limits = {
+      channels: parseLimit(d.channels),
+      users: parseLimit(d.users),
+      conversationsPerDay: parseLimit(d.conversationsPerDay),
+    };
+    setSavingTier(plan.tier);
+    try {
+      if (plan.builtin) {
+        // Built-in tier with no DB row yet — upsert creates the override row.
+        await api.enterpriseUpsertPlan({
+          tier: plan.tier, name: plan.name,
+          monthly: Number(plan.monthly) || 0, yearly: Number(plan.yearly) || 0,
+          active: plan.active, recommended: plan.recommended, limits,
+        });
+      } else {
+        await api.enterpriseUpdatePlan(plan.tier, { limits });
+      }
+      toast({ body: `Limits saved for ${plan.name} — enforced on channels, users and new conversations` });
+      void load();
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Save failed', type: 'error' });
+    } finally {
+      setSavingTier(null);
     }
   };
 
@@ -678,32 +756,42 @@ function PlansSection() {
       <div className="ccx-wssettings__card-head">
         <div>
           <h2 className="ccx-templates__wa-title">Plans</h2>
-          <p className="ccx-channels__cred-desc">Manage subscription plans for your customers. Saved plans go live on the public pricing API immediately.</p>
+          <p className="ccx-channels__cred-desc">Manage subscription plans and their usage limits (channels, users/agents, new conversations per day). Leave a limit blank for unlimited. Saved limits enforce immediately; plans go live on the public pricing API.</p>
         </div>
         <Button label="Create plan" variant="primary" onClick={() => setCreateOpen(true)} data-testid="enterprise-plans-create" />
       </div>
       {plans.length === 0 ? (
-        <div className="ccx-channels__state" data-testid="enterprise-plans-empty">No custom plans yet — the built-in Starter/Growth/Business pricing is live. Create a plan to override.</div>
+        <div className="ccx-channels__state" data-testid="enterprise-plans-empty">No plans yet — the built-in Starter/Growth/Business/Unlimited pricing is live.</div>
       ) : (
-        <table className="ccx-webhooks__table" data-testid="enterprise-plans-table">
-          <thead><tr><th>Name</th><th>Tier</th><th>Monthly</th><th>Yearly</th><th>Status</th><th /></tr></thead>
-          <tbody>
-            {plans.map((p) => (
-              <tr key={p.tier} data-testid="enterprise-plans-row">
-                <td>{p.name}</td>
-                <td>{p.tier}</td>
-                <td>{fmt(Number(p.monthly))}</td>
-                <td>{fmt(Number(p.yearly))}</td>
-                <td>
-                  <button type="button" className={`ccx-webhooks__status${p.active ? ' ccx-webhooks__status--on' : ''}`} onClick={() => void toggle(p)} data-testid={`enterprise-plans-status-${p.tier}`}>
-                    {p.active ? 'Enabled' : 'Disabled'}
-                  </button>
-                </td>
-                <td className="ccx-webhooks__actions" />
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="ccx-table-scroll">
+          <table className="ccx-webhooks__table" data-testid="enterprise-plans-table">
+            <thead><tr><th>Name</th><th>Tier</th><th>Monthly</th><th>Yearly</th><th>Channels</th><th>Users</th><th>Conv./day</th><th>Status</th><th /></tr></thead>
+            <tbody>
+              {plans.map((plan) => {
+                const d = draftFor(plan);
+                return (
+                  <tr key={plan.tier} data-testid="enterprise-plans-row">
+                    <td>{plan.name}{plan.builtin ? <span className="ccx-channels__cred-desc"> (built-in)</span> : null}</td>
+                    <td>{plan.tier}</td>
+                    <td>{fmt(Number(plan.monthly))}</td>
+                    <td>{fmt(Number(plan.yearly))}</td>
+                    <td><input className="ccx-plans__limit-input" value={d.channels} onChange={(e) => setDraft(plan, 'channels', e.target.value)} aria-label={`Channels limit for ${plan.name}`} placeholder="∞" data-testid={`enterprise-plan-limit-channels-${plan.tier}`} /></td>
+                    <td><input className="ccx-plans__limit-input" value={d.users} onChange={(e) => setDraft(plan, 'users', e.target.value)} aria-label={`Users limit for ${plan.name}`} placeholder="∞" data-testid={`enterprise-plan-limit-users-${plan.tier}`} /></td>
+                    <td><input className="ccx-plans__limit-input" value={d.conversationsPerDay} onChange={(e) => setDraft(plan, 'conversationsPerDay', e.target.value)} aria-label={`Conversations per day limit for ${plan.name}`} placeholder="∞" data-testid={`enterprise-plan-limit-cpd-${plan.tier}`} /></td>
+                    <td>
+                      <button type="button" className={`ccx-webhooks__status${plan.active ? ' ccx-webhooks__status--on' : ''}`} onClick={() => void toggle(plan)} data-testid={`enterprise-plans-status-${plan.tier}`}>
+                        {plan.active ? 'Enabled' : 'Disabled'}
+                      </button>
+                    </td>
+                    <td className="ccx-webhooks__actions">
+                      <Button label="Save limits" variant="ghost" size="sm" isDisabled={savingTier === plan.tier} onClick={() => void saveLimits(plan)} data-testid={`enterprise-plan-limits-save-${plan.tier}`} />
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
       )}
 
       <Dialog isOpen={createOpen} onOpenChange={setCreateOpen} width={480}>
@@ -717,6 +805,11 @@ function PlansSection() {
                 <div className="ccx-templates__editor-row">
                   <TextInput label="Monthly (₦)" type="text" value={monthly} onChange={setMonthly} data-testid="enterprise-plan-monthly" />
                   <TextInput label="Yearly (₦)" type="text" value={yearly} onChange={setYearly} data-testid="enterprise-plan-yearly" />
+                </div>
+                <div className="ccx-templates__editor-row">
+                  <TextInput label="Channels limit (blank = unlimited)" type="text" value={cChannels} onChange={setCChannels} data-testid="enterprise-plan-create-channels" />
+                  <TextInput label="Users limit (blank = unlimited)" type="text" value={cUsers} onChange={setCUsers} data-testid="enterprise-plan-create-users" />
+                  <TextInput label="Conv./day limit (blank = unlimited)" type="text" value={cCpd} onChange={setCCpd} data-testid="enterprise-plan-create-cpd" />
                 </div>
                 <div className="ccx-channels__cred-actions">
                   <Button label="Cancel" variant="ghost" onClick={() => setCreateOpen(false)} />

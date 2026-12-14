@@ -2,7 +2,7 @@ import { Router, Response } from 'express';
 import { Pool } from 'pg';
 import { authMiddleware } from '../middleware/auth';
 import { AuthenticatedRequest } from '../middleware/types';
-import { PLAN_LIMITS } from '../middleware/types';
+import { getPlanLimits } from '../services/planLimits';
 import { logger } from '../config/logger';
 import type { Db } from '../services/conversations';
 
@@ -29,7 +29,7 @@ accountRouter.use(authMiddleware(true));
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 accountRouter.get('/', async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   const auth = req.auth!;
-  const limits = PLAN_LIMITS[auth.plan.tier];
+  const limits = await getPlanLimits((req.app.locals.pg as Pool), auth.plan.tier);
 
   const createdAt = new Date(auth.createdAt);
   const trialEndsAt = new Date(createdAt.getTime() + 14 * 24 * 60 * 60 * 1000).toISOString();
@@ -96,7 +96,7 @@ accountRouter.get('/limits', async (req: AuthenticatedRequest, res: Response): P
     );
     const usersUsed = userResult.rows[0]?.count ?? 0;
 
-    const limits = PLAN_LIMITS[auth.plan.tier];
+    const limits = await getPlanLimits((req.app.locals.pg as Pool), auth.plan.tier);
 
     res.json({
       plan: auth.plan.tier,

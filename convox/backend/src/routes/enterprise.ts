@@ -16,7 +16,8 @@ import type { AuthenticatedRequest } from '../middleware/types';
 import { logger } from '../config/logger';
 import { authMiddleware } from '../middleware/auth';
 import { ensureDefaultWorkspace } from '../services/workspaceProvision';
-import { PLAN_LIMITS } from '../middleware/types';
+import { getPlanLimits } from '../services/planLimits';
+import { getMixpostWorkspacePlan, syncPlanToMixpost } from '../services/mixpostPlanSync';
 
 export const enterpriseRouter: Router = Router();
 
@@ -281,7 +282,24 @@ enterpriseRouter.patch('/workspaces/:id/plan', async (req: AuthenticatedRequest,
       return;
     }
     logger.info({ actor: req.auth!.userId, workspaceId: req.params.id, plan, status: status ?? null, comped: grantUnlimited }, 'Workspace plan assigned by super admin');
-    res.json({ workspace: rows[0] });
+    // Tie-in: mirror the assignment into the linked Mixpost workspace so one
+    // subscription covers both apps. Best-effort.
+    let mixpostSync: { status: string; detail?: string } = { status: 'skipped', detail: 'no linked Mixpost workspace' };
+    try {
+      const link = await pg.query<{ provider_workspace_id: string }>(
+        `SELECT sl.provider_workspace_id FROM sso_links sl JOIN users u ON u.id = sl.convox_user_id
+         WHERE u.account_id = $1 AND sl.provider = 'allpost' AND sl.provider_workspace_id IS NOT NULL LIMIT 1`,
+        [req.params.id],
+      );
+      const mxUuid = link.rows[0]?.provider_workspace_id;
+      if (mxUuid) {
+        mixpostSync = await syncPlanToMixpost(mxUuid, plan as 'starter' | 'growth' | 'business' | 'unlimited');
+      }
+    } catch (err) {
+      logger.warn({ err }, 'Mixpost plan sync failed');
+      mixpostSync = { status: 'failed', detail: err instanceof Error ? err.message.slice(0, 120) : 'sync failed' };
+    }
+    res.json({ workspace: rows[0], mixpostSync });
   } catch (err) {
     logger.error({ err }, 'Failed to assign workspace plan');
     res.status(500).json({ error: 'Failed to assign plan' });
@@ -322,13 +340,25 @@ enterpriseRouter.get('/workspaces/:id', async (req: AuthenticatedRequest, res: R
       'SELECT id, invoice_number, amount::text, tax::text, currency, billing_date::text FROM enterprise_receipts WHERE account_id = $1 ORDER BY billing_date DESC LIMIT 50',
       [req.params.id],
     );
-    const planLimits = PLAN_LIMITS[ws.rows[0].plan as keyof typeof PLAN_LIMITS] ?? PLAN_LIMITS.starter;
+    const planLimits = await getPlanLimits(pg, ws.rows[0].plan);
+    // Linked Mixpost workspace plan (shared-subscription visibility, best-effort).
+    let mixpostPlan = null as Awaited<ReturnType<typeof getMixpostWorkspacePlan>>;
+    try {
+      const link = await pg.query<{ provider_workspace_id: string }>(
+        `SELECT sl.provider_workspace_id FROM sso_links sl JOIN users u ON u.id = sl.convox_user_id
+         WHERE u.account_id = $1 AND sl.provider = 'allpost' AND sl.provider_workspace_id IS NOT NULL LIMIT 1`,
+        [req.params.id],
+      );
+      const mxUuid = link.rows[0]?.provider_workspace_id;
+      if (mxUuid) mixpostPlan = await getMixpostWorkspacePlan(mxUuid);
+    } catch { /* mixpost lookup is best-effort */ }
     res.json({
       workspace: {
         id: ws.rows[0].id, name: ws.rows[0].name, plan: ws.rows[0].plan, planStatus: ws.rows[0].plan_status,
         avatarUrl: ws.rows[0].avatar_url,
         owner: owner.rows[0] ?? null,
         monthly: PLAN_MONTHLY[ws.rows[0].plan] ?? 0,
+        mixpostPlan,
       },
       users: usersList.rows,
       channels: channelsList.rows,
@@ -437,9 +467,28 @@ enterpriseRouter.get('/plans', async (req: AuthenticatedRequest, res: Response) 
   const pg = req.app.locals.pg as Pool;
   try {
     const { rows } = await pg.query(
-      'SELECT tier, name, monthly::text, yearly::text, currency, active, recommended, sort_order FROM enterprise_plans ORDER BY sort_order ASC, name ASC',
+      'SELECT tier, name, monthly::text, yearly::text, currency, active, recommended, sort_order, limits FROM enterprise_plans ORDER BY sort_order ASC, name ASC',
     );
-    res.json({ plans: rows });
+    // Always surface the four canonical tiers so their limits are editable
+    // even before an admin creates a DB override row (builtin:true rows are
+    // saved via POST upsert; limits default to PLAN_LIMITS, null = unlimited).
+    const BUILTINS: Record<string, { name: string; monthly: number; yearly: number; limits: Record<string, number | null> }> = {
+      starter: { name: 'Starter', monthly: 0, yearly: 0, limits: { channels: 1, users: 1, conversationsPerDay: 50 } },
+      growth: { name: 'Growth', monthly: 7900, yearly: 79000, limits: { channels: 5, users: 5, conversationsPerDay: 500 } },
+      business: { name: 'Business', monthly: 19500, yearly: 195000, limits: { channels: null, users: null, conversationsPerDay: null } },
+      unlimited: { name: 'Unlimited', monthly: 0, yearly: 0, limits: { channels: null, users: null, conversationsPerDay: null } },
+    };
+    const seen = new Set(rows.map((r: { tier: string }) => r.tier));
+    const plans = [...rows];
+    for (const [tier, b] of Object.entries(BUILTINS)) {
+      if (!seen.has(tier)) {
+        plans.push({
+          tier, name: b.name, monthly: String(b.monthly), yearly: String(b.yearly),
+          currency: 'NGN', active: true, recommended: false, sort_order: 99, limits: b.limits, builtin: true,
+        });
+      }
+    }
+    res.json({ plans });
   } catch (err: unknown) {
     logger.error({ err }, 'Failed to list enterprise plans');
     res.status(500).json({ error: 'Failed to list plans' });
@@ -473,7 +522,7 @@ enterpriseRouter.post('/plans', async (req: AuthenticatedRequest, res: Response)
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 enterpriseRouter.patch('/plans/:tier', async (req: AuthenticatedRequest, res: Response) => {
   const pg = req.app.locals.pg as Pool;
-  const { active, recommended, monthly, yearly } = req.body as Record<string, unknown>;
+  const { active, recommended, monthly, yearly, limits } = req.body as Record<string, unknown>;
   try {
     const sets: string[] = ['updated_at = NOW()'];
     const values: unknown[] = [];
@@ -482,6 +531,7 @@ enterpriseRouter.patch('/plans/:tier', async (req: AuthenticatedRequest, res: Re
     if (recommended !== undefined) { sets.push(`recommended = $${i++}`); values.push(!!recommended); }
     if (monthly !== undefined) { sets.push(`monthly = $${i++}`); values.push(Number(monthly)); }
     if (yearly !== undefined) { sets.push(`yearly = $${i++}`); values.push(Number(yearly)); }
+    if (limits !== undefined) { sets.push(`limits = COALESCE(limits, '{}'::jsonb) || $${i++}::jsonb`); values.push(JSON.stringify(limits ?? {})); }
     values.push(req.params.tier);
     const { rowCount } = await pg.query(
       `UPDATE enterprise_plans SET ${sets.join(', ')} WHERE tier = $${i++}`,

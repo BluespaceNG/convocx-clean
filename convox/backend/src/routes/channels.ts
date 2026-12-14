@@ -2,7 +2,8 @@ import { Router, Response } from 'express';
 import crypto from 'crypto';
 import { Pool } from 'pg';
 import { authMiddleware } from '../middleware/auth';
-import { AuthenticatedRequest, PLAN_LIMITS } from '../middleware/types';
+import { AuthenticatedRequest } from '../middleware/types';
+import { getPlanLimits } from '../services/planLimits';
 import type { Db } from '../services/conversations';
 import { logger } from '../config/logger';
 // Native channels only - external inbox provider removed for legal clean-room.
@@ -323,7 +324,7 @@ channelsRouter.post('/', validate(createChannelSchema), async (req: Authenticate
   try {
     const { name, platform, credentials } = req.body;
 
-    const limits = PLAN_LIMITS[auth.plan.tier];
+    const limits = await getPlanLimits(pg as unknown as Pool, auth.plan.tier);
     // B-2: borrowed rows (adopted AllPost connections) never consume plan
     // quota — capacity was already paid for in AllPost. Only native,
     // directly-connected channels count against the limit.
