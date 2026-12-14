@@ -244,6 +244,50 @@ enterpriseRouter.post('/workspaces', async (req: AuthenticatedRequest, res: Resp
   }
 });
 
+// PATCH /workspaces/:id/plan — assign a plan to a workspace (super admin).
+// This is the manual/comped path: choosing 'unlimited' GRANTS the unlimited
+// plan with NO Paystack subscription (subscription fields cleared, status
+// active) — previously there was no UI or endpoint to change a plan at all
+// (Plans section only edits plan definitions; assignment happened only via
+// Paystack checkout/webhook).
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+enterpriseRouter.patch('/workspaces/:id/plan', async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+  const pg = req.app.locals.pg as Pool;
+  const { plan, status } = req.body as { plan?: string; status?: string };
+  const PLANS = ['starter', 'growth', 'business', 'unlimited'];
+  if (!plan || !PLANS.includes(plan)) {
+    res.status(422).json({ error: `plan must be one of: ${PLANS.join(', ')}` });
+    return;
+  }
+  if (status !== undefined && !['active', 'past_due', 'canceled'].includes(status)) {
+    res.status(422).json({ error: 'status must be active, past_due, or canceled' });
+    return;
+  }
+  try {
+    const grantUnlimited = plan === 'unlimited';
+    const { rows } = await pg.query<{ id: string; name: string; plan: string; plan_status: string }>(
+      `UPDATE accounts SET
+         plan = $2,
+         plan_status = COALESCE($3, plan_status),
+         subscription_code = CASE WHEN $4 THEN NULL ELSE subscription_code END,
+         email_token = CASE WHEN $4 THEN NULL ELSE email_token END,
+         updated_at = NOW()
+       WHERE id = $1
+       RETURNING id, name, plan, plan_status`,
+      [req.params.id, plan, status ?? null, grantUnlimited],
+    );
+    if (rows.length === 0) {
+      res.status(404).json({ error: 'Workspace not found' });
+      return;
+    }
+    logger.info({ actor: req.auth!.userId, workspaceId: req.params.id, plan, status: status ?? null, comped: grantUnlimited }, 'Workspace plan assigned by super admin');
+    res.json({ workspace: rows[0] });
+  } catch (err) {
+    logger.error({ err }, 'Failed to assign workspace plan');
+    res.status(500).json({ error: 'Failed to assign plan' });
+  }
+});
+
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 enterpriseRouter.get('/workspaces/:id', async (req: AuthenticatedRequest, res: Response) => {
   const pg = req.app.locals.pg as Pool;

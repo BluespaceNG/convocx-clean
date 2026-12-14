@@ -16,6 +16,7 @@ import {
   DialogHeader,
   Layout,
   LayoutContent,
+  Selector,
   TextArea,
   TextInput,
   useToast,
@@ -388,26 +389,71 @@ function CreateWorkspaceButton({ onCreated }: { onCreated: () => void }) {
 }
 
 function WorkspaceDrilldown({ id, onBack }: { id: string; onBack: () => void }) {
+  const toast = useToast();
   const [data, setData] = useState<Awaited<ReturnType<typeof api.enterpriseWorkspace>> | null>(null);
   const [tab, setTab] = useState('main');
+  const [planDraft, setPlanDraft] = useState<'starter' | 'growth' | 'business' | 'unlimited'>('starter');
+  const [savingPlan, setSavingPlan] = useState(false);
 
-  useEffect(() => {
-    void (async () => {
-      try {
-        setData(await api.enterpriseWorkspace(id));
-      } catch { /* empty */ }
-    })();
+  const load = useCallback(async () => {
+    try {
+      const res = await api.enterpriseWorkspace(id);
+      setData(res);
+      setPlanDraft((res.workspace.plan as typeof planDraft) || 'starter');
+    } catch { /* empty */ }
   }, [id]);
 
+  useEffect(() => {
+    void load();
+  }, [load]);
+
   if (!data) return <div className="ccx-channels__state">Loading workspace…</div>;
-  const planNames: Record<string, string> = { starter: 'Starter', growth: 'Growth', business: 'Business' };
+  const planNames: Record<string, string> = { starter: 'Starter', growth: 'Growth', business: 'Business', unlimited: 'Unlimited (no subscription)' };
+
+  const savePlan = async () => {
+    setSavingPlan(true);
+    try {
+      await api.enterpriseSetWorkspacePlan(id, planDraft);
+      toast({ body: `Plan set to ${planNames[planDraft] ?? planDraft}${planDraft === 'unlimited' ? ' — granted without subscription' : ''}` });
+      await load();
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not change plan', type: 'error' });
+    } finally {
+      setSavingPlan(false);
+    }
+  };
 
   return (
     <>
       <Button label="Back to workspaces" variant="ghost" onClick={onBack} data-testid="enterprise-drillback" />
       <section className="ccx-wssettings__card" data-testid="enterprise-ws-detail">
         <h2 className="ccx-templates__wa-title">{data.workspace.name}</h2>
-        <div className="ccx-adminconsole__row"><span className="ccx-adminconsole__row-label">Plan</span><span className="ccx-adminconsole__row-value">{planNames[data.workspace.plan] ?? data.workspace.plan}{data.workspace.monthly ? ` — ${fmt(data.workspace.monthly)} monthly` : ''}</span></div>
+        <div className="ccx-adminconsole__row">
+          <span className="ccx-adminconsole__row-label">Plan</span>
+          <span className="ccx-adminconsole__row-value">
+            <Selector
+              label="Workspace plan"
+              isLabelHidden
+              value={planDraft}
+              onChange={(v) => setPlanDraft(v as typeof planDraft)}
+              options={[
+                { value: 'starter', label: 'Starter' },
+                { value: 'growth', label: 'Growth' },
+                { value: 'business', label: 'Business' },
+                { value: 'unlimited', label: 'Unlimited (no subscription)' },
+              ]}
+              size="sm"
+              data-testid="enterprise-ws-plan-select"
+            />
+            <Button label="Save plan" variant="primary" size="sm" isDisabled={savingPlan || planDraft === data.workspace.plan} onClick={() => void savePlan()} data-testid="enterprise-ws-plan-save" />
+            <span className="ccx-channels__cred-desc">
+              {planNames[data.workspace.plan] ?? data.workspace.plan}
+              {data.workspace.planStatus ? ` · ${data.workspace.planStatus}` : ''}
+              {data.workspace.plan !== 'unlimited' && data.workspace.monthly ? ` — ${fmt(data.workspace.monthly)} monthly` : ''}
+              {planDraft === 'unlimited' ? ' · Unlimited grants full access with no Paystack subscription.' : ''}
+            </span>
+          </span>
+        </div>
         <div className="ccx-adminconsole__row"><span className="ccx-adminconsole__row-label">Owner</span><span className="ccx-adminconsole__row-value">{data.workspace.owner?.display_name ?? '—'} {data.workspace.owner ? `(${data.workspace.owner.email})` : ''}</span></div>
       </section>
       <div className="ccx-wssettings__card">
