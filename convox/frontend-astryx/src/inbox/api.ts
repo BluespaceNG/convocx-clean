@@ -764,6 +764,16 @@ export const api = {
   },
 
   // ── Super admin console (RBAC platform) ────────────────────────────────
+  createPlatformUser(payload: {
+    email: string;
+    password: string;
+    displayName?: string;
+    role: 'agent' | 'workspace_admin' | 'super_admin_s1' | 'super_admin_s2';
+    accountName?: string;
+  }): Promise<{ user: { id: string; email: string; displayName: string; role: string; accountName: string } }> {
+    return request('/api/rbac/users', { method: 'POST', body: JSON.stringify(payload) });
+  },
+
   superAdminUsers(): Promise<{ users: SuperAdminUser[] }> {
     return request('/api/rbac/users');
   },

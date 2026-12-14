@@ -1,4 +1,8 @@
 import { Router, Request, Response, NextFunction } from 'express';
+import bcrypt from 'bcryptjs';
+import { z } from 'zod';
+import { validate } from '../validation';
+import { ensureDefaultWorkspace } from '../services/workspaceProvision';
 import { Pool } from 'pg';
 import jwt from 'jsonwebtoken';
 import { authMiddleware } from '../middleware/auth';
@@ -150,6 +154,74 @@ rbacRouter.put(
   },
 );
 
+// ── Create user (super admin only) ──────────────────────────────────
+// There was previously NO way to create a user or super admin from the UI:
+// registration is self-serve only, Admin Console could list/impersonate and
+// stage existing users, and Enterprise create required super access most
+// admins couldn't reach. This provisions account + workspace + user (and
+// the super-admin stage row when a super role is chosen) in one transaction.
+const createPlatformUserSchema = z.object({
+  email: z.string().email().max(255),
+  password: z.string().min(8).max(128),
+  displayName: z.string().max(100).optional(),
+  role: z.enum(['agent', 'workspace_admin', 'super_admin_s1', 'super_admin_s2']).default('agent'),
+  accountName: z.string().max(100).optional(),
+});
+
+rbacRouter.post(
+  '/users',
+  // @ts-expect-error TS2769 — Express v5 router overload incompatibility
+  superAdminMiddleware(),
+  validate(createPlatformUserSchema),
+  async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+    const pg: Pool = req.app.locals.pg;
+    const { email, password, displayName, role, accountName } = req.body as {
+      email: string; password: string; displayName?: string;
+      role: 'agent' | 'workspace_admin' | 'super_admin_s1' | 'super_admin_s2';
+      accountName?: string;
+    };
+    const client = await pg.connect();
+    try {
+      await client.query('BEGIN');
+      const existing = await client.query('SELECT id FROM users WHERE email = $1', [email.toLowerCase().trim()]);
+      if (existing.rows.length > 0) {
+        await client.query('ROLLBACK');
+        res.status(409).json({ error: 'A user with this email already exists' });
+        return;
+      }
+      const accountResult = await client.query<{ id: string; name: string }>(
+        `INSERT INTO accounts (name, plan, plan_status) VALUES ($1, 'starter', 'active') RETURNING id, name`,
+        [(accountName || displayName || email.split('@')[0]).slice(0, 100)],
+      );
+      const account = accountResult.rows[0];
+      const workspaceId = await ensureDefaultWorkspace(client, account.id, account.name);
+      const isSuper = role === 'super_admin_s1' || role === 'super_admin_s2';
+      const passwordHash = await bcrypt.hash(password, 12);
+      const userResult = await client.query<{ id: string; email: string; display_name: string }>(
+        `INSERT INTO users (email, password_hash, display_name, role, account_id, workspace_id, verified)
+         VALUES ($1, $2, $3, $4, $5, $6, true)
+         RETURNING id, email, display_name`,
+        [email.toLowerCase().trim(), passwordHash, (displayName || email.split('@')[0]).slice(0, 100),
+         isSuper ? 'workspace_admin' : role, account.id, workspaceId],
+      );
+      const user = userResult.rows[0];
+      if (isSuper) {
+        await setSuperAdminStage(client as unknown as Pool, user.id, role === 'super_admin_s1' ? 1 : 2);
+      }
+      await client.query('COMMIT');
+      res.status(201).json({
+        user: { id: user.id, email: user.email, displayName: user.display_name, role, accountName: account.name },
+      });
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => {});
+      logger.error({ err }, 'Failed to create platform user');
+      res.status(500).json({ error: 'Failed to create user' });
+    } finally {
+      client.release();
+    }
+  },
+);
+
 // ── Impersonation (super admin stage 1 only) ─────────────────────
 rbacRouter.get(
   '/users',
@@ -167,10 +239,14 @@ rbacRouter.get(
         created_at: string;
         last_seen?: string | null;
       }>(
-        `SELECT u.id, u.email, u.display_name, u.role, u.created_at,
-                a.name AS account_name
+        `SELECT u.id, u.email, u.display_name,
+                CASE WHEN sa.stage = 1 THEN 'super_admin_s1'
+                     WHEN sa.stage = 2 THEN 'super_admin_s2'
+                     ELSE u.role END AS role,
+                u.created_at, a.name AS account_name
          FROM users u
          LEFT JOIN accounts a ON a.id = u.account_id
+         LEFT JOIN super_admins sa ON sa.user_id = u.id
          ORDER BY u.created_at DESC
          LIMIT 500`,
       );
