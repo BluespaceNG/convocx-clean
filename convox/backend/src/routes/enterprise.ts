@@ -241,12 +241,12 @@ enterpriseRouter.get('/users/:id', async (req: AuthenticatedRequest, res: Respon
     // Home workspace (account's workspace) when not already a membership row.
     try {
       const home = await pg.query<WsRow>(
-        `SELECT ${wsCols}, $3::text AS role_key, 'active' AS status, u.created_at::text AS joined_at
+        `SELECT ${wsCols}, $2::text AS role_key, 'active' AS status, u.created_at::text AS joined_at
          FROM users u
          JOIN accounts a ON a.id = u.account_id
          JOIN workspaces w ON w.id = a.workspace_id
          WHERE u.id = $1 AND a.workspace_id IS NOT NULL`,
-        [u.id, null, u.role],
+        [u.id, u.role],
       );
       for (const r of home.rows) {
         if (!seen.has(r.workspace_id)) {
