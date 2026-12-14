@@ -569,7 +569,23 @@ channelsRouter.post('/:id/reconnect', async (req: AuthenticatedRequest, res: Res
       [req.params.id, auth.accountId, auth.workspaceId ?? null],
     );
 
-    res.json({ channel: mapChannel(updated.rows[0]) });
+    // Re-subscribe the FB Page to the app (idempotent): reconnects after a
+    // token refresh / app change silently stop delivering webhooks when the
+    // page subscription lapses — re-assert it on every reconnect.
+    const row = updated.rows[0];
+    if (row && (row.platform === 'facebook' || row.platform === 'instagram')) {
+      try {
+        const creds = decryptCredentials(row.credentials as Record<string, unknown>) as Record<string, string | undefined>;
+        if (creds.pageId && creds.pageAccessToken) {
+          const { subscribePageToApp } = await import('../services/metaWebhook');
+          void subscribePageToApp(creds.pageId, creds.pageAccessToken);
+        }
+      } catch (err) {
+        logger.warn({ err }, 'Page re-subscription on reconnect failed');
+      }
+    }
+
+    res.json({ channel: mapChannel(row) });
   } catch (err) {
     logger.error({ err }, 'Failed to reconnect channel');
     res.status(500).json({ error: 'Failed to reconnect channel' });
