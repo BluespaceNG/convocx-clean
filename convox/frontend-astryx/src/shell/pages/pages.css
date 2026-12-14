@@ -2859,3 +2859,17 @@
   font-size: 12px;
   overflow-wrap: anywhere;
 }
+
+/* Plan editor row: selector + save + hint wrap cleanly */
+.ccx-adminconsole__row-value {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ccx-adminconsole__row-value .ccx-channels__cred-desc {
+  flex: 1 1 220px;
+  min-width: 0;
+}
