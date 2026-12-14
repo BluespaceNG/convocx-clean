@@ -507,6 +507,7 @@ function UsageSection() {
     { label: 'Departments', used: limits.departments?.used ?? 0, limit: limits.departments?.limit ?? null, hint: 'Teams (shared inboxes) in this workspace.' },
     { label: 'Message templates', used: limits.templates?.used ?? 0, limit: limits.templates?.limit ?? null, hint: 'Saved message templates.' },
     { label: 'AI credits this month', used: limits.aiCredits?.used ?? 0, limit: limits.aiCredits?.limit ?? null, hint: 'AI assist calls used this calendar month.' },
+    { label: 'Attachment storage (MB)', used: limits.storageMb?.used ?? 0, limit: limits.storageMb?.limit ?? null, hint: 'Storage used by message attachments.' },
   ] : [];
 
   return (
@@ -527,7 +528,7 @@ function UsageSection() {
             <div className="ccx-usage__row" key={r.label} data-testid="ws-usage-row">
               <div className="ccx-usage__row-head">
                 <strong>{r.label}</strong>
-                <span>{r.used} / {r.limit == null ? '∞' : `${r.limit}${r.label.includes('hannels') ? ' channels' : r.label.includes('embers') ? ' members' : ' conversations'}`}</span>
+                <span>{r.used} / {r.limit == null ? '∞' : `${r.limit}${r.label.includes('hannels') ? ' channels' : r.label.includes('embers') ? ' members' : r.label.includes('torage') ? ' MB' : r.label.includes('epartments') ? ' teams' : r.label.includes('emplates') ? ' templates' : r.label.includes('AI credits') ? ' credits' : ' conversations'}`}</span>
               </div>
               <span className="ccx-channels__cred-desc">{r.hint}</span>
               <div className="ccx-usage__bar">

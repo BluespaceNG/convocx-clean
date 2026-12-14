@@ -2,6 +2,7 @@ import { Router, Response } from 'express';
 import crypto from 'crypto';
 import { Pool } from 'pg';
 import { authMiddleware } from '../middleware/auth';
+import { denyIfMissingPermission } from '../middleware/permissions';
 import { AuthenticatedRequest } from '../middleware/types';
 import { getPlanLimits } from '../services/planLimits';
 import type { Db } from '../services/conversations';
@@ -319,6 +320,7 @@ channelsRouter.get('/:id', async (req: AuthenticatedRequest, res: Response) => {
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 channelsRouter.post('/', validate(createChannelSchema), async (req: AuthenticatedRequest, res: Response) => {
   const auth = req.auth!;
+  if (denyIfMissingPermission(req, res, 'channels.manage')) return;
   const pg: Db = req.db ?? (req.app.locals.pg as Pool);
 
   try {

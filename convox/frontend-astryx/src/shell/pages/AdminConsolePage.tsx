@@ -24,6 +24,7 @@ const SECTIONS = [
   { group: 'Access', items: [
     { key: 'superadmins', label: 'Super Admins' },
     { key: 'users', label: 'Users' },
+    { key: 'roles', label: 'Roles & Permissions' },
   ] },
 ];
 
@@ -70,9 +71,100 @@ export function AdminConsolePage(_props: AdminConsolePageProps) {
         {section === 'webhooks' && <SystemWebhooksSection />}
         {section === 'superadmins' && <SuperAdminsSection />}
         {section === 'users' && <UsersSection />}
+        {section === 'roles' && <RolesSection />}
       </div>
       </div>
     </div>
+  );
+}
+
+/* ── Roles & Permissions matrix (workspace roles; platform roles read-only) ── */
+function RolesSection() {
+  const toast = useToast();
+  const [roles, setRoles] = useState<Awaited<ReturnType<typeof api.listRbacRoles>>['roles']>([]);
+  const [savingKey, setSavingKey] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const { roles: rows } = await api.listRbacRoles();
+      setRoles(rows ?? []);
+    } catch { /* empty */ }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+
+  const workspaceRoles = roles.filter((r) => r.scope === 'workspace');
+  const platformRoles = roles.filter((r) => r.scope !== 'workspace');
+  const allPerms: Array<{ key: string; name: string; category: string }> = [];
+  const seen = new Set<string>();
+  for (const r of roles) for (const perm of r.permissions) {
+    if (!seen.has(perm.key)) { seen.add(perm.key); allPerms.push(perm); }
+  }
+  allPerms.sort((a, b) => a.category.localeCompare(b.category) || a.key.localeCompare(b.key));
+
+  const toggle = async (roleKey: string, permissionKey: string, enabled: boolean) => {
+    const key = `${roleKey}:${permissionKey}`;
+    setSavingKey(key);
+    // optimistic
+    setRoles((prev) => prev.map((r) => r.key !== roleKey ? r : {
+      ...r,
+      permissions: r.permissions.map((p) => (p.key === permissionKey ? { ...p, enabled } : p)),
+    }));
+    try {
+      await api.setRbacPermission(roleKey, permissionKey, enabled);
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not update permission', type: 'error' });
+      void load();
+    } finally {
+      setSavingKey(null);
+    }
+  };
+
+  return (
+    <section className="ccx-wssettings__card" data-testid="admin-roles">
+      <h2 className="ccx-templates__wa-title">Roles & permissions</h2>
+      <p className="ccx-channels__cred-desc">
+        Workspace role permissions, enforced on write routes. Platform (super admin) roles are managed in Super Admins and shown read-only.
+      </p>
+      <div className="ccx-table-scroll">
+        <table className="ccx-webhooks__table" data-testid="admin-roles-table">
+          <thead>
+            <tr>
+              <th>Permission</th>
+              {workspaceRoles.map((r) => <th key={r.key}>{r.name}</th>)}
+              {platformRoles.map((r) => <th key={r.key}>{r.name} (platform)</th>)}
+            </tr>
+          </thead>
+          <tbody>
+            {allPerms.map((perm) => (
+              <tr key={perm.key}>
+                <td>{perm.name} <span className="ccx-channels__cred-desc">· {perm.key}</span></td>
+                {workspaceRoles.map((r) => {
+                  const cell = r.permissions.find((x) => x.key === perm.key);
+                  const toggleKey = `${r.key}:${perm.key}`;
+                  return (
+                    <td key={r.key}>
+                      <input
+                        type="checkbox"
+                        checked={!!cell?.enabled}
+                        disabled={savingKey === toggleKey}
+                        onChange={(e) => void toggle(r.key, perm.key, e.target.checked)}
+                        aria-label={`${perm.name} for ${r.name}`}
+                        data-testid={`rbac-toggle-${r.key}-${perm.key}`}
+                      />
+                    </td>
+                  );
+                })}
+                {platformRoles.map((r) => {
+                  const cell = r.permissions.find((x) => x.key === perm.key);
+                  return <td key={r.key}>{cell?.enabled ? '✓' : '·'}</td>;
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {roles.length === 0 && <div className="ccx-channels__state">Loading roles…</div>}
+    </section>
   );
 }
 

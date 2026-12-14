@@ -43,6 +43,7 @@ export const PLAN_LIMITS: Record<PlanTier, {
   departments: number;
   templates: number;
   aiCredits: number;
+  storageMb: number;
   features: string[];
 }> = {
   starter: {
@@ -53,6 +54,7 @@ export const PLAN_LIMITS: Record<PlanTier, {
     departments: 1,
     templates: 10,
     aiCredits: 0,
+    storageMb: 500,
     features: ['unified_inbox'],
   },
   growth: {
@@ -63,6 +65,7 @@ export const PLAN_LIMITS: Record<PlanTier, {
     departments: 10,
     templates: 100,
     aiCredits: 300,
+    storageMb: 2048,
     features: ['unified_inbox', 'analytics', 'canned_responses', 'webhooks', 'csat', 'campaigns', 'ai_assist'],
   },
   business: {
@@ -73,6 +76,7 @@ export const PLAN_LIMITS: Record<PlanTier, {
     departments: Infinity,
     templates: Infinity,
     aiCredits: Infinity,
+    storageMb: Infinity,
     features: ['unified_inbox', 'analytics', 'canned_responses', 'custom_branding', 'priority_support', 'api_access', 'webhooks', 'csat', 'campaigns', 'ai_assist'],
   },
   unlimited: {
@@ -83,6 +87,7 @@ export const PLAN_LIMITS: Record<PlanTier, {
     departments: Infinity,
     templates: Infinity,
     aiCredits: Infinity,
+    storageMb: Infinity,
     features: ['unified_inbox', 'analytics', 'canned_responses', 'custom_branding', 'priority_support', 'api_access', 'webhooks', 'csat', 'campaigns', 'ai_assist'],
   },
 };

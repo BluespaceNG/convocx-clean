@@ -12,6 +12,8 @@ import { sendEmailReply } from '../services/emailIngest';
 import { sendWhatsAppReply } from '../services/whatsappIngest';
 import { sendWhatsAppReaction } from '../services/whatsapp';
 import { storeAttachmentBestEffort } from '../services/objectStore';
+import { getStorageUsedBytes } from '../services/storageUsage';
+import { getPlanLimits } from '../services/planLimits';
 import { sendInstagramMessage, sendMessengerMessage, sendMetaAttachment, sendMetaReaction } from '../services/metaGraph';
 import { decryptCredentials } from '../utils/crypto';
 import type { Conversation } from '../models/conversations';
@@ -280,6 +282,23 @@ conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (re
     // URLs under metadata.attachments (text still goes to the provider).
     // Chatwoot parity: attachment bytes land in object storage (SeaweedFS);
     // the message stores a proxied URL instead of a giant base64 blob.
+    // Storage quota (Mixpost WorkspaceStorage parity): refuse the send
+    // when existing usage + this upload would exceed the plan storageMb.
+    if (rawAttachments?.length) {
+      const pgEarly = req.db ?? (req.app.locals.pg as Pool);
+      const limits = await getPlanLimits(pgEarly as unknown as Pool, req.auth!.plan.tier, req.auth!.accountId);
+      if (limits.storageMb !== Infinity) {
+        const incoming = rawAttachments.reduce((sum, a) => sum + (a?.dataBase64 ? a.dataBase64.length * 0.75 : 0), 0);
+        const used = await getStorageUsedBytes(pgEarly as unknown as Pool, req.auth!.accountId, req.auth!.workspaceId ?? null);
+        if (used + incoming > limits.storageMb * 1_000_000) {
+          res.status(402).json({
+            error: `This workspace is at its storage limit (${limits.storageMb} MB). Delete attachments or upgrade your plan to send more.`,
+            code: 'PLAN_STORAGE_LIMIT',
+          });
+          return;
+        }
+      }
+    }
     const attachments: Array<{ fileType: string; dataUrl: string; name?: string; extension?: string; fileSize?: number }> = [];
     for (const a of rawAttachments ?? []) {
       if (!a || typeof a.dataBase64 !== 'string' || a.dataBase64.length === 0 || typeof a.contentType !== 'string') continue;

@@ -11,6 +11,7 @@ import { Router, Response } from 'express';
 import type { Pool } from 'pg';
 import { createHash, randomBytes } from 'crypto';
 import { authMiddleware } from '../middleware/auth';
+import { denyIfMissingPermission } from '../middleware/permissions';
 import { AuthenticatedRequest } from '../middleware/types';
 import { logger } from '../config/logger';
 import { getPlanLimits, hasPlanFeature } from '../services/planLimits';
@@ -63,6 +64,7 @@ apiTokensRouter.get('/', async (req: AuthenticatedRequest, res: Response): Promi
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 apiTokensRouter.post('/', async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   const pg = req.app.locals.pg as Pool;
+  if (denyIfMissingPermission(req, res, 'api.manage')) return;
   const planLimits = await getPlanLimits(pg as unknown as Pool, req.auth!.plan.tier, req.auth!.accountId);
   if (!hasPlanFeature(planLimits, 'api_access')) {
     res.status(402).json({ error: 'The \'api_access\' feature is not included in your current plan. Upgrade your plan to use it.', code: 'FEATURE_NOT_INCLUDED', feature: 'api_access' });

@@ -33,7 +33,18 @@ billingRouter.post('/checkout', authMiddleware(true), validate(checkoutSchema), 
     }
 
     const frontendUrl = config.frontendUrl || 'http://localhost:3000';
+    // Plan discount coupon (panel-configured; code never leaves the server).
+    let coupon: string | undefined;
+    try {
+      const pg = req.app.locals.pg as import('pg').Pool;
+      const disc = await pg.query<{ monthly_discount_code: string | null; yearly_discount_code: string | null }>(
+        'SELECT monthly_discount_code, yearly_discount_code FROM enterprise_plans WHERE tier = $1 AND active = TRUE',
+        [plan],
+      );
+      coupon = (billingInterval === 'year' ? disc.rows[0]?.yearly_discount_code : disc.rows[0]?.monthly_discount_code) ?? undefined;
+    } catch { /* discounts are optional */ }
     const result = await initializeTransaction({
+      coupon,
       accountId: auth.accountId,
       accountName: auth.accountName,
       userEmail: auth.userEmail,

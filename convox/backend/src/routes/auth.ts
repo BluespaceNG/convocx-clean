@@ -8,6 +8,7 @@ import { logger } from '../config/logger';
 import { authMiddleware } from '../middleware/auth';
 import { ensureDefaultWorkspace } from '../services/workspaceProvision';
 import { getPlanLimits } from '../services/planLimits';
+import { recordTrialUsage } from '../services/trialUsage';
 import { authLoginLimiter, authRegisterLimiter } from '../middleware/rateLimit';
 import { AuthenticatedRequest, PLAN_LIMITS } from '../middleware/types';
 import { getUserRbac, SSO_PROVIDERS, type SsoProvider, type UserRbac } from '../services/rbac';
@@ -105,6 +106,10 @@ authRouter.post('/register', authRegisterLimiter, validate(registerSchema), asyn
       [email.toLowerCase().trim(), passwordHash, displayName || accountName, account.id, verificationToken, workspaceId],
     );
 
+    // One free trial per owner: registration burns the owner's trial, so
+    // the same person can't farm trials via fresh enterprise workspaces.
+    await recordTrialUsage(client, userResult.rows[0].id, account.id);
+
     await client.query('COMMIT');
 
     const user = userResult.rows[0];
@@ -133,6 +138,7 @@ authRouter.post('/register', authRegisterLimiter, validate(registerSchema), asyn
           departments: limits.departments,
           templates: limits.templates,
           aiCredits: limits.aiCredits,
+          storageMb: limits.storageMb,
           features: limits.features,
         },
       },
@@ -301,6 +307,7 @@ authRouter.post('/login', authLoginLimiter, validate(loginSchema), async (req: R
           departments: limits.departments,
           templates: limits.templates,
           aiCredits: limits.aiCredits,
+          storageMb: limits.storageMb,
           features: limits.features,
         },
       },
