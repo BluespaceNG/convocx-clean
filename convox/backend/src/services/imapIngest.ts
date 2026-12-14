@@ -159,6 +159,16 @@ export async function pollImapChannel(
     // Surface a message the operator can act on (e.g. wrong password).
     const message = friendlyImapError(err);
     logger.warn({ err, channelId: channel.id }, 'IMAP poll failed');
+    // Auth failures are terminal until reconnect: mark the channel so the
+    // Channels card shows it and the poll loop stops hammering every 60s.
+    const e = err as { authenticationFailed?: boolean; serverResponseCode?: string };
+    if (e?.authenticationFailed || e?.serverResponseCode === 'AUTHENTICATIONFAILED') {
+      await pg.query(
+        `UPDATE channels SET connection_status = 'unauthorized',
+         connection_error = $2, updated_at = NOW() WHERE id = $1`,
+        [channel.id, message],
+      ).catch(() => undefined);
+    }
     return { channelId: channel.id, newConversations: 0, newMessages: 0, error: message };
   } finally {
     try { client.close(); } catch { /* already closed */ }
