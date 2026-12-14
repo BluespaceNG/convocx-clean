@@ -246,6 +246,15 @@ export async function pollWorkspaceEmailChannels(
       results.push(await pollEmailChannelAny(pg, channel, opts));
     } catch (err: any) {
       logger.error({ err, channelId: channel.id }, 'Email channel poll failed');
+      // Surface auth failures on the channel card (and stop polling it via
+      // the unauthorized filter) instead of silent 60s error spam.
+      if (err?.authenticationFailed || err?.serverResponseCode === 'AUTHENTICATIONFAILED' || /no Gmail refresh token|invalid_grant/i.test(String(err?.message ?? ''))) {
+        await pg.query(
+          `UPDATE channels SET connection_status = 'unauthorized',
+           connection_error = $2, updated_at = NOW() WHERE id = $1`,
+          [channel.id, 'Email authentication failed — reconnect this channel.'],
+        ).catch(() => undefined);
+      }
       results.push({ channelId: channel.id, newConversations: 0, newMessages: 0, error: err.message });
     }
   }

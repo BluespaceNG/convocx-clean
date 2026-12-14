@@ -50,7 +50,7 @@ billingRouter.post('/checkout', authMiddleware(true), validate(checkoutSchema), 
     // Missing server config (secret key / plan codes) is a 503, not a 500 —
     // the Billing page can show 'billing not configured yet' honestly.
     const msg = err?.message || 'Failed to initialize transaction';
-    if (/not configured/i.test(msg)) {
+    if (/not configured|no paystack plan code configured|secret_key is not configured/i.test(msg)) {
       res.status(503).json({ error: 'Billing is not configured on this server yet (Paystack plan codes missing).', code: 'BILLING_NOT_CONFIGURED' });
       return;
     }
