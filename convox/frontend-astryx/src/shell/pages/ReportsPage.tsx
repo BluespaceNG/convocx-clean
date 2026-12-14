@@ -1,16 +1,12 @@
 /**
  * Reports — workspace analytics over the live conversation data.
  *
- * Aggregates /api/conversations (full fetch) client-side: volume, status
- * split, per-channel split, 14-day activity bar chart (pure CSS bars,
- * tokenised). The metrics endpoint is Prometheus-format (ops), so the
- * workspace dashboard owns its aggregation until a dedicated reporting
- * endpoint lands.
+ * Aggregates via GET /api/reports/summary (server-side, all conversations):
+ * volume, status split, per-channel split, 14-day activity bar chart.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button } from '@astryxdesign/core';
 import { api } from '../../inbox/api';
-import type { Conversation } from '../../inbox/types';
 import { CsatPage } from './CsatPage';
 import './pages.css';
 
@@ -19,10 +15,8 @@ export interface ReportsPageProps {
   onToggleMode?: () => void;
 }
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-
 export function ReportsPage(_props: ReportsPageProps) {
-  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [summary, setSummary] = useState<Awaited<ReturnType<typeof api.reportsSummary>> | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -30,9 +24,8 @@ export function ReportsPage(_props: ReportsPageProps) {
     setLoading(true);
     setError(null);
     try {
-      // Pull up to 3 pages for the workspace aggregates.
-      const pages = await Promise.all([0, 50, 100].map((offset) => api.listConversations({ offset })));
-      setConversations(pages.flatMap((p) => p.data));
+      const s = await api.reportsSummary();
+      setSummary(s);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to load report data');
     } finally {
@@ -45,41 +38,23 @@ export function ReportsPage(_props: ReportsPageProps) {
   }, [load]);
 
   const stats = useMemo(() => {
-    const now = new Date();
-    const days: { label: string; iso: string; count: number }[] = [];
-    for (let i = 13; i >= 0; i--) {
-      const d = new Date(now.getTime() - i * DAY_MS);
-      days.push({ label: d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' }), iso: d.toISOString().slice(0, 10), count: 0 });
+    if (!summary) {
+      return { days: [] as Array<{ label: string; iso: string; count: number }>, maxDay: 1, statusRows: [] as Array<[string, number]>, channelRows: [] as Array<[string, number]>, unassigned: 0, unread: 0, starred: 0, open: 0, resolved: 0, resolutionRate: 0, total: 0 };
     }
-    const byDay = new Map(days.map((d) => [d.iso, d]));
-
-    const statusCounts: Record<string, number> = {};
-    const channelCounts: Record<string, number> = {};
-    let unassigned = 0;
-    let unread = 0;
-    let starred = 0;
-
-    for (const c of conversations) {
-      statusCounts[c.status] = (statusCounts[c.status] ?? 0) + 1;
-      const ch = c.channel_platform ?? c.channel_name ?? 'unknown';
-      channelCounts[ch] = (channelCounts[ch] ?? 0) + 1;
-      if (!c.assigned_to) unassigned += 1;
-      if ((c.unread_count ?? 0) > 0) unread += 1;
-      if (c.is_starred) starred += 1;
-      const dayKey = (c.updated_at || c.created_at || '').slice(0, 10);
-      const day = byDay.get(dayKey);
-      if (day) day.count += 1;
-    }
-
-    const maxDay = Math.max(1, ...days.map((d) => d.count));
-    const statusRows = Object.entries(statusCounts).sort((a, b) => b[1] - a[1]);
-    const channelRows = Object.entries(channelCounts).sort((a, b) => b[1] - a[1]);
-    const open = statusCounts['open'] ?? 0;
-    const resolved = statusCounts['resolved'] ?? 0;
-    const resolutionRate = conversations.length ? Math.round((resolved / conversations.length) * 100) : 0;
-
-    return { days, maxDay, statusRows, channelRows, unassigned, unread, starred, open, resolved, resolutionRate, total: conversations.length };
-  }, [conversations]);
+    return {
+      days: summary.days,
+      maxDay: Math.max(1, ...summary.days.map((d) => d.count)),
+      statusRows: Object.entries(summary.statusCounts).sort((a, b) => b[1] - a[1]),
+      channelRows: Object.entries(summary.channelCounts).sort((a, b) => b[1] - a[1]),
+      unassigned: summary.unassigned,
+      unread: summary.unread,
+      starred: summary.starred,
+      open: summary.open,
+      resolved: summary.resolved,
+      resolutionRate: summary.resolutionRate,
+      total: summary.total,
+    };
+  }, [summary]);
 
   return (
     <div className="ccx-reports ccx-page">
@@ -143,7 +118,7 @@ export function ReportsPage(_props: ReportsPageProps) {
               <div className="ccx-reports__split-row" key={status}>
                 <span className="ccx-reports__split-name">{status}</span>
                 <span className="ccx-reports__split-bar">
-                  <span style={{ width: `${Math.round((count / stats.total) * 100)}%` }} />
+                  <span style={{ width: `${Math.round((count / (stats.total || 1)) * 100)}%` }} />
                 </span>
                 <span className="ccx-reports__split-count">{count}</span>
               </div>
@@ -155,7 +130,7 @@ export function ReportsPage(_props: ReportsPageProps) {
               <div className="ccx-reports__split-row" key={channel}>
                 <span className="ccx-reports__split-name">{channel}</span>
                 <span className="ccx-reports__split-bar">
-                  <span style={{ width: `${Math.round((count / stats.total) * 100)}%` }} />
+                  <span style={{ width: `${Math.round((count / (stats.total || 1)) * 100)}%` }} />
                 </span>
                 <span className="ccx-reports__split-count">{count}</span>
               </div>

@@ -648,6 +648,17 @@ export const api = {
     return request(`/api/knowledge/${encodeURIComponent(id)}`, { method: 'DELETE' });
   },
 
+  reportsSummary(): Promise<{
+    total: number;
+    statusCounts: Record<string, number>;
+    channelCounts: Record<string, number>;
+    unassigned: number; unread: number; starred: number;
+    open: number; resolved: number; resolutionRate: number;
+    days: Array<{ label: string; iso: string; count: number }>;
+  }> {
+    return request('/api/reports/summary');
+  },
+
   csatSummary(): Promise<{ total: number; average: number | null; buckets: number[] }> {
     return request<{ total: number; average: number | null; buckets: number[] }>('/api/csat');
   },

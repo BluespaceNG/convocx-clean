@@ -196,6 +196,7 @@ export function InboxPage({ mode }: InboxPageProps) {
           onToggleArchive={() => selectedId && inbox.toggleArchive(selectedId)}
           typingUsers={inbox.typingUsers.filter((u) => u.conversationId === selectedId)}
           onReact={(messageId, emoji) => selectedId && inbox.reactToMessage(selectedId, messageId, emoji)}
+          onStatusChange={handleStatusChange}
         />
 
         <button
@@ -236,7 +237,6 @@ export function InboxPage({ mode }: InboxPageProps) {
             team={inbox.team}
             labels={inbox.labels}
             currentUserId={null}
-            onStatusChange={handleStatusChange}
             onAssign={handleAssign}
             onPriorityChange={(p) => selectedId && inbox.updateConversation(selectedId, { priority: p ?? undefined })}
             onToggleLabel={(label) => selectedId && (selectedConversation?.labels?.some((l) => l.id === label.id)

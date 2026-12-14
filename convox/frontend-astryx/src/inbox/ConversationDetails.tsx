@@ -2,20 +2,13 @@
 // Right pane: status, assignment, labels, and read-receipt info.
 
 import { Button, Divider, Selector } from '@astryxdesign/core';
-import type { Conversation, ConversationStatus, Label, TeamMember } from './types';
-
-const STATUS_OPTIONS: Array<{ value: ConversationStatus; label: string }> = [
-  { value: 'open', label: 'Open' },
-  { value: 'pending', label: 'Pending' },
-  { value: 'resolved', label: 'Resolved' },
-];
+import type { Conversation, Label, TeamMember } from './types';
 
 interface DetailsProps {
   conversation: Conversation | null;
   team: TeamMember[];
   labels: Label[];
   currentUserId: string | null;
-  onStatusChange: (status: ConversationStatus) => void;
   onAssign: (userId: string | null) => void;
   onPriorityChange?: (priority: 'low' | 'normal' | 'high' | 'urgent' | null) => void;
   onToggleLabel: (label: Label) => void;
@@ -26,7 +19,6 @@ export function ConversationDetails({
   team,
   labels,
   currentUserId,
-  onStatusChange,
   onAssign,
   onPriorityChange,
   onToggleLabel,
@@ -56,17 +48,6 @@ export function ConversationDetails({
               { value: '', label: 'Unassigned' },
               ...team.map((m) => ({ value: m.id, label: m.displayName })),
             ]}
-            size="sm"
-          />
-        </div>
-        <div className="ccx-details__field">
-          <span className="k">Status</span>
-          <Selector
-            label="Status"
-            isLabelHidden
-            value={conversation.status}
-            onChange={(v) => onStatusChange(v as ConversationStatus)}
-            options={STATUS_OPTIONS}
             size="sm"
           />
         </div>
