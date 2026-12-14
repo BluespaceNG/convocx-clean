@@ -19,7 +19,7 @@ import { uiIcon } from '../brand/uiIcons';
 import { AvatarCircle } from '../brand/AvatarCircle';
 import { AiSettingsDialog } from './AiSettingsDialog';
 import { approvedTemplates, buildTemplateComponents, templateVarCount } from './whatsappTemplates';
-import type { Conversation, ConversationStatus, Message } from './types';
+import type { Conversation, ConversationStatus, Message, TeamMember } from './types';
 
 function senderOf(m: Message): 'user' | 'assistant' {
   return m.direction === 'outbound' ? 'user' : 'assistant';
@@ -101,10 +101,15 @@ interface ThreadProps {
   /** Other agents typing in this conversation (collision detection). */
   typingUsers?: Array<{ userId: string; displayName: string; at: number }>;
   onReact?: (messageId: string, emoji: string | null) => void;
+  team?: TeamMember[];
+  departments?: Array<{ id: string; name: string }>;
+  currentUserId?: string | null;
+  onLoadEarlier?: (conversationId: string) => Promise<number>;
+  onToggleNeedsReply?: (messageId: string, needed: boolean) => void;
 }
 
 
-export function ConversationThread({ conversation, messages, loading, sending, onSend, onBack, canSend, onToggleStar, onToggleArchive, onStatusChange, privateNote, onPrivateNoteChange, typingUsers = [], onReact }: ThreadProps & { privateNote: boolean; onPrivateNoteChange: (v: boolean) => void }) {
+export function ConversationThread({ conversation, messages, loading, sending, onSend, onBack, canSend, onToggleStar, onToggleArchive, onStatusChange, privateNote, onPrivateNoteChange, typingUsers = [], onReact, team = [], departments = [], currentUserId, onLoadEarlier, onToggleNeedsReply }: ThreadProps & { privateNote: boolean; onPrivateNoteChange: (v: boolean) => void }) {
   const listRef = useRef<HTMLDivElement>(null);
   const [draft, setDraft] = useState('');
   const [, setSuggesting] = useState(false);
@@ -122,6 +127,8 @@ export function ConversationThread({ conversation, messages, loading, sending, o
   const [cc, setCc] = useState('');
   const [bcc, setBcc] = useState('');
   const [templateName, setTemplateName] = useState('');
+  const [earlierExhausted, setEarlierExhausted] = useState(false);
+  const [loadingEarlier, setLoadingEarlier] = useState(false);
   const [templates, setTemplates] = useState<Array<{ name: string; language?: string; status?: string; components?: Array<Record<string, unknown>> }>>([]);
   const [templateVars, setTemplateVars] = useState<Record<number, string>>({});
   const [templatesOpen, setTemplatesOpen] = useState(false);
@@ -169,6 +176,7 @@ export function ConversationThread({ conversation, messages, loading, sending, o
     setTemplateName('');
     setTemplateVars({});
     setTemplatesOpen(false);
+    setEarlierExhausted(false);
     // Email: prefill the subject with the ongoing conversation's subject
     // (still editable — Chatwoot reply parity).
     setSubject(
@@ -248,6 +256,28 @@ export function ConversationThread({ conversation, messages, loading, sending, o
     const { start, end } = taSelection();
     const value = `${draft.slice(0, start)}${text}${draft.slice(end)}`;
     setDraftWithFocus(value, start + text.length, start + text.length);
+  };
+
+  // Private-note @mention autocomplete: trailing @query in the draft.
+  const mentionMatch = privateNote ? draft.match(/(?:^|\s)@([\p{L}0-9_.-]*)$/u) : null;
+  const mentionQuery = mentionMatch?.[1]?.toLowerCase() ?? null;
+  const mentionSuggestions = mentionQuery === null ? [] : [
+    ...team.map((m) => ({ kind: 'user' as const, id: m.id, name: m.displayName })),
+    ...departments.map((d) => ({ kind: 'team' as const, id: d.id, name: d.name })),
+  ].filter((s) => s.name.toLowerCase().includes(mentionQuery)).slice(0, 6);
+  const insertMention = (name: string) => {
+    setDraft((d) => d.replace(/@[\p{L}0-9_.-]*$/u, `@${name} `));
+  };
+  const mentionNames = [...team.map((m) => m.displayName), ...departments.map((d) => d.name)]
+    .sort((a, b) => b.length - a.length);
+  const renderNoteBody = (body: string) => {
+    if (mentionNames.length === 0) return body;
+    const pattern = new RegExp(`@(${mentionNames.map((n) => n.replace(/[.*+?^${'{}'}()|[\]\\]/g, '\\$&')).join('|')})`, 'gi');
+    const parts = body.split(pattern);
+    return parts.map((part, i) => {
+      const isName = mentionNames.some((n) => n.toLowerCase() === part.toLowerCase());
+      return isName ? <span key={i} className="ccx-msg__mention">@{part}</span> : <Fragment key={i}>{part}</Fragment>;
+    });
   };
 
   const waWindow = conversation?.channel_platform === 'whatsapp' ? (conversation.wa_window ?? null) : null;
@@ -498,6 +528,26 @@ export function ConversationThread({ conversation, messages, loading, sending, o
         )}
 
         {!loading && messages.length > 0 && (
+          <>
+          {onLoadEarlier && !earlierExhausted && messages.length >= 50 && (
+            <div className="ccx-thread__earlier">
+              <Button
+                label={loadingEarlier ? 'Loading…' : 'Load earlier messages'}
+                variant="ghost"
+                size="sm"
+                isDisabled={loadingEarlier}
+                onClick={() => {
+                  if (!conversation) return;
+                  setLoadingEarlier(true);
+                  void onLoadEarlier(conversation.id)
+                    .then((added) => { if (added < 50) setEarlierExhausted(true); })
+                    .catch(() => setEarlierExhausted(true))
+                    .finally(() => setLoadingEarlier(false));
+                }}
+                data-testid="thread-load-earlier"
+              />
+            </div>
+          )}
           <ChatMessageList gap={2} density="compact">
             {messages.map((m, i) => {
               const sender = senderOf(m);
@@ -550,10 +600,13 @@ export function ConversationThread({ conversation, messages, loading, sending, o
                             {m.is_private && (
                               <span className="ccx-msg__note-caption">
                                 {uiIcon('lock', 11)}
-                                <span>Private note{senderInfo.name ? ` · ${senderInfo.name}` : ''}</span>
+                                <span>Private note{senderInfo.name ? ` · ${senderInfo.name}` : ''}{(() => {
+                                  const ids = ((m.metadata ?? {}) as { mentionedUserIds?: string[] }).mentionedUserIds ?? [];
+                                  return currentUserId && ids.includes(currentUserId) ? ' · Mentions you' : '';
+                                })()}</span>
                               </span>
                             )}
-                            {(m.body || '')}
+                            {m.is_private ? renderNoteBody(m.body || '') : (m.body || '')}
                             {(meta.attachments ?? []).length ? (
                               <div className="ccx-msg__attachments">
                                 {(meta.attachments ?? []).map((a, i) => (
@@ -572,6 +625,20 @@ export function ConversationThread({ conversation, messages, loading, sending, o
                             )}
                     {/* Agent reaction (Chatwoot parity): hover picker reacts on
                         the provider too (Messenger reaction API). */}
+                    {!m.is_private && m.direction === 'inbound' && onToggleNeedsReply && (
+                              <span className="ccx-msg__needsreply-wrap">
+                        <button
+                          type="button"
+                          className="ccx-msg__needsreply-btn"
+                          title={((m.metadata ?? {}) as { no_reply_needed?: boolean }).no_reply_needed ? 'This message is marked no-reply-needed — click to mark needs reply again' : 'Mark as no reply needed'}
+                          aria-label="Toggle needs reply"
+                          onClick={() => onToggleNeedsReply(m.id, !!((m.metadata ?? {}) as { no_reply_needed?: boolean }).no_reply_needed)}
+                          data-testid={`msg-needsreply-${m.id}`}
+                        >
+                          {((m.metadata ?? {}) as { no_reply_needed?: boolean }).no_reply_needed ? '↩ Needs reply' : '✓ No reply needed'}
+                        </button>
+                              </span>
+                            )}
                     {!m.is_private && onReact && (
                               <span className="ccx-msg__react-wrap">
                       <button
@@ -590,7 +657,9 @@ export function ConversationThread({ conversation, messages, loading, sending, o
                             <button
                               key={e}
                               type="button"
-                              onClick={() => { onReact?.(m.id, e); setReactionFor(null); }}
+                              className={meta.agentReaction === e ? 'is-active' : undefined}
+                            title={meta.agentReaction === e ? 'Click again to remove your reaction' : 'React'}
+                            onClick={() => { onReact?.(m.id, meta.agentReaction === e ? null : e); setReactionFor(null); }}
                               data-testid={`msg-react-${m.id}-${e}`}
                             >
                               {e}
@@ -609,6 +678,7 @@ export function ConversationThread({ conversation, messages, loading, sending, o
               );
             })}
           </ChatMessageList>
+          </>
         )}
       </div>
 
@@ -703,6 +773,22 @@ export function ConversationThread({ conversation, messages, loading, sending, o
               >
                 <span className="ccx-composer__canned-name">{c.name}</span>
                 <span className="ccx-composer__canned-body">{c.body.slice(0, 80)}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        {privateNote && mentionSuggestions.length > 0 && (
+          <div className="ccx-composer__mentions" data-testid="composer-mentions">
+            {mentionSuggestions.map((s) => (
+              <button
+                key={`${s.kind}-${s.id}`}
+                type="button"
+                className="ccx-composer__mention-item"
+                onMouseDown={(e) => { e.preventDefault(); insertMention(s.name); }}
+                data-testid={`composer-mention-${s.id}`}
+              >
+                <span className={`ccx-composer__mention-kind ccx-composer__mention-kind--${s.kind}`}>{s.kind === 'team' ? 'Team' : 'Agent'}</span>
+                {s.name}
               </button>
             ))}
           </div>

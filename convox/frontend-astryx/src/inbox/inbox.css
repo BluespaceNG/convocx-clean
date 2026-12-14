@@ -2411,3 +2411,205 @@
   flex: 1 1 120px;
   min-width: 0;
 }
+
+/* Contact edit form + note form + saved replies: nothing gets clipped in
+   the narrow pane (inputs shrink, buttons wrap below). */
+.ccx-contact__edit {
+  min-width: 0;
+}
+
+.ccx-contact__edit .astryx-text-input,
+.ccx-contact__edit input {
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.ccx-contact__social-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.ccx-contact__social-grid > * {
+  min-width: 0;
+}
+
+.ccx-contact__row {
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.ccx-contact__row > * {
+  min-width: 0;
+}
+
+.ccx-contact__note-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 4px 0;
+}
+
+.ccx-contact__note-form textarea,
+.ccx-contact__note-form input {
+  width: 100%;
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+.ccx-contact__macro-actions {
+  display: inline-flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+/* Queue: needs-reply / mention pills, bulk menu, load-more */
+.ccx-queue__pill {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill, 999px);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ccx-queue__pill--needs-reply {
+  background: var(--status-warning-bg, var(--color-background-muted));
+  color: var(--status-warning-fg, var(--color-text-secondary));
+}
+
+.ccx-queue__pill--mention {
+  background: var(--status-info-bg, var(--color-background-muted));
+  color: var(--status-info-fg, var(--color-text-primary));
+}
+
+.ccx-queue__bulk-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.ccx-queue__bulk-btn {
+  border: 1px solid var(--color-border);
+  background: var(--color-background-card);
+  border-radius: var(--radius-sm);
+  width: 28px;
+  height: 28px;
+  cursor: pointer;
+  font-size: 16px;
+  line-height: 1;
+  color: var(--color-text-primary);
+}
+
+.ccx-queue__bulk-menu {
+  position: absolute;
+  right: 0;
+  top: 32px;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  min-width: 220px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-background-card);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 12%);
+  padding: 4px;
+}
+
+.ccx-queue__bulk-menu button {
+  border: 0;
+  background: transparent;
+  text-align: left;
+  padding: 8px 10px;
+  font-size: 13px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  color: var(--color-text-primary);
+}
+
+.ccx-queue__bulk-menu button:hover {
+  background: var(--color-background-muted);
+}
+
+.ccx-queue__load-more {
+  display: flex;
+  justify-content: center;
+  padding: 10px 0 14px;
+}
+
+/* Thread: load-earlier, needs-reply toggle, mentions */
+.ccx-thread__earlier {
+  display: flex;
+  justify-content: center;
+  padding: 6px 0 2px;
+}
+
+.ccx-msg__needsreply-wrap {
+  display: inline-flex;
+  margin-left: 6px;
+}
+
+.ccx-msg__needsreply-btn {
+  border: 0;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+
+.ccx-msg__needsreply-btn:hover {
+  color: var(--color-text-primary);
+}
+
+.ccx-msg__react-pop button.is-active {
+  background: var(--color-background-muted);
+  border-radius: var(--radius-sm);
+}
+
+.ccx-msg__mention {
+  font-weight: 700;
+  color: var(--color-primary-600, var(--color-text-primary));
+  background: var(--color-background-muted);
+  border-radius: 4px;
+  padding: 0 3px;
+}
+
+.ccx-composer__mentions {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-background-card);
+  padding: 4px;
+  margin: 6px 12px 0;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.ccx-composer__mention-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  padding: 6px 8px;
+  font-size: 13px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  color: var(--color-text-primary);
+}
+
+.ccx-composer__mention-item:hover {
+  background: var(--color-background-muted);
+}
+
+.ccx-composer__mention-kind {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--color-text-secondary);
+}

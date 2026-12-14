@@ -34,6 +34,8 @@ export interface Conversation {
   status: ConversationStatus;
   priority: ConversationPriority;
   assigned_to: string | null;
+  team_id?: string | null;
+  team_name?: string;
   assigned_to_name?: string;
   participant_data: Record<string, unknown>;
   last_message_at: string | null;
@@ -45,6 +47,8 @@ export interface Conversation {
   is_starred: boolean;
   is_pinned: boolean;
   unread_count?: number;
+  needs_reply_count?: number;
+  mention_unread_count?: number;
   last_read_at?: string | null;
   labels?: ConversationLabel[];
   created_at: string;
@@ -120,6 +124,9 @@ export interface SendMessagePayload {
   /** Chatwoot parity: images/audio/video/files persisted with the message
    *  (metadata.attachments); text still goes to the provider as the caption. */
   attachments?: Array<{ fileType: string; dataUrl: string; name?: string; extension?: string; fileSize?: number }>;
+  /** Private-note mentions resolved server-side from @Name tokens in body. */
+  mentionedUserIds?: string[];
+  mentionedTeamIds?: string[];
 }
 
 export interface UpdateConversationPayload {
@@ -129,6 +136,7 @@ export interface UpdateConversationPayload {
   is_archived?: boolean;
   is_starred?: boolean;
   is_pinned?: boolean;
+  team_id?: string | null;
 }
 
 export interface PaginatedResponse<T> {
