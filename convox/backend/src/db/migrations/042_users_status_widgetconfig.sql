@@ -3,6 +3,9 @@
 -- the API; super admins suspend/reactivate from Teams / Workspace Settings).
 ALTER TABLE users ADD COLUMN IF NOT EXISTS status VARCHAR(20) NOT NULL DEFAULT 'active';
 
+-- (DROP first: CREATE OR REPLACE cannot change the return type.)
+DROP FUNCTION IF EXISTS widget_get_config(text);
+
 -- widget_get_config also returns platform_metadata so the public config
 -- endpoint can expose greeting/title/pre-chat settings in one round trip.
 CREATE OR REPLACE FUNCTION widget_get_config(p_site_key TEXT)
