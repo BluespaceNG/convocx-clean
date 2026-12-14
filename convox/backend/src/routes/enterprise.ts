@@ -16,7 +16,7 @@ import type { AuthenticatedRequest } from '../middleware/types';
 import { logger } from '../config/logger';
 import { authMiddleware } from '../middleware/auth';
 import { ensureDefaultWorkspace } from '../services/workspaceProvision';
-import { getPlanLimits } from '../services/planLimits';
+import { getPlanLimits, invalidatePlanLimitsCache } from '../services/planLimits';
 import { getMixpostWorkspacePlan, syncPlanToMixpost } from '../services/mixpostPlanSync';
 import { getAiCreditsUsed } from '../services/aiCredits';
 
@@ -443,6 +443,7 @@ enterpriseRouter.patch('/workspaces/:id/plan', async (req: AuthenticatedRequest,
       res.status(404).json({ error: 'Workspace not found' });
       return;
     }
+    invalidatePlanLimitsCache();
     logger.info({ actor: req.auth!.userId, workspaceId: req.params.id, plan, status: status ?? null, comped: grantUnlimited }, 'Workspace plan assigned by super admin');
     // Tie-in: mirror the assignment into the linked Mixpost workspace so one
     // subscription covers both apps. Best-effort.
@@ -535,6 +536,7 @@ enterpriseRouter.patch('/workspaces/:id/limits', async (req: AuthenticatedReques
       req.params.id,
       JSON.stringify(next),
     ]);
+    invalidatePlanLimitsCache();
     logger.info({ actor: req.auth!.userId, workspaceId: req.params.id, override: next }, 'Workspace limit overrides updated');
     const planRes = await pg.query<{ plan: string }>("SELECT COALESCE(plan, 'starter') AS plan FROM accounts WHERE id = $1", [req.params.id]);
     res.json({ override: next, effective: await getPlanLimits(pg, planRes.rows[0]?.plan ?? 'starter', req.params.id) });
@@ -563,6 +565,7 @@ enterpriseRouter.patch('/workspaces/:id/ai-credits', async (req: AuthenticatedRe
       res.status(404).json({ error: 'Workspace not found' });
       return;
     }
+    invalidatePlanLimitsCache();
     logger.info({ actor: req.auth!.userId, workspaceId: req.params.id, grant }, 'Workspace AI credits grant updated');
     res.json({ workspace: rows[0] });
   } catch (err: unknown) {
@@ -1036,6 +1039,7 @@ enterpriseRouter.post('/plans', async (req: AuthenticatedRequest, res: Response)
        RETURNING tier`,
       [String(tier).toLowerCase().replace(/[^a-z0-9_]/g, '_').slice(0, 30), String(name).slice(0, 60), Number(monthly ?? 0), Number(yearly ?? 0), !!active, !!recommended, Number(sortOrder ?? 0), JSON.stringify(limits ?? {})],
     );
+    invalidatePlanLimitsCache();
     logger.info({ tier: rows[0].tier, by: req.auth!.userId }, 'Enterprise plan upserted');
     res.status(201).json({ plan: rows[0] });
   } catch (err: unknown) {

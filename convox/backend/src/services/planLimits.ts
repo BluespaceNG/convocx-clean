@@ -31,6 +31,12 @@ export function clearPlanLimitsCacheForTests(): void {
   cache.clear();
 }
 
+/** Drop cached limits after an override/grant/plan write so the next read
+ *  re-resolves instead of serving the pre-write effective values (60s TTL). */
+export function invalidatePlanLimitsCache(): void {
+  cache.clear();
+}
+
 function normalizeLimit(value: unknown, fallback: number): number {
   if (value === undefined) return fallback;
   if (value === null || value === '' || value === 'unlimited' || value === -1) return Infinity;
