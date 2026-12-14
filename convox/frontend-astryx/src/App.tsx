@@ -5,6 +5,7 @@
  * Light is the product default (PRD D8); dark is an opt-in override via the
  * top-nav toggle (owned in ThemeRoot).
  */
+import { useEffect, useState } from 'react';
 import { useAuth } from './inbox/auth';
 import { LoginGate } from './inbox/LoginGate';
 import { Shell } from './shell/AppShell';
@@ -24,7 +25,14 @@ export function App({ mode, onToggleMode }: AppProps) {
 
   // Public auth pages (ported from the retired legacy app) — no session needed:
   // team invite join, forgot/reset password. Hash query carries the token.
-  const hash = window.location.hash ?? '';
+  // Reactive: in-app navigation (e.g. LoginGate "Forgot password?") must
+  // re-render without a full page load.
+  const [hash, setHash] = useState(() => window.location.hash ?? '');
+  useEffect(() => {
+    const onChange = () => setHash(window.location.hash ?? '');
+    window.addEventListener('hashchange', onChange);
+    return () => window.removeEventListener('hashchange', onChange);
+  }, []);
   const joinMatch = /^#\/join\?token=([^&]+)/.exec(hash);
   if (joinMatch) {
     return <JoinPage token={decodeURIComponent(joinMatch[1])} />;
