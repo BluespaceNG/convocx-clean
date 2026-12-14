@@ -20,6 +20,17 @@ export interface InboxFilters {
 
 const EMPTY_FILTERS: InboxFilters = { search: '', channels: [], statuses: [] };
 
+/** Queue order mirrors the server: pinned first, then most recent activity. */
+function sortConversations(list: Conversation[]): Conversation[] {
+  return [...list].sort((a, b) => {
+    if (!!a.is_pinned !== !!b.is_pinned) return a.is_pinned ? -1 : 1;
+    const ta = a.last_message_at ? Date.parse(a.last_message_at) : 0;
+    const tb = b.last_message_at ? Date.parse(b.last_message_at) : 0;
+    if (tb !== ta) return tb - ta;
+    return Date.parse(b.created_at ?? '') - Date.parse(a.created_at ?? '');
+  });
+}
+
 export function useInbox(token: string | null) {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [loading, setLoading] = useState(false);
@@ -51,7 +62,7 @@ export function useInbox(token: string | null) {
         // are included alongside all other channels.
         archived: false,
       });
-      setConversations(res.data);
+      setConversations(sortConversations(res.data));
       // After starting a new conversation from the compose dialog, auto-open it.
       const openHint = (() => {
         try {
@@ -227,16 +238,43 @@ export function useInbox(token: string | null) {
 
   // Real-time: new messages + conversation updates
   const [typingUsers, setTypingUsers] = useState<Array<{ userId: string; displayName: string; conversationId: string; at: number }>>([]);
+  // Coalesced refetch for events about conversations not in the loaded list
+  // (brand-new inbound threads): the WS payload is partial (no channel/
+  // participant), so a list refetch is the reliable way to surface them.
+  const refetchQueuedRef = useRef(false);
+  const queueRefetch = useCallback(() => {
+    if (refetchQueuedRef.current) return;
+    refetchQueuedRef.current = true;
+    void fetchConversations().finally(() => { refetchQueuedRef.current = false; });
+  }, [fetchConversations]);
   const socketRef = useInboxSocket({
     token,
     enabled: !!token,
     onMessage: (msg) => {
+      const preview = (msg.body ?? '').slice(0, 120);
       if (msg.conversation_id === selectedId) {
         setMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
       } else {
         setNotifications((prev) => (prev.some((n) => n.id === msg.id) ? prev : [...prev, msg]));
-        setConversations((prev) => prev.map((c) => (c.id === msg.conversation_id ? { ...c, unread_count: (c.unread_count ?? 0) + 1 } : c)));
       }
+      // Keep the queue live: update preview/activity, bump unread for
+      // inbound, and re-sort (pinned, then most recent first). Unknown ids
+      // are brand-new threads — refetch so they appear without a refresh.
+      setConversations((prev) => {
+        if (!prev.some((c) => c.id === msg.conversation_id)) {
+          queueRefetch();
+          return prev;
+        }
+        return sortConversations(prev.map((c) => (c.id === msg.conversation_id
+          ? {
+              ...c,
+              last_message_preview: preview || c.last_message_preview,
+              last_message_at: msg.created_at ?? c.last_message_at,
+              last_message_direction: msg.direction ?? c.last_message_direction,
+              unread_count: msg.direction === 'inbound' ? (c.unread_count ?? 0) + 1 : c.unread_count,
+            }
+          : c)));
+      });
     },
     onMessageUpdate: (msg) => {
       setMessages((prev) => prev.map((m) => (m.id === msg.id ? { ...m, ...msg } : m)));
@@ -248,7 +286,13 @@ export function useInbox(token: string | null) {
       setTimeout(() => setTypingUsers((prev) => prev.filter((u) => Date.now() - u.at < 4000)), 4200);
     },
     onConversationUpdate: (conv) => {
-      setConversations((prev) => prev.map((c) => (c.id === conv.id ? { ...c, ...conv } : c)));
+      setConversations((prev) => {
+        if (!prev.some((c) => c.id === conv.id)) {
+          queueRefetch();
+          return prev;
+        }
+        return sortConversations(prev.map((c) => (c.id === conv.id ? { ...c, ...conv } : c)));
+      });
     },
     onAuthenticated: setCurrentUserId,
   });
@@ -289,6 +333,7 @@ export function useInbox(token: string | null) {
     assignLabel,
     removeLabel,
     fetchConversations,
+    currentUserId,
     notifications,
     setNotifications,
     clearNotifications: () => setNotifications([]),

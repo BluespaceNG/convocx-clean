@@ -120,6 +120,7 @@ interface QueueProps {
   onSelect: (id: string) => void;
   onRetry: () => void;
   onTogglePin?: (id: string) => void;
+  currentUserId?: string | null;
 }
 
 export function ConversationQueue({
@@ -132,41 +133,64 @@ export function ConversationQueue({
   onSelect,
   onRetry,
   onTogglePin,
+  currentUserId,
 }: QueueProps) {
   return (
     <div className="ccx-inbox__queue" data-testid="inbox-queue">
-      <div className="ccx-queue__search">
-        <TextInput
-          label="Search conversations"
-          isLabelHidden
-          placeholder="Search conversations…"
-          value={filters.search}
-          onChange={(value) => onFiltersChange({ ...filters, search: value })}
-        />
-      </div>
-
-      <div className="ccx-queue__filters">
-        <FilterDropdown
-          label="Status"
-          allLabel="All statuses"
-          testId="inbox-status-filter"
-          options={STATUS_OPTIONS}
-          selected={filters.statuses}
-          onChange={(statuses) => onFiltersChange({ ...filters, statuses })}
-        />
-        <FilterDropdown
-          label="Channel"
-          allLabel="All channels"
-          testId="inbox-channel-filter"
-          options={CHANNELS}
-          selected={filters.channels}
-          onChange={(channels) => onFiltersChange({ ...filters, channels })}
-        />
-      </div>
-
-      <div className="ccx-queue__list-head" data-testid="inbox-queue-list-head">
-        <span className="ccx-queue__list-title">All conversations</span>
-        {!loading && !error && conversations.length > 0 && <Badge label={String(conversations.length)} variant="neutral" />}
+      <div className="ccx-queue__head">
+        <div className="ccx-queue__title-row">
+          <span className="ccx-queue__title">Conversations</span>
+          {!loading && !error && conversations.length > 0 && <Badge label={String(conversations.length)} variant="neutral" />}
+          <span className="ccx-queue__title-spacer" />
+          <FilterDropdown
+            label="Status"
+            allLabel="All statuses"
+            testId="inbox-status-filter"
+            options={STATUS_OPTIONS}
+            selected={filters.statuses}
+            onChange={(statuses) => onFiltersChange({ ...filters, statuses })}
+          />
+          <FilterDropdown
+            label="Channel"
+            allLabel="All channels"
+            testId="inbox-channel-filter"
+            options={CHANNELS}
+            selected={filters.channels}
+            onChange={(channels) => onFiltersChange({ ...filters, channels })}
+          />
+        </div>
+        <div className="ccx-queue__tabs" role="tablist" aria-label="Conversation views" data-testid="queue-tabs">
+          {([
+            { id: 'all' as const, label: 'All', count: conversations.length },
+            { id: 'mine' as const, label: 'Mine', count: currentUserId ? conversations.filter((c) => c.assigned_to === currentUserId).length : 0 },
+            { id: 'unassigned' as const, label: 'Unassigned', count: conversations.filter((c) => !c.assigned_to).length },
+          ]).map((tab) => {
+            const active = (filters.statuses.includes('assigned-me') ? 'mine' : filters.statuses.includes('unassigned') ? 'unassigned' : 'all') === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                className={`ccx-queue__tab${active ? ' is-active' : ''}`}
+                onClick={() => onFiltersChange({ ...filters, statuses: tab.id === 'mine' ? ['assigned-me'] : tab.id === 'unassigned' ? ['unassigned'] : [] })}
+                data-testid={`queue-tab-${tab.id}`}
+              >
+                {tab.label}
+                <span className="ccx-queue__tab-count">{tab.count}</span>
+              </button>
+            );
+          })}
+        </div>
+        <div className="ccx-queue__search">
+          <TextInput
+            label="Search conversations"
+            isLabelHidden
+            placeholder="Search conversations…"
+            value={filters.search}
+            onChange={(value) => onFiltersChange({ ...filters, search: value })}
+          />
+        </div>
       </div>
 
       <div className="ccx-queue__rows" data-testid="inbox-queue-rows">
@@ -210,6 +234,17 @@ export function ConversationQueue({
                 <AvatarCircle name={participantName(c)} size={36} tone="customer" />
               </div>
               <div className="ccx-queue__row-body">
+                <div className="ccx-queue__row-channel">
+                  <span
+                    className="ccx-channel-glyph"
+                    style={{ color: platformIcon(c.channel_platform ?? 'website').color }}
+                    title={channelLabel(c.channel_platform)}
+                  >
+                    {platformIcon(c.channel_platform ?? 'website').icon}
+                  </span>
+                  <span className="ccx-queue__row-channel-name">{c.channel_name || channelLabel(c.channel_platform)}</span>
+                  {c.assigned_to_name && <span className="ccx-queue__row-assignee">{c.assigned_to_name.split(' ')[0]}</span>}
+                </div>
                 <div className="ccx-queue__row-top">
                   <span className="ccx-queue__row-name">
                     {c.is_pinned && <span className="ccx-queue__pin-flag" title="Pinned">📌</span>}
@@ -233,17 +268,9 @@ export function ConversationQueue({
                 </div>
                 {showSubject && <div className="ccx-queue__row-subject">{subject}</div>}
                 <div className="ccx-queue__row-preview">
-                  <span
-                    className="ccx-channel-glyph"
-                    style={{ color: platformIcon(c.channel_platform ?? 'website').color }}
-                    title={channelLabel(c.channel_platform)}
-                  >
-                    {platformIcon(c.channel_platform ?? 'website').icon}
-                  </span>
-                  <span className="ccx-queue__row-preview-text">
-                    {preview || 'No messages yet'}
-                    {c.assigned_to_name ? ` · ${c.assigned_to_name}` : ''}
-                  </span>
+                  {c.last_message_direction === 'outbound' && <span className="ccx-queue__row-reply-arrow" aria-hidden="true">↩</span>}
+                  <span className="ccx-queue__row-preview-text">{preview || 'No messages yet'}</span>
+                  {unread > 0 && <span className="ccx-queue__unread-badge" data-testid="queue-unread-count">{unread > 99 ? '99+' : unread}</span>}
                 </div>
                 {(c.labels?.length ?? 0) > 0 && (
                   <div className="ccx-queue__row-labels">
@@ -255,11 +282,6 @@ export function ConversationQueue({
                   </div>
                 )}
               </div>
-              {unread > 0 && (
-                <span className="ccx-queue__row-right" title={`${unread} unread`}>
-                  <span className="ccx-queue__unread" data-testid="queue-unread-count">{unread > 99 ? '99+' : unread}</span>
-                </span>
-              )}
             </div>
           );
         })}

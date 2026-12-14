@@ -153,6 +153,7 @@ export function InboxPage({ mode }: InboxPageProps) {
           onFiltersChange={(f) => inbox.setFilters((prev) => ({ ...prev, ...f }))}
           onSelect={inbox.selectConversation}
           onTogglePin={(id) => inbox.togglePin(id)}
+          currentUserId={inbox.currentUserId ?? null}
           onRetry={inbox.fetchConversations}
         />
 
@@ -236,7 +237,7 @@ export function InboxPage({ mode }: InboxPageProps) {
             conversation={selectedConversation}
             team={inbox.team}
             labels={inbox.labels}
-            currentUserId={null}
+            currentUserId={inbox.currentUserId ?? null}
             onAssign={handleAssign}
             onPriorityChange={(p) => selectedId && inbox.updateConversation(selectedId, { priority: p ?? undefined })}
             onToggleLabel={(label) => selectedId && (selectedConversation?.labels?.some((l) => l.id === label.id)
