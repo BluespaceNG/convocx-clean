@@ -21,6 +21,7 @@ reportsRouter.get('/summary', async (req: AuthenticatedRequest, res: Response): 
   const workspaceId = req.auth!.workspaceId ?? null;
   try {
     const scope = 'account_id = $1 AND workspace_id IS NOT DISTINCT FROM $2::uuid';
+  const scopeC = 'c.account_id = $1 AND c.workspace_id IS NOT DISTINCT FROM $2::uuid';
     const [totals, byStatus, byChannel, byDay] = await Promise.all([
       pg.query<{ total: number; unassigned: number; unread: number; starred: number }>(
         `SELECT COUNT(*)::int AS total,
@@ -41,7 +42,7 @@ reportsRouter.get('/summary', async (req: AuthenticatedRequest, res: Response): 
       pg.query<{ channel: string; count: number }>(
         `SELECT COALESCE(ch.platform, 'unknown') AS channel, COUNT(*)::int AS count
          FROM conversations c LEFT JOIN channels ch ON ch.id = c.channel_id
-         WHERE c.${scope} GROUP BY 1 ORDER BY count DESC`,
+         WHERE ${scopeC} GROUP BY 1 ORDER BY count DESC`,
         [accountId, workspaceId],
       ),
       pg.query<{ day: string; count: number }>(

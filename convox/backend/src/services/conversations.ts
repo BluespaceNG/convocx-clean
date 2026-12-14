@@ -138,7 +138,8 @@ async function attachNeedsReplyCounts(pg: Db, conversations: Conversation[]): Pr
     const result = await pg.query<{ conversation_id: string; count: number }>(
       `SELECT m.conversation_id, COUNT(*)::int AS count
        FROM messages m
-       WHERE m.conversation_id = ANY($1) AND m.direction = 'inbound'
+       JOIN conversations c ON c.id = m.conversation_id
+       WHERE m.conversation_id = ANY($1) AND m.direction = 'inbound' AND c.status <> 'resolved'
          AND COALESCE(m.metadata->>'no_reply_needed', 'false') <> 'true'
          AND NOT EXISTS (
            SELECT 1 FROM messages o
@@ -218,6 +219,43 @@ export async function resolveNoteMentions(
   return { mentionedUserIds: userIds, mentionedTeamIds: teamIds };
 }
 
+/** Resolve the CRM contact name for known senders (identity match on
+ *  channel + source id) and stamp participant_data.contactName so the
+ *  queue shows the person's name instead of a raw platform id. */
+async function attachContactNames(pg: Db, conversations: Conversation[]): Promise<void> {
+  const candidates: Array<{ convoId: string; channelId: string; sourceId: string }> = [];
+  for (const c of conversations) {
+    if (!c.channel_id) continue;
+    const pd = (c.participant_data ?? {}) as Record<string, unknown>;
+    const ext = String(c.external_id ?? '');
+    const fromExt = ext.split(':').pop() ?? '';
+    const sources = [pd.providerId, pd.external_id, pd.externalId, pd.phone, fromExt]
+      .map((v) => (typeof v === 'string' ? v.trim() : ''))
+      .filter(Boolean);
+    for (const s of sources) candidates.push({ convoId: c.id, channelId: c.channel_id, sourceId: s });
+  }
+  if (candidates.length === 0) return;
+  try {
+    const pairs = candidates.map((c) => c.sourceId);
+    const channels = [...new Set(candidates.map((c) => c.channelId))];
+    const result = await pg.query<{ channel_id: string; source_id: string; name: string }>(
+      `SELECT ci.channel_id, ci.source_id, ct.name
+       FROM contact_identities ci JOIN contacts ct ON ct.id = ci.contact_id
+       WHERE ci.channel_id = ANY($1) AND ci.source_id = ANY($2)`,
+      [channels, pairs],
+    );
+    const byKey = new Map(result.rows.map((r) => [`${r.channel_id}:${r.source_id}`, r.name]));
+    for (const cand of candidates) {
+      const name = byKey.get(`${cand.channelId}:${cand.sourceId}`);
+      if (!name) continue;
+      const convo = conversations.find((c) => c.id === cand.convoId);
+      if (convo) {
+        convo.participant_data = { ...(convo.participant_data ?? {}), contactName: name };
+      }
+    }
+  } catch { /* advisory names */ }
+}
+
 async function attachLabels(pg: Db, conversations: Conversation[]): Promise<void> {
   const ids = conversations.map((c) => c.id);
   if (ids.length === 0) return;
@@ -294,7 +332,7 @@ export async function listConversations(
   params: ListConversationsParams = {},
   userId?: string | null,
 ): Promise<PaginatedResponse<Conversation>> {
-  const { status, priority, assigned_to, channel_id, search, date_from, date_to, archived, starred, limit = 50, offset = 0 } = params;
+  const { status, priority, assigned_to, channel_id, search, date_from, date_to, archived, starred, label, limit = 50, offset = 0 } = params;
   // IS NOT DISTINCT FROM: a user whose auth workspace is NULL (account-level
 // session, e.g. pre-workspace OAuth accounts) must see workspace-NULL
 // (account-level) conversations — plain `= NULL` never matches.
@@ -364,6 +402,13 @@ const conditions: string[] = ['c.account_id = $1', 'c.workspace_id IS NOT DISTIN
     conditions.push(`c.is_starred = $${paramIndex++}`);
     values.push(starred);
   }
+  if (label) {
+    const labelIds = (Array.isArray(label) ? label : [label]).filter(Boolean);
+    if (labelIds.length) {
+      conditions.push(`EXISTS (SELECT 1 FROM conversation_labels cl WHERE cl.conversation_id = c.id AND cl.label_id::text = ANY($${paramIndex++}))`);
+      values.push(labelIds);
+    }
+  }
 
   const whereClause = conditions.join(' AND ');
 
@@ -412,6 +457,7 @@ const conditions: string[] = ['c.account_id = $1', 'c.workspace_id IS NOT DISTIN
   await attachWhatsAppWindows(pg, conversations);
   await attachNeedsReplyCounts(pg, conversations);
   await attachMentionCounts(pg, conversations, userId);
+  await attachContactNames(pg, conversations);
 
   return {
     data: conversations,
@@ -456,6 +502,7 @@ export async function getConversation(
   await attachWhatsAppWindows(pg, [conversation]);
   await attachNeedsReplyCounts(pg, [conversation]);
   await attachMentionCounts(pg, [conversation], userId);
+  await attachContactNames(pg, [conversation]);
   return conversation;
 }
 

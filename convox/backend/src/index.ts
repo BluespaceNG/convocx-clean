@@ -267,6 +267,25 @@ async function start(): Promise<void> {
     }, 120_000);
     xPollTimer.unref?.();
 
+    // ── Telegram poller (Bot API has no usable webhook per-channel here) ──
+    let tgPollBusy = false;
+    const tgPollTimer = setInterval(() => {
+      if (tgPollBusy) return;
+      tgPollBusy = true;
+      void (async () => {
+        try {
+          const { pollAllTelegramChannels } = await import('./services/telegramIngest.js');
+          const r = await pollAllTelegramChannels(pgPool, redis);
+          if (r.newMessages > 0) logger.info(r, 'Telegram poll delivered new messages');
+        } catch (err) {
+          logger.error({ err }, 'Telegram poll failed');
+        } finally {
+          tgPollBusy = false;
+        }
+      })();
+    }, 30_000);
+    tgPollTimer.unref?.();
+
     let bskyPollBusy = false;
     const bskyPollTimer = setInterval(() => {
       if (bskyPollBusy) return;
@@ -327,6 +346,7 @@ async function start(): Promise<void> {
       clearInterval(borrowedPollTimer);
       clearInterval(xPollTimer);
       clearInterval(bskyPollTimer);
+      clearInterval(tgPollTimer);
       server.close();
       await redis.quit();
       await pgPool.end();

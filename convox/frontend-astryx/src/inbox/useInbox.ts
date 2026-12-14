@@ -16,9 +16,11 @@ export interface InboxFilters {
   channels: string[];
   /** Selected statuses (incl. UI sentinels unassigned/assigned-me); empty array = all. */
   statuses: string[];
+  /** Selected label ids; empty array = all labels. */
+  labels: string[];
 }
 
-const EMPTY_FILTERS: InboxFilters = { search: '', channels: [], statuses: [] };
+const EMPTY_FILTERS: InboxFilters = { search: '', channels: [], statuses: [], labels: [] };
 
 /** Queue order mirrors the server: pinned first, then most recent activity. */
 function sortConversations(list: Conversation[]): Conversation[] {
@@ -64,6 +66,7 @@ export function useInbox(token: string | null) {
         status: f.statuses.length ? f.statuses : undefined,
         // "assigned-me" is a UI sentinel resolved server-side to the current user.
         assigned_to: f.statuses.includes('assigned-me') && currentUserId ? currentUserId : undefined,
+        label: f.labels?.length ? f.labels : undefined,
         // Always query the native unified queue: archived=false is passed
         // explicitly so locally stored widget/email/WhatsApp conversations
         // are included alongside all other channels.
@@ -105,6 +108,7 @@ export function useInbox(token: string | null) {
         channel_id: f.channels.length ? f.channels : undefined,
         status: f.statuses.length ? f.statuses : undefined,
         assigned_to: f.statuses.includes('assigned-me') && currentUserId ? currentUserId : undefined,
+        label: f.labels?.length ? f.labels : undefined,
         archived: false,
         limit: 50,
         offset: conversationsRef.current.length,
@@ -128,6 +132,7 @@ export function useInbox(token: string | null) {
       channel_id: f.channels.length ? f.channels : undefined,
       status: f.statuses.length ? f.statuses : undefined,
       assigned_to: f.statuses.includes('assigned-me') && currentUserId ? currentUserId : undefined,
+      label: f.labels?.length ? f.labels : undefined,
     });
     await fetchConversations();
     return res.updated;
@@ -164,7 +169,7 @@ export function useInbox(token: string | null) {
   useEffect(() => {
     fetchConversations();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filters.search, filters.channels, filters.statuses, currentUserId]);
+  }, [filters.search, filters.channels, filters.statuses, filters.labels, currentUserId]);
 
   const loadMeta = useCallback(async () => {
     try {
@@ -262,7 +267,7 @@ export function useInbox(token: string | null) {
     try {
       const current = conversations.find((c) => c.id === id)?.is_pinned ?? false;
       const updated = await api.updateConversation(id, { is_pinned: !current });
-      setConversations((prev) => prev.map((c) => (c.id === id ? updated : c)));
+      setConversations((prev) => sortConversations(prev.map((c) => (c.id === id ? updated : c))));
     } catch (err: any) {
       setError(err?.message ?? 'Failed to toggle pin');
     }

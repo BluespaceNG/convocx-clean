@@ -159,6 +159,7 @@ export function InboxPage({ mode }: InboxPageProps) {
           hasMore={inbox.hasMore}
           loadingMore={inbox.loadingMore}
           onBulkStatus={(action) => { void inbox.bulkStatus(action); }}
+          labels={inbox.labels}
         />
 
         <button
