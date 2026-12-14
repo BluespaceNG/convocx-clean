@@ -106,7 +106,10 @@ describe('account routes', () => {
         query: vi.fn()
           .mockResolvedValueOnce({ rows: [{ count: 2 }], rowCount: 1 })
           .mockResolvedValueOnce({ rows: [{ count: 45 }], rowCount: 1 })
-          .mockResolvedValueOnce({ rows: [{ count: 3 }], rowCount: 1 }),
+          .mockResolvedValueOnce({ rows: [{ count: 3 }], rowCount: 1 })
+          .mockResolvedValueOnce({ rows: [{}] }) // plan-limits lookup
+          .mockResolvedValueOnce({ rows: [{ count: 1 }], rowCount: 1 }) // departments
+          .mockResolvedValueOnce({ rows: [{ count: 4 }], rowCount: 1 }), // templates
       };
 
       const app = createApp(mockPg);

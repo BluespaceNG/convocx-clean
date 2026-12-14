@@ -16,11 +16,12 @@ import {
   DialogHeader,
   Layout,
   LayoutContent,
+  Selector,
   TextArea,
   TextInput,
   useToast,
 } from '@astryxdesign/core';
-import { api } from '../../inbox/api';
+import { api, getToken, setToken } from '../../inbox/api';
 import './pages.css';
 
 const SECTIONS = [
@@ -38,6 +39,9 @@ const SECTIONS = [
     { key: 'settings', label: 'Settings' },
   ] },
 ];
+
+const roleLabel = (role?: string | null): string =>
+  (role ?? '—').replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 
 const fmt = (n: number): string => `₦${Number(n).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
@@ -62,6 +66,11 @@ export interface EnterpriseConsolePageProps {
 
 export function EnterpriseConsolePage(_props: EnterpriseConsolePageProps) {
   const [section, setSection] = useState('dashboard');
+  const [wsFocusId, setWsFocusId] = useState<string | null>(null);
+  const openWorkspaceId = (accountId: string) => {
+    setWsFocusId(accountId);
+    setSection('workspaces');
+  };
 
   return (
     <div className="ccx-adminconsole ccx-page" data-testid="enterprise-console">
@@ -94,8 +103,8 @@ export function EnterpriseConsolePage(_props: EnterpriseConsolePageProps) {
       <div className="ccx-wssettings__content">
         {section === 'dashboard' && <DashboardSection onGo={setSection} />}
         {section === 'health' && <HealthSection />}
-        {section === 'users' && <UsersSection />}
-        {section === 'workspaces' && <WorkspacesSection />}
+        {section === 'users' && <UsersSection onOpenWorkspace={openWorkspaceId} />}
+        {section === 'workspaces' && <WorkspacesSection focusId={wsFocusId} />}
         {section === 'receipts' && <ReceiptsSection />}
         {section === 'plans' && <PlansSection />}
         {section === 'settings' && <EnterpriseSettingsSection />}
@@ -207,10 +216,15 @@ function HealthSection() {
 }
 
 /* ── Users: list + create ──────────────────────────────────────────────── */
-function UsersSection() {
+function UsersSection({ onOpenWorkspace }: { onOpenWorkspace?: (accountId: string) => void }) {
   const toast = useToast();
+  const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
   const [users, setUsers] = useState<Awaited<ReturnType<typeof api.enterpriseUsers>>['users']>([]);
   const [search, setSearch] = useState('');
+  const [roleFilter, setRoleFilter] = useState('');
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  const perPage = 20;
   const [createOpen, setCreateOpen] = useState(false);
   const [draftName, setDraftName] = useState('');
   const [draftEmail, setDraftEmail] = useState('');
@@ -219,13 +233,15 @@ function UsersSection() {
 
   const load = useCallback(async () => {
     try {
-      const { users: rows } = await api.enterpriseUsers();
-      setUsers(rows ?? []);
+      const res = await api.enterpriseUsers({ q: search.trim() || undefined, role: roleFilter || undefined, page, perPage });
+      setUsers(res.users ?? []);
+      setTotal(res.total ?? (res.users?.length ?? 0));
     } catch { /* empty */ }
-  }, []);
+  }, [search, roleFilter, page]);
 
   useEffect(() => {
-    void load();
+    const tmr = setTimeout(() => { void load(); }, 250);
+    return () => clearTimeout(tmr);
   }, [load]);
 
   const create = async () => {
@@ -246,28 +262,62 @@ function UsersSection() {
     }
   };
 
-  const q = search.trim().toLowerCase();
-  const visible = q ? users.filter((u) => u.email.toLowerCase().includes(q) || u.name.toLowerCase().includes(q)) : users;
+  const visible = users;
+  const pageCount = Math.max(1, Math.ceil(total / perPage));
+
+  if (selectedUserId) {
+    return (
+      <UserDetail
+        id={selectedUserId}
+        onBack={() => setSelectedUserId(null)}
+        onOpenWorkspace={onOpenWorkspace}
+      />
+    );
+  }
 
   return (
     <section className="ccx-wssettings__card" data-testid="enterprise-users">
       <div className="ccx-wssettings__card-head">
-        <TextInput label="" placeholder="Search" value={search} onChange={setSearch} data-testid="enterprise-users-search" />
+        <TextInput label="" placeholder="Search name or email" value={search} onChange={(v) => { setSearch(v); setPage(1); }} data-testid="enterprise-users-search" />
+        <Selector
+          label="Role"
+          isLabelHidden
+          value={roleFilter}
+          onChange={(v) => { setRoleFilter(v); setPage(1); }}
+          options={[
+            { value: '', label: 'All roles' },
+            { value: 'agent', label: 'Agent' },
+            { value: 'workspace_admin', label: 'Workspace Admin' },
+            { value: 'super_admin_s1', label: 'Super Admin S1' },
+            { value: 'super_admin_s2', label: 'Super Admin S2' },
+          ]}
+          size="sm"
+          data-testid="enterprise-users-role-filter"
+        />
         <Button label="Create new user" variant="primary" onClick={() => setCreateOpen(true)} data-testid="enterprise-users-create" />
       </div>
       <table className="ccx-webhooks__table" data-testid="enterprise-users-table">
-        <thead><tr><th>Name</th><th>Email</th><th>Workspaces</th><th>Created At</th></tr></thead>
+        <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Workspaces</th><th>Created At</th><th /></tr></thead>
         <tbody>
           {visible.map((u) => (
             <tr key={u.id} data-testid="enterprise-users-row">
               <td>{u.name}</td>
               <td>{u.email}</td>
+              <td>{roleLabel(u.effectiveRole ?? u.role)}</td>
               <td>{u.workspaces}</td>
               <td>{new Date(u.createdAt).toLocaleString()}</td>
+              <td className="ccx-webhooks__actions">
+                <Button label="View user" variant="ghost" size="sm" onClick={() => setSelectedUserId(u.id)} data-testid={`enterprise-user-view-${u.id}`} />
+              </td>
             </tr>
           ))}
         </tbody>
       </table>
+      <div className="ccx-pager" data-testid="enterprise-users-pager">
+        <Button label="Previous" variant="ghost" size="sm" isDisabled={page <= 1} onClick={() => setPage((pg) => Math.max(1, pg - 1))} data-testid="enterprise-users-prev" />
+        <span className="ccx-channels__cred-desc">Page {page} of {pageCount} · {total} users</span>
+        <Button label="Next" variant="ghost" size="sm" isDisabled={page >= pageCount} onClick={() => setPage((pg) => Math.min(pageCount, pg + 1))} data-testid="enterprise-users-next" />
+      </div>
 
       <Dialog isOpen={createOpen} onOpenChange={setCreateOpen} width={460}>
         <Layout
@@ -292,24 +342,168 @@ function UsersSection() {
 }
 
 /* ── Workspaces: list, create, drill-down ──────────────────────────────── */
-function WorkspacesSection() {
+const IMPERSONATION_PREV_KEY = 'convox_prev_token';
+
+function UserDetail({ id, onBack, onOpenWorkspace }: { id: string; onBack: () => void; onOpenWorkspace?: (accountId: string) => void }) {
+  const toast = useToast();
+  const [data, setData] = useState<Awaited<ReturnType<typeof api.enterpriseUser>> | null>(null);
+  const [busyWs, setBusyWs] = useState<string | null>(null);
+  const [confirmDeleteUser, setConfirmDeleteUser] = useState(false);
+  const [deletingUser, setDeletingUser] = useState(false);
+
+  const destroyUser = async () => {
+    setDeletingUser(true);
+    try {
+      await api.enterpriseDeleteUser(id);
+      toast({ body: 'User deleted' });
+      onBack();
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not delete user', type: 'error' });
+      setDeletingUser(false);
+    }
+  };
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        setData(await api.enterpriseUser(id));
+      } catch { /* empty */ }
+    })();
+  }, [id]);
+
+  const impersonate = async (userId: string, workspaceId?: string) => {
+    setBusyWs(workspaceId ?? 'home');
+    try {
+      const { token } = await api.impersonate(userId, workspaceId);
+      try {
+        const prev = getToken();
+        if (prev) localStorage.setItem(IMPERSONATION_PREV_KEY, prev);
+      } catch { /* storage unavailable */ }
+      setToken(token);
+      toast({ body: 'Signing in as this user…' });
+      setTimeout(() => window.location.reload(), 600);
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Impersonation failed (stage 1 super admins only)', type: 'error' });
+      setBusyWs(null);
+    }
+  };
+
+  if (!data) return <div className="ccx-channels__state">Loading user…</div>;
+  const { user, workspaces, linkedProviders, canImpersonate } = data;
+  const row = (label: string, value: React.ReactNode) => (
+    <div className="ccx-adminconsole__row"><span className="ccx-adminconsole__row-label">{label}</span><span className="ccx-adminconsole__row-value">{value}</span></div>
+  );
+
+  return (
+    <>
+      <Button label="Back to users" variant="ghost" onClick={onBack} data-testid="enterprise-user-back" />
+      <section className="ccx-wssettings__card" data-testid="enterprise-user-detail">
+        <div className="ccx-wssettings__card-head">
+          <div>
+            <h2 className="ccx-templates__wa-title">{user.name}</h2>
+            <p className="ccx-channels__cred-desc">{user.email}</p>
+          </div>
+          <Button
+            label="Impersonate user"
+            variant="primary"
+            isDisabled={!canImpersonate || busyWs !== null}
+            onClick={() => void impersonate(user.id)}
+            data-testid="enterprise-user-impersonate"
+          />
+        </div>
+        {!canImpersonate && (
+          <p className="ccx-channels__cred-desc" data-testid="enterprise-user-impersonate-hint">
+            Impersonation is available to stage 1 super admins, and never for your own account.
+          </p>
+        )}
+        {row('Role', <>{roleLabel(user.effectiveRole)}{user.superAdminStage ? ` · super admin stage ${user.superAdminStage}` : ''}</>)}
+        {row('Member since', new Date(user.createdAt).toLocaleString())}
+        {row('Home workspace', <>{user.accountName} <span className="ccx-channels__cred-desc">({user.plan})</span></>)}
+        {row('User ID', <code>{user.id}</code>)}
+        {linkedProviders.length > 0 && row('Linked accounts', linkedProviders.map((l) => (
+          <span key={l.provider} className="ccx-channels__cred-desc">
+            {l.provider}: workspace {l.providerWorkspaceId ?? l.providerUserId}
+          </span>
+        )))}
+      </section>
+
+      <section className="ccx-wssettings__card" data-testid="enterprise-user-danger">
+        <h2 className="ccx-templates__wa-title">Danger zone</h2>
+        {confirmDeleteUser ? (
+          <span className="ccx-departments__add">
+            <span className="ccx-channels__cred-desc">Delete {user.email} permanently? Their authored data keeps working; this cannot be undone.</span>
+            <Button label="Delete user" variant="destructive" size="sm" isDisabled={deletingUser} onClick={() => void destroyUser()} data-testid="enterprise-user-delete-confirm" />
+            <Button label="Keep" variant="ghost" size="sm" onClick={() => setConfirmDeleteUser(false)} />
+          </span>
+        ) : (
+          <Button label="Delete user" variant="ghost" size="sm" onClick={() => setConfirmDeleteUser(true)} data-testid="enterprise-user-delete" />
+        )}
+      </section>
+
+      <section className="ccx-wssettings__card" data-testid="enterprise-user-workspaces">
+        <h2 className="ccx-templates__wa-title">Workspaces ({workspaces.length})</h2>
+        <p className="ccx-channels__cred-desc">Every workspace this user belongs to. Impersonate inside a workspace, or open its full detail in the Workspaces section.</p>
+        {workspaces.length === 0 ? (
+          <div className="ccx-channels__state">This user has no workspace memberships yet.</div>
+        ) : (
+          <div className="ccx-table-scroll">
+            <table className="ccx-webhooks__table">
+              <thead><tr><th>Workspace</th><th>Role</th><th>Plan</th><th>Channels</th><th>Conversations</th><th>Members</th><th>Joined</th><th /></tr></thead>
+              <tbody>
+                {workspaces.map((w) => (
+                  <tr key={w.id} data-testid="enterprise-user-workspace-row">
+                    <td>{w.name}{w.isHome ? <span className="ccx-channels__cred-desc"> (home)</span> : null}<br /><span className="ccx-channels__cred-desc">{w.accountName}</span></td>
+                    <td>{roleLabel(w.role)}{w.status !== 'active' ? ` · ${w.status}` : ''}</td>
+                    <td>{w.plan} <span className="ccx-channels__cred-desc">({w.planStatus})</span></td>
+                    <td>{w.channels}</td>
+                    <td>{w.conversations}</td>
+                    <td>{w.members}</td>
+                    <td>{w.joinedAt ? new Date(w.joinedAt).toLocaleDateString() : '—'}</td>
+                    <td className="ccx-webhooks__actions">
+                      <Button label="Impersonate here" variant="ghost" size="sm" isDisabled={!canImpersonate || busyWs !== null} onClick={() => void impersonate(user.id, w.id)} data-testid={`enterprise-user-impersonate-ws-${w.id}`} />
+                      {onOpenWorkspace && (
+                        <Button label="View workspace" variant="ghost" size="sm" onClick={() => onOpenWorkspace(w.accountId)} data-testid={`enterprise-user-open-ws-${w.id}`} />
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </>
+  );
+}
+
+function WorkspacesSection({ focusId }: { focusId?: string | null }) {
   const [workspaces, setWorkspaces] = useState<Awaited<ReturnType<typeof api.enterpriseWorkspaces>>['workspaces']>([]);
   const [selected, setSelected] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (focusId) setSelected(focusId);
+  }, [focusId]);
   const [search, setSearch] = useState('');
+  const [planFilter, setPlanFilter] = useState('');
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  const perPage = 20;
 
   const load = useCallback(async () => {
     try {
-      const { workspaces: rows } = await api.enterpriseWorkspaces();
-      setWorkspaces(rows ?? []);
+      const res = await api.enterpriseWorkspaces({ q: search.trim() || undefined, plan: planFilter || undefined, page, perPage });
+      setWorkspaces(res.workspaces ?? []);
+      setTotal(res.total ?? (res.workspaces?.length ?? 0));
     } catch { /* empty */ }
-  }, []);
+  }, [search, planFilter, page]);
 
   useEffect(() => {
-    void load();
+    const tmr = setTimeout(() => { void load(); }, 250);
+    return () => clearTimeout(tmr);
   }, [load]);
 
-  const q = search.trim().toLowerCase();
-  const visible = q ? workspaces.filter((w) => w.name.toLowerCase().includes(q)) : workspaces;
+  const visible = workspaces;
+  const pageCount = Math.max(1, Math.ceil(total / perPage));
 
   if (selected) {
     return <WorkspaceDrilldown id={selected} onBack={() => { setSelected(null); void load(); }} />;
@@ -318,8 +512,23 @@ function WorkspacesSection() {
   return (
     <section className="ccx-wssettings__card" data-testid="enterprise-workspaces">
       <div className="ccx-wssettings__card-head">
-        <TextInput label="" placeholder="Search" value={search} onChange={setSearch} data-testid="enterprise-ws-search" />
-        <CreateWorkspaceButton onCreated={() => void load()} />
+        <TextInput label="" placeholder="Search workspaces" value={search} onChange={(v) => { setSearch(v); setPage(1); }} data-testid="enterprise-ws-search" />
+        <Selector
+          label="Plan"
+          isLabelHidden
+          value={planFilter}
+          onChange={(v) => { setPlanFilter(v); setPage(1); }}
+          options={[
+            { value: '', label: 'All plans' },
+            { value: 'starter', label: 'Starter' },
+            { value: 'growth', label: 'Growth' },
+            { value: 'business', label: 'Business' },
+            { value: 'unlimited', label: 'Unlimited' },
+          ]}
+          size="sm"
+          data-testid="enterprise-ws-plan-filter"
+        />
+        <CreateWorkspaceButton onCreated={() => { setPage(1); void load(); }} />
       </div>
       <table className="ccx-webhooks__table" data-testid="enterprise-ws-table">
         <thead><tr><th>Name</th><th>Owner</th><th>Plan</th><th>Channels</th><th>Created At</th></tr></thead>
@@ -335,6 +544,11 @@ function WorkspacesSection() {
           ))}
         </tbody>
       </table>
+      <div className="ccx-pager" data-testid="enterprise-ws-pager">
+        <Button label="Previous" variant="ghost" size="sm" isDisabled={page <= 1} onClick={() => setPage((pg) => Math.max(1, pg - 1))} data-testid="enterprise-ws-prev" />
+        <span className="ccx-channels__cred-desc">Page {page} of {pageCount} · {total} workspaces</span>
+        <Button label="Next" variant="ghost" size="sm" isDisabled={page >= pageCount} onClick={() => setPage((pg) => Math.min(pageCount, pg + 1))} data-testid="enterprise-ws-next" />
+      </div>
     </section>
   );
 }
@@ -387,44 +601,302 @@ function CreateWorkspaceButton({ onCreated }: { onCreated: () => void }) {
   );
 }
 
+const LIMIT_KEYS_UI: { key: string; label: string }[] = [
+  { key: 'channels', label: 'Channels' },
+  { key: 'users', label: 'Users / agents' },
+  { key: 'conversationsPerDay', label: 'Conversations per day' },
+  { key: 'departments', label: 'Departments' },
+  { key: 'templates', label: 'Templates' },
+  { key: 'aiCredits', label: 'AI credits / month' },
+];
+
+/** Per-workspace limit overrides (Mixpost WorkspaceLimits parity): plan
+ *  defaults on the left, this workspace's overrides in the middle,
+ *  effective values on the right. Blank override = inherit plan. */
+function LimitsPanel({ data, drafts, setDrafts, saving, onSave }: {
+  data: Awaited<ReturnType<typeof api.enterpriseWorkspaceLimits>> | null;
+  drafts: Record<string, string>;
+  setDrafts: React.Dispatch<React.SetStateAction<Record<string, string>>>;
+  saving: boolean;
+  onSave: () => void;
+}) {
+  if (!data) return <div className="ccx-channels__state">Loading limits…</div>;
+  const fmtL = (v: unknown): string => (v === null || v === undefined ? '∞' : String(v));
+  const num = (obj: Record<string, unknown>, key: string): unknown => obj?.[key];
+  return (
+    <div data-testid="enterprise-ws-limits">
+      <p className="ccx-channels__cred-desc">
+        Overrides apply to this workspace only, on top of the {String(data.plan)} plan. Blank inherits the plan; ∞ means unlimited regardless of plan.
+      </p>
+      <div className="ccx-table-scroll">
+        <table className="ccx-webhooks__table">
+          <thead><tr><th>Limit</th><th>Plan</th><th>Override</th><th>Effective</th></tr></thead>
+          <tbody>
+            {LIMIT_KEYS_UI.map(({ key, label }) => {
+              const hasOverride = key in data.override;
+              const value = drafts[key] ?? (hasOverride ? fmtL(data.override[key]) : '');
+              return (
+                <tr key={key} data-testid={`enterprise-ws-limit-${key}`}>
+                  <td>{label}</td>
+                  <td>{fmtL(num(data.planLimits, key))}</td>
+                  <td>
+                    <input
+                      className="ccx-plans__limit-input"
+                      value={value}
+                      onChange={(e) => setDrafts((prev) => ({ ...prev, [key]: e.target.value }))}
+                      aria-label={`${label} override`}
+                      placeholder={fmtL(num(data.planLimits, key))}
+                      data-testid={`enterprise-ws-limit-input-${key}`}
+                    />
+                  </td>
+                  <td>{fmtL(num(data.effective, key))}{key === 'aiCredits' ? ` (incl. +${data.aiCreditsGrant} grant)` : ''}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <Button label="Save overrides" variant="primary" size="sm" isDisabled={saving} onClick={onSave} data-testid="enterprise-ws-limits-save" />
+    </div>
+  );
+}
+
 function WorkspaceDrilldown({ id, onBack }: { id: string; onBack: () => void }) {
+  const toast = useToast();
   const [data, setData] = useState<Awaited<ReturnType<typeof api.enterpriseWorkspace>> | null>(null);
   const [tab, setTab] = useState('main');
+  const [planDraft, setPlanDraft] = useState<'starter' | 'growth' | 'business' | 'unlimited'>('starter');
+  const [savingPlan, setSavingPlan] = useState(false);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [aiGrantDraft, setAiGrantDraft] = useState('');
+  const [attachUserId, setAttachUserId] = useState('');
+  const [attachRole, setAttachRole] = useState<'agent' | 'workspace_admin'>('agent');
+  const [memberRoleDraft, setMemberRoleDraft] = useState<Record<string, 'agent' | 'workspace_admin'>>({});
+  const [confirmDeleteWs, setConfirmDeleteWs] = useState(false);
+  const [limitsData, setLimitsData] = useState<Awaited<ReturnType<typeof api.enterpriseWorkspaceLimits>> | null>(null);
+  const [limitDrafts, setLimitDrafts] = useState<Record<string, string>>({});
+  const [savingLimits, setSavingLimits] = useState(false);
 
-  useEffect(() => {
-    void (async () => {
-      try {
-        setData(await api.enterpriseWorkspace(id));
-      } catch { /* empty */ }
-    })();
+  const load = useCallback(async () => {
+    try {
+      const res = await api.enterpriseWorkspace(id);
+      setData(res);
+      setPlanDraft((res.workspace.plan as typeof planDraft) || 'starter');
+      setAiGrantDraft(String(res.workspace.aiCreditsGrant ?? 0));
+    } catch { /* empty */ }
   }, [id]);
 
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const loadLimits = useCallback(async () => {
+    try {
+      setLimitsData(await api.enterpriseWorkspaceLimits(id));
+    } catch { /* tab shows empty state */ }
+  }, [id]);
+
+  useEffect(() => {
+    if (tab === 'limits') void loadLimits();
+  }, [tab, loadLimits]);
+
+  const act = async (key: string, fn: () => Promise<void>, okMsg: string) => {
+    setBusyAction(key);
+    try {
+      await fn();
+      toast({ body: okMsg });
+      await load();
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Action failed', type: 'error' });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
   if (!data) return <div className="ccx-channels__state">Loading workspace…</div>;
-  const planNames: Record<string, string> = { starter: 'Starter', growth: 'Growth', business: 'Business' };
+  const planNames: Record<string, string> = { starter: 'Starter', growth: 'Growth', business: 'Business', unlimited: 'Unlimited (no subscription)' };
+
+  const savePlan = async () => {
+    setSavingPlan(true);
+    try {
+      const res = await api.enterpriseSetWorkspacePlan(id, planDraft);
+      const syncNote = res.mixpostSync
+        ? res.mixpostSync.status === 'synced'
+          ? ' · Mixpost plan synced (same subscription)'
+          : res.mixpostSync.status === 'skipped'
+            ? ` · Mixpost not synced (${res.mixpostSync.detail ?? 'not linked'})`
+            : ' · ⚠ Mixpost sync failed — ConvoCX plan still applied'
+        : '';
+      toast({ body: `Plan set to ${planNames[planDraft] ?? planDraft}${planDraft === 'unlimited' ? ' — granted without subscription' : ''}${syncNote}` });
+      await load();
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not change plan', type: 'error' });
+    } finally {
+      setSavingPlan(false);
+    }
+  };
 
   return (
     <>
       <Button label="Back to workspaces" variant="ghost" onClick={onBack} data-testid="enterprise-drillback" />
       <section className="ccx-wssettings__card" data-testid="enterprise-ws-detail">
         <h2 className="ccx-templates__wa-title">{data.workspace.name}</h2>
-        <div className="ccx-adminconsole__row"><span className="ccx-adminconsole__row-label">Plan</span><span className="ccx-adminconsole__row-value">{planNames[data.workspace.plan] ?? data.workspace.plan}{data.workspace.monthly ? ` — ${fmt(data.workspace.monthly)} monthly` : ''}</span></div>
+        <div className="ccx-adminconsole__row">
+          <span className="ccx-adminconsole__row-label">Plan</span>
+          <span className="ccx-adminconsole__row-value">
+            <Selector
+              label="Workspace plan"
+              isLabelHidden
+              value={planDraft}
+              onChange={(v) => setPlanDraft(v as typeof planDraft)}
+              options={[
+                { value: 'starter', label: 'Starter' },
+                { value: 'growth', label: 'Growth' },
+                { value: 'business', label: 'Business' },
+                { value: 'unlimited', label: 'Unlimited (no subscription)' },
+              ]}
+              size="sm"
+              data-testid="enterprise-ws-plan-select"
+            />
+            <Button label="Save plan" variant="primary" size="sm" isDisabled={savingPlan || planDraft === data.workspace.plan} onClick={() => void savePlan()} data-testid="enterprise-ws-plan-save" />
+            <span className="ccx-channels__cred-desc">
+              {planNames[data.workspace.plan] ?? data.workspace.plan}
+              {data.workspace.planStatus ? ` · ${data.workspace.planStatus}` : ''}
+              {data.workspace.plan !== 'unlimited' && data.workspace.monthly ? ` — ${fmt(data.workspace.monthly)} monthly` : ''}
+              {planDraft === 'unlimited' ? ' · Unlimited grants full access with no Paystack subscription.' : ''}
+            </span>
+          </span>
+        </div>
+        <div className="ccx-adminconsole__row" data-testid="enterprise-ws-mixpost-plan">
+          <span className="ccx-adminconsole__row-label">Mixpost (AllPost) plan</span>
+          <span className="ccx-adminconsole__row-value">
+            {data.workspace.mixpostPlan ? (
+              <>
+                {data.workspace.mixpostPlan.planName ?? '—'}
+                {data.workspace.mixpostPlan.free ? ' · Free (comped — no platform subscription)' : ''}
+                {data.workspace.mixpostPlan.monthlyAmount ? ` — ${fmt(data.workspace.mixpostPlan.monthlyAmount)} monthly` : ''}
+                <span className="ccx-channels__cred-desc">Shared subscription: assigning a ConvoCX plan above mirrors it to the linked AllPost workspace.</span>
+              </>
+            ) : (
+              <span className="ccx-channels__cred-desc">Not linked to an AllPost workspace (or Mixpost DB unreachable).</span>
+            )}
+          </span>
+        </div>
         <div className="ccx-adminconsole__row"><span className="ccx-adminconsole__row-label">Owner</span><span className="ccx-adminconsole__row-value">{data.workspace.owner?.display_name ?? '—'} {data.workspace.owner ? `(${data.workspace.owner.email})` : ''}</span></div>
+        <div className="ccx-adminconsole__row" data-testid="enterprise-ws-trial">
+          <span className="ccx-adminconsole__row-label">Trial</span>
+          <span className="ccx-adminconsole__row-value">
+            <span className="ccx-channels__cred-desc">
+              {data.workspace.trialEndsAt ? `Ends ${new Date(data.workspace.trialEndsAt).toLocaleString()}` : 'No explicit trial end (account created + 14 days default for starter).'}
+            </span>
+            <Button label="End trial now" variant="ghost" size="sm" isDisabled={busyAction !== null} onClick={() => void act('end-trial', async () => { await api.enterpriseEndTrial(id); }, 'Trial ended')} data-testid="enterprise-ws-end-trial" />
+            <Button label="Extend 14 days" variant="ghost" size="sm" isDisabled={busyAction !== null} onClick={() => void act('extend-trial', async () => { await api.enterpriseSetTrialEnd(id, new Date(Date.now() + 14 * 86400000).toISOString()); }, 'Trial extended 14 days')} data-testid="enterprise-ws-extend-trial" />
+          </span>
+        </div>
+        <div className="ccx-adminconsole__row" data-testid="enterprise-ws-subscription-actions">
+          <span className="ccx-adminconsole__row-label">Subscription</span>
+          <span className="ccx-adminconsole__row-value">
+            <span className="ccx-channels__cred-desc">Status: {data.workspace.planStatus ?? 'active'}</span>
+            {data.workspace.planStatus === 'canceled' ? (
+              <Button label="Reactivate subscription" variant="primary" size="sm" isDisabled={busyAction !== null} onClick={() => void act('reactivate', async () => { await api.enterpriseSetWorkspacePlan(id, data.workspace.plan as 'starter' | 'growth' | 'business' | 'unlimited', 'active'); }, 'Subscription reactivated')} data-testid="enterprise-ws-reactivate" />
+            ) : (
+              <Button label="Cancel subscription" variant="ghost" size="sm" isDisabled={busyAction !== null} onClick={() => void act('cancel', async () => { await api.enterpriseSetWorkspacePlan(id, data.workspace.plan as 'starter' | 'growth' | 'business' | 'unlimited', 'canceled'); }, 'Subscription cancelled')} data-testid="enterprise-ws-cancel-sub" />
+            )}
+          </span>
+        </div>
+        <div className="ccx-adminconsole__row" data-testid="enterprise-ws-ai-grant">
+          <span className="ccx-adminconsole__row-label">AI credits grant</span>
+          <span className="ccx-adminconsole__row-value">
+            <input className="ccx-plans__limit-input" value={aiGrantDraft} onChange={(e) => setAiGrantDraft(e.target.value)} aria-label="Extra AI credits granted per month" data-testid="enterprise-ws-ai-grant-input" />
+            <Button label="Save grant" variant="primary" size="sm" isDisabled={busyAction !== null} onClick={() => void act('ai-grant', async () => { await api.enterprisePatchAiCreditsGrant(id, Number(aiGrantDraft) || 0); }, 'AI credits grant saved')} data-testid="enterprise-ws-ai-grant-save" />
+            <span className="ccx-channels__cred-desc">Extra AI credits added to the plan limit each month. Used this month: {data.usage.aiCredits?.used ?? 0}.</span>
+          </span>
+        </div>
+        <div className="ccx-adminconsole__row" data-testid="enterprise-ws-danger">
+          <span className="ccx-adminconsole__row-label">Danger zone</span>
+          <span className="ccx-adminconsole__row-value">
+            {confirmDeleteWs ? (
+              <>
+                <span className="ccx-channels__cred-desc">Delete this workspace and all its data permanently?</span>
+                <Button label="Delete workspace" variant="destructive" size="sm" isDisabled={busyAction !== null} onClick={() => void act('delete-ws', async () => { await api.enterpriseDeleteWorkspace(id); onBack(); }, 'Workspace deleted')} data-testid="enterprise-ws-delete-confirm" />
+                <Button label="Keep" variant="ghost" size="sm" onClick={() => setConfirmDeleteWs(false)} />
+              </>
+            ) : (
+              <Button label="Delete workspace" variant="ghost" size="sm" onClick={() => setConfirmDeleteWs(true)} data-testid="enterprise-ws-delete" />
+            )}
+          </span>
+        </div>
       </section>
       <div className="ccx-wssettings__card">
         <div className="ccx-templates__tabs">
-          {[['main', 'Main'], ['users', 'Users'], ['channels', 'Channels'], ['receipts', 'Receipts'], ['usage', 'Usage']].map(([k, label]) => (
+          {[['main', 'Main'], ['users', 'Users'], ['channels', 'Channels'], ['receipts', 'Receipts'], ['usage', 'Usage'], ['limits', 'Limits']].map(([k, label]) => (
             <button key={k} type="button" className={tab === k ? 'is-active' : ''} onClick={() => setTab(k)} data-testid={`enterprise-drill-${k}`}>{label}</button>
           ))}
         </div>
         {tab === 'users' && (
-          <table className="ccx-webhooks__table">
-            <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Joined At</th></tr></thead>
-            <tbody>
-              {data.users.map((u) => (
-                <tr key={u.id}><td>{u.display_name}</td><td>{u.email}</td><td>{u.role}</td><td>{new Date(u.created_at).toLocaleDateString()}</td></tr>
-              ))}
-            </tbody>
-          </table>
+          <>
+            <div className="ccx-departments__add" data-testid="enterprise-ws-attach">
+              <select className="ccx-templates__wa-select" value={attachUserId} onChange={(e) => setAttachUserId(e.target.value)} aria-label="User to attach" data-testid="enterprise-ws-attach-select">
+                <option value="">Select a user without membership…</option>
+                {data.users.filter((u) => !u.membership_role).map((u) => (
+                  <option key={u.id} value={u.id}>{u.display_name} ({u.email})</option>
+                ))}
+              </select>
+              <Selector
+                label="Membership role"
+                isLabelHidden
+                value={attachRole}
+                onChange={(v) => setAttachRole(v as 'agent' | 'workspace_admin')}
+                options={[{ value: 'agent', label: 'Agent' }, { value: 'workspace_admin', label: 'Workspace Admin' }]}
+                size="sm"
+                data-testid="enterprise-ws-attach-role"
+              />
+              <Button label="Attach user" variant="primary" size="sm" isDisabled={!attachUserId || busyAction !== null} onClick={() => void act('attach', async () => { await api.enterpriseAttachWorkspaceUser(id, attachUserId, attachRole); setAttachUserId(''); }, 'User attached')} data-testid="enterprise-ws-attach-save" />
+            </div>
+            <table className="ccx-webhooks__table" data-testid="enterprise-ws-users-table">
+              <thead><tr><th>Name</th><th>Email</th><th>Account role</th><th>Membership</th><th>Joined At</th><th /></tr></thead>
+              <tbody>
+                {data.users.map((u) => {
+                  const draft = memberRoleDraft[u.id] ?? (u.membership_role === 'workspace_admin' ? 'workspace_admin' : 'agent');
+                  const dirty = !!u.membership_role && draft !== u.membership_role;
+                  return (
+                    <tr key={u.id} data-testid="enterprise-ws-user-row">
+                      <td>{u.display_name}</td>
+                      <td>{u.email}</td>
+                      <td>{u.role}</td>
+                      <td>
+                        {u.membership_role ? (
+                          <span className="ccx-departments__add">
+                            <Selector
+                              label="Membership role"
+                              isLabelHidden
+                              value={draft}
+                              onChange={(v) => setMemberRoleDraft((prev) => ({ ...prev, [u.id]: v as 'agent' | 'workspace_admin' }))}
+                              options={[{ value: 'agent', label: 'Agent' }, { value: 'workspace_admin', label: 'Workspace Admin' }]}
+                              size="sm"
+                              data-testid={`enterprise-ws-member-role-${u.id}`}
+                            />
+                            {u.membership_status && u.membership_status !== 'active' ? ` (${u.membership_status})` : ''}
+                          </span>
+                        ) : (
+                          <span className="ccx-channels__cred-desc">Not a member</span>
+                        )}
+                      </td>
+                      <td>{new Date(u.created_at).toLocaleDateString()}</td>
+                      <td className="ccx-webhooks__actions">
+                        {dirty && (
+                          <Button label="Save role" variant="primary" size="sm" isDisabled={busyAction !== null} onClick={() => void act(`role-${u.id}`, async () => { await api.enterpriseUpdateWorkspaceUserRole(id, u.id, draft); }, 'Membership role updated')} data-testid={`enterprise-ws-member-save-${u.id}`} />
+                        )}
+                        {u.membership_role && (
+                          <Button label="Detach" variant="ghost" size="sm" isDisabled={busyAction !== null} onClick={() => void act(`detach-${u.id}`, async () => { await api.enterpriseDetachWorkspaceUser(id, u.id); }, 'Member detached')} data-testid={`enterprise-ws-member-detach-${u.id}`} />
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </>
         )}
         {tab === 'channels' && (
           <table className="ccx-webhooks__table">
@@ -457,7 +929,38 @@ function WorkspaceDrilldown({ id, onBack }: { id: string; onBack: () => void }) 
             ))}
           </div>
         )}
-        {tab === 'main' && <p className="ccx-channels__cred-desc">Use the tabs above to inspect this workspace's users, channels, receipts and usage.</p>}
+        {tab === 'limits' && (
+          <LimitsPanel
+            data={limitsData}
+            drafts={limitDrafts}
+            setDrafts={setLimitDrafts}
+            saving={savingLimits}
+            onSave={() => void (async () => {
+              if (!limitsData) return;
+              setSavingLimits(true);
+              try {
+                const fmtL = (v: unknown): string => (v === null || v === undefined ? '∞' : String(v));
+                const patch: Record<string, number | null | ''> = {};
+                for (const { key } of LIMIT_KEYS_UI) {
+                  const raw = limitDrafts[key] ?? (key in limitsData.override ? fmtL(limitsData.override[key]) : '');
+                  if (raw.trim() === '') patch[key] = '';
+                  else if (raw.trim() === '∞' || raw.trim().toLowerCase() === 'unlimited') patch[key] = null;
+                  else { const n = Number(raw); if (Number.isFinite(n)) patch[key] = Math.trunc(n); }
+                }
+                await api.enterprisePatchWorkspaceLimits(id, patch);
+                toast({ body: 'Workspace limit overrides saved' });
+                setLimitDrafts({});
+                await loadLimits();
+                await load();
+              } catch (err: unknown) {
+                toast({ body: err instanceof Error ? err.message : 'Could not save limits', type: 'error' });
+              } finally {
+                setSavingLimits(false);
+              }
+            })()}
+          />
+        )}
+        {tab === 'main' && <p className="ccx-channels__cred-desc">Use the tabs above to inspect this workspace's users, channels, receipts, usage and limits.</p>}
       </div>
     </>
   );
@@ -579,20 +1082,73 @@ function ReceiptsSection() {
 }
 
 /* ── Plans: DB-managed subscription plans ──────────────────────────────── */
+const FEATURE_CATALOG: { key: string; label: string; hint: string }[] = [
+  { key: 'api_access', label: 'REST API access', hint: 'Workspace API tokens (cx_…)' },
+  { key: 'webhooks', label: 'Outgoing webhooks', hint: 'Callback URLs for inbox events' },
+  { key: 'campaigns', label: 'Campaigns & broadcasts', hint: 'Bulk outbound campaigns' },
+  { key: 'csat', label: 'CSAT surveys', hint: 'Configure satisfaction surveys on resolve' },
+  { key: 'ai_assist', label: 'AI assist', hint: 'Reply suggestions, summaries, brand-voice AI (metered by AI credits)' },
+  { key: 'analytics', label: 'Advanced analytics', hint: 'Reports & dashboards' },
+  { key: 'canned_responses', label: 'Canned responses & macros', hint: 'Saved replies and macros' },
+  { key: 'knowledge_base', label: 'Knowledge base', hint: 'Help articles for agents/customers' },
+  { key: 'custom_branding', label: 'Custom branding', hint: 'Workspace logo/colors' },
+];
+
+const TIER_DEFAULT_FEATURES: Record<string, string[]> = {
+  starter: ['unified_inbox'],
+  growth: ['unified_inbox', 'analytics', 'canned_responses', 'webhooks', 'csat', 'campaigns', 'ai_assist'],
+  business: ['unified_inbox', 'analytics', 'canned_responses', 'custom_branding', 'priority_support', 'api_access', 'webhooks', 'csat', 'campaigns', 'ai_assist'],
+  unlimited: ['unified_inbox', 'analytics', 'canned_responses', 'custom_branding', 'priority_support', 'api_access', 'webhooks', 'csat', 'campaigns', 'ai_assist'],
+};
+
 function PlansSection() {
   const toast = useToast();
-  const [plans, setPlans] = useState<Awaited<ReturnType<typeof api.enterprisePlans>>['plans']>([]);
+  type PlanRow = Awaited<ReturnType<typeof api.enterprisePlans>>['plans'][number];
+  const [plans, setPlans] = useState<PlanRow[]>([]);
   const [createOpen, setCreateOpen] = useState(false);
   const [tier, setTier] = useState('');
   const [name, setName] = useState('');
   const [monthly, setMonthly] = useState('0');
   const [yearly, setYearly] = useState('0');
+  // Create-dialog limits (blank = unlimited)
+  const [cChannels, setCChannels] = useState('');
+  const [cUsers, setCUsers] = useState('');
+  const [cCpd, setCCpd] = useState('');
+  const [cDepartments, setCDepartments] = useState('');
+  const [cTemplates, setCTemplates] = useState('');
+  const [cAiCredits, setCAiCredits] = useState('');
   const [saving, setSaving] = useState(false);
+  // Per-row limit drafts: tier -> {channels, users, conversationsPerDay} strings ('' = unlimited)
+  const [drafts, setDrafts] = useState<Record<string, { channels: string; users: string; conversationsPerDay: string; departments: string; templates: string; aiCredits: string }>>({});
+  const [savingTier, setSavingTier] = useState<string | null>(null);
+  const [featTier, setFeatTier] = useState<string>('growth');
+  const [featDraft, setFeatDraft] = useState<string[] | null>(null);
+  const [savingFeat, setSavingFeat] = useState(false);
+
+  const parseLimit = (v: string): number | null => {
+    const s = v.trim();
+    if (s === '' || s.toLowerCase() === 'unlimited' || s === '∞') return null;
+    const n = Number(s);
+    return Number.isFinite(n) && n >= 0 ? Math.trunc(n) : null;
+  };
+  const fmtLimit = (v: number | null | undefined): string => (v === null || v === undefined ? '∞' : String(v));
+  const draftFor = (plan: PlanRow) => drafts[plan.tier] ?? {
+    channels: fmtLimit(plan.limits?.channels),
+    users: fmtLimit(plan.limits?.users),
+    conversationsPerDay: fmtLimit(plan.limits?.conversationsPerDay),
+    departments: fmtLimit(plan.limits?.departments),
+    templates: fmtLimit(plan.limits?.templates),
+    aiCredits: fmtLimit(plan.limits?.aiCredits),
+  };
+  const setDraft = (plan: PlanRow, field: 'channels' | 'users' | 'conversationsPerDay' | 'departments' | 'templates' | 'aiCredits', value: string) => {
+    setDrafts((prev) => ({ ...prev, [plan.tier]: { ...draftFor(plan), [field]: value } }));
+  };
 
   const load = useCallback(async () => {
     try {
       const { plans: rows } = await api.enterprisePlans();
       setPlans(rows ?? []);
+      setDrafts({});
     } catch { /* empty */ }
   }, []);
 
@@ -604,11 +1160,14 @@ function PlansSection() {
     if (!tier.trim() || !name.trim()) return;
     setSaving(true);
     try {
-      await api.enterpriseUpsertPlan({ tier: tier.trim(), name: name.trim(), monthly: Number(monthly) || 0, yearly: Number(yearly) || 0, active: true });
-      toast({ body: 'Plan saved — live on the pricing API' });
+      await api.enterpriseUpsertPlan({
+        tier: tier.trim(), name: name.trim(),
+        monthly: Number(monthly) || 0, yearly: Number(yearly) || 0, active: true,
+        limits: { channels: parseLimit(cChannels), users: parseLimit(cUsers), conversationsPerDay: parseLimit(cCpd), departments: parseLimit(cDepartments), templates: parseLimit(cTemplates), aiCredits: parseLimit(cAiCredits) },
+      });
+      toast({ body: 'Plan saved — live on the pricing API, limits enforced immediately' });
       setCreateOpen(false);
-      setTier('');
-      setName('');
+      setTier(''); setName(''); setCChannels(''); setCUsers(''); setCCpd(''); setCDepartments(''); setCTemplates(''); setCAiCredits('');
       void load();
     } catch (err: unknown) {
       toast({ body: err instanceof Error ? err.message : 'Save failed', type: 'error' });
@@ -617,13 +1176,84 @@ function PlansSection() {
     }
   };
 
-  const toggle = async (p: { tier: string; active: boolean }) => {
+  const toggle = async (plan: PlanRow) => {
     try {
-      await api.enterpriseUpdatePlan(p.tier, { active: !p.active });
-      toast({ body: !p.active ? 'Plan enabled' : 'Plan disabled' });
+      await api.enterpriseUpdatePlan(plan.tier, { active: !plan.active });
+      toast({ body: !plan.active ? 'Plan enabled' : 'Plan disabled' });
       void load();
     } catch (err: unknown) {
       toast({ body: err instanceof Error ? err.message : 'Update failed', type: 'error' });
+    }
+  };
+
+  const saveLimits = async (plan: PlanRow) => {
+    const d = draftFor(plan);
+    const limits = {
+      channels: parseLimit(d.channels),
+      users: parseLimit(d.users),
+      conversationsPerDay: parseLimit(d.conversationsPerDay),
+      departments: parseLimit(d.departments),
+      templates: parseLimit(d.templates),
+      aiCredits: parseLimit(d.aiCredits),
+      features: plan.limits?.features ?? TIER_DEFAULT_FEATURES[plan.tier] ?? [],
+    };
+    setSavingTier(plan.tier);
+    try {
+      if (plan.builtin) {
+        // Built-in tier with no DB row yet — upsert creates the override row.
+        await api.enterpriseUpsertPlan({
+          tier: plan.tier, name: plan.name,
+          monthly: Number(plan.monthly) || 0, yearly: Number(plan.yearly) || 0,
+          active: plan.active, recommended: plan.recommended, limits,
+        });
+      } else {
+        await api.enterpriseUpdatePlan(plan.tier, { limits });
+      }
+      toast({ body: `Limits saved for ${plan.name} — enforced on channels, users and new conversations` });
+      void load();
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Save failed', type: 'error' });
+    } finally {
+      setSavingTier(null);
+    }
+  };
+
+  const featPlan = plans.find((p) => p.tier === featTier) ?? null;
+  const effectiveFeatures = featDraft ?? (featPlan?.limits?.features ?? TIER_DEFAULT_FEATURES[featTier] ?? []);
+  const toggleFeature = (key: string) => {
+    setFeatDraft((prev) => {
+      const cur = prev ?? effectiveFeatures;
+      return cur.includes(key) ? cur.filter((f) => f !== key) : [...cur, key];
+    });
+  };
+  const saveFeatures = async () => {
+    if (!featPlan) return;
+    setSavingFeat(true);
+    try {
+      const features = featDraft ?? effectiveFeatures;
+      if (featPlan.builtin) {
+        const d = draftFor(featPlan);
+        await api.enterpriseUpsertPlan({
+          tier: featPlan.tier, name: featPlan.name,
+          monthly: Number(featPlan.monthly) || 0, yearly: Number(featPlan.yearly) || 0,
+          active: featPlan.active, recommended: featPlan.recommended,
+          limits: {
+            channels: parseLimit(d.channels), users: parseLimit(d.users),
+            conversationsPerDay: parseLimit(d.conversationsPerDay),
+            departments: parseLimit(d.departments), templates: parseLimit(d.templates),
+            aiCredits: parseLimit(d.aiCredits), features,
+          },
+        });
+      } else {
+        await api.enterpriseUpdatePlan(featPlan.tier, { limits: { features } });
+      }
+      toast({ body: `Features saved for ${featPlan.name} — enforced immediately` });
+      setFeatDraft(null);
+      void load();
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Save failed', type: 'error' });
+    } finally {
+      setSavingFeat(false);
     }
   };
 
@@ -632,33 +1262,71 @@ function PlansSection() {
       <div className="ccx-wssettings__card-head">
         <div>
           <h2 className="ccx-templates__wa-title">Plans</h2>
-          <p className="ccx-channels__cred-desc">Manage subscription plans for your customers. Saved plans go live on the public pricing API immediately.</p>
+          <p className="ccx-channels__cred-desc">Manage subscription plans and their usage limits (channels, users/agents, new conversations per day). Leave a limit blank for unlimited. Saved limits enforce immediately; plans go live on the public pricing API.</p>
         </div>
         <Button label="Create plan" variant="primary" onClick={() => setCreateOpen(true)} data-testid="enterprise-plans-create" />
       </div>
       {plans.length === 0 ? (
-        <div className="ccx-channels__state" data-testid="enterprise-plans-empty">No custom plans yet — the built-in Starter/Growth/Business pricing is live. Create a plan to override.</div>
+        <div className="ccx-channels__state" data-testid="enterprise-plans-empty">No plans yet — the built-in Starter/Growth/Business/Unlimited pricing is live.</div>
       ) : (
-        <table className="ccx-webhooks__table" data-testid="enterprise-plans-table">
-          <thead><tr><th>Name</th><th>Tier</th><th>Monthly</th><th>Yearly</th><th>Status</th><th /></tr></thead>
-          <tbody>
-            {plans.map((p) => (
-              <tr key={p.tier} data-testid="enterprise-plans-row">
-                <td>{p.name}</td>
-                <td>{p.tier}</td>
-                <td>{fmt(Number(p.monthly))}</td>
-                <td>{fmt(Number(p.yearly))}</td>
-                <td>
-                  <button type="button" className={`ccx-webhooks__status${p.active ? ' ccx-webhooks__status--on' : ''}`} onClick={() => void toggle(p)} data-testid={`enterprise-plans-status-${p.tier}`}>
-                    {p.active ? 'Enabled' : 'Disabled'}
-                  </button>
-                </td>
-                <td className="ccx-webhooks__actions" />
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="ccx-table-scroll">
+          <table className="ccx-webhooks__table" data-testid="enterprise-plans-table">
+            <thead><tr><th>Name</th><th>Tier</th><th>Monthly</th><th>Yearly</th><th>Channels</th><th>Users</th><th>Conv./day</th><th>Departments</th><th>Templates</th><th>AI credits/mo</th><th>Status</th><th /></tr></thead>
+            <tbody>
+              {plans.map((plan) => {
+                const d = draftFor(plan);
+                return (
+                  <tr key={plan.tier} data-testid="enterprise-plans-row">
+                    <td>{plan.name}{plan.builtin ? <span className="ccx-channels__cred-desc"> (built-in)</span> : null}</td>
+                    <td>{plan.tier}</td>
+                    <td>{fmt(Number(plan.monthly))}</td>
+                    <td>{fmt(Number(plan.yearly))}</td>
+                    <td><input className="ccx-plans__limit-input" value={d.channels} onChange={(e) => setDraft(plan, 'channels', e.target.value)} aria-label={`Channels limit for ${plan.name}`} placeholder="∞" data-testid={`enterprise-plan-limit-channels-${plan.tier}`} /></td>
+                    <td><input className="ccx-plans__limit-input" value={d.users} onChange={(e) => setDraft(plan, 'users', e.target.value)} aria-label={`Users limit for ${plan.name}`} placeholder="∞" data-testid={`enterprise-plan-limit-users-${plan.tier}`} /></td>
+                    <td><input className="ccx-plans__limit-input" value={d.conversationsPerDay} onChange={(e) => setDraft(plan, 'conversationsPerDay', e.target.value)} aria-label={`Conversations per day limit for ${plan.name}`} placeholder="∞" data-testid={`enterprise-plan-limit-cpd-${plan.tier}`} /></td>
+                    <td><input className="ccx-plans__limit-input" value={d.departments} onChange={(e) => setDraft(plan, 'departments', e.target.value)} aria-label={`Departments limit for ${plan.name}`} placeholder="∞" data-testid={`enterprise-plan-limit-departments-${plan.tier}`} /></td>
+                    <td><input className="ccx-plans__limit-input" value={d.templates} onChange={(e) => setDraft(plan, 'templates', e.target.value)} aria-label={`Templates limit for ${plan.name}`} placeholder="∞" data-testid={`enterprise-plan-limit-templates-${plan.tier}`} /></td>
+                    <td><input className="ccx-plans__limit-input" value={d.aiCredits} onChange={(e) => setDraft(plan, 'aiCredits', e.target.value)} aria-label={`AI credits per month limit for ${plan.name}`} placeholder="∞" data-testid={`enterprise-plan-limit-aicredits-${plan.tier}`} /></td>
+                    <td>
+                      <button type="button" className={`ccx-webhooks__status${plan.active ? ' ccx-webhooks__status--on' : ''}`} onClick={() => void toggle(plan)} data-testid={`enterprise-plans-status-${plan.tier}`}>
+                        {plan.active ? 'Enabled' : 'Disabled'}
+                      </button>
+                    </td>
+                    <td className="ccx-webhooks__actions">
+                      <Button label="Save limits" variant="ghost" size="sm" isDisabled={savingTier === plan.tier} onClick={() => void saveLimits(plan)} data-testid={`enterprise-plan-limits-save-${plan.tier}`} />
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
       )}
+
+      <div className="ccx-plans__features" data-testid="enterprise-plan-features">
+        <h3 className="ccx-templates__wa-title">Plan features</h3>
+        <p className="ccx-channels__cred-desc">Feature toggles enforced at creation points (API tokens, webhooks, campaigns, CSAT config, AI). Pick a plan, tick what it includes, save.</p>
+        <div className="ccx-departments__add">
+          <Selector
+            label="Plan"
+            isLabelHidden
+            value={featTier}
+            onChange={(v) => { setFeatTier(v); setFeatDraft(null); }}
+            options={plans.map((p) => ({ value: p.tier, label: `${p.name} (${p.tier})` }))}
+            size="sm"
+            data-testid="enterprise-plan-features-tier"
+          />
+          <Button label="Save features" variant="primary" size="sm" isDisabled={savingFeat || !featPlan} onClick={() => void saveFeatures()} data-testid="enterprise-plan-features-save" />
+        </div>
+        <div className="ccx-plans__feature-list">
+          {FEATURE_CATALOG.map((f) => (
+            <label key={f.key} className="ccx-notifications__pref" data-testid={`enterprise-plan-feature-${f.key}`}>
+              <input type="checkbox" checked={effectiveFeatures.includes(f.key)} disabled={!featPlan} onChange={() => toggleFeature(f.key)} />
+              <span className="ccx-notifications__pref-text"><strong>{f.label}</strong><span>{f.hint}</span></span>
+            </label>
+          ))}
+        </div>
+      </div>
 
       <Dialog isOpen={createOpen} onOpenChange={setCreateOpen} width={480}>
         <Layout
@@ -671,6 +1339,16 @@ function PlansSection() {
                 <div className="ccx-templates__editor-row">
                   <TextInput label="Monthly (₦)" type="text" value={monthly} onChange={setMonthly} data-testid="enterprise-plan-monthly" />
                   <TextInput label="Yearly (₦)" type="text" value={yearly} onChange={setYearly} data-testid="enterprise-plan-yearly" />
+                </div>
+                <div className="ccx-templates__editor-row">
+                  <TextInput label="Channels limit (blank = unlimited)" type="text" value={cChannels} onChange={setCChannels} data-testid="enterprise-plan-create-channels" />
+                  <TextInput label="Users limit (blank = unlimited)" type="text" value={cUsers} onChange={setCUsers} data-testid="enterprise-plan-create-users" />
+                  <TextInput label="Conv./day limit (blank = unlimited)" type="text" value={cCpd} onChange={setCCpd} data-testid="enterprise-plan-create-cpd" />
+                </div>
+                <div className="ccx-templates__editor-row">
+                  <TextInput label="Departments limit (blank = unlimited)" type="text" value={cDepartments} onChange={setCDepartments} data-testid="enterprise-plan-create-departments" />
+                  <TextInput label="Templates limit (blank = unlimited)" type="text" value={cTemplates} onChange={setCTemplates} data-testid="enterprise-plan-create-templates" />
+                  <TextInput label="AI credits/mo (blank = unlimited)" type="text" value={cAiCredits} onChange={setCAiCredits} data-testid="enterprise-plan-create-aicredits" />
                 </div>
                 <div className="ccx-channels__cred-actions">
                   <Button label="Cancel" variant="ghost" onClick={() => setCreateOpen(false)} />

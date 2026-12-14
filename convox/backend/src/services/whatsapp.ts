@@ -302,6 +302,43 @@ export async function sendWhatsAppMessage(
   return { messageId: json.messages?.[0]?.id };
 }
 
+/** Send an emoji reaction (WhatsApp reactions both ways): POST /{pnid}/messages type=reaction. Empty emoji removes the reaction. */
+export async function sendWhatsAppReaction(
+  phoneNumberId: string,
+  accessToken: string,
+  to: string,
+  messageId: string,
+  emoji: string,
+): Promise<WhatsAppSendResult> {
+  const url = buildWhatsAppGraphUrl(config.meta.apiVersion, `/${phoneNumberId}/messages`, {
+    access_token: accessToken,
+  });
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      to,
+      type: 'reaction',
+      reaction: { message_id: messageId, emoji },
+    }),
+    signal: AbortSignal.timeout(30_000),
+  });
+  const json = (await res.json().catch(() => ({}))) as {
+    messages?: Array<{ id?: string }>;
+    error?: { message?: string; code?: number; error_subcode?: number };
+  };
+  if (!res.ok || json.error?.message) {
+    return {
+      error: json.error?.message || `WhatsApp reaction failed: ${res.status}`,
+      code: json.error?.code,
+      errorSubcode: json.error?.error_subcode,
+    };
+  }
+  return { messageId: json.messages?.[0]?.id };
+}
+
 /**
  * Upload media to the WhatsApp Cloud API and return its media id
  * (WhatsApp attachments: POST /{phone-number-id}/media, multipart).

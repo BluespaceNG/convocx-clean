@@ -2,7 +2,8 @@ import { Router, Response } from 'express';
 import { Pool } from 'pg';
 import { authMiddleware } from '../middleware/auth';
 import { AuthenticatedRequest } from '../middleware/types';
-import { PLAN_LIMITS } from '../middleware/types';
+import { getPlanLimits } from '../services/planLimits';
+import { getAiCreditsUsed } from '../services/aiCredits';
 import { logger } from '../config/logger';
 import type { Db } from '../services/conversations';
 
@@ -29,10 +30,19 @@ accountRouter.use(authMiddleware(true));
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 accountRouter.get('/', async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   const auth = req.auth!;
-  const limits = PLAN_LIMITS[auth.plan.tier];
+  const limits = await getPlanLimits((req.app.locals.pg as Pool), auth.plan.tier, auth.accountId);
 
   const createdAt = new Date(auth.createdAt);
-  const trialEndsAt = new Date(createdAt.getTime() + 14 * 24 * 60 * 60 * 1000).toISOString();
+  // Explicit trial end (super-admin adjustable) wins over created_at + 14d.
+  let explicitTrialEnd: string | null = null;
+  try {
+    const tr = await (req.app.locals.pg as Pool).query<{ trial_ends_at: string | null }>(
+      'SELECT trial_ends_at::text AS trial_ends_at FROM accounts WHERE id = $1',
+      [auth.accountId],
+    );
+    explicitTrialEnd = tr.rows[0]?.trial_ends_at ?? null;
+  } catch { /* column may lag a deploy */ }
+  const trialEndsAt = explicitTrialEnd ?? new Date(createdAt.getTime() + 14 * 24 * 60 * 60 * 1000).toISOString();
   const now = new Date();
   const isTrial = auth.plan.tier === 'starter' && !auth.subscriptionCode && now < new Date(trialEndsAt);
   const trialDaysLeft = isTrial
@@ -59,6 +69,9 @@ accountRouter.get('/', async (req: AuthenticatedRequest, res: Response): Promise
       channels: limits.channels,
       conversationsPerDay: limits.conversationsPerDay,
       users: limits.users,
+      departments: limits.departments,
+      templates: limits.templates,
+      aiCredits: limits.aiCredits,
       features: limits.features,
     },
     trial: isTrial ? { endsAt: trialEndsAt, daysLeft: trialDaysLeft } : null,
@@ -96,7 +109,15 @@ accountRouter.get('/limits', async (req: AuthenticatedRequest, res: Response): P
     );
     const usersUsed = userResult.rows[0]?.count ?? 0;
 
-    const limits = PLAN_LIMITS[auth.plan.tier];
+    const limits = await getPlanLimits((req.app.locals.pg as Pool), auth.plan.tier, auth.accountId);
+
+    const deptResult = auth.workspaceId
+      ? await pg.query<{ count: number }>('SELECT COUNT(*)::int AS count FROM teams WHERE workspace_id = $1', [auth.workspaceId])
+      : { rows: [{ count: 0 }] };
+    const tplResult = await pg.query<{ count: number }>(
+      'SELECT COUNT(*)::int AS count FROM message_templates WHERE account_id = $1 AND workspace_id IS NOT DISTINCT FROM $2',
+      [auth.accountId, auth.workspaceId ?? null],
+    );
 
     res.json({
       plan: auth.plan.tier,
@@ -104,6 +125,9 @@ accountRouter.get('/limits', async (req: AuthenticatedRequest, res: Response): P
       channels: { used: channelsUsed, limit: limits.channels },
       conversationsPerDay: { used: conversationsUsed, limit: limits.conversationsPerDay },
       users: { used: usersUsed, limit: limits.users },
+      departments: { used: deptResult.rows[0]?.count ?? 0, limit: limits.departments },
+      templates: { used: tplResult.rows[0]?.count ?? 0, limit: limits.templates },
+      aiCredits: { used: await getAiCreditsUsed((req.app.locals.pg as Pool), auth.workspaceId), limit: limits.aiCredits },
     });
   } catch (err) {
     logger.error({ err }, 'Failed to fetch plan limits');

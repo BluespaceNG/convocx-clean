@@ -2,7 +2,8 @@ import { Router, Response } from 'express';
 import crypto from 'crypto';
 import { Pool } from 'pg';
 import { authMiddleware } from '../middleware/auth';
-import { AuthenticatedRequest, PLAN_LIMITS } from '../middleware/types';
+import { AuthenticatedRequest } from '../middleware/types';
+import { getPlanLimits } from '../services/planLimits';
 import type { Db } from '../services/conversations';
 import { logger } from '../config/logger';
 // Native channels only - external inbox provider removed for legal clean-room.
@@ -323,7 +324,7 @@ channelsRouter.post('/', validate(createChannelSchema), async (req: Authenticate
   try {
     const { name, platform, credentials } = req.body;
 
-    const limits = PLAN_LIMITS[auth.plan.tier];
+    const limits = await getPlanLimits(pg as unknown as Pool, auth.plan.tier, auth.accountId);
     // B-2: borrowed rows (adopted AllPost connections) never consume plan
     // quota — capacity was already paid for in AllPost. Only native,
     // directly-connected channels count against the limit.
@@ -569,7 +570,23 @@ channelsRouter.post('/:id/reconnect', async (req: AuthenticatedRequest, res: Res
       [req.params.id, auth.accountId, auth.workspaceId ?? null],
     );
 
-    res.json({ channel: mapChannel(updated.rows[0]) });
+    // Re-subscribe the FB Page to the app (idempotent): reconnects after a
+    // token refresh / app change silently stop delivering webhooks when the
+    // page subscription lapses — re-assert it on every reconnect.
+    const row = updated.rows[0];
+    if (row && (row.platform === 'facebook' || row.platform === 'instagram')) {
+      try {
+        const creds = decryptCredentials(row.credentials as Record<string, unknown>) as Record<string, string | undefined>;
+        if (creds.pageId && creds.pageAccessToken) {
+          const { subscribePageToApp } = await import('../services/metaWebhook');
+          void subscribePageToApp(creds.pageId, creds.pageAccessToken);
+        }
+      } catch (err) {
+        logger.warn({ err }, 'Page re-subscription on reconnect failed');
+      }
+    }
+
+    res.json({ channel: mapChannel(row) });
   } catch (err) {
     logger.error({ err }, 'Failed to reconnect channel');
     res.status(500).json({ error: 'Failed to reconnect channel' });

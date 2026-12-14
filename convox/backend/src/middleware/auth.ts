@@ -12,6 +12,7 @@ interface JwtPayload {
   userId: string;
   email: string;
   accountId: string;
+  workspaceId?: string;
   impersonatedBy?: string;
   impersonatedAt?: string;
 }
@@ -127,6 +128,22 @@ export function authMiddleware(required: boolean = true) {
       }
 
       const row = result.rows[0];
+
+      // Per-workspace impersonation claim: honor only when the workspace
+      // belongs to this account and the user is an active member (or it is
+      // the account home workspace). Anything else keeps the home workspace.
+      if (payload.workspaceId && payload.workspaceId !== row.workspace_id) {
+        try {
+          const wsOk = await pg.query<{ id: string }>(
+            `SELECT w.id FROM workspaces w
+             WHERE w.id = $1 AND w.account_id = $2
+               AND (EXISTS (SELECT 1 FROM workspace_members wm WHERE wm.workspace_id = w.id AND wm.user_id = $3 AND wm.status = 'active')
+                    OR EXISTS (SELECT 1 FROM accounts a WHERE a.workspace_id = w.id AND a.id = $2))`,
+            [payload.workspaceId, row.account_id, row.user_id],
+          );
+          if (wsOk.rows.length > 0) row.workspace_id = payload.workspaceId;
+        } catch { /* keep home workspace */ }
+      }
 
       let rbac: UserRbac = { role: 'agent', roleLabel: 'Agent', superAdminStage: null, isSuperAdmin: false, canImpersonate: false, permissions: [] };
       try {

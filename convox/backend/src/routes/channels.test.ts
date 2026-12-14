@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import express, { Express } from 'express';
 import request from 'supertest';
 import type { Pool } from 'pg';
+import { clearPlanLimitsCacheForTests } from '../services/planLimits';
 
 vi.mock('../config', () => ({
   config: {
@@ -131,6 +132,7 @@ describe('GET /api/channels', () => {
   let queryMock: MockQuery;
 
   beforeEach(async () => {
+    clearPlanLimitsCacheForTests();
     vi.clearAllMocks();
     queryMock = vi.fn();
     app = await createApp(createPoolMock({ query: queryMock }));
@@ -171,6 +173,7 @@ describe('GET /api/channels/status', () => {
   let queryMock: MockQuery;
 
   beforeEach(async () => {
+    clearPlanLimitsCacheForTests();
     vi.clearAllMocks();
     queryMock = vi.fn();
     app = await createApp(createPoolMock({ query: queryMock }));
@@ -199,6 +202,7 @@ describe('GET /api/channels/platforms/list', () => {
   let app: Express;
 
   beforeEach(async () => {
+    clearPlanLimitsCacheForTests();
     vi.clearAllMocks();
     app = await createApp();
     injectAuth(app);
@@ -229,6 +233,7 @@ describe('GET /api/channels/:id', () => {
   let queryMock: MockQuery;
 
   beforeEach(async () => {
+    clearPlanLimitsCacheForTests();
     vi.clearAllMocks();
     queryMock = vi.fn();
     app = await createApp(createPoolMock({ query: queryMock }));
@@ -268,6 +273,7 @@ describe('POST /api/channels', () => {
   let queryMock: MockQuery;
 
   beforeEach(async () => {
+    clearPlanLimitsCacheForTests();
     vi.clearAllMocks();
     queryMock = vi.fn();
     app = await createApp(createPoolMock({ query: queryMock }));
@@ -353,6 +359,8 @@ describe('POST /api/channels', () => {
 
   it('returns 201 for whatsapp with valid credentials', async () => {
     queryMock
+      .mockResolvedValueOnce({ rows: [{}] }) // plan-limits lookup
+      .mockResolvedValueOnce({ rows: [{ limits_override: {}, ai_credits_grant: 0 }] }) // account override lookup
       .mockResolvedValueOnce({ rows: [{ count: 0 }] })
       .mockResolvedValueOnce({ rows: [channelRow({ name: 'WhatsApp Channel', platform: 'whatsapp' })] });
 
@@ -368,6 +376,8 @@ describe('POST /api/channels', () => {
 
   it('returns 201 for website without credentials', async () => {
     queryMock
+      .mockResolvedValueOnce({ rows: [{}] }) // plan-limits lookup
+      .mockResolvedValueOnce({ rows: [{ limits_override: {}, ai_credits_grant: 0 }] }) // account override lookup
       .mockResolvedValueOnce({ rows: [{ count: 0 }] })
       .mockResolvedValueOnce({ rows: [channelRow({ name: 'Web Widget', platform: 'website', credentials: null, portal_inbox_id: null, connection_status: 'disconnected' })] });
 
@@ -386,7 +396,10 @@ describe('POST /api/channels', () => {
       };
       next();
     });
-    queryMock.mockResolvedValueOnce({ rows: [{ count: 1 }] });
+    queryMock
+      .mockResolvedValueOnce({ rows: [{}] }) // plan-limits lookup (defaults: starter channels=1)
+      .mockResolvedValueOnce({ rows: [{ limits_override: {}, ai_credits_grant: 0 }] }) // account override lookup
+      .mockResolvedValueOnce({ rows: [{ count: 1 }] });
 
     const res = await request(app).post('/api/channels').send({ name: 'Test', platform: 'whatsapp', credentials: validWhatsappCredentials });
 
@@ -410,6 +423,7 @@ describe('PATCH /api/channels/:id', () => {
   let queryMock: MockQuery;
 
   beforeEach(async () => {
+    clearPlanLimitsCacheForTests();
     vi.clearAllMocks();
     queryMock = vi.fn();
     app = await createApp(createPoolMock({ query: queryMock }));
@@ -451,6 +465,7 @@ describe('DELETE /api/channels/:id', () => {
   let queryMock: MockQuery;
 
   beforeEach(async () => {
+    clearPlanLimitsCacheForTests();
     vi.clearAllMocks();
     queryMock = vi.fn();
     app = await createApp(createPoolMock({ query: queryMock }));
@@ -494,6 +509,7 @@ describe('POST /api/channels/:id/reconnect', () => {
   let queryMock: MockQuery;
 
   beforeEach(async () => {
+    clearPlanLimitsCacheForTests();
     vi.clearAllMocks();
     queryMock = vi.fn();
     app = await createApp(createPoolMock({ query: queryMock }));
@@ -524,6 +540,7 @@ describe('GET /api/channels/:id/health', () => {
   let queryMock: MockQuery;
 
   beforeEach(async () => {
+    clearPlanLimitsCacheForTests();
     vi.clearAllMocks();
     queryMock = vi.fn();
     app = await createApp(createPoolMock({ query: queryMock }));
@@ -740,6 +757,7 @@ describe('POST /api/channels — Telegram token gate (Dec 2026)', () => {
   let queryMock: MockQuery;
 
   beforeEach(async () => {
+    clearPlanLimitsCacheForTests();
     vi.clearAllMocks();
     queryMock = vi.fn().mockResolvedValue({ rows: [{ count: 0 }] });
     app = await createApp(createPoolMock({ query: queryMock }));

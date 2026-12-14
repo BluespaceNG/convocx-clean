@@ -185,3 +185,59 @@ describe('real Meta payload object name', () => {
     expect(events[0].text).toBe('Real shape');
   });
 });
+
+describe('WhatsApp reactions (inbound)', () => {
+  const channel = { id: 'ch-1', name: 'WA', platform: 'whatsapp', account_id: 'acct-1', workspace_id: null, credentials: {} };
+
+  it('parses type=reaction into a reaction event, not a message', () => {
+    const events = parseWhatsAppWebhookEvents({
+      object: 'whatsapp_business_account',
+      entry: [{ changes: [{ field: 'messages', value: {
+        metadata: { phone_number_id: 'pn-1' },
+        messages: [{ from: '2348000000001', id: 'wamid.reactevt', timestamp: '1790000000', type: 'reaction', reaction: { message_id: 'wamid.orig', emoji: '❤️' } }],
+      } }] }],
+    });
+    expect(events).toHaveLength(1);
+    expect(events[0].reaction).toEqual({ mid: 'wamid.orig', emoji: '❤️' });
+    expect(events[0].text).toBe('');
+  });
+
+  it('applies the reaction to the target message instead of creating a new message', async () => {
+    const updates: Array<{ sql: string; params: unknown[] }> = [];
+    const pg = {
+      query: vi.fn(async (sql: string, params: unknown[] = []) => {
+        updates.push({ sql, params });
+        if (sql.includes('FROM messages WHERE external_id')) {
+          return { rows: [{ id: 'db-orig', metadata: { whatsapp: { type: 'text' } }, conversation_id: 'convo-1' }] };
+        }
+        return { rows: [] };
+      }),
+    } as unknown as import('pg').Pool;
+    const published: string[] = [];
+    const redis = { publish: vi.fn(async (c: string) => { published.push(c); }) } as never;
+
+    const res = await ingestWhatsAppEvent(pg, redis, channel, {
+      phoneNumberId: 'pn-1', from: '2348000000001', messageId: 'wamid.reactevt',
+      text: '', timestamp: 1790000000000, messageType: 'reaction',
+      reaction: { mid: 'wamid.orig', emoji: '❤️' },
+    });
+    expect(res.created).toBe(false);
+    expect(res.conversationId).toBe('convo-1');
+    const upd = updates.find((u) => u.sql.startsWith('UPDATE messages SET metadata'));
+    expect(upd).toBeDefined();
+    expect(JSON.stringify(upd!.params[1])).toContain('❤️');
+    expect(published).toContain('conversation:convo-1:messages');
+    // crucially: no INSERT of a new message row
+    expect(updates.some((u) => u.sql.startsWith('INSERT INTO messages'))).toBe(false);
+  });
+
+  it('drops reactions to unknown messages silently', async () => {
+    const pg = { query: vi.fn(async () => ({ rows: [] })) } as unknown as import('pg').Pool;
+    const res = await ingestWhatsAppEvent(pg, undefined, channel, {
+      phoneNumberId: 'pn-1', from: '2348000000001', messageId: 'wamid.x',
+      text: '', timestamp: 1790000000000, messageType: 'reaction',
+      reaction: { mid: 'wamid.missing', emoji: '👍' },
+    });
+    expect(res.created).toBe(false);
+  });
+});

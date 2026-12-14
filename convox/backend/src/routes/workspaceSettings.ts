@@ -11,6 +11,7 @@ import type { AuthenticatedRequest } from '../middleware/types';
 import type { Db } from '../services/conversations';
 import { logger } from '../config/logger';
 import { authMiddleware } from '../middleware/auth';
+import { getPlanLimits, hasPlanFeature } from '../services/planLimits';
 
 export const workspaceSettingsRouter: Router = Router();
 
@@ -53,6 +54,14 @@ workspaceSettingsRouter.patch('/', async (req: AuthenticatedRequest, res: Respon
   if (!workspaceId) {
     res.status(422).json({ error: 'No workspace on this session' });
     return;
+  }
+  // CSAT configuration is a plan feature ('csat' toggle).
+  if (Object.keys(updates).some((k) => k === 'csat' || k.startsWith('csat.'))) {
+    const limits = await getPlanLimits(req.app.locals.pg as Pool, req.auth!.plan.tier, req.auth!.accountId);
+    if (!hasPlanFeature(limits, 'csat')) {
+      res.status(402).json({ error: "The 'csat' feature is not included in your current plan. Upgrade your plan to configure CSAT surveys.", code: 'FEATURE_NOT_INCLUDED', feature: 'csat' });
+      return;
+    }
   }
   try {
     for (const [key, value] of Object.entries(updates)) {

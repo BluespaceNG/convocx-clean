@@ -13,6 +13,8 @@ export interface WhatsAppInboundEvent {
   messageType: string;
   /** Inbound media (Cloud API media id — bytes fetched at ingest). */
   media?: { id: string; mimeType?: string; filename?: string; caption?: string };
+  /** Emoji reaction to an earlier message ('' emoji = reaction removed). */
+  reaction?: { mid: string; emoji: string };
 }
 
 export interface WhatsAppStatusEvent {
@@ -40,6 +42,7 @@ interface WhatsAppChange {
       audio?: { id?: string; mime_type?: string; caption?: string };
       document?: { id?: string; mime_type?: string; caption?: string; filename?: string };
       sticker?: { id?: string; mime_type?: string };
+      reaction?: { message_id?: string; emoji?: string };
     }>;
     statuses?: Array<{
       id?: string;
@@ -52,6 +55,7 @@ interface WhatsAppChange {
 
 /** Extract a readable body from a Cloud API message (text, captioned media, fallback label). */
 export function whatsAppBodyText(m: NonNullable<NonNullable<WhatsAppChange['value']>['messages']>[number]): string {
+  if (m.type === 'reaction') return '';
   if (typeof m.text?.body === 'string') return m.text.body;
   const caption = m.image?.caption ?? m.video?.caption ?? m.audio?.caption ?? m.document?.caption;
   if (caption) return caption;
@@ -89,6 +93,7 @@ export function parseWhatsAppWebhookEvents(payload: unknown): WhatsAppInboundEve
           timestamp: m.timestamp ? Number(m.timestamp) * 1000 : Date.now(),
           messageType: m.type ?? 'text',
           ...(mediaObj?.id ? { media: { id: mediaObj.id, mimeType: mediaObj.mime_type, filename: (m.document as { filename?: string } | undefined)?.filename, caption: (mediaObj as { caption?: string }).caption } } : {}),
+          ...(m.type === 'reaction' && m.reaction?.message_id ? { reaction: { mid: m.reaction.message_id, emoji: m.reaction.emoji ?? '' } } : {}),
         });
       }
     }
@@ -167,6 +172,31 @@ export async function ingestWhatsAppEvent(
   channel: WhatsAppChannelRow,
   event: WhatsAppInboundEvent,
 ): Promise<WhatsAppIngestResult> {
+  // Emoji reactions are NOT new messages: apply to the reacted-to message
+  // (metadata.meta.reaction, same key the FE renders for Meta reactions) and
+  // broadcast message_updated. Unknown targets are dropped silently.
+  if (event.reaction) {
+    const target = await pg.query<{ id: string; metadata: Record<string, unknown>; conversation_id: string }>(
+      'SELECT id, metadata, conversation_id FROM messages WHERE external_id = $1 LIMIT 1',
+      [event.reaction.mid],
+    );
+    const row = target.rows[0];
+    if (!row) return { conversationId: '', messageId: '', created: false };
+    const prevMeta = { ...(((row.metadata ?? {}).meta ?? {}) as Record<string, unknown>) };
+    if (event.reaction.emoji) prevMeta.reaction = event.reaction.emoji;
+    else delete prevMeta.reaction;
+    const meta = { ...(row.metadata ?? {}), meta: prevMeta };
+    await pg.query('UPDATE messages SET metadata = $2 WHERE id = $1', [row.id, meta]);
+    if (redis) {
+      const upd = JSON.stringify({ type: 'message_updated', message: { id: row.id, conversation_id: row.conversation_id, metadata: meta } });
+      await Promise.all([
+        redis.publish(`conversation:${row.conversation_id}:messages`, upd).catch(() => undefined),
+        redis.publish(`account:${channel.account_id}:updates`, upd).catch(() => undefined),
+      ]);
+    }
+    return { conversationId: row.conversation_id, messageId: row.id, created: false };
+  }
+
   const convoExternalId = `whatsapp:${event.phoneNumberId}:${event.from}`;
   const existingConvo = await pg.query<{ id: string }>(
     'SELECT id FROM conversations WHERE channel_id = $1 AND external_id = $2 LIMIT 1',

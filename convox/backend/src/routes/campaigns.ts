@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { Router, Response } from 'express';
 import { Pool } from 'pg';
 import { z } from 'zod';
 import { authMiddleware } from '../middleware/auth';
@@ -11,6 +11,8 @@ import { sendWhatsAppReply } from '../services/whatsappIngest';
 import { sendEmailReply } from '../services/emailIngest';
 import { dispatchWebhook } from './outgoingWebhooks';
 import { getWorkspaceSetting } from './workspaceSettings';
+import { getPlanLimits, hasPlanFeature } from '../services/planLimits';
+import { consumeAiCredit } from '../services/aiCredits';
 
 const templatesRouter = Router();
 const campaignsRouter = Router();
@@ -58,6 +60,17 @@ templatesRouter.get('/', async (req: AuthenticatedRequest, res) => {
 templatesRouter.post('/', validate(templateSchema), async (req: AuthenticatedRequest, res) => {
   const pg: Db = (req.db ?? (req.app.locals.pg as Pool)) as Pool;
   const { platform = 'inline', category = 'General', name, subject, body } = req.body;
+  const tplLimits = await getPlanLimits(pg as unknown as Pool, req.auth!.plan.tier, req.auth!.accountId);
+  if (tplLimits.templates !== Infinity) {
+    const tplCount = await pg.query<{ count: number }>(
+      'SELECT COUNT(*)::int AS count FROM message_templates WHERE account_id = $1 AND workspace_id IS NOT DISTINCT FROM $2',
+      [req.auth!.accountId, req.auth!.workspaceId ?? null],
+    );
+    if ((tplCount.rows[0]?.count ?? 0) >= tplLimits.templates) {
+      res.status(402).json({ error: `Your ${req.auth!.plan.tier} plan allows up to ${tplLimits.templates} message template(s). Upgrade your plan to add more.`, code: 'PLAN_TEMPLATE_LIMIT' });
+      return;
+    }
+  }
   const result = await pg.query(
     `INSERT INTO message_templates (account_id, workspace_id, platform, category, name, subject, body, created_by)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
@@ -134,6 +147,11 @@ campaignsRouter.get('/:id', async (req: AuthenticatedRequest, res) => {
   // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 campaignsRouter.post('/', validate(campaignSchema), async (req: AuthenticatedRequest, res) => {
   const pg: Db = (req.db ?? (req.app.locals.pg as Pool)) as Pool;
+  const campLimits = await getPlanLimits(pg as unknown as Pool, req.auth!.plan.tier, req.auth!.accountId);
+  if (!hasPlanFeature(campLimits, 'campaigns')) {
+    res.status(402).json({ error: "The 'campaigns' feature is not included in your current plan. Upgrade your plan to use it.", code: 'FEATURE_NOT_INCLUDED', feature: 'campaigns' });
+    return;
+  }
   const { name, channelId, templateId, segmentLabelId = null, body } = req.body;
   let finalBody = body ?? null;
   let subject: string | null = null;
@@ -269,12 +287,36 @@ campaignsRouter.post('/:id/send', validate(campaignSendSchema), async (req: Auth
 // own message_templates (keyword match on the last inbound message).
 const aiRouter = Router();
 
+/** AI plan gate: feature toggle first, then monthly credit metering.
+ *  Returns true when the call may proceed; otherwise responds 402. */
+async function aiGate(
+  req: AuthenticatedRequest,
+  res: Response,
+  pg: Pool,
+  opts: { consume: boolean },
+): Promise<boolean> {
+  const limits = await getPlanLimits(pg, req.auth!.plan.tier, req.auth!.accountId);
+  if (!hasPlanFeature(limits, 'ai_assist')) {
+    res.status(402).json({ error: "The 'ai_assist' feature is not included in your current plan. Upgrade your plan to use AI assist.", code: 'FEATURE_NOT_INCLUDED', feature: 'ai_assist' });
+    return false;
+  }
+  if (opts.consume) {
+    const verdict = await consumeAiCredit(pg, req.auth!.workspaceId, limits.aiCredits);
+    if (verdict === 'exhausted') {
+      res.status(402).json({ error: `Your ${req.auth!.plan.tier} plan includes ${limits.aiCredits} AI credit(s) per month and this month's allowance is used up. Upgrade your plan for more AI credits.`, code: 'AI_CREDITS_EXHAUSTED' });
+      return false;
+    }
+  }
+  return true;
+}
+
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 aiRouter.use(authMiddleware(true));
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 aiRouter.post('/suggest', async (req: AuthenticatedRequest, res) => {
   const pg: Pool = (req.db ?? (req.app.locals.pg as Pool)) as Pool;
+  if (!(await aiGate(req, res, pg, { consume: false }))) return;
   const { conversationId } = req.body as { conversationId?: string };
   try {
     const messages = conversationId
@@ -285,6 +327,7 @@ aiRouter.post('/suggest', async (req: AuthenticatedRequest, res) => {
 
     const apiKey = process.env.OPENAI_API_KEY;
     if (apiKey) {
+      if (!(await aiGate(req, res, pg, { consume: true }))) return;
       // Brand Voice (workspace setting) shapes the assistant's system prompt.
       const bv = await getWorkspaceSetting<Record<string, unknown> | null>(pg, req.auth!.workspaceId, 'brandvoice', null);
       const voiceBits: string[] = [];
@@ -342,6 +385,7 @@ aiRouter.post('/suggest', async (req: AuthenticatedRequest, res) => {
 aiRouter.post('/summarise', async (req: AuthenticatedRequest, res) => {
   const pg: Pool = (req.db ?? (req.app.locals.pg as Pool)) as Pool;
   const { conversationId } = req.body as { conversationId?: string };
+  if (!(await aiGate(req, res, pg, { consume: true }))) return;
   try {
     const messages = await pg.query('SELECT direction, body FROM messages WHERE conversation_id = $1 ORDER BY created_at ASC LIMIT 50', [conversationId]);
     const transcript = messages.rows.map((m) => `${m.direction === 'inbound' ? 'Customer' : 'Agent'}: ${m.body}`).join('\n');
@@ -380,6 +424,8 @@ aiRouter.post('/summarise', async (req: AuthenticatedRequest, res) => {
 // so the UI can show the honest 'requires the AI key' state.
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 aiRouter.post('/brandvoice/autocomplete', async (req: AuthenticatedRequest, res) => {
+  const pg: Pool = (req.db ?? (req.app.locals.pg as Pool)) as Pool;
+  if (!(await aiGate(req, res, pg, { consume: true }))) return;
   const { businessName, industry, mission } = req.body as { businessName?: string; industry?: string; mission?: string };
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) {
@@ -424,6 +470,7 @@ aiRouter.post('/brandvoice/test', async (req: AuthenticatedRequest, res) => {
     res.status(501).json({ error: 'AI generation requires OPENAI_API_KEY on the server', code: 'AI_NOT_CONFIGURED' });
     return;
   }
+  if (!(await aiGate(req, res, pg, { consume: true }))) return;
   try {
     const bv = await getWorkspaceSetting<Record<string, unknown> | null>(pg, req.auth!.workspaceId, 'brandvoice', null);
     const bits: string[] = [];

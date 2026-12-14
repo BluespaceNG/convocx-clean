@@ -22,7 +22,8 @@ import {
   useToast,
 } from '@astryxdesign/core';
 import { api, setToken } from '../../inbox/api';
-import type { TeamMember } from '../../inbox/types';
+import type { Department, TeamMember } from '../../inbox/types';
+import { AddMemberDialog, DepartmentsPanel } from './DepartmentsPanel';
 import './pages.css';
 
 const SECTIONS = [
@@ -236,10 +237,14 @@ function SettingsSection() {
 function TeamSection() {
   const toast = useToast();
   const [members, setMembers] = useState<TeamMember[]>([]);
+  const [departments, setDepartments] = useState<Department[]>([]);
+  const [isAdmin, setIsAdmin] = useState(false);
   const [loading, setLoading] = useState(true);
   const [inviteOpen, setInviteOpen] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteRole, setInviteRole] = useState<'admin' | 'agent'>('agent');
+  const [inviteDepartmentId, setInviteDepartmentId] = useState('');
   const [inviting, setInviting] = useState(false);
 
   const load = useCallback(async () => {
@@ -247,6 +252,14 @@ function TeamSection() {
     try {
     const { members: rows } = await api.listTeamMembers();
     setMembers(rows ?? []);
+    try {
+      const { departments: deptRows } = await api.listDepartments();
+      setDepartments(deptRows ?? []);
+    } catch { /* departments panel shows its own empty state */ }
+    try {
+      const acc = await api.getAccount();
+      setIsAdmin(/admin|super/i.test(String(acc.account.role ?? '')));
+    } catch { /* keep non-admin UI; backend still enforces */ }
     } catch (err: unknown) {
     toast({ body: err instanceof Error ? err.message : 'Failed to load members', type: 'error' });
     } finally {
@@ -263,10 +276,11 @@ function TeamSection() {
     if (!inviteEmail.trim()) return;
     setInviting(true);
     try {
-    await api.inviteMember({ email: inviteEmail.trim(), role: inviteRole });
+    await api.inviteMember({ email: inviteEmail.trim(), role: inviteRole, ...(inviteDepartmentId ? { departmentId: inviteDepartmentId } : {}) });
     toast({ body: 'Invite sent' });
     setInviteOpen(false);
     setInviteEmail('');
+    setInviteDepartmentId('');
     void load();
     } catch (err: unknown) {
     toast({ body: err instanceof Error ? err.message : 'Invite failed', type: 'error' });
@@ -276,27 +290,34 @@ function TeamSection() {
   };
 
   return (
+  <>
   <section className="ccx-wssettings__card" data-testid="ws-team">
     <div className="ccx-wssettings__card-head">
       <div>
         <h2 className="ccx-templates__wa-title">Members</h2>
-        <p className="ccx-channels__cred-desc">Invite new members by email to join your workspace.</p>
+        <p className="ccx-channels__cred-desc">Agents (users) who work this workspace's inbox. Invite by email, or add a user directly as an admin.</p>
       </div>
-      <Button label="Invite member" variant="ghost" className="ccx-wssettings__invite-btn" onClick={() => setInviteOpen(true)} data-testid="ws-team-invite" />
+      <span className="ccx-wssettings__team-actions">
+        {isAdmin && (
+          <Button label="Add user" variant="primary" onClick={() => setAddOpen(true)} data-testid="ws-team-add" />
+        )}
+        <Button label="Invite member" variant="ghost" className="ccx-wssettings__invite-btn" onClick={() => setInviteOpen(true)} data-testid="ws-team-invite" />
+      </span>
     </div>
     {loading ? (
       <div className="ccx-channels__state">Loading members…</div>
     ) : (
       <table className="ccx-webhooks__table" data-testid="ws-team-table">
         <thead>
-          <tr><th>Name</th><th>Email</th><th>Role</th><th>Can approve</th><th>Joined At</th></tr>
+          <tr><th>Name</th><th>Email</th><th>Role</th><th>Departments</th><th>Can approve</th><th>Joined At</th></tr>
         </thead>
         <tbody>
           {members.map((m) => (
             <tr key={m.id} data-testid="ws-team-row">
               <td>{m.displayName}</td>
               <td>{m.email}</td>
-              <td><span className={`ccx-wssettings__role${m.role.includes('admin') ? ' ccx-wssettings__role--admin' : ''}`}>{m.role.includes('admin') ? 'Admin' : 'Member'}</span></td>
+              <td><span className={`ccx-wssettings__role${m.role.includes('admin') ? ' ccx-wssettings__role--admin' : ''}`}>{m.role.includes('admin') ? 'Admin' : 'Agent'}</span></td>
+              <td>{(m.departments ?? []).length > 0 ? m.departments!.map((d) => d.name).join(', ') : '—'}</td>
               <td><span className={`ccx-wssettings__approve${m.role.includes('admin') ? '' : ' ccx-wssettings__approve--no'}`}>{m.role.includes('admin') ? 'Yes' : 'No'}</span></td>
               <td>{m.createdAt ? new Date(m.createdAt).toLocaleDateString() : '—'}</td>
             </tr>
@@ -318,8 +339,19 @@ function TeamSection() {
               </label>
               <label className="ccx-notifications__pref" data-testid="ws-invite-role-member">
                 <input type="radio" name="invite-role" checked={inviteRole === 'agent'} onChange={() => setInviteRole('agent')} />
-                <span className="ccx-notifications__pref-text"><strong>Member</strong><span>Can access and work conversations, but cannot change workspace configuration.</span></span>
+                <span className="ccx-notifications__pref-text"><strong>Agent</strong><span>Can access and work conversations, but cannot change workspace configuration.</span></span>
               </label>
+              {departments.length > 0 && (
+                <label className="ccx-templates__field">
+                  <span className="ccx-templates__field-label">Department (optional)</span>
+                  <select className="ccx-templates__wa-select" value={inviteDepartmentId} onChange={(e) => setInviteDepartmentId(e.target.value)} data-testid="ws-invite-department">
+                    <option value="">No department</option>
+                    {departments.map((d) => (
+                      <option key={d.id} value={d.id}>{d.name}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
               <div className="ccx-channels__cred-actions">
                 <Button label="Cancel" variant="ghost" onClick={() => setInviteOpen(false)} />
                 <Button label="Invite" variant="primary" isDisabled={inviting || !inviteEmail.trim()} onClick={() => void invite()} data-testid="ws-invite-submit" />
@@ -329,7 +361,12 @@ function TeamSection() {
         }
       />
     </Dialog>
+
+    <AddMemberDialog open={addOpen} onClose={() => setAddOpen(false)} departments={departments} onAdded={() => void load()} />
   </section>
+
+  <DepartmentsPanel members={members} isAdmin={isAdmin} onChanged={() => void load()} />
+  </>
   );
 }
 
@@ -467,6 +504,9 @@ function UsageSection() {
     { label: 'Connected channels', used: limits.channels?.used ?? 0, limit: limits.channels?.limit ?? null, hint: 'The maximum number of channels a workspace can connect.' },
     { label: 'Conversations per day', used: limits.conversationsPerDay?.used ?? 0, limit: limits.conversationsPerDay?.limit ?? null, hint: 'New conversations the workspace can start each day.' },
     { label: 'Workspace members', used: limits.users?.used ?? 0, limit: limits.users?.limit ?? null, hint: 'The maximum number of members in a workspace.' },
+    { label: 'Departments', used: limits.departments?.used ?? 0, limit: limits.departments?.limit ?? null, hint: 'Teams (shared inboxes) in this workspace.' },
+    { label: 'Message templates', used: limits.templates?.used ?? 0, limit: limits.templates?.limit ?? null, hint: 'Saved message templates.' },
+    { label: 'AI credits this month', used: limits.aiCredits?.used ?? 0, limit: limits.aiCredits?.limit ?? null, hint: 'AI assist calls used this calendar month.' },
   ] : [];
 
   return (

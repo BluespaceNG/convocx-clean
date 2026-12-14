@@ -8,7 +8,8 @@ vi.mock('../config/logger', () => ({
 
 vi.mock('../middleware/auth', () => ({
   authMiddleware: () => (req: any, _res: any, next: any) => {
-    req.auth = { userId: 'user-1', userEmail: 'owner@acme.test', accountId: 'acct-1', workspaceId: 'ws-1' };
+    const tier = ((globalThis as Record<string, unknown>).__testTier as string) || 'business';
+    req.auth = { userId: 'user-1', userEmail: 'owner@acme.test', accountId: 'acct-1', workspaceId: 'ws-1', plan: { tier, status: 'active', level: tier === 'business' ? 2 : 0 } };
     next();
   },
 }));
@@ -24,7 +25,7 @@ function createApp(pgQuery: ReturnType<typeof vi.fn>): Express {
 }
 
 describe('apiTokens routes', () => {
-  beforeEach(() => { vi.clearAllMocks(); });
+  beforeEach(() => { vi.clearAllMocks(); (globalThis as Record<string, unknown>).__testTier = 'business'; });
 
   it('lists tokens without hashes', async () => {
     const q = vi.fn().mockResolvedValue({ rows: [{ id: 't1', name: 'CI', token_prefix: 'cx_ab12cd34', last_used_at: null, created_at: '2026-12-14T00:00:00Z' }] });
@@ -33,6 +34,15 @@ describe('apiTokens routes', () => {
     expect(res.body.tokens).toHaveLength(1);
     expect(res.body.tokens[0].prefix).toBe('cx_ab12cd34');
     expect(JSON.stringify(res.body)).not.toContain('token_hash');
+  });
+
+  it('402s when the plan lacks api_access (starter)', async () => {
+    (globalThis as Record<string, unknown>).__testTier = 'starter';
+    const q = vi.fn().mockResolvedValue({ rows: [{}] });
+    const res = await request(createApp(q)).post('/api/account/tokens').send({ name: 'Nope' });
+    expect(res.status).toBe(402);
+    expect(res.body.code).toBe('FEATURE_NOT_INCLUDED');
+    expect(res.body.feature).toBe('api_access');
   });
 
   it('creates a token and returns the plaintext exactly once', async () => {

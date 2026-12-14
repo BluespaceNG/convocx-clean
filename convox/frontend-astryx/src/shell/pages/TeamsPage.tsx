@@ -7,7 +7,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, TextInput, useToast } from '@astryxdesign/core';
 import { api } from '../../inbox/api';
-import type { TeamMember } from '../../inbox/types';
+import type { Department, TeamMember } from '../../inbox/types';
+import { AddMemberDialog, DepartmentsPanel } from './DepartmentsPanel';
 import './pages.css';
 
 const stroke = (children: React.ReactNode, size = 20) => (
@@ -58,6 +59,9 @@ export function TeamsPage(_props: TeamsPageProps) {
   const [inviteRole, setInviteRole] = useState<'admin' | 'agent'>('agent');
   const [inviteLink, setInviteLink] = useState('');
   const [inviting, setInviting] = useState(false);
+  const [departments, setDepartments] = useState<Department[]>([]);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -66,6 +70,14 @@ export function TeamsPage(_props: TeamsPageProps) {
       const [m, inv] = await Promise.all([api.listTeamMembers(), api.listInvites()]);
       setMembers(m.members ?? []);
       setInvites(inv.invites ?? []);
+      try {
+        const d = await api.listDepartments();
+        setDepartments(d.departments ?? []);
+      } catch { /* panel shows empty state */ }
+      try {
+        const acc = await api.getAccount();
+        setIsAdmin(/admin|super/i.test(String(acc.account.role ?? '')));
+      } catch { /* backend enforces regardless */ }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to load team');
     } finally {
@@ -118,6 +130,9 @@ export function TeamsPage(_props: TeamsPageProps) {
         onClick={() => setInviteOpen(true)}
         data-testid="teams-invite"
       />
+      {isAdmin && (
+        <Button label="Add user" variant="ghost" onClick={() => setAddOpen(true)} data-testid="teams-add" />
+      )}
       <div className="ccx-labels__toolbar-end">
         <div className="ccx-channels__search">
           <SearchIcon />
@@ -149,6 +164,9 @@ export function TeamsPage(_props: TeamsPageProps) {
               <span className="ccx-teams__name">{m.displayName}</span>
               <span className="ccx-teams__email">{m.email}</span>
               <span className={`ccx-teams__role ccx-teams__role--${roleTone(m.role)}`}>{roleName(m.role)}</span>
+              {(m.departments ?? []).length > 0 && (
+                <span className="ccx-channels__cred-desc" data-testid="teams-member-departments">{m.departments!.map((d) => d.name).join(', ')}</span>
+              )}
             </div>
           ))}
           {visible.length === 0 && (
@@ -215,6 +233,10 @@ export function TeamsPage(_props: TeamsPageProps) {
         </>
       )}
     </div>
+
+    <AddMemberDialog open={addOpen} onClose={() => setAddOpen(false)} departments={departments} onAdded={() => void load()} />
+
+    <DepartmentsPanel members={members} isAdmin={isAdmin} onChanged={() => void load()} />
   </div>
   );
 }
