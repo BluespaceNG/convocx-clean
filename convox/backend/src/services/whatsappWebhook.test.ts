@@ -170,3 +170,18 @@ describe('parseWhatsAppWebhookEvents — media', () => {
     expect(events[0].media?.filename).toBe('invoice.pdf');
   });
 });
+
+describe('real Meta payload object name', () => {
+  it('accepts object=whatsapp_business_account (actual Meta webhook shape)', () => {
+    const events = parseWhatsAppWebhookEvents({
+      object: 'whatsapp_business_account',
+      entry: [{ changes: [{ field: 'messages', value: {
+        messaging_product: 'whatsapp',
+        metadata: { display_phone_number: '15550001111', phone_number_id: 'pn-1' },
+        messages: [{ from: '2348000000001', id: 'wamid.real', timestamp: '1790000000', type: 'text', text: { body: 'Real shape' } }],
+      } }] }],
+    });
+    expect(events).toHaveLength(1);
+    expect(events[0].text).toBe('Real shape');
+  });
+});
