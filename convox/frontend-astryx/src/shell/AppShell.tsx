@@ -411,14 +411,14 @@ export function Shell({ mode, onToggleMode }: ShellProps) {
   let route: ShellRoute = routeByName(routeName);
   // Route-level role gating (least privilege): admin-only pages fall back to
   // the inbox for non-admin roles, matching the nav menu gating.
-  const adminOnly = ['teams', 'channels', 'templates', 'canned', 'labels', 'knowledge', 'csat', 'settings', 'billing', 'services', 'integrations', 'super', 'workspace', 'enterprise'].includes(route.name);
+  const adminOnly = ['teams', 'channels', 'templates', 'canned', 'labels', 'knowledge', 'csat', 'settings', 'billing', 'services', 'super', 'workspace'].includes(route.name);
   const isAdmin = isAdminRole(user?.role);
   if (adminOnly && !isAdmin) {
     route = routeByName(DEFAULT_ROUTE);
   }
   // Super-admin-only pages bounce non-super-admins with a clear notice
   // instead of an API 403 (Services / Super Admin console).
-  if (['services', 'super'].includes(route.name) && !isSuperAdminRole(user?.role)) {
+  if (['services', 'super', 'enterprise', 'integrations'].includes(route.name) && !isSuperAdminRole(user?.role)) {
     route = { ...routeByName(DEFAULT_ROUTE) };
   }
   usePageMeta(route.title, route.description);

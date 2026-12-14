@@ -35,6 +35,13 @@ const mockDisableSubscription = vi.fn();
 const mockVerifyWebhookSignature = vi.fn();
 const mockHandleWebhookEvent = vi.fn();
 
+vi.mock('../middleware/auth', () => ({
+  authMiddleware: () => (req: any, _res: any, next: any) => {
+    req.auth = { userId: 'user-1', userEmail: 'owner@acme.test', accountId: 'acc-session', accountName: 'Session Acme', workspaceId: 'ws-1', plan: { tier: 'starter', status: 'active', level: 0 }, role: 'workspace_admin', roleLabel: 'Workspace Admin', permissions: [], superAdminStage: null, isSuperAdmin: false, canImpersonate: false, impersonatedBy: null, impersonatedAt: null, createdAt: new Date().toISOString(), nextPaymentDate: null, subscriptionCode: null };
+    next();
+  },
+}));
+
 vi.mock('../services/paystack', () => ({
   initializeTransaction: mockInitializeTransaction,
   disableSubscription: mockDisableSubscription,
@@ -155,15 +162,15 @@ describe('billing routes', () => {
   });
 
   describe('POST /api/billing/cancel', () => {
-    it('returns 422 when missing subscription tokens and accountId', async () => {
+    it('derives the account from the session (empty body is fine)', async () => {
+      // Session account has no subscription in the mock DB -> honest 404,
+      // not a validation error (BillingPage cancels with an empty body).
       const app = await createApp();
       const res = await request(app)
         .post('/api/billing/cancel')
         .send({});
 
-      expect(res.status).toBe(422);
-      expect(res.body.error).toBe('Validation failed');
-      expect(res.body.details.some((d: any) => d.field === 'accountId')).toBe(true);
+      expect(res.status).toBe(404);
     });
 
     it('looks up subscription from DB when only accountId provided', async () => {
@@ -278,5 +285,34 @@ describe('billing routes', () => {
       expect(res.body.received).toBe(true);
       expect(mockHandleWebhookEvent).toHaveBeenCalled();
     });
+  });
+});
+
+describe('billing routes — session-derived account (audit fix)', () => {
+  beforeEach(() => { vi.clearAllMocks(); });
+
+  it('BillingPage shape {plan, cycle: annual} checks out with session account', async () => {
+    mockInitializeTransaction.mockResolvedValue({ url: 'https://checkout.paystack.com/x', reference: 'REF_x' });
+    const app = await createApp();
+    const res = await request(app).post('/api/billing/checkout').send({ plan: 'growth', cycle: 'annual' });
+    expect(res.status).toBe(200);
+    expect(res.body.authorization_url).toBe('https://checkout.paystack.com/x');
+    expect(mockInitializeTransaction).toHaveBeenCalledWith(expect.objectContaining({
+      accountId: 'acc-session', userEmail: 'owner@acme.test', interval: 'year',
+    }));
+  });
+
+  it('ignores a foreign accountId in the body', async () => {
+    mockInitializeTransaction.mockResolvedValue({ url: 'https://checkout.paystack.com/x', reference: 'REF_x' });
+    const app = await createApp();
+    await request(app).post('/api/billing/checkout').send({ plan: 'growth', accountId: 'acc-victim', accountName: 'Victim', userEmail: 'v@v.test' });
+    expect(mockInitializeTransaction).toHaveBeenCalledWith(expect.objectContaining({ accountId: 'acc-session' }));
+  });
+
+  it('unlimited plan returns an honest 422 (admin-provisioned)', async () => {
+    const app = await createApp();
+    const res = await request(app).post('/api/billing/checkout').send({ plan: 'unlimited' });
+    expect(res.status).toBe(422);
+    expect(mockInitializeTransaction).not.toHaveBeenCalled();
   });
 });

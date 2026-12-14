@@ -618,6 +618,36 @@ export const api = {
     return request(`/api/templates/${encodeURIComponent(id)}`, { method: 'DELETE' });
   },
 
+  // ── API tokens (real server-side cx_ tokens) ─────────────────────────
+  listApiTokens(): Promise<{ tokens: Array<{ id: string; name: string; prefix: string; lastUsedAt: string | null; createdAt: string }> }> {
+    return request('/api/account/tokens');
+  },
+
+  createApiToken(name: string): Promise<{ token: string; apiToken: { id: string; name: string; prefix: string } }> {
+    return request('/api/account/tokens', { method: 'POST', body: JSON.stringify({ name }) });
+  },
+
+  revokeApiToken(id: string): Promise<{ revoked: boolean }> {
+    return request(`/api/account/tokens/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+
+  // ── Knowledge base ────────────────────────────────────────────────────
+  listKnowledge(): Promise<{ articles: Array<{ id: string; title: string; category: string; body: string; updated_at: string }> }> {
+    return request('/api/knowledge');
+  },
+
+  createKnowledge(payload: { title: string; category: string; body: string }): Promise<{ article: { id: string; title: string; category: string; body: string; updated_at: string } }> {
+    return request('/api/knowledge', { method: 'POST', body: JSON.stringify(payload) });
+  },
+
+  updateKnowledge(id: string, payload: { title: string; category: string; body: string }): Promise<{ article: { id: string; title: string; category: string; body: string; updated_at: string } }> {
+    return request(`/api/knowledge/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(payload) });
+  },
+
+  deleteKnowledge(id: string): Promise<{ deleted: boolean }> {
+    return request(`/api/knowledge/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+
   csatSummary(): Promise<{ total: number; average: number | null; buckets: number[] }> {
     return request<{ total: number; average: number | null; buckets: number[] }>('/api/csat');
   },

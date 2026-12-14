@@ -433,21 +433,25 @@ export function ChannelsPage(_props: ChannelsPageProps) {
    *  SDK popup is allowed). Manual tiles open the credential form directly. */
   const pickTile = (t: DisplayTile) => {
     if (t.syntheticId === 'whatsapp') {
-      // Single step: fetch live config and launch the SDK straight away.
-      // No dialog — the tile click itself authorises the popup.
+      // Single step: pre-open the popup window INSIDE the click handler
+      // (popup blockers reject window.open after an await fetch), then
+      // fetch live config and navigate the blank window to onboarding.
+      const preopened = window.open('', 'whatsapp_embedded_signup', 'width=980,height=760');
       setOauthBusy(true);
       void loadEmbeddedConfig()
         .then((cfg) => {
           if (!cfg.configured || !cfg.appId) {
+            try { if (preopened && !preopened.closed) preopened.close(); } catch { /* noop */ }
             setSelectedTile(t);
             setSelectedPlatform(platforms.find((p) => p.id === t.backendId) ?? null);
             setOauthReady({ status: 'unavailable', note: 'WhatsApp Embedded Signup is not configured on this workspace yet.' });
             setConnectOpen(true);
             return;
           }
-          launchWhatsAppSignup(cfg, false);
+          launchWhatsAppSignup(cfg, false, preopened);
         })
         .catch(() => {
+          try { if (preopened && !preopened.closed) preopened.close(); } catch { /* noop */ }
           setSelectedTile(t);
           setSelectedPlatform(platforms.find((p) => p.id === t.backendId) ?? null);
           setOauthReady({ status: 'unavailable' });
@@ -502,7 +506,7 @@ export function ChannelsPage(_props: ChannelsPageProps) {
   };
 
   /** Launch Meta's Embedded Signup widget through the FB SDK. */
-  const launchWhatsAppSignup = useCallback((cfg: EmbeddedConfig, voice: boolean) => {
+  const launchWhatsAppSignup = useCallback((cfg: EmbeddedConfig, voice: boolean, preopened?: Window | null) => {
     if (!cfg.appId) return;
     window.location.hash = '#/channels';
     // Meta-hosted Embedded Signup (one click, no SDK): open the hosted
@@ -513,11 +517,30 @@ export function ChannelsPage(_props: ChannelsPageProps) {
       return;
     }
     setEmbeddedBusy(true);
-    const popup = window.open(cfg.onboardUrl, 'whatsapp_embedded_signup', 'width=980,height=760');
+    // Prefer the synchronously pre-opened blank window (opened inside the
+    // click handler before any await, so popup blockers allow it).
+    let popup: Window | null = null;
+    if (preopened && !preopened.closed) {
+      popup = preopened;
+      try { popup.location.href = cfg.onboardUrl; } catch { /* cross-origin nav still allowed for location.href */ }
+    } else {
+      popup = window.open(cfg.onboardUrl, 'whatsapp_embedded_signup', 'width=980,height=760');
+    }
+    if (!popup) {
+      toast({ body: 'Popup blocked — allow popups for this site, or finish connecting manually below.', type: 'error' });
+      setEmbeddedBusy(false);
+      setWaPhoneId('');
+      setWaManualOpen(true);
+      return;
+    }
+    let settled = false;
+    let pollTimer: ReturnType<typeof setInterval> | undefined;
     const onMessage = (ev: MessageEvent) => {
       if (!ev.origin.includes('facebook.com')) return;
       const data = ev.data as { event?: string; waba_id?: string; phone_number_id?: string; error?: unknown } | undefined;
       if (!data || data.event !== 'WA_EMBEDDED_SIGNUP') return;
+      settled = true;
+      if (pollTimer) clearInterval(pollTimer);
       window.removeEventListener('message', onMessage);
       if (!data.waba_id && !data.phone_number_id) {
         toast({ body: 'WhatsApp signup did not return its session — finish manually below.', type: 'error' });
@@ -543,10 +566,11 @@ export function ChannelsPage(_props: ChannelsPageProps) {
         .finally(() => setEmbeddedBusy(false));
     };
     window.addEventListener('message', onMessage);
-    // User closed the popup without finishing: release the busy state.
-    const poll = setInterval(() => {
-      if (popup?.closed) {
-        clearInterval(poll);
+    // User closed the popup without finishing: release the busy state and
+    // offer the manual finish (only when no session was received).
+    pollTimer = setInterval(() => {
+      if (popup?.closed && !settled) {
+        if (pollTimer) clearInterval(pollTimer);
         window.removeEventListener('message', onMessage);
         setEmbeddedBusy(false);
         // Session missed (popup finished outside our window): offer the
@@ -560,6 +584,7 @@ export function ChannelsPage(_props: ChannelsPageProps) {
 
   const startWhatsAppEmbedded = async (voice: boolean) => {
     setEmbeddedBusy(true);
+    const preopened = window.open('', 'whatsapp_embedded_signup', 'width=980,height=760');
     try {
       // Always fetch live config — the state closure is stale on first click
       // (that staleness was the old two-step bug: first click only warmed the
@@ -575,7 +600,7 @@ export function ChannelsPage(_props: ChannelsPageProps) {
         toast({ body: 'WhatsApp Embedded Signup is not configured on the server yet — ask an admin to configure the Meta app.', type: 'error' });
         return;
       }
-      launchWhatsAppSignup(cfg, voice);
+      launchWhatsAppSignup(cfg, voice, preopened);
     } finally {
       setEmbeddedBusy(false);
     }

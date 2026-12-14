@@ -61,6 +61,9 @@ export async function listEmailChannels(pg: Db): Promise<EmailChannelRow[]> {
        -- Borrowed rows carry no local credentials (they live in Mixpost);
        -- polling them only produces refresh-token noise every 60s.
        AND COALESCE((platform_metadata->>'borrowed')::boolean, false) = false
+       -- Channels marked unauthorized (bad IMAP password / no Gmail token)
+       -- stay out of the poll loop until a reconnect flips them back.
+       AND COALESCE(connection_status, 'connected') <> 'unauthorized'
      ORDER BY created_at ASC`,
   );
   return result.rows;
@@ -259,6 +262,22 @@ export async function pollEmailChannelAny(
     const { pollImapChannel } = await import('./imapIngest');
     return pollImapChannel(pg, channel, opts);
   }
+  // Gmail-shaped channel without a refresh token (never OAuth-connected):
+  // mark it unauthorized ONCE (surfaces on the Channels card) instead of
+  // throwing every 60s poll cycle.
+  try {
+    const creds = decryptCredentials(channel.credentials) as Record<string, string>;
+    if (!creds.refreshToken) {
+      await pg.query(
+        `UPDATE channels SET connection_status = 'unauthorized',
+         connection_error = $2, is_active = false, updated_at = NOW() WHERE id = $1`,
+        [channel.id, 'Gmail is not connected — reconnect this channel via OAuth.'],
+      );
+      return { channelId: channel.id, newConversations: 0, newMessages: 0, error: 'Gmail not connected (no refresh token) — channel marked unauthorized' };
+    }
+  } catch {
+    // decrypt/shape failures fall through to the Gmail poller, which throws honestly
+  }
   return pollEmailChannel(pg, channel, opts);
 }
 
@@ -388,10 +407,8 @@ export async function sendEmailReply(
   conversation: { id: string; external_id: string | null; subject: string | null },
   opts: { to: string; body: string; htmlBody?: string; subject?: string; cc?: string[]; bcc?: string[] },
 ): Promise<EmailReplyResult> {
-  const { accessToken, email } = await getGmailCredentials(channel);
-
   // Resolve the thread context (Message-ID / References) from the last inbound
-  // message so the reply lands in the same Gmail thread.
+  // message so the reply lands in the same thread on every transport.
   const lastMsg = await pg.query<{ metadata: Record<string, unknown> }>(
     `SELECT metadata FROM messages
      WHERE conversation_id = $1 AND direction = 'inbound'
@@ -401,13 +418,35 @@ export async function sendEmailReply(
   const meta = (lastMsg.rows[0]?.metadata ?? {}) as Record<string, unknown>;
   const messageId = typeof meta.messageId === 'string' ? meta.messageId : undefined;
   const references = typeof meta.references === 'string' ? meta.references : undefined;
+  const subjectLine = opts.subject?.trim()
+    || (conversation.subject
+      ? (/^re\s*:/i.test(conversation.subject)
+          ? conversation.subject.replace(/^(Re:\s*)+/i, 'Re: ')
+          : `Re: ${conversation.subject}`)
+      : 'Re: (no subject)');
 
+  // Custom IMAP/SMTP channels have no Gmail refresh token — their first
+  // messages already go out via sendImapEmail (conversationsCreate); thread
+  // replies must take the same path instead of 500ing in getGmailCredentials.
+  const creds = decryptCredentials(channel.credentials) as Record<string, string>;
+  if (!creds.refreshToken) {
+    const { sendImapEmail } = await import('./imapIngest');
+    const sent = await sendImapEmail(channel, {
+      to: opts.to,
+      subject: subjectLine,
+      body: opts.body,
+      inReplyTo: messageId,
+      references,
+      cc: opts.cc,
+      bcc: opts.bcc,
+    });
+    return { gmailMessageId: sent.messageId, gmailThreadId: conversation.external_id ?? sent.messageId };
+  }
+
+  const { accessToken, email } = await getGmailCredentials(channel);
   const result = await sendGmailMessage(accessToken, {
     to: opts.to,
-    // Composer-provided subject wins (Chatwoot parity); replies keep the Re:.
-    subject: opts.subject?.trim()
-      || conversation.subject?.replace(/^(Re:\s*)+/i, 'Re: ')
-      || 'Re: (no subject)',
+    subject: subjectLine,
     textBody: opts.body,
     htmlBody: opts.htmlBody,
     threadId: conversation.external_id ?? undefined,

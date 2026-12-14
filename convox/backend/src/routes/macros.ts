@@ -74,10 +74,11 @@ macrosRouter.post('/:id/run', async (req: AuthenticatedRequest, res: Response) =
       res.status(404).json({ error: 'Macro not found' });
       return;
     }
-    const convo = await pg.query<{ id: string }>(
-      'SELECT id FROM conversations WHERE id = $1 AND account_id = $2',
+    const convo = await pg.query<{ id: string; status: string }>(
+      'SELECT id, status FROM conversations WHERE id = $1 AND account_id = $2',
       [conversationId, auth.accountId],
     );
+    const wasResolved = convo.rows[0]?.status === 'resolved';
     if (!convo.rows[0]) {
       res.status(404).json({ error: 'Conversation not found' });
       return;
@@ -99,6 +100,15 @@ macrosRouter.post('/:id/run', async (req: AuthenticatedRequest, res: Response) =
       } catch (inner) {
         logger.warn({ err: inner, action }, 'Macro action failed');
       }
+    }
+    // Macro resolve action also triggers the CSAT survey (shared hook).
+    const didResolve = (macro.rows[0].actions ?? []).some((a) => a.type === 'resolve');
+    if (didResolve && !wasResolved) {
+      try {
+        const { sendCsatOnResolve } = await import('../services/csat');
+        void sendCsatOnResolve(pg, (req.app.locals as { redis?: import('redis').RedisClientType }).redis, conversationId)
+          .catch(() => undefined);
+      } catch { /* best-effort */ }
     }
     res.json({ reply: macro.rows[0].reply_body, actions: macro.rows[0].actions });
   } catch (err) {

@@ -14,6 +14,7 @@ import {
   EmptyState,
 } from '@astryxdesign/core';
 import { api } from './api';
+import { useAuth } from './auth';
 import { uiIcon } from '../brand/uiIcons';
 import { AiSettingsDialog } from './AiSettingsDialog';
 import type { Conversation, Message } from './types';
@@ -172,14 +173,34 @@ export function ConversationThread({ conversation, messages, loading, sending, o
   }, [conversation?.id]);
 
   // ── Composer helpers (Chatwoot rich-text parity) ────────────────────
+  const { user: authUser } = useAuth();
+  const lastTypingRef = useRef(0);
   const notifyTyping = useCallback(() => {
     if (!conversation) return;
-    api.sendTyping(conversation.id, 'Agent').catch(() => {});
-  }, [conversation]);
+    // Throttle: one event per 3s per thread (was one POST per keystroke).
+    const now = Date.now();
+    if (now - lastTypingRef.current < 3000) return;
+    lastTypingRef.current = now;
+    const name = authUser?.displayName || authUser?.email || 'Agent';
+    api.sendTyping(conversation.id, name).catch(() => {});
+  }, [conversation, authUser]);
 
   const cannedMatches = draft.startsWith('/') && !privateNote
     ? canned.filter((c) => `/${c.name}`.toLowerCase().startsWith(draft.split(' ')[0].toLowerCase()) || c.name.toLowerCase().startsWith(draft.slice(1).toLowerCase())).slice(0, 6)
     : [];
+
+  // Macro replies arrive from the contact panel (window event) — drop the
+  // composed reply into the composer draft instead of discarding it.
+  useEffect(() => {
+    const onMacro = (ev: Event) => {
+      const body = (ev as CustomEvent<{ body?: string }>).detail?.body;
+      if (!body) return;
+      setDraft((prev) => (prev.trim() ? `${prev}\n${body}` : body));
+      requestAnimationFrame(() => taRef.current?.focus());
+    };
+    window.addEventListener('ccx:macro-reply', onMacro);
+    return () => window.removeEventListener('ccx:macro-reply', onMacro);
+  }, []);
 
   const taSelection = () => {
     const ta = taRef.current;
@@ -509,13 +530,10 @@ export function ConversationThread({ conversation, messages, loading, sending, o
                                 {reactions.map((r, i) => <span key={i} className="ccx-msg__reaction-chip">{r}</span>)}
                               </span>
                             )}
-                          </>
-                        );
-                      })()}
-                    </ChatMessageBubble>
                     {/* Agent reaction (Chatwoot parity): hover picker reacts on
                         the provider too (Messenger reaction API). */}
-                    <span className="ccx-msg__react-wrap">
+                    {!m.is_private && onReact && (
+                              <span className="ccx-msg__react-wrap">
                       <button
                         type="button"
                         className="ccx-msg__react-btn"
@@ -538,9 +556,14 @@ export function ConversationThread({ conversation, messages, loading, sending, o
                               {e}
                             </button>
                           ))}
-                        </span>
-                      )}
-                    </span>
+                                </span>
+                              )}
+                              </span>
+                            )}
+                          </>
+                        );
+                      })()}
+                    </ChatMessageBubble>
                   </ChatMessage>
                 </Fragment>
               );

@@ -90,3 +90,32 @@ describe('parseWhatsAppStatusEvents', () => {
     expect(events[1].status).toBe('read');
   });
 });
+
+describe('parseMetaWebhookEvents — Messenger reaction shape', () => {
+  it('parses message.reaction {mid, action, emoji} (Messenger nested shape)', () => {
+    const events = parseMetaWebhookEvents({
+      object: 'page',
+      entry: [{ messaging: [{
+        sender: { id: 'u1' }, recipient: { id: 'p1' }, timestamp: 5,
+        message: { mid: 'm-react-1', text: '', reaction: { mid: 'm-orig', action: 'react', reaction: 'love', emoji: '❤️' } },
+      }] }],
+    });
+    expect(events).toHaveLength(1);
+    const ev = events[0] as { kind: string; mid?: string; reaction?: string };
+    expect(ev.kind).toBe('reaction');
+    expect(ev.mid).toBe('m-orig');
+    expect(ev.reaction).toBe('❤️');
+  });
+
+  it('maps action=remove to an empty reaction (clear)', () => {
+    const events = parseMetaWebhookEvents({
+      object: 'page',
+      entry: [{ messaging: [{
+        sender: { id: 'u1' }, recipient: { id: 'p1' }, timestamp: 6,
+        message: { mid: 'm-react-2', reaction: { mid: 'm-orig', action: 'remove', reaction: 'love' } },
+      }] }],
+    });
+    expect(events).toHaveLength(1);
+    expect((events[0] as { reaction: string }).reaction).toBe('');
+  });
+});

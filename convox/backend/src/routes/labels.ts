@@ -41,6 +41,10 @@ labelsRouter.get('/', async (req: AuthenticatedRequest, res: Response) => {
 labelsRouter.post('/', validate(createLabelSchema), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const pg: Db = req.db ?? (req.app.locals.pg as Pool);
+    if (!req.auth!.workspaceId) {
+      res.status(422).json({ error: 'No workspace on this session — re-login to provision one.' });
+      return;
+    }
     const { name, color, kind } = req.body;
     const label = await createLabel(pg, req.auth!.workspaceId ?? null, name, color ?? '#6366f1', req.auth!.userId, kind === 'tag' ? 'tag' : 'label');
     res.status(201).json({ label });

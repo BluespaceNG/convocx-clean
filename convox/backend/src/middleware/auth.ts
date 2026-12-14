@@ -1,5 +1,6 @@
 import { Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
+import { createHash } from 'crypto';
 import { Pool, PoolClient } from 'pg';
 import { config } from '../config';
 import { logger } from '../config/logger';
@@ -43,15 +44,50 @@ export function authMiddleware(required: boolean = true) {
     const token = header.slice(7);
     let payload: JwtPayload;
 
-    try {
-      payload = jwt.verify(token, config.jwt.secret) as JwtPayload;
-    } catch (err) {
-      if (required) {
-        res.status(401).json({ error: 'Invalid or expired token' });
+    // Workspace API tokens (cx_…) — hashed at rest, resolved to their
+    // creator's user+account. JWT path below is unchanged.
+    if (token.startsWith('cx_')) {
+      const pgEarly = req.app.locals.pg as Pool;
+      try {
+        const tokenHash = createHash('sha256').update(token).digest('hex');
+        const found = await pgEarly.query<{ id: string; created_by: string; account_id: string }>(
+          'SELECT id, created_by, account_id FROM api_tokens WHERE token_hash = $1 AND revoked_at IS NULL LIMIT 1',
+          [tokenHash],
+        );
+        const row = found.rows[0];
+        if (!row) {
+          if (required) {
+            res.status(401).json({ error: 'Invalid or expired token' });
+            return;
+          }
+          next();
+          return;
+        }
+        payload = { userId: row.created_by, email: '', accountId: row.account_id };
+        void pgEarly.query(
+          "UPDATE api_tokens SET last_used_at = NOW() WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < NOW() - INTERVAL '1 hour')",
+          [row.id],
+        ).catch(() => undefined);
+      } catch (err) {
+        if (required) {
+          logger.error({ err }, 'API token resolution failed');
+          res.status(500).json({ error: 'Authentication error' });
+          return;
+        }
+        next();
         return;
       }
-      next();
-      return;
+    } else {
+      try {
+        payload = jwt.verify(token, config.jwt.secret) as JwtPayload;
+      } catch (err) {
+        if (required) {
+          res.status(401).json({ error: 'Invalid or expired token' });
+          return;
+        }
+        next();
+        return;
+      }
     }
 
     const pg: Pool = req.app.locals.pg;

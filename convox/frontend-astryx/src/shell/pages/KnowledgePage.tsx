@@ -1,9 +1,9 @@
 /**
  * Knowledge Base — shared answers and help-centre content.
  *
- * Article CRUD with categories. Articles are stored per browser for this UI
- * phase (noted in-page); wiring a server-side table is the follow-up. Agent
- * facing: articles become suggested links in AI replies.
+ * Article CRUD with categories, persisted server-side per workspace
+ * (/api/knowledge). Agent facing: articles become suggested links in AI
+ * replies.
  */
 import { useEffect, useMemo, useState } from 'react';
 import {
@@ -16,9 +16,9 @@ import {
   TextInput,
   useToast,
 } from '@astryxdesign/core';
+import { api } from '../../inbox/api';
 import './pages.css';
 
-const KB_KEY = 'convox.knowledge-base';
 
 interface Article {
   id: string;
@@ -26,14 +26,6 @@ interface Article {
   category: string;
   body: string;
   updated_at: string;
-}
-
-function readArticles(): Article[] {
-  try {
-    return JSON.parse(localStorage.getItem(KB_KEY) ?? '[]') as Article[];
-  } catch {
-    return [];
-  }
 }
 
 const SEED: Article[] = [
@@ -60,7 +52,7 @@ export interface KnowledgePageProps {
 
 export function KnowledgePage(_props: KnowledgePageProps) {
   const toast = useToast();
-  const [articles, setArticles] = useState<Article[]>(readArticles);
+  const [articles, setArticles] = useState<Article[]>([]);
   const [search, setSearch] = useState('');
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -70,20 +62,25 @@ export function KnowledgePage(_props: KnowledgePageProps) {
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState<Article | null>(null);
 
-  const persist = (next: Article[]) => {
-    setArticles(next);
+  const load = async () => {
     try {
-      localStorage.setItem(KB_KEY, JSON.stringify(next));
-    } catch {
-      // storage unavailable
+      const r = await api.listKnowledge();
+      let rows = r.articles ?? [];
+      // Seed starter content once per browser so a fresh workspace is never hollow.
+      if (rows.length === 0 && !localStorage.getItem('convox.kb-seeded')) {
+        for (const seed of SEED) {
+          try { await api.createKnowledge({ title: seed.title, category: seed.category, body: seed.body }); } catch { /* best-effort */ }
+        }
+        localStorage.setItem('convox.kb-seeded', '1');
+        rows = (await api.listKnowledge().catch(() => ({ articles: rows }))).articles ?? rows;
+      }
+      setArticles(rows.map((a) => ({ ...a, updated_at: a.updated_at })));
+    } catch (err) {
+      toast({ body: err instanceof Error ? err.message : 'Could not load articles', type: 'error' });
     }
   };
 
-  // Seed sensible starter content on first visit so the page is never hollow.
-  useEffect(() => {
-    if (readArticles().length === 0) persist(SEED);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  useEffect(() => { void load(); }, []);
 
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -112,13 +109,17 @@ export function KnowledgePage(_props: KnowledgePageProps) {
     setSaving(true);
     try {
       if (editingId) {
-        persist(articles.map((a) => (a.id === editingId ? { ...a, title, category: draftCategory.trim() || 'General', body: draftBody, updated_at: new Date().toISOString() } : a)));
+        await api.updateKnowledge(editingId, { title, category: draftCategory.trim() || 'General', body: draftBody });
+        await load();
         toast({ body: 'Article updated' });
       } else {
-        persist([{ id: `kb-${Date.now()}`, title, category: draftCategory.trim() || 'General', body: draftBody, updated_at: new Date().toISOString() }, ...articles]);
+        await api.createKnowledge({ title, category: draftCategory.trim() || 'General', body: draftBody });
+        await load();
         toast({ body: 'Article created' });
       }
       setEditorOpen(false);
+    } catch (err) {
+      toast({ body: err instanceof Error ? err.message : 'Save failed', type: 'error' });
     } finally {
       setSaving(false);
     }
@@ -227,14 +228,20 @@ export function KnowledgePage(_props: KnowledgePageProps) {
             <div className="ccx-channels__dialog-body">
               <p className="ccx-channels__cred-desc">This removes the article from the knowledge base.</p>
               <div className="ccx-channels__cred-actions">
-                <Button label="Cancel" variant="ghost" onClick={() => { setDeleting(null); persist(articles.filter((a) => a.id !== deleting?.id)); }} data-testid="knowledge-delete-confirm-cancel" />
+                <Button label="Cancel" variant="ghost" onClick={() => setDeleting(null)} data-testid="knowledge-delete-confirm-cancel" />
                 <Button
                   label="Delete"
                   variant="destructive"
-                  onClick={() => {
-                    persist(articles.filter((a) => a.id !== deleting?.id));
-                    toast({ body: `${deleting?.title} deleted` });
+                  onClick={async () => {
+                    if (!deleting) return;
+                    try {
+                      await api.deleteKnowledge(deleting.id);
+                      toast({ body: `${deleting.title} deleted` });
+                    } catch (err) {
+                      toast({ body: err instanceof Error ? err.message : 'Delete failed', type: 'error' });
+                    }
                     setDeleting(null);
+                    await load();
                   }}
                   data-testid="knowledge-delete-confirm"
                 />

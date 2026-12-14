@@ -606,6 +606,12 @@ conversationsRouter.post('/:id/toggle-status', async (req: AuthenticatedRequest,
     await localUpdateConversation(pg, req.params.id, accountId, workspaceId, { status: nextStatus });
 
     if (nextStatus === 'resolved') {
+      // CSAT survey (shared resolve hook) + webhook below.
+      try {
+        const { sendCsatOnResolve } = await import('../services/csat');
+        void sendCsatOnResolve(req.app.locals.pg as PgPool, req.app.locals.redis as RedisClientType, String(req.params.id))
+          .catch((e) => logger.warn({ err: e }, 'CSAT survey hook failed (toggle-status)'));
+      } catch { /* best-effort */ }
       // Fire-and-forget webhook (conversation.resolved).
       void dispatchWebhook(
         (req.app.locals.pg as PgPool),
@@ -651,30 +657,14 @@ conversationsRouter.patch('/:id', validate(updateConversationSchema), async (req
       return;
     }
 
-    // CSAT (Chatwoot parity): resolving a conversation sends the survey to
-    // the customer through the channel (provider delivery best-effort).
+    // CSAT (Chatwoot parity): resolving sends the survey (shared hook —
+    // also used by toggle-status and macro resolve actions).
     if (status === 'resolved' && previous && previous.status !== 'resolved') {
       try {
-        const appPool = (req.app.locals.pg as Pool);
-        const channel = await appPool.query<{
-          id: string; platform: string; credentials: Record<string, unknown>; platform_metadata: Record<string, unknown>;
-        }>('SELECT id, platform, credentials, platform_metadata FROM channels WHERE id = $1', [updated.channel_id]);
-        if (channel.rows[0] && ['facebook', 'instagram', 'whatsapp', 'email'].includes(channel.rows[0].platform)) {
-          const { sendCsatSurvey } = await import('../services/csat');
-          const redis: RedisClientType = req.app.locals.redis;
-          void sendCsatSurvey(appPool, redis, {
-            conversationId: updated.id,
-            channelId: channel.rows[0].id,
-            platform: channel.rows[0].platform,
-            credentials: channel.rows[0].credentials,
-            platformMetadata: channel.rows[0].platform_metadata,
-            accountId,
-            workspaceId,
-            participant: (updated.participant_data ?? {}) as Record<string, unknown>,
-            externalId: updated.external_id ?? null,
-            subject: updated.subject ?? null,
-          }).catch((e) => logger.warn({ err: e }, 'CSAT survey send failed'));
-        }
+        const { sendCsatOnResolve } = await import('../services/csat');
+        const redis: RedisClientType = req.app.locals.redis;
+        void sendCsatOnResolve(req.app.locals.pg as Pool, redis, updated.id)
+          .catch((e) => logger.warn({ err: e }, 'CSAT survey hook failed'));
       } catch (e) {
         logger.warn({ err: e }, 'CSAT survey hook failed');
       }
@@ -723,10 +713,11 @@ conversationsRouter.post('/:id/messages/:messageId/reaction', async (req: Authen
       'SELECT id, external_id, metadata, conversation_id FROM messages WHERE id::text = $1 AND conversation_id::text = $2 LIMIT 1',
       [req.params.messageId, req.params.id],
     );
-    if (!message.rows[0] || !message.rows[0].external_id) {
-      res.status(404).json({ error: 'Message not found or has no provider id' });
+    if (!message.rows[0]) {
+      res.status(404).json({ error: 'Message not found' });
       return;
     }
+    const providerMid = message.rows[0].external_id;
     const convo = await pg.query<{ channel_id: string; external_id: string | null }>(
       'SELECT channel_id, external_id FROM conversations WHERE id::text = $1 LIMIT 1',
       [req.params.id],
@@ -747,11 +738,11 @@ conversationsRouter.post('/:id/messages/:messageId/reaction', async (req: Authen
         try {
           const decrypted = decryptCredentials(ch.rows[0].credentials as Record<string, unknown>) as Record<string, string>;
           const recipientId = String(channel.external_id ?? '').split(':')[2] ?? '';
-          if (decrypted.pageAccessToken && recipientId) {
+          if (decrypted.pageAccessToken && recipientId && providerMid) {
             const pageId = ch.rows[0].platform === 'instagram'
               ? (ch.rows[0].platform_metadata?.instagramAccountId as string ?? ch.rows[0].platform_metadata?.pageId as string ?? '')
               : (ch.rows[0].platform_metadata?.pageId as string ?? '');
-            const r = await sendMetaReaction(pageId, decrypted.pageAccessToken, recipientId, message.rows[0].external_id, emoji ? String(emoji) : '');
+            const r = await sendMetaReaction(pageId, decrypted.pageAccessToken, recipientId, providerMid, emoji ? String(emoji) : '');
             if (!r.ok) logger.warn({ err: r.error }, 'Provider reaction failed (stored locally)');
           }
         } catch (err) {
