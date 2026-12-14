@@ -5,7 +5,8 @@
 // Sections below: linked channels, history, notes, macros.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Avatar, Button, TextInput, useToast } from '@astryxdesign/core';
+import { Button, TextInput, useToast } from '@astryxdesign/core';
+import { AvatarCircle } from '../brand/AvatarCircle';
 import { api } from './api';
 import { platformIcon } from '../brand/platformIcons';
 import { uiIcon } from '../brand/uiIcons';
@@ -47,6 +48,9 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
   const [macros, setMacros] = useState<Macro[]>([]);
   const [macroName, setMacroName] = useState('');
   const composerInputRef = useRef<HTMLTextAreaElement | null>(null);
+  // Conversations / Notes / Macros sections are collapsible, closed by default.
+  const [openSections, setOpenSections] = useState<Record<string, boolean>>({});
+  const toggleSection = (key: string) => setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
 
   const load = useCallback(async () => {
     if (!conversationId) {
@@ -244,6 +248,23 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
         .map(([key, href]) => ({ key, href: href as string }))
     : [];
 
+  // One icon per platform: stored profile links win (clickable); identity-only
+  // platforms render once as plain icons (previously Facebook rendered twice —
+  // once from the stored link, once from the identity).
+  const PLATFORM_ALIASES: Record<string, string> = {
+    facebook_page: 'facebook', facebook_group: 'facebook', linkedin_page: 'linkedin', x: 'twitter',
+  };
+  const unifiedSocial = ((): Array<{ key: string; href?: string; title: string }> => {
+    const byKey = new Map<string, { key: string; href?: string; title: string }>();
+    for (const s of socialEntries) byKey.set(s.key, { key: s.key, href: s.href, title: s.key });
+    for (const idn of detail?.identities ?? []) {
+      const raw = idn.channel_platform ?? idn.provider;
+      const key = PLATFORM_ALIASES[raw] ?? raw;
+      if (!byKey.has(key)) byKey.set(key, { key, title: idn.channel_name ?? raw });
+    }
+    return [...byKey.values()].slice(0, 8);
+  })();
+
   return (
     <div className="ccx-inbox__contact" data-testid="inbox-contact">
       {loading && <div className="ccx-contact__state">Loading contact…</div>}
@@ -253,7 +274,7 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
           {/* ── Contact card (Chatwoot ContactInfo parity) ─────────────── */}
           <div className="ccx-contact__card">
             <div className="ccx-contact__head">
-              <Avatar name={detail.name || 'Unknown'} size="lg" src={detail.avatar_url ?? undefined} />
+              <AvatarCircle name={detail.name || 'Unknown'} size={48} tone="customer" src={detail.avatar_url} />
             </div>
             <div className="ccx-contact__namerow">
               <div className="ccx-contact__name" data-testid="contact-name">{detail.name}</div>
@@ -274,21 +295,17 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
             )}
 
             {/* Linked social platforms (identities + stored social links) */}
-            {(detail.identities.length > 0 || socialEntries.length > 0) && (
+            {unifiedSocial.length > 0 && (
               <div className="ccx-contact__social" data-testid="contact-social">
-                {socialEntries.map((s) => (
-                  <a key={s.key} href={s.href} target="_blank" rel="noreferrer" className="ccx-contact__social-icon" title={s.key}>
+                {unifiedSocial.map((s) => s.href ? (
+                  <a key={s.key} href={s.href} target="_blank" rel="noreferrer" className="ccx-contact__social-icon" title={`Open ${s.key} profile`}>
                     {platformIcon(s.key).icon}
                   </a>
+                ) : (
+                  <span key={s.key} className="ccx-contact__social-icon" title={s.title}>
+                    {platformIcon(s.key).icon}
+                  </span>
                 ))}
-                {detail.identities.slice(0, 6).map((idn, i) => {
-                  const p = platformIcon(idn.channel_platform ?? idn.provider);
-                  return (
-                    <span key={`idn-${i}`} className="ccx-contact__social-icon" title={`${idn.channel_name ?? idn.provider} · ${idn.source_id.slice(0, 24)}`}>
-                      {p.icon}
-                    </span>
-                  );
-                })}
               </div>
             )}
 
@@ -296,7 +313,6 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
             <div className="ccx-contact__facts">
               {detail.email && (
                 <div className="ccx-contact__fact">
-                  <span className="ccx-contact__fact-icon">{uiIcon('mail', 15)}</span>
                   <span className="ccx-contact__fact-value" data-testid="contact-email">{detail.email}</span>
                   <button type="button" className="ccx-contact__fact-copy" onClick={() => void copy(detail.email!)} aria-label="Copy email">
                     {uiIcon('copy', 13)}
@@ -322,6 +338,18 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
                 <div className="ccx-contact__fact">
                   <span className="ccx-contact__fact-icon">{uiIcon('location', 15)}</span>
                   <span className="ccx-contact__fact-value">{detail.location}</span>
+                </div>
+              )}
+              {detail.identities.length > 0 && (
+                <div className="ccx-contact__fact">
+                  <span className="ccx-contact__fact-icon">{uiIcon('message', 15)}</span>
+                  <span className="ccx-contact__fact-value">{[...new Set(detail.identities.map((i) => i.channel_name ?? i.channel_platform ?? i.provider))].join(' · ')}</span>
+                </div>
+              )}
+              {detail.created_at && (
+                <div className="ccx-contact__fact">
+                  <span className="ccx-contact__fact-icon">{uiIcon('external', 15)}</span>
+                  <span className="ccx-contact__fact-value">Member since {new Date(detail.created_at).toLocaleDateString()}</span>
                 </div>
               )}
               {!detail.email && !detail.phone && !detail.company && !detail.location && (
@@ -428,29 +456,10 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
             )}
           </div>
 
-          {/* Channels (one person, many channels — Chatwoot inboxes parity) */}
-          <div className="ccx-contact__section" data-testid="contact-channels">
-            <h4>Channels ({detail.identities.length})</h4>
-            {detail.identities.length === 0 && <div className="ccx-contact__empty">No linked channels yet.</div>}
-            {detail.identities.map((idn, i) => (
-              <div className="ccx-contact__identity" key={`${idn.channel_id ?? 'none'}-${idn.source_id}-${i}`}>
-                <span
-                  className="ccx-contact__badge"
-                  style={{ color: platformIcon(idn.channel_platform ?? idn.provider).color }}
-                  aria-hidden="true"
-                >
-                  {platformIcon(idn.channel_platform ?? idn.provider).icon}
-                </span>
-                <span className="ccx-contact__identity-name" title={idn.channel_name ?? undefined}>
-                  {idn.channel_name ?? idn.provider} · <span className="ccx-contact__mono">{idn.source_id.slice(0, 24)}</span>
-                </span>
-              </div>
-            ))}
-          </div>
-
           {/* Cross-channel history (Chatwoot PreviousConversation parity) */}
           <div className="ccx-contact__section" data-testid="contact-history">
-            <h4>Conversations ({detail.conversations.length})</h4>
+            <button type="button" className={`ccx-contact__section-toggle${openSections.history ? ' is-open' : ''}`} aria-expanded={!!openSections.history} onClick={() => toggleSection('history')} data-testid="contact-history-toggle"><h4>Conversations ({detail.conversations.length})</h4><span className="ccx-contact__section-chevron">▸</span></button>
+            {openSections.history && (<>
             {detail.conversations.length === 0 && <div className="ccx-contact__empty">No other conversations.</div>}
             {detail.conversations.map((c) => (
               <button
@@ -464,11 +473,13 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
                 <span className="ccx-contact__convo-meta">{c.channel_platform} · {c.status}</span>
               </button>
             ))}
+            </>)}
           </div>
 
           {/* Notes timeline (Chatwoot ContactNotes parity) */}
           <div className="ccx-contact__section" data-testid="contact-notes">
-            <h4>Notes ({detail.notes.length})</h4>
+            <button type="button" className={`ccx-contact__section-toggle${openSections.notes ? ' is-open' : ''}`} aria-expanded={!!openSections.notes} onClick={() => toggleSection('notes')} data-testid="contact-notes-toggle"><h4>Notes ({detail.notes.length})</h4><span className="ccx-contact__section-chevron">▸</span></button>
+            {openSections.notes && (<>
             <div className="ccx-contact__row">
               <TextInput label="Add a note" value={noteBody} onChange={setNoteBody} placeholder="Internal note — never sent" />
               <Button label="Add" variant="ghost" size="sm" onClick={() => void addNote()} data-testid="contact-note-add" isDisabled={!noteBody.trim()} />
@@ -479,11 +490,13 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
                 <div className="ccx-contact__note-meta">{new Date(n.created_at).toLocaleString()}</div>
               </div>
             ))}
+            </>)}
           </div>
 
           {/* Macros (one-click reply + actions) */}
           <div className="ccx-contact__section" data-testid="contact-macros">
-            <h4>Macros ({macros.length})</h4>
+            <button type="button" className={`ccx-contact__section-toggle${openSections.macros ? ' is-open' : ''}`} aria-expanded={!!openSections.macros} onClick={() => toggleSection('macros')} data-testid="contact-macros-toggle"><h4>Macros ({macros.length})</h4><span className="ccx-contact__section-chevron">▸</span></button>
+            {openSections.macros && (<>
             <div className="ccx-contact__row">
               <TextInput label="New macro name" value={macroName} onChange={setMacroName} placeholder="e.g. Refund approved" />
               <Button label="Save" variant="ghost" size="sm" onClick={() => void saveMacro()} data-testid="macro-save" isDisabled={!macroName.trim()} />
@@ -494,6 +507,7 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
                 <Button label={`Run ${m.name}`} variant="ghost" size="sm" onClick={() => void runMacro(m)} data-testid={`macro-run-${m.id}`} />
               </div>
             ))}
+            </>)}
           </div>
         </>
       )}

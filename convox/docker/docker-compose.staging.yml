@@ -1,24 +1,22 @@
-# ConvoCX - Staging Stack (identical to prod but different domain/tags)
-# Usage: docker compose -f docker-compose.yml -f docker-compose.staging.yml up -d
+# ConvoCX - Staging Stack (overrides prod: uses GHCR images + staging domain)
+# TLS terminated at Cloudflare Tunnel edge. Traefik serves HTTP-only internally.
+# Usage: docker compose -f docker-compose.prod.yml -f docker-compose.staging.yml up -d
+#
+# Staging tracks the develop branch (CON-494): CI tags staging-bound images
+# develop-backend / develop-frontend. Production uses main-backend / main-frontend.
+#
+# LXC note: AppArmor is disabled in prod compose. No need to re-declare here.
 services:
-  traefik:
-    command:
-      - "--providers.docker=true"
-      - "--providers.docker.exposedbydefault=false"
-      - "--entrypoints.web.address=:80"
-      - "--entrypoints.websecure.address=:443"
-      - "--certificatesresolvers.letsencrypt.acme.tlschallenge=true"
-      - "--certificatesresolvers.letsencrypt.acme.email=${ACME_EMAIL}"
-      - "--certificatesresolvers.letsencrypt.acme.storage=/letsencrypt/acme.json"
-      - "--certificatesresolvers.letsencrypt.acme.caserver=https://acme-staging-v02.api.letsencrypt.org/directory"
-      - "--api.dashboard=true"
-      - "--metrics.prometheus=true"
-
   backend:
+    image: ghcr.io/bluespaceng/convocx-clean/convox:develop-backend
+    pull_policy: always
     environment:
+      TZ: Africa/Lagos
+      OTEL_SERVICE_NAME: convox-staging
       NODE_ENV: staging
       ENCRYPTION_KEY: ${ENCRYPTION_KEY}
-      FRONTEND_URL: https://app.${STAGING_DOMAIN}
+      DEPLOY_WEBHOOK_SECRET: ${DEPLOY_WEBHOOK_SECRET:-}
+      FRONTEND_URL: https://${STAGING_DOMAIN}
       ALLPOST_SSO_ENABLED: ${ALLPOST_SSO_ENABLED:-}
       ALLPOST_ISSUER: ${ALLPOST_ISSUER:-}
       ALLPOST_CLIENT_ID: ${ALLPOST_CLIENT_ID:-}
@@ -30,7 +28,20 @@ services:
       MIXPOST_DB_NAME: ${MIXPOST_DB_NAME:-}
       MIXPOST_DB_USER: ${MIXPOST_DB_USER:-}
       MIXPOST_DB_PASSWORD: ${MIXPOST_DB_PASSWORD:-}
-      # Platform mail (Admin Console test-mail) + billing + attachments + WhatsApp
+      FACEBOOK_APP_ID: ${FACEBOOK_APP_ID:-}
+      FACEBOOK_APP_SECRET: ${FACEBOOK_APP_SECRET:-}
+      META_OAUTH_REDIRECT_URI: ${META_OAUTH_REDIRECT_URI:-}
+      META_APP_VERIFICATION_STATUS: ${META_APP_VERIFICATION_STATUS:-pending}
+      META_GRAPH_API_VERSION: ${META_GRAPH_API_VERSION:-v21.0}
+      META_WEBHOOK_VERIFY_TOKEN: ${META_WEBHOOK_VERIFY_TOKEN:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GMAIL_OAUTH_REDIRECT_URI: ${GMAIL_OAUTH_REDIRECT_URI:-}
+      # Attachments object storage (SeaweedFS) + WhatsApp onboarding
+      S3_FILER_URL: ${S3_FILER_URL:-http://192.168.1.92:8888}
+      S3_BUCKET: ${S3_BUCKET:-convox-attachments}
+      WHATSAPP_CONFIG_ID: ${WHATSAPP_CONFIG_ID:-}
+      WHATSAPP_SYSTEM_USER_TOKEN: ${WHATSAPP_SYSTEM_USER_TOKEN:-}
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}
       SMTP_USER: ${SMTP_USER:-}
@@ -42,21 +53,70 @@ services:
       PAYSTACK_PLAN_GROWTH_ANNUAL: ${PAYSTACK_PLAN_GROWTH_ANNUAL:-}
       PAYSTACK_PLAN_BUSINESS_MONTHLY: ${PAYSTACK_PLAN_BUSINESS_MONTHLY:-}
       PAYSTACK_PLAN_BUSINESS_ANNUAL: ${PAYSTACK_PLAN_BUSINESS_ANNUAL:-}
-      S3_FILER_URL: ${S3_FILER_URL:-http://192.168.1.92:8888}
-      S3_BUCKET: ${S3_BUCKET:-convox-attachments}
-      WHATSAPP_CONFIG_ID: ${WHATSAPP_CONFIG_ID:-}
-      WHATSAPP_SYSTEM_USER_TOKEN: ${WHATSAPP_SYSTEM_USER_TOKEN:-}
     labels:
       - "traefik.enable=true"
-      - "traefik.http.routers.convocx-api.rule=Host(`app.${STAGING_DOMAIN}`) && PathPrefix(`/api`)"
-      - "traefik.http.routers.convocx-api.entrypoints=websecure"
-      - "traefik.http.routers.convocx-api.tls.certresolver=letsencrypt"
-      - "traefik.http.services.convocx-api.loadbalancer.server.port=3001"
+      - "traefik.http.routers.convocx-api-staging.rule=Host(`${STAGING_DOMAIN}`) && PathPrefix(`/api`)"
+      - "traefik.http.routers.convocx-api-staging.entrypoints=web"
+      - "traefik.http.routers.convocx-api-staging.service=convocx-api-staging"
+      - "traefik.http.routers.convocx-ws-staging.rule=Host(`${STAGING_DOMAIN}`) && PathPrefix(`/ws`)"
+      - "traefik.http.routers.convocx-ws-staging.entrypoints=web"
+      - "traefik.http.routers.convocx-ws-staging.service=convocx-api-staging"
+      - "traefik.http.services.convocx-api-staging.loadbalancer.server.port=3001"
 
   frontend:
+    image: ghcr.io/bluespaceng/convocx-clean/convox:develop-frontend
+    environment:
+      TZ: Africa/Lagos
+    pull_policy: always
     labels:
       - "traefik.enable=true"
-      - "traefik.http.routers.convocx-web.rule=Host(`app.${STAGING_DOMAIN}`)"
-      - "traefik.http.routers.convocx-web.entrypoints=websecure"
-      - "traefik.http.routers.convocx-web.tls.certresolver=letsencrypt"
-      - "traefik.http.services.convocx-web.loadbalancer.server.port=80"
+      - "traefik.http.routers.convocx-web-staging.rule=Host(`${STAGING_DOMAIN}`)"
+      - "traefik.http.routers.convocx-web-staging.entrypoints=web"
+      - "traefik.http.routers.convocx-web-staging.service=convocx-web-staging"
+      - "traefik.http.services.convocx-web-staging.loadbalancer.server.port=80"
+      - "traefik.http.routers.convocx-inbox-preview.rule=Host(`inbox.allpost.co`)"
+      - "traefik.http.routers.convocx-inbox-preview.entrypoints=web"
+      - "traefik.http.routers.convocx-inbox-preview.service=convocx-web-staging"
+      - "traefik.http.routers.convocx-inbox-api.rule=Host(`inbox.allpost.co`) && PathPrefix(`/api`)"
+      - "traefik.http.routers.convocx-inbox-api.entrypoints=web"
+      - "traefik.http.routers.convocx-inbox-api.service=convocx-api-staging"
+      - "traefik.http.routers.convocx-inbox-ws.rule=Host(`inbox.allpost.co`) && PathPrefix(`/ws`)"
+      - "traefik.http.routers.convocx-inbox-ws.entrypoints=web"
+      - "traefik.http.routers.convocx-inbox-ws.service=convocx-api-staging"
+
+  traefik:
+    image: traefik:v3.7.19
+    environment:
+      TZ: Africa/Lagos
+    ports:
+      - "80:80"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost/ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    command:
+      - "--providers.docker=true"
+      - "--providers.docker.exposedbydefault=false"
+      - "--entrypoints.web.address=:80"
+      - "--ping=true"
+      - "--ping.entrypoint=web"
+      - "--api.dashboard=true"
+      - "--metrics.prometheus=true"
+      - "--metrics.prometheus.addEntryPointsLabels=true"
+      - "--metrics.prometheus.addServicesLabels=true"
+
+  # Disable landing page on staging — conflicts with frontend SPA routing
+  # Both register Host(${PRODUCTION_DOMAIN}) which resolves to staging.convocx.com
+  landing:
+    deploy:
+      replicas: 0
+
+  # Deploy webhook no longer lives in this stack — it runs as the standalone
+  # "convox-deploy" compose project (docker-compose.deploy-webhook.yml) so
+  # stack deploys cannot recreate it mid-flight. Its Traefik route uses
+  # Host(${APP_DOMAIN}), which .env.staging sets to staging.convocx.com.
+
+  # LXC security_opt already declared in prod compose — no overrides needed

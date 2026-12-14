@@ -5,10 +5,12 @@
  * Light is the product default (PRD D8); dark is an opt-in override via the
  * top-nav toggle (owned in ThemeRoot).
  */
+import { useEffect, useState } from 'react';
 import { useAuth } from './inbox/auth';
 import { LoginGate } from './inbox/LoginGate';
 import { Shell } from './shell/AppShell';
 import { CsatSurveyPage } from './shell/pages/CsatSurveyPage';
+import { JoinPage, ForgotPasswordPage, ResetPasswordPage } from './shell/pages/PublicAuthPages';
 import type { ThemeMode } from './inbox/InboxPage';
 
 export type { ThemeMode };
@@ -21,8 +23,29 @@ interface AppProps {
 export function App({ mode, onToggleMode }: AppProps) {
   const { token } = useAuth();
 
+  // Public auth pages (ported from the retired legacy app) — no session needed:
+  // team invite join, forgot/reset password. Hash query carries the token.
+  // Reactive: in-app navigation (e.g. LoginGate "Forgot password?") must
+  // re-render without a full page load.
+  const [hash, setHash] = useState(() => window.location.hash ?? '');
+  useEffect(() => {
+    const onChange = () => setHash(window.location.hash ?? '');
+    window.addEventListener('hashchange', onChange);
+    return () => window.removeEventListener('hashchange', onChange);
+  }, []);
+  const joinMatch = /^#\/join\?token=([^&]+)/.exec(hash);
+  if (joinMatch) {
+    return <JoinPage token={decodeURIComponent(joinMatch[1])} />;
+  }
+  if (/^#\/forgot-password/.test(hash)) {
+    return <ForgotPasswordPage />;
+  }
+  const resetMatch = /^#\/reset-password\?token=([^&]+)/.exec(hash);
+  if (resetMatch) {
+    return <ResetPasswordPage token={decodeURIComponent(resetMatch[1])} />;
+  }
+
   // Public CSAT survey (customer-facing link from the resolve flow) — no auth.
-  const hash = window.location.hash ?? '';
   const csatMatch = /^#\/csat\/([0-9a-fA-F-]{10,})$/.exec(hash);
   if (csatMatch) {
     return <CsatSurveyPage conversationId={csatMatch[1]} />;

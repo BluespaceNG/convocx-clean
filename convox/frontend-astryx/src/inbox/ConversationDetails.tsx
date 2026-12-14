@@ -19,8 +19,6 @@ interface DetailsProps {
   onAssign: (userId: string | null) => void;
   onPriorityChange?: (priority: 'low' | 'normal' | 'high' | 'urgent' | null) => void;
   onToggleLabel: (label: Label) => void;
-  onToggleStar: () => void;
-  onToggleArchive: () => void;
 }
 
 export function ConversationDetails({
@@ -32,14 +30,11 @@ export function ConversationDetails({
   onAssign,
   onPriorityChange,
   onToggleLabel,
-  onToggleStar,
-  onToggleArchive,
 }: DetailsProps) {
   if (!conversation) {
     return <div className="ccx-inbox__details" data-testid="inbox-details" />;
   }
 
-  const participant = (conversation.participant_data ?? {}) as { name?: string; email?: string; phone?: string };
   const isAssignedToMe = conversation.assigned_to != null && conversation.assigned_to === currentUserId;
 
   const crm = (conversation.participant_data ?? {}) as Record<string, unknown>;
@@ -155,57 +150,7 @@ export function ConversationDetails({
 
       <Divider />
 
-      <div className="ccx-details__section">
-        <h4>Actions</h4>
-        <div className="ccx-details__field">
-          <span className="k">Star</span>
-          <Button
-            label={conversation.is_starred ? 'Unstar' : 'Star'}
-            variant={conversation.is_starred ? 'primary' : 'ghost'}
-            size="sm"
-            onClick={onToggleStar}
-          />
-        </div>
-        <div className="ccx-details__field">
-          <span className="k">Archive</span>
-          <Button
-            label={conversation.is_archived ? 'Unarchive' : 'Archive'}
-            variant="ghost"
-            size="sm"
-            onClick={onToggleArchive}
-          />
-        </div>
-      </div>
 
-      <div className="ccx-details__section">
-        <h4>Contact</h4>
-        {participant.name && (
-          <div className="ccx-details__field">
-            <span className="k">Name</span>
-            <span className="v">{participant.name}</span>
-          </div>
-        )}
-        {participant.email && (
-          <div className="ccx-details__field">
-            <span className="k">Email</span>
-            <span className="v">{participant.email}</span>
-          </div>
-        )}
-        {participant.phone && (
-          <div className="ccx-details__field">
-            <span className="k">Phone</span>
-            <span className="v">{participant.phone}</span>
-          </div>
-        )}
-        <div className="ccx-details__field">
-          <span className="k">Channel</span>
-          <span className="v">{conversation.channel_name || conversation.channel_platform || '—'}</span>
-        </div>
-        <div className="ccx-details__field">
-          <span className="k">Created</span>
-          <span className="v">{new Date(conversation.created_at).toLocaleDateString()}</span>
-        </div>
-      </div>
     </div>
   );
 }

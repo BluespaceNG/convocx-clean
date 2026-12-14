@@ -226,6 +226,7 @@ export interface UnifiedContact {
   identities: number;
   conversations: number;
   last_activity_at?: string | null;
+  created_at?: string;
   /** Chatwoot ContactInfo parity (stored in additional_attributes). */
   title?: string | null;
   company?: string | null;

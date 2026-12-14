@@ -77,7 +77,7 @@ async function request<T>(
   let res: Response;
   try {
     res = await fetch(path, { ...options, headers });
-  } catch (err) {
+  } catch {
     throw new ApiError('Network error. Please check your connection.', 0);
   }
 
@@ -525,7 +525,7 @@ export const api = {
     return request('/api/teams/invites');
   },
 
-  inviteMember(payload: { email: string; role: 'admin' | 'agent' }): Promise<{ invite: { id: string; email: string; role: string } }> {
+  inviteMember(payload: { email: string; role: 'admin' | 'agent' }): Promise<{ invite: { id: string; email: string; role: string; inviteLink?: string } }> {
     return request('/api/teams/invite', {
       method: 'POST',
       body: JSON.stringify(payload),

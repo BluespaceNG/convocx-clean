@@ -24,7 +24,9 @@ import {
   verifyAllpostState,
 } from '../services/allpost';
 import { validate } from '../validation';
-import { registerSchema, loginSchema, createWorkspaceSchema } from '../validation/auth';
+import { registerSchema, loginSchema, createWorkspaceSchema, forgotPasswordSchema, resetPasswordSchema } from '../validation/auth';
+import nodemailer from 'nodemailer';
+import { createHash } from 'crypto';
 
 export const authRouter: Router = Router();
 
@@ -140,6 +142,90 @@ authRouter.post('/register', authRegisterLimiter, validate(registerSchema), asyn
   } catch (err: unknown) {
     logger.error({ err }, 'Registration failed');
     res.status(500).json({ error: 'Registration failed' });
+  }
+});
+
+// POST /forgot-password — anti-enumeration: always 200 generic. When the
+// account exists we mint a hashed, expiring token and email the reset link
+// (SMTP env); without SMTP the link is logged server-side for ops.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+authRouter.post('/forgot-password', authLoginLimiter, validate(forgotPasswordSchema), async (req: Request, res: Response): Promise<void> => {
+  const { email } = req.body as { email: string };
+  const pg: Pool = req.app.locals.pg as Pool;
+  try {
+    const found = await pg.query<{ id: string }>(
+      'SELECT id FROM users WHERE email = $1 LIMIT 1',
+      [email.toLowerCase().trim()],
+    );
+    const user = found.rows[0];
+    if (user) {
+      const token = uuidv4();
+      const tokenHash = createHash('sha256').update(token).digest('hex');
+      await pg.query(
+        `UPDATE password_reset_tokens SET used_at = NOW() WHERE user_id = $1 AND used_at IS NULL`,
+        [user.id],
+      );
+      await pg.query(
+        `INSERT INTO password_reset_tokens (user_id, token_hash, expires_at)
+         VALUES ($1, $2, NOW() + INTERVAL '1 hour')`,
+        [user.id, tokenHash],
+      );
+      const link = `${config.frontendUrl}/#/reset-password?token=${token}`;
+      if (process.env.SMTP_HOST) {
+        try {
+          const port = Number(process.env.SMTP_PORT ?? 587);
+          const transporter = nodemailer.createTransport({
+            host: process.env.SMTP_HOST,
+            port,
+            secure: port === 465,
+            requireTLS: port !== 465,
+            auth: process.env.SMTP_USER ? { user: process.env.SMTP_USER, pass: process.env.SMTP_PASSWORD ?? '' } : undefined,
+            connectionTimeout: 10_000,
+          });
+          await transporter.sendMail({
+            from: process.env.MAIL_FROM || 'ConvoCX <no-reply@convocx.com>',
+            to: email,
+            subject: 'Reset your ConvoCX password',
+            text: `We received a request to reset your password.\n\n${link}\n\nThis link expires in 1 hour. If you did not request this, ignore this email.`,
+          });
+        } catch (err) {
+          logger.warn({ err }, 'Password reset email failed (link logged)');
+          logger.info({ email, resetLink: link }, 'Password reset link (SMTP unavailable)');
+        }
+      } else {
+        logger.info({ email, resetLink: link }, 'Password reset link (SMTP not configured)');
+      }
+    }
+  } catch (err) {
+    logger.error({ err }, 'Forgot-password failed');
+  }
+  res.json({ ok: true, message: 'If an account exists for that email, a reset link is on its way.' });
+});
+
+// POST /reset-password — consume a reset token and set a new password.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+authRouter.post('/reset-password', authLoginLimiter, validate(resetPasswordSchema), async (req: Request, res: Response): Promise<void> => {
+  const { token, password } = req.body as { token: string; password: string };
+  const pg: Pool = req.app.locals.pg as Pool;
+  const tokenHash = createHash('sha256').update(token).digest('hex');
+  try {
+    const found = await pg.query<{ id: string; user_id: string; expires_at: string }>(
+      `SELECT id, user_id, expires_at FROM password_reset_tokens
+       WHERE token_hash = $1 AND used_at IS NULL LIMIT 1`,
+      [tokenHash],
+    );
+    const row = found.rows[0];
+    if (!row || new Date(row.expires_at).getTime() < Date.now()) {
+      res.status(400).json({ error: 'This password reset link is invalid or has expired.' });
+      return;
+    }
+    const passwordHash = await bcrypt.hash(password, 12);
+    await pg.query('UPDATE users SET password_hash = $1, verified = true, updated_at = NOW() WHERE id = $2', [passwordHash, row.user_id]);
+    await pg.query('UPDATE password_reset_tokens SET used_at = NOW() WHERE id = $1', [row.id]);
+    res.json({ ok: true });
+  } catch (err) {
+    logger.error({ err }, 'Reset-password failed');
+    res.status(500).json({ error: 'Failed to reset password' });
   }
 });
 

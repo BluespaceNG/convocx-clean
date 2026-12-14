@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "ConvoCX unified inbox \u2014 Astryx (@astryxdesign/core) scaffold + ConvoCX brand theme (design-system-v1)",
+  "description": "ConvoCX unified inbox — Astryx (@astryxdesign/core) scaffold + ConvoCX brand theme (design-system-v1)",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build && vite build --config vite.widget.config.ts",
@@ -12,7 +12,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "tokens": "node scripts/build-tokens.mjs",
-    "prebuild": "node scripts/build-tokens.mjs"
+    "prebuild": "node scripts/build-tokens.mjs",
+    "lint": "eslint src/"
   },
   "dependencies": {
     "@astryxdesign/core": "0.6.2",
@@ -23,13 +24,18 @@
   "devDependencies": {
     "@testing-library/jest-dom": "^6.9.1",
     "@testing-library/react": "^16.3.3",
+    "@types/node": "^22.0.0",
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
+    "@typescript-eslint/eslint-plugin": "^8.75.0",
+    "@typescript-eslint/parser": "^8.75.0",
     "@vitejs/plugin-react": "^4.7.0",
+    "eslint": "^9.39.5",
+    "eslint-plugin-react-hooks": "^5.2.0",
+    "globals": "^14.0.0",
     "jsdom": "^29.1.1",
     "typescript": "^5.9.3",
     "vite": "^6.3.5",
-    "vitest": "^3.2.7",
-    "@types/node": "^22.0.0"
+    "vitest": "^3.2.7"
   }
 }
