@@ -16,6 +16,7 @@
 import type { Pool, PoolClient } from 'pg';
 import { logger } from '../config/logger';
 import { decryptCredentials } from '../utils/crypto';
+import { evaluateAutomation } from './automation';
 
 interface TelegramChannelRow {
   id: string;
@@ -158,6 +159,10 @@ async function ingestUpdate(client: PoolClient, channel: TelegramChannelRow, upd
     'UPDATE conversations SET last_message_at = $2, updated_at = NOW() WHERE id = $1',
     [conversationId, createdAt],
   );
+  void evaluateAutomation(client as unknown as Pool, {
+    conversationId, accountId: channel.account_id, workspaceId: channel.workspace_id,
+    channelId: channel.id, body: text,
+  }).catch(() => undefined);
   return inserted.rows.length > 0;
 }
 

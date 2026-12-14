@@ -1,5 +1,6 @@
 import type { Pool, PoolClient } from 'pg';
 import { logger } from '../config/logger';
+import { evaluateAutomation } from './automation';
 import {
   refreshGmailAccessToken,
   listGmailMessages,
@@ -217,6 +218,11 @@ export async function upsertEmailMessage(
      WHERE id = $1`,
     [conversationId],
   );
+
+  void evaluateAutomation(pg as unknown as import('pg').Pool, {
+    conversationId, accountId: channel.account_id, workspaceId: channel.workspace_id,
+    channelId: channel.id, body: parsed.textBody ?? '',
+  }).catch(() => undefined);
 
   // Fire-and-forget webhook (message.received) — needs a Pool, the caller may
   // pass a client; only dispatch when we can resolve the app pool.

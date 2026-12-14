@@ -128,6 +128,7 @@ export interface TeamMember {
   email: string;
   displayName: string;
   role: string;
+  status?: string;
   avatarUrl: string | null;
   createdAt: string;
   departments?: { id: string; name: string }[];

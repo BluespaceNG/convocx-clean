@@ -138,6 +138,17 @@ export function ChannelsPage(_props: ChannelsPageProps) {
   const [waManualOpen, setWaManualOpen] = useState(false);
   const [waPhoneId, setWaPhoneId] = useState('');
   const [renaming, setRenaming] = useState<Channel | null>(null);
+  const [widgetChannel, setWidgetChannel] = useState<Channel | null>(null);
+  const [widgetTitle, setWidgetTitle] = useState('');
+  const [widgetGreeting, setWidgetGreeting] = useState('');
+  const [widgetColor, setWidgetColor] = useState('#1db954');
+  const [widgetPreEnabled, setWidgetPreEnabled] = useState(true);
+  const [widgetFields, setWidgetFields] = useState<Array<{ key: 'name' | 'email' | 'phone'; label: string; required: boolean }>>([
+    { key: 'name', label: 'Your name', required: false },
+    { key: 'email', label: 'Email address', required: true },
+    { key: 'phone', label: 'Phone (optional)', required: false },
+  ]);
+  const [widgetSaving, setWidgetSaving] = useState(false);
   const [renameValue, setRenameValue] = useState('');
   /** Credential patch for the Update dialog (merge semantics on the API). */
   const [renameCreds, setRenameCreds] = useState<Record<string, string>>({});
@@ -314,6 +325,49 @@ export function ChannelsPage(_props: ChannelsPageProps) {
       toast({ body: err instanceof Error ? err.message : 'Connect failed', type: 'error' });
     } finally {
       setSaving(false);
+    }
+  };
+
+  const openWidgetSettings = (ch: Channel) => {
+    const meta = (ch.platformMetadata ?? {}) as Record<string, unknown>;
+    setWidgetChannel(ch);
+    setWidgetTitle(String(meta.widgetTitle ?? ''));
+    setWidgetGreeting(String(meta.greeting ?? ''));
+    setWidgetColor(String(meta.primaryColor ?? '#1db954'));
+    const pc = (meta.preChat ?? {}) as { enabled?: unknown; fields?: unknown };
+    setWidgetPreEnabled(pc.enabled !== false);
+    const defaults = [
+      { key: 'name' as const, label: 'Your name', required: false },
+      { key: 'email' as const, label: 'Email address', required: true },
+      { key: 'phone' as const, label: 'Phone (optional)', required: false },
+    ];
+    setWidgetFields(Array.isArray(pc.fields)
+      ? defaults.map((d) => {
+          const hit = (pc.fields as Array<Record<string, unknown>>).find((f) => f.key === d.key);
+          return hit ? { key: d.key, label: String(hit.label || d.label), required: hit.required === true } : d;
+        })
+      : defaults);
+  };
+
+  const saveWidgetSettings = async () => {
+    if (!widgetChannel) return;
+    setWidgetSaving(true);
+    try {
+      await api.updateChannel(widgetChannel.id, {
+        widgetConfig: {
+          widgetTitle: widgetTitle.trim() || undefined,
+          greeting: widgetGreeting.trim() || undefined,
+          primaryColor: widgetColor,
+          preChat: { enabled: widgetPreEnabled, fields: widgetFields },
+        },
+      });
+      toast({ body: 'Widget settings saved' });
+      setWidgetChannel(null);
+      void load();
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not save widget settings', type: 'error' });
+    } finally {
+      setWidgetSaving(false);
     }
   };
 
@@ -747,6 +801,13 @@ export function ChannelsPage(_props: ChannelsPageProps) {
                     icon={<RefreshIcon />}
                     onClick={() => void reauthenticate(channel)}
                   />
+                  {channel.platform === 'website' && (
+                    <DropdownMenuItem
+                      label="Widget settings"
+                      icon={<PencilIcon />}
+                      onClick={() => openWidgetSettings(channel)}
+                    />
+                  )}
                   <DropdownMenuItem
                     label="Edit suffix"
                     icon={<PencilIcon />}
@@ -1050,6 +1111,61 @@ export function ChannelsPage(_props: ChannelsPageProps) {
           </div>
         </div>
       </Dialog>
+      <Dialog isOpen={widgetChannel != null} onOpenChange={(o) => !o && setWidgetChannel(null)} width={560}>
+        <Layout
+          header={<DialogHeader title="Website widget settings" onOpenChange={() => setWidgetChannel(null)} />}
+          content={
+            <LayoutContent>
+              <div className="ccx-templates__editor">
+                <TextInput label="Chat header title" value={widgetTitle} onChange={setWidgetTitle} placeholder="Defaults to channel name" data-testid="widget-title-input" />
+                <TextInput label="Greeting subtitle" value={widgetGreeting} onChange={setWidgetGreeting} placeholder="We typically reply in minutes" data-testid="widget-greeting-input" />
+                <label className="ccx-templates__field">
+                  <span className="ccx-templates__field-label">Launcher color</span>
+                  <span className="ccx-departments__add">
+                    <input type="color" value={/^#[0-9a-f]{6}$/i.test(widgetColor) ? widgetColor : '#1db954'} onChange={(e) => setWidgetColor(e.target.value)} data-testid="widget-color-input" />
+                    <TextInput label="" value={widgetColor} onChange={setWidgetColor} data-testid="widget-color-text" />
+                  </span>
+                </label>
+                <label className="ccx-notifications__pref">
+                  <input type="checkbox" checked={widgetPreEnabled} onChange={(e) => setWidgetPreEnabled(e.target.checked)} data-testid="widget-prechat-enabled" />
+                  <span className="ccx-notifications__pref-text"><strong>Pre-chat form</strong><span>Ask for details before the first message. Untick to open the chat directly.</span></span>
+                </label>
+                {widgetPreEnabled && (
+                  <div className="ccx-templates__editor">
+                    {widgetFields.map((f, idx) => (
+                      <label key={f.key} className="ccx-notifications__pref">
+                        <input
+                          type="checkbox"
+                          checked={f.required}
+                          onChange={(e) => setWidgetFields((prev) => prev.map((x, i) => (i === idx ? { ...x, required: e.target.checked } : x)))}
+                          data-testid={`widget-field-required-${f.key}`}
+                        />
+                        <span className="ccx-notifications__pref-text"><strong>{f.label} required</strong><span>Visitors must provide {f.key} to start chatting.</span></span>
+                      </label>
+                    ))}
+                  </div>
+                )}
+                <label className="ccx-templates__field">
+                  <span className="ccx-templates__field-label">Embed script (paste on your website)</span>
+                  <textarea
+                    className="ccx-templates__wa-select"
+                    readOnly
+                    rows={4}
+                    value={`<script src="${typeof window !== 'undefined' ? window.location.origin : 'https://app.convocx.com'}/widget/widget.js" defer></script>\n<script>\n  window.ConvoCXWidget && window.ConvoCXWidget.init({\n    siteKey: '${widgetChannel ? String((widgetChannel.platformMetadata as Record<string, unknown> | null)?.widgetKey ?? '') : ''}',\n    apiBase: '${typeof window !== 'undefined' ? window.location.origin : 'https://app.convocx.com'}/api',\n  });\n</script>`}
+                    data-testid="widget-embed-snippet"
+                    onFocus={(e) => e.currentTarget.select()}
+                  />
+                </label>
+                <div className="ccx-channels__cred-actions">
+                  <Button label="Cancel" variant="ghost" onClick={() => setWidgetChannel(null)} />
+                  <Button label="Save widget settings" variant="primary" isDisabled={widgetSaving} onClick={() => void saveWidgetSettings()} data-testid="widget-settings-save" />
+                </div>
+              </div>
+            </LayoutContent>
+          }
+        />
+      </Dialog>
+
       <Dialog isOpen={renaming != null} onOpenChange={(o) => !o && setRenaming(null)}>
         <Layout
           header={<DialogHeader title="Update channel" onOpenChange={() => setRenaming(null)} />}

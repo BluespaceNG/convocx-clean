@@ -2376,6 +2376,8 @@
   border-radius: var(--radius-md);
   background: var(--color-background-muted);
   max-width: 460px;
+  width: fit-content;
+  align-self: flex-start;
 }
 
 .ccx-wssettings__api-row code {

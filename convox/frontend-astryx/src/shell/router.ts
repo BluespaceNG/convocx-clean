@@ -26,6 +26,7 @@ export const ROUTES: ShellRoute[] = [
   { name: 'labels', path: '/labels', title: 'Tags & Labels', description: 'Tags, labels and conversation organisation.' },
   { name: 'campaigns', path: '/campaigns', title: 'Campaigns', description: 'Broadcast a template message to a segment of conversations.' },
   { name: 'knowledge', path: '/knowledge', title: 'Knowledge Base', description: 'Knowledge base — shared answers and help-centre content.' },
+  { name: 'automations', path: '/automations', title: 'Automations', description: 'Route incoming messages by content and tone to teams, agents, labels or resolution.' },
   { name: 'csat', path: '/csat', title: 'CSAT', description: 'Customer satisfaction surveys and feedback.' },
   { name: 'notifications', path: '/notifications', title: 'Notifications', description: 'Notifications and activity across your workspace.' },
   { name: 'help', path: '/help', title: 'Help Centre', description: 'Help Centre and support resources.' },
