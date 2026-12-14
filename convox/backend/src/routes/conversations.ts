@@ -46,9 +46,10 @@ conversationsRouter.get('/', async (req: AuthenticatedRequest, res: Response) =>
     const dateTo = req.query.date_to as string | undefined;
     const status = splitCsv(req.query.status) as Conversation['status'][] | undefined;
     const starred = req.query.starred === 'true' ? true : req.query.starred === 'false' ? false : undefined;
+    const label = splitCsv(req.query.label);
     const archived = req.query.archived === 'true' ? true : req.query.archived === 'false' ? false : undefined;
 
-    if (search || channelId || assignedTo || dateFrom || dateTo || status || starred !== undefined || archived !== undefined) {
+    if (search || channelId || assignedTo || dateFrom || dateTo || status || starred !== undefined || archived !== undefined || label) {
       const pg = req.db ?? (req.app.locals.pg as Pool);
       const accountId = req.auth!.accountId;
       const workspaceId = req.auth!.workspaceId ?? null;
@@ -59,6 +60,7 @@ conversationsRouter.get('/', async (req: AuthenticatedRequest, res: Response) =>
         status,
         starred,
         archived,
+        label,
         date_from: dateFrom,
         date_to: dateTo,
         limit: 50,
@@ -80,6 +82,7 @@ conversationsRouter.get('/', async (req: AuthenticatedRequest, res: Response) =>
         status,
         starred,
         archived,
+        label,
         date_from: dateFrom,
         date_to: dateTo,
         limit: req.query.limit ? parseInt(req.query.limit as string, 10) : 50,
@@ -168,7 +171,7 @@ conversationsRouter.post('/bulk-status', async (req: AuthenticatedRequest, res: 
     const workspaceId = req.auth!.workspaceId ?? null;
     const { action, filters } = req.body as {
       action?: string;
-      filters?: { search?: string; channel_id?: string | string[]; status?: string | string[]; assigned_to?: string };
+      filters?: { search?: string; channel_id?: string | string[]; status?: string | string[]; assigned_to?: string; label?: string | string[] };
     };
     if (action !== 'read' && action !== 'resolved') {
       res.status(422).json({ error: "action must be 'read' or 'resolved'" });
@@ -188,6 +191,7 @@ conversationsRouter.post('/bulk-status', async (req: AuthenticatedRequest, res: 
         channel_id: channelId,
         status,
         assigned_to: filters?.assigned_to || undefined,
+        label: filters?.label ? (Array.isArray(filters.label) ? filters.label : [filters.label]) : undefined,
         archived: false,
         limit: 100,
         offset,
@@ -680,6 +684,49 @@ conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (re
           { conversationId: localConvo.id, messageId: message.id, channelPlatform: channel.rows[0].platform, body: messageBody },
         ).catch(() => {});
 
+        res.status(201).json(message);
+        return;
+      }
+
+      if (channel.rows[0].platform === 'telegram') {
+        const participant = (localConvo.participant_data ?? {}) as Record<string, unknown>;
+        const chatId = String(
+          participant.external_id ?? participant.providerId ??
+          String(localConvo.external_id ?? '').replace(/^telegram:/, '') ?? '',
+        );
+        if (!chatId || chatId === 'telegram:') {
+          res.status(400).json({ error: 'This Telegram conversation has no chat id to reply to' });
+          return;
+        }
+        const creds = decryptCredentials(channel.rows[0].credentials as Record<string, unknown>) as Record<string, string>;
+        const botToken = typeof creds.botToken === 'string' ? creds.botToken.trim() : '';
+        if (!botToken) {
+          res.status(422).json({ error: 'Telegram channel is missing its bot token — reconnect it.', code: 'TELEGRAM_NOT_CONNECTED' });
+          return;
+        }
+        const apiRes = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ chat_id: chatId, text: messageBody }),
+        }).catch(() => null);
+        if (!apiRes || !apiRes.ok) {
+          const detail = apiRes ? await apiRes.text().catch(() => '') : 'network error';
+          logger.warn({ status: apiRes?.status, detail: detail.slice(0, 200) }, 'Telegram sendMessage failed');
+          res.status(502).json({ error: 'Telegram delivery failed — the customer may have blocked the bot or never started it.', code: 'TELEGRAM_SEND_FAILED' });
+          return;
+        }
+        const message = await localSendMessage(pg, localConvo.id, accountId, workspaceId, { body: messageBody, attachments }, req.auth!.userId);
+        const redis: RedisClientType = req.app.locals.redis;
+        const event = JSON.stringify({ type: 'new_message', message });
+        redis.publish(`conversation:${localConvo.id}:messages`, event).catch((e) => logger.error({ err: e }, 'Redis publish failed'));
+        redis.publish(`account:${accountId}:updates`, event).catch((e) => logger.error({ err: e }, 'Redis account publish failed'));
+        void dispatchWebhook(
+          (req.app.locals.pg as PgPool),
+          accountId,
+          workspaceId,
+          'message.sent',
+          { conversationId: localConvo.id, messageId: message.id, channelPlatform: 'telegram', body: messageBody },
+        ).catch(() => {});
         res.status(201).json(message);
         return;
       }

@@ -104,6 +104,7 @@ export interface ListConversationsParams {
   search?: string;
   archived?: boolean;
   starred?: boolean;
+  label?: string | string[];
   date_from?: string;
   date_to?: string;
   limit?: number;

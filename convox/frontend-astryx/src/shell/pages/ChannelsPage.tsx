@@ -415,8 +415,15 @@ export function ChannelsPage(_props: ChannelsPageProps) {
         fields: [], oauthKind: 'meta', oauthLabel: 'WhatsApp',
       });
     }
+    // Add Account lists only platforms with a working messaging inbox in
+    // ConvoCX (send + receive adapters). Publishing-only networks from the
+    // shared catalogue (Facebook Group, Threads, YouTube, Pinterest,
+    // Mastodon, LinkedIn posting, SMS/Voice without adapters) stay in
+    // Mixpost — they are not message channels here.
+    const MESSAGING_PLATFORM_IDS = new Set(['facebook', 'instagram', 'twitter', 'tiktok', 'telegram', 'website']);
     for (const p of platforms) {
       if (p.id === 'email' || p.id === 'whatsapp') continue;
+      if (!MESSAGING_PLATFORM_IDS.has(p.id)) continue;
       const kind = OAUTH_KINDS[p.id];
       out.push({
         syntheticId: p.id, backendId: p.id, name: p.name,

@@ -169,6 +169,7 @@ export const api = {
     status?: ConversationStatus | string[];
     channel_id?: string | string[];
     assigned_to?: string;
+    label?: string | string[];
     inbox_id?: number;
     starred?: boolean;
     archived?: boolean;
@@ -184,6 +185,7 @@ export const api = {
       qs.set('channel_id', (Array.isArray(params.channel_id) ? params.channel_id : [params.channel_id]).join(','));
     }
     if (params?.assigned_to) qs.set('assigned_to', params.assigned_to);
+    if (params?.label) qs.set('label', (Array.isArray(params.label) ? params.label : [params.label]).join(','));
     if (params?.inbox_id != null) qs.set('inbox_id', String(params.inbox_id));
     if (params?.starred !== undefined) qs.set('starred', String(params.starred));
     if (params?.archived !== undefined) qs.set('archived', String(params.archived));
@@ -210,7 +212,7 @@ export const api = {
   },
 
   /** Bulk-by-filter: mark every conversation matching the inbox filters. */
-  bulkConversationStatus(action: 'read' | 'resolved', filters: { search?: string; channel_id?: string[]; status?: string[]; assigned_to?: string }): Promise<{ updated: number }> {
+  bulkConversationStatus(action: 'read' | 'resolved', filters: { search?: string; channel_id?: string[]; status?: string[]; assigned_to?: string; label?: string[] }): Promise<{ updated: number }> {
     return request('/api/conversations/bulk-status', {
       method: 'POST',
       body: JSON.stringify({ action, filters }),

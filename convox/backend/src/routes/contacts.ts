@@ -243,7 +243,7 @@ contactsRouter.post('/:id/notes', validate(noteSchema), async (req: Authenticate
       return;
     }
     const { rows } = await pg.query(
-      'INSERT INTO contact_notes (contact_id, author_id, body) VALUES ($1, $2, $3) RETURNING id, body, author_id, created_at',
+      'INSERT INTO contact_notes (contact_id, author_id, body) VALUES ($1::uuid, $2::uuid, $3) RETURNING id, body, author_id, created_at',
       [req.params.id, auth.userId, (req.body as { body: string }).body],
     );
     res.status(201).json({ note: rows[0] });

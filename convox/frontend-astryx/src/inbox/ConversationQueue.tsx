@@ -24,14 +24,15 @@ const CHANNELS: Array<{ id: string; label: string }> = [
   { id: 'telegram', label: 'Telegram' },
 ];
 
+// Assignment views live on the tabs below (Mine/Unassigned) — the status
+// dropdown only carries real conversation statuses.
 const STATUS_OPTIONS: Array<{ id: string; label: string }> = [
   { id: 'open', label: 'Open' },
   { id: 'pending', label: 'Pending' },
   { id: 'resolved', label: 'Resolved' },
   { id: 'snoozed', label: 'Snoozed' },
-  { id: 'unassigned', label: 'Unassigned' },
-  { id: 'assigned-me', label: 'Assigned to me' },
 ];
+const ASSIGNMENT_SENTINELS = ['unassigned', 'assigned-me'];
 
 // Compact multi-select filter: a dropdown of checkboxes that stays open while
 // several options are toggled, replacing the previous segmented control + button
@@ -107,8 +108,17 @@ function formatTime(iso: string | null | undefined): string {
 }
 
 function participantName(c: Conversation): string {
-  const p = (c.participant_data ?? {}) as { name?: string; email?: string; phone?: string };
-  return p.name || p.email || c.channel_name || c.subject || `Conversation #${c.id.slice(0, 6)}`;
+  const p = (c.participant_data ?? {}) as { name?: string; email?: string; phone?: string; contactName?: string };
+  // Known CRM contact wins; a purely numeric platform id is not a name.
+  if (p.contactName) return p.contactName;
+  const raw = p.name || p.email || '';
+  if (raw && !/^\d+$/.test(raw.trim())) return raw;
+  if (p.phone) return p.phone;
+  const platform = c.channel_platform ?? '';
+  if (platform === 'instagram') return 'Instagram user';
+  if (platform === 'facebook') return 'Facebook user';
+  if (platform === 'whatsapp') return 'WhatsApp user';
+  return c.subject || `Conversation #${c.id.slice(0, 6)}`;
 }
 
 interface QueueProps {
@@ -126,6 +136,7 @@ interface QueueProps {
   hasMore?: boolean;
   loadingMore?: boolean;
   onBulkStatus?: (action: 'read' | 'resolved') => void;
+  labels?: Array<{ id: string; name: string; color?: string | null }>;
 }
 
 export function ConversationQueue({
@@ -143,6 +154,7 @@ export function ConversationQueue({
   hasMore,
   loadingMore,
   onBulkStatus,
+  labels = [],
 }: QueueProps) {
   const [needsReplyOnly, setNeedsReplyOnly] = useState(false);
   const [bulkOpen, setBulkOpen] = useState(false);
@@ -161,9 +173,19 @@ export function ConversationQueue({
             allLabel="All statuses"
             testId="inbox-status-filter"
             options={STATUS_OPTIONS}
-            selected={filters.statuses}
-            onChange={(statuses) => onFiltersChange({ ...filters, statuses })}
+            selected={filters.statuses.filter((s) => !ASSIGNMENT_SENTINELS.includes(s))}
+            onChange={(statuses) => onFiltersChange({ ...filters, statuses: [...statuses, ...filters.statuses.filter((s) => ASSIGNMENT_SENTINELS.includes(s))] })}
           />
+          {labels.length > 0 && (
+            <FilterDropdown
+              label="Labels"
+              allLabel="All labels"
+              testId="inbox-label-filter"
+              options={labels.map((l) => ({ id: l.id, label: l.name }))}
+              selected={filters.labels ?? []}
+              onChange={(labelIds) => onFiltersChange({ ...filters, labels: labelIds })}
+            />
+          )}
           <FilterDropdown
             label="Channel"
             allLabel="All channels"
@@ -287,11 +309,10 @@ export function ConversationQueue({
                   <span
                     className="ccx-channel-glyph"
                     style={{ color: platformIcon(c.channel_platform ?? 'website').color }}
-                    title={channelLabel(c.channel_platform)}
+                    title={c.channel_name || channelLabel(c.channel_platform)}
                   >
                     {platformIcon(c.channel_platform ?? 'website').icon}
                   </span>
-                  <span className="ccx-queue__row-channel-name">{c.channel_name || channelLabel(c.channel_platform)}</span>
                   {c.assigned_to_name && <span className="ccx-queue__row-assignee">{c.assigned_to_name.split(' ')[0]}</span>}
                 </div>
                 <div className="ccx-queue__row-top">
