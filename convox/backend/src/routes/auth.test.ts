@@ -402,7 +402,8 @@ describe('GET /api/auth/me', () => {
       id: 'user-1',
       email: 'test@example.com',
       displayName: 'Test User',
-      role: 'admin',
+      // Effective RBAC role from auth context (not the raw users.role column)
+      role: 'workspace_admin',
       roleLabel: 'Workspace Admin',
       permissions: ['inbox.view', 'inbox.respond', 'team.manage'],
       superAdminStage: null,

@@ -454,7 +454,11 @@ authRouter.get(
           id: user.id,
           email: user.email,
           displayName: user.display_name,
-          role: user.role,
+          // Effective role (super_admin_s1/s2 from the stage row), NOT the
+          // raw users.role column — returning the raw column made the FE
+          // hide Admin/Enterprise consoles on every reload ("disappear
+          // after some time") while login (roleResponse) showed them.
+          role: auth.role,
           roleLabel: auth.roleLabel,
           permissions: auth.permissions,
           superAdminStage: auth.superAdminStage,

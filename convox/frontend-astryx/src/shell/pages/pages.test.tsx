@@ -521,6 +521,7 @@ const campaignRows = [
 ];
 
 function pageMockApi() {
+  const platformUsers: Array<Record<string, unknown>> = [{ id: 'u1', email: 'ops@allpost.co', displayName: 'Ops Admin', role: 'workspace_admin', accountName: 'AllPost Ops', createdAt: '2026-12-01T00:00:00Z' }];
   const kb: Array<Record<string, unknown>> = [];
   const toks: Array<Record<string, unknown>> = [];
   return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -614,7 +615,13 @@ function pageMockApi() {
     if (url.startsWith('/api/channels')) return json({ channels });
     if (url.startsWith('/api/labels')) return json({ labels: [{ id: 'lb-1', name: 'VIP', color: '#e1306c' }] });
     if (url.startsWith('/api/rbac/impersonate')) return json({ token: 'imp-token', user: { id: 'u2', email: 'tunde@x.co', role: 'agent' } });
-    if (url.startsWith('/api/rbac/users')) return json({ users: [{ id: 'u1', email: 'ops@allpost.co', displayName: 'Ops Admin', role: 'workspace_admin', accountName: 'AllPost Ops', createdAt: '2026-12-01T00:00:00Z' }] });
+    if (url.startsWith('/api/rbac/users') && method === 'POST') {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { email?: string; displayName?: string; role?: string };
+      const created = { id: 'u-new', email: body.email, displayName: body.displayName ?? body.email, role: body.role, accountName: 'Created WS', createdAt: '2026-12-14T00:00:00Z' };
+      platformUsers.unshift(created);
+      return json({ user: created }, 201);
+    }
+    if (url.startsWith('/api/rbac/users')) return json({ users: platformUsers });
     if (url.startsWith('/api/rbac/super-admins')) return json({ superAdmins: [{ userId: 'u9', email: 'super@bluespace.ng', displayName: 'Bluespace Super Admin', stage: 1 }] });
     if (url.startsWith('/api/admin/console/overview')) return json({ users: 4, workspaces: 4, conversations: 17, warnings: ['System email (SMTP) is not configured'] });
     if (url.startsWith('/api/admin/console/system-status')) return json({
@@ -843,6 +850,21 @@ describe('AdminConsolePage (impersonation console)', () => {
     fireEvent.click(await screen.findByTestId('admin-nav-users', {}, { timeout: 3000 }));
     await waitFor(() => expect(screen.getAllByTestId('admin-user-row').length).toBe(1), { timeout: 3000 });
     expect(screen.getByText('ops@allpost.co')).toBeTruthy();
+  });
+
+  it('creates a new user ( incl. super admin role) from the dialog', async () => {
+    render(<Harness><AdminConsolePage /></Harness>);
+    fireEvent.click(await screen.findByTestId('admin-nav-users', {}, { timeout: 3000 }));
+    await waitFor(() => expect(screen.getAllByTestId('admin-user-row').length).toBe(1), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('admin-create-user'));
+    fireEvent.change(screen.getByTestId('admin-create-email'), { target: { value: 'newadmin@acme.test' } });
+    fireEvent.change(screen.getByTestId('admin-create-name'), { target: { value: 'New Admin' } });
+    fireEvent.change(screen.getByTestId('admin-create-password'), { target: { value: 'Password123!' } });
+    fireEvent.click(screen.getByTestId('admin-create-submit'));
+    await waitFor(() => expect(screen.getAllByTestId('admin-user-row').length).toBe(2), { timeout: 3000 });
+    expect(screen.getByText('newadmin@acme.test')).toBeTruthy();
+    const posts = fetchMock.mock.calls.filter(([u, i]) => String(u) === '/api/rbac/users' && (i?.method ?? 'GET') === 'POST');
+    expect(posts.length).toBe(1);
   });
 
   it('starts an impersonation session through the API', async () => {

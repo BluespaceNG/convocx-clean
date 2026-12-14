@@ -71,47 +71,74 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  // Dead session (401/expired): clear everything and show the gate reason.
+  const expireSession = useCallback(() => {
+    setToken(null);
+    setTokenState(null);
+    setUser(null);
+    setSessionExpired(true);
+    try {
+      window.sessionStorage.setItem(SSO_SKIP_KEY, '1');
+    } catch {
+      // ignore
+    }
+  }, []);
+
   useEffect(() => {
     if (!token) return;
     let cancelled = false;
-    // Restore the authoritative profile from GET /api/auth/me. The JWT payload
-    // carries no `role`, so rebuilding identity from it alone made the sidebar
-    // fall back to the reduced (agent) menu on every reload. Decoding the JWT
-    // stays as a last-resort fallback when /me is unavailable.
-    api
-      .me()
-      .then((res) => {
-        if (cancelled) return;
-        // Skip when login/register already seeded the user this session.
-        setUser((prev) =>
-          prev ?? {
-            id: res.user.id,
-            email: res.user.email,
-            displayName: res.user.displayName || res.user.email,
-            role: res.user.role,
-            accountId: res.account.id,
-            accountName: res.account.name,
-            plan: res.account.plan,
-          },
-        );
-      })
-      .catch(() => {
-        try {
-          const parts = token.split('.');
-          if (parts.length === 3) {
-            const payload = JSON.parse(atob(parts[1])) as { userId?: string; email?: string };
-            if (!cancelled) {
-              setUser((prev) => prev ?? { id: payload.userId ?? '', email: payload.email ?? '', displayName: payload.email ?? '', role: '', accountId: '', accountName: '', plan: '' });
-            }
-          }
-        } catch {
-          // not a JWT we can decode — leave user null
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let attempt = 0;
+    // Restore the authoritative profile from GET /api/auth/me. The JWT
+    // payload carries no `role`, so identity must come from /me — and it
+    // must be RE-applied on every success (the old `prev ??` guard plus a
+    // one-shot JWT fallback with role:'' permanently hid the admin/super
+    // menus after a single failed /me: "consoles disappear after some time").
+    const loadMe = async () => {
+      try {
+        const res = await api.me();
+        if (cancelled || getToken() !== token) return;
+        attempt = 0;
+        setUser({
+          id: res.user.id,
+          email: res.user.email,
+          displayName: res.user.displayName || res.user.email,
+          // Belt-and-braces: derive the super role from stage flags even if
+          // an older backend returns the raw workspace_admin column.
+          role: res.user.isSuperAdmin
+            ? (res.user.superAdminStage === 2 ? 'super_admin_s2' : 'super_admin_s1')
+            : res.user.role,
+          accountId: res.account.id,
+          accountName: res.account.name,
+          plan: res.account.plan,
+        });
+      } catch (err: unknown) {
+        if (cancelled || getToken() !== token) return;
+        const status = (err as { status?: number })?.status;
+        if (status === 401) {
+          expireSession();
+          return;
         }
-      });
+        // Transient failure (deploy restart, network blip): retry with
+        // backoff instead of stranding a role-less zombie user. The shell
+        // shows its loading gate while !user, which is the honest state.
+        attempt += 1;
+        const delay = Math.min(30000, 1000 * Math.pow(3, attempt - 1));
+        timer = setTimeout(() => { void loadMe(); }, delay);
+      }
+    };
+    void loadMe();
+    // Refresh on focus: stage/role changes made elsewhere (another admin
+    // tab, impersonation exit in another window) take effect without
+    // needing a re-login.
+    const onFocus = () => { void loadMe(); };
+    window.addEventListener('focus', onFocus);
     return () => {
       cancelled = true;
+      if (timer) clearTimeout(timer);
+      window.removeEventListener('focus', onFocus);
     };
-  }, [token]);
+  }, [token, expireSession]);
 
   const login = useCallback(async (email: string, password: string, remember = true) => {
     setLoading(true);

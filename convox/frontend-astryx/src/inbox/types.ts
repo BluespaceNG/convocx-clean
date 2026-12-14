@@ -156,6 +156,8 @@ export interface MeResponse {
     displayName: string;
     role: string;
     roleLabel?: string;
+    isSuperAdmin?: boolean;
+    superAdminStage?: number | null;
     avatarUrl?: string | null;
   };
   account: {
