@@ -30,10 +30,19 @@ accountRouter.use(authMiddleware(true));
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 accountRouter.get('/', async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   const auth = req.auth!;
-  const limits = await getPlanLimits((req.app.locals.pg as Pool), auth.plan.tier);
+  const limits = await getPlanLimits((req.app.locals.pg as Pool), auth.plan.tier, auth.accountId);
 
   const createdAt = new Date(auth.createdAt);
-  const trialEndsAt = new Date(createdAt.getTime() + 14 * 24 * 60 * 60 * 1000).toISOString();
+  // Explicit trial end (super-admin adjustable) wins over created_at + 14d.
+  let explicitTrialEnd: string | null = null;
+  try {
+    const tr = await (req.app.locals.pg as Pool).query<{ trial_ends_at: string | null }>(
+      'SELECT trial_ends_at::text AS trial_ends_at FROM accounts WHERE id = $1',
+      [auth.accountId],
+    );
+    explicitTrialEnd = tr.rows[0]?.trial_ends_at ?? null;
+  } catch { /* column may lag a deploy */ }
+  const trialEndsAt = explicitTrialEnd ?? new Date(createdAt.getTime() + 14 * 24 * 60 * 60 * 1000).toISOString();
   const now = new Date();
   const isTrial = auth.plan.tier === 'starter' && !auth.subscriptionCode && now < new Date(trialEndsAt);
   const trialDaysLeft = isTrial
@@ -100,7 +109,7 @@ accountRouter.get('/limits', async (req: AuthenticatedRequest, res: Response): P
     );
     const usersUsed = userResult.rows[0]?.count ?? 0;
 
-    const limits = await getPlanLimits((req.app.locals.pg as Pool), auth.plan.tier);
+    const limits = await getPlanLimits((req.app.locals.pg as Pool), auth.plan.tier, auth.accountId);
 
     const deptResult = auth.workspaceId
       ? await pg.query<{ count: number }>('SELECT COUNT(*)::int AS count FROM teams WHERE workspace_id = $1', [auth.workspaceId])

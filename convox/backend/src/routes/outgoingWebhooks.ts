@@ -103,7 +103,7 @@ outgoingWebhooksRouter.post('/', async (req: AuthenticatedRequest, res: Response
     res.status(422).json({ error: 'Callback URL must start with http(s)://' });
     return;
   }
-  const planLimits = await getPlanLimits(pg as unknown as Pool, req.auth!.plan.tier);
+  const planLimits = await getPlanLimits(pg as unknown as Pool, req.auth!.plan.tier, req.auth!.accountId);
   if (!hasPlanFeature(planLimits, 'webhooks')) {
     res.status(402).json({ error: 'The \'webhooks\' feature is not included in your current plan. Upgrade your plan to use it.', code: 'FEATURE_NOT_INCLUDED', feature: 'webhooks' });
     return;
@@ -196,15 +196,79 @@ outgoingWebhooksRouter.get('/:id/deliveries', async (req: AuthenticatedRequest, 
       res.status(404).json({ error: 'Webhook not found' });
       return;
     }
-    const { rows } = await pg.query(
-      `SELECT id, event, status, response_code, error, attempt, created_at
-       FROM webhook_deliveries WHERE webhook_id = $1 ORDER BY created_at DESC LIMIT 20`,
-      [req.params.id],
-    );
+    const statusFilter = String(req.query.status ?? '');
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 50));
+    const { rows } = statusFilter === 'delivered' || statusFilter === 'failed'
+      ? await pg.query(
+          `SELECT id, event, status, response_code, response_body, error, attempt, payload, created_at
+           FROM webhook_deliveries WHERE webhook_id = $1 AND status = $2 ORDER BY created_at DESC LIMIT $3`,
+          [req.params.id, statusFilter, limit],
+        )
+      : await pg.query(
+          `SELECT id, event, status, response_code, response_body, error, attempt, payload, created_at
+           FROM webhook_deliveries WHERE webhook_id = $1 ORDER BY created_at DESC LIMIT $2`,
+          [req.params.id, limit],
+        );
     res.json({ deliveries: rows });
   } catch (err: unknown) {
     logger.error({ err }, 'Failed to list webhook deliveries');
     res.status(500).json({ error: 'Failed to list deliveries' });
+  }
+});
+
+// POST /:id/deliveries/:deliveryId/resend — re-send one stored payload to
+// the webhook URL (Mixpost WebhookDeliveries "Resend" parity). Single
+// attempt, recorded as a new delivery row with attempt = previous max + 1.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+outgoingWebhooksRouter.post('/:id/deliveries/:deliveryId/resend', async (req: AuthenticatedRequest, res: Response) => {
+  const pg: Db = req.db ?? (req.app.locals.pg as Pool);
+  try {
+    const wRes = await pg.query<OutgoingWebhookRow>(
+      'SELECT * FROM outgoing_webhooks WHERE id = $1 AND account_id = $2',
+      [req.params.id, req.auth!.accountId],
+    );
+    const w = wRes.rows[0];
+    if (!w) {
+      res.status(404).json({ error: 'Webhook not found' });
+      return;
+    }
+    const dRes = await pg.query<{ id: string; event: string; payload: string | null; attempt: number }>(
+      'SELECT id, event, payload, attempt FROM webhook_deliveries WHERE id = $1 AND webhook_id = $2',
+      [req.params.deliveryId, req.params.id],
+    );
+    const orig = dRes.rows[0];
+    if (!orig || !orig.payload) {
+      res.status(404).json({ error: 'Delivery not found (or payload unavailable)' });
+      return;
+    }
+    const headers: Record<string, string> = { 'Content-Type': w.content_type || 'application/json' };
+    if (w.secret) {
+      headers['X-ConvoCX-Signature'] = 'sha256=' + crypto.createHmac('sha256', w.secret).update(orig.payload).digest('hex');
+    }
+    let code: number | null = null;
+    let responseBody: string | null = null;
+    let error = '';
+    let ok = false;
+    try {
+      const fetchRes = await fetch(w.url, { method: w.method || 'POST', headers, body: orig.payload });
+      code = fetchRes.status;
+      try { responseBody = (await fetchRes.text()).slice(0, 4000); } catch { /* ignore */ }
+      if (fetchRes.ok) ok = true;
+      else error = `HTTP ${fetchRes.status}`;
+    } catch (err: unknown) {
+      error = err instanceof Error ? err.message : 'delivery failed';
+    }
+    const inserted = await pg.query<{ id: string; status: string; response_code: number | null; created_at: string }>(
+      `INSERT INTO webhook_deliveries (webhook_id, event, payload, status, response_code, response_body, error, attempt)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+       RETURNING id, status, response_code, created_at`,
+      [w.id, orig.event, orig.payload.slice(0, 20000), ok ? 'delivered' : 'failed', code, responseBody, error || null, (orig.attempt ?? 1) + 1],
+    );
+    logger.info({ webhookId: w.id, deliveryId: inserted.rows[0].id, ok }, 'Webhook delivery resent manually');
+    res.status(201).json({ delivery: inserted.rows[0] });
+  } catch (err: unknown) {
+    logger.error({ err }, 'Failed to resend webhook delivery');
+    res.status(500).json({ error: 'Failed to resend delivery' });
   }
 });
 
@@ -240,6 +304,7 @@ export async function dispatchWebhook(
     const body = JSON.stringify({ event, workspaceId, data: payload, timestamp: new Date().toISOString() });
     let lastError = '';
     let lastCode: number | null = null;
+    let lastResponseBody: string | null = null;
     let ok = false;
 
     for (let attempt = 1; attempt <= Math.max(1, w.max_attempts); attempt++) {
@@ -250,6 +315,7 @@ export async function dispatchWebhook(
         }
         const res = await fetch(w.url, { method: w.method || 'POST', headers, body });
         lastCode = res.status;
+        try { lastResponseBody = (await res.text()).slice(0, 4000); } catch { /* body unreadable */ }
         if (res.ok) {
           ok = true;
           lastError = '';
@@ -261,9 +327,9 @@ export async function dispatchWebhook(
       }
       try {
         await pool.query(
-          `INSERT INTO webhook_deliveries (webhook_id, event, payload, status, response_code, error, attempt)
-           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-          [w.id, event, body.slice(0, 20000), ok ? 'delivered' : 'failed', lastCode, lastError || null, attempt],
+          `INSERT INTO webhook_deliveries (webhook_id, event, payload, status, response_code, response_body, error, attempt)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+          [w.id, event, body.slice(0, 20000), ok ? 'delivered' : 'failed', lastCode, lastResponseBody, lastError || null, attempt],
         );
       } catch {
         // delivery log is best-effort

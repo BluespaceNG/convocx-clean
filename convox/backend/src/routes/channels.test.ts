@@ -360,6 +360,7 @@ describe('POST /api/channels', () => {
   it('returns 201 for whatsapp with valid credentials', async () => {
     queryMock
       .mockResolvedValueOnce({ rows: [{}] }) // plan-limits lookup
+      .mockResolvedValueOnce({ rows: [{ limits_override: {}, ai_credits_grant: 0 }] }) // account override lookup
       .mockResolvedValueOnce({ rows: [{ count: 0 }] })
       .mockResolvedValueOnce({ rows: [channelRow({ name: 'WhatsApp Channel', platform: 'whatsapp' })] });
 
@@ -376,6 +377,7 @@ describe('POST /api/channels', () => {
   it('returns 201 for website without credentials', async () => {
     queryMock
       .mockResolvedValueOnce({ rows: [{}] }) // plan-limits lookup
+      .mockResolvedValueOnce({ rows: [{ limits_override: {}, ai_credits_grant: 0 }] }) // account override lookup
       .mockResolvedValueOnce({ rows: [{ count: 0 }] })
       .mockResolvedValueOnce({ rows: [channelRow({ name: 'Web Widget', platform: 'website', credentials: null, portal_inbox_id: null, connection_status: 'disconnected' })] });
 
@@ -396,6 +398,7 @@ describe('POST /api/channels', () => {
     });
     queryMock
       .mockResolvedValueOnce({ rows: [{}] }) // plan-limits lookup (defaults: starter channels=1)
+      .mockResolvedValueOnce({ rows: [{ limits_override: {}, ai_credits_grant: 0 }] }) // account override lookup
       .mockResolvedValueOnce({ rows: [{ count: 1 }] });
 
     const res = await request(app).post('/api/channels').send({ name: 'Test', platform: 'whatsapp', credentials: validWhatsappCredentials });
