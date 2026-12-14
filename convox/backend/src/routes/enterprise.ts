@@ -17,8 +17,10 @@ import { logger } from '../config/logger';
 import { authMiddleware } from '../middleware/auth';
 import { ensureDefaultWorkspace } from '../services/workspaceProvision';
 import { getPlanLimits, invalidatePlanLimitsCache } from '../services/planLimits';
+import { recordTrialUsage } from '../services/trialUsage';
 import { getMixpostWorkspacePlan, syncPlanToMixpost } from '../services/mixpostPlanSync';
 import { getAiCreditsUsed } from '../services/aiCredits';
+import { getStorageUsedBytes } from '../services/storageUsage';
 
 export const enterpriseRouter: Router = Router();
 
@@ -104,6 +106,31 @@ enterpriseRouter.get('/overview', async (req: AuthenticatedRequest, res: Respons
     if (!process.env.SMTP_HOST) warnings.push('System email (SMTP) is not configured');
     if (!process.env.S3_BUCKET && !process.env.AWS_S3_BUCKET) warnings.push('Object storage (S3) is not configured');
 
+    const subCounts = await pg.query<{ past_due: number; canceled: number }>(
+      `SELECT
+         COUNT(*) FILTER (WHERE plan_status = 'past_due')::int AS past_due,
+         COUNT(*) FILTER (WHERE plan_status = 'canceled')::int AS canceled
+       FROM accounts`,
+    );
+    const pastDueCount = subCounts.rows[0]?.past_due ?? 0;
+    const trialsEndingSoon = await pg.query<{ count: number }>(
+      `SELECT COUNT(*)::int AS count FROM accounts
+       WHERE subscription_code IS NULL AND (
+         (trial_ends_at IS NOT NULL AND trial_ends_at > NOW() AND trial_ends_at <= NOW() + INTERVAL '7 days')
+         OR (trial_ends_at IS NULL AND COALESCE(plan, 'starter') = 'starter'
+             AND created_at > NOW() - INTERVAL '14 days' AND created_at <= NOW() - INTERVAL '7 days')
+       )`,
+    ).catch(() => ({ rows: [{ count: 0 }] }));
+    const failedDeliveries = await pg.query<{ count: number }>(
+      `SELECT COUNT(*)::int AS count FROM webhook_deliveries
+       WHERE status = 'failed' AND created_at > NOW() - INTERVAL '24 hours'`,
+    ).catch(() => ({ rows: [{ count: 0 }] }));
+    const attention: Array<{ key: string; label: string; count: number; section: string }> = [];
+    if (pastDueCount > 0) attention.push({ key: 'past-due', label: 'workspaces past due', count: pastDueCount, section: 'workspaces' });
+    if ((trialsEndingSoon.rows[0]?.count ?? 0) > 0) attention.push({ key: 'trials-ending', label: 'trials ending within 7 days', count: trialsEndingSoon.rows[0].count, section: 'workspaces' });
+    if (disconnectedCount > 0) attention.push({ key: 'disconnected', label: 'disconnected channels', count: disconnectedCount, section: 'health' });
+    if ((failedDeliveries.rows[0]?.count ?? 0) > 0) attention.push({ key: 'failed-deliveries', label: 'failed webhook deliveries (24h)', count: failedDeliveries.rows[0].count, section: 'health' });
+
     res.json({
       users: users.rows[0]?.count ?? 0,
       workspaces: workspaces.rows[0]?.count ?? 0,
@@ -112,8 +139,9 @@ enterpriseRouter.get('/overview', async (req: AuthenticatedRequest, res: Respons
       arr: mrr * 12,
       payingCustomers: byPlan.filter((p) => p.tier !== 'starter').reduce((s, p) => s + p.count, 0),
       activeTrials: trials.rows[0]?.count ?? 0,
-      pastDue: 0,
-      canceling: 0,
+      pastDue: pastDueCount,
+      canceling: subCounts.rows[0]?.canceled ?? 0,
+      attention,
       byPlan,
       usersChart: usersChart.rows,
       workspacesChart: wsChart.rows,
@@ -348,11 +376,36 @@ enterpriseRouter.get('/workspaces', async (req: AuthenticatedRequest, res: Respo
     const { page, perPage, offset } = paging(req);
     const q = String(req.query.q ?? '').trim();
     const plan = String(req.query.plan ?? '').trim();
+    const statusTab = String(req.query.statusTab ?? '').trim();
     const where: string[] = [];
     const params: unknown[] = [];
     if (q) { params.push(`%${q}%`); where.push(`a.name ILIKE $${params.length}`); }
     if (plan) { params.push(plan); where.push(`COALESCE(a.plan, 'starter') = $${params.length}`); }
+    const TRIAL_SQL = `(a.trial_ends_at > NOW() OR (a.trial_ends_at IS NULL AND COALESCE(a.plan, 'starter') = 'starter' AND a.subscription_code IS NULL AND a.created_at > NOW() - INTERVAL '14 days'))`;
+    if (statusTab === 'paying') where.push(`a.subscription_code IS NOT NULL AND a.plan_status = 'active'`);
+    else if (statusTab === 'active') where.push(`a.plan_status = 'active'`);
+    else if (statusTab === 'trialing') where.push(`a.subscription_code IS NULL AND ${TRIAL_SQL}`);
+    else if (statusTab === 'past_due') where.push(`a.plan_status = 'past_due'`);
+    else if (statusTab === 'canceled') where.push(`a.plan_status = 'canceled'`);
     const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+    // Tab counts over the q/plan-filtered set (one round trip, FILTER clauses).
+    const baseWhere: string[] = [];
+    const baseParams: unknown[] = [];
+    if (q) { baseParams.push(`%${q}%`); baseWhere.push(`a.name ILIKE $${baseParams.length}`); }
+    if (plan) { baseParams.push(plan); baseWhere.push(`COALESCE(a.plan, 'starter') = $${baseParams.length}`); }
+    const baseSql = baseWhere.length ? `WHERE ${baseWhere.join(' AND ')}` : '';
+    const countsRes = await pg.query<{ all: number; paying: number; active: number; trialing: number; past_due: number; canceled: number }>(
+      `SELECT
+         COUNT(*)::int AS all,
+         COUNT(*) FILTER (WHERE a.subscription_code IS NOT NULL AND a.plan_status = 'active')::int AS paying,
+         COUNT(*) FILTER (WHERE a.plan_status = 'active')::int AS active,
+         COUNT(*) FILTER (WHERE a.subscription_code IS NULL AND ${TRIAL_SQL})::int AS trialing,
+         COUNT(*) FILTER (WHERE a.plan_status = 'past_due')::int AS past_due,
+         COUNT(*) FILTER (WHERE a.plan_status = 'canceled')::int AS canceled
+       FROM accounts a ${baseSql}`,
+      baseParams,
+    );
+    const statusCounts = countsRes.rows[0] ?? { all: 0, paying: 0, active: 0, trialing: 0, past_due: 0, canceled: 0 };
     const totalRes = await pg.query<{ count: number }>(
       `SELECT COUNT(*)::int AS count FROM accounts a ${whereSql}`,
       params,
@@ -371,7 +424,7 @@ enterpriseRouter.get('/workspaces', async (req: AuthenticatedRequest, res: Respo
         id: r.id, name: r.name, plan: r.plan, planStatus: r.plan_status,
         owner: r.owner, channels: r.channels, createdAt: r.created_at,
       })),
-      total, page, perPage,
+      total, page, perPage, statusCounts,
     });
   } catch (err: unknown) {
     logger.error({ err }, 'Failed to list enterprise workspaces');
@@ -394,13 +447,20 @@ enterpriseRouter.post('/workspaces', async (req: AuthenticatedRequest, res: Resp
     );
     const provisionedWorkspaceId = await ensureDefaultWorkspace(pg, rows[0].id, rows[0].name);
     // Attach the owner if the email exists (enterprise-created workspace).
+    let trialEligible: boolean | null = null;
     if (ownerEmail) {
       const owner = await pg.query<{ id: string }>('SELECT id FROM users WHERE email = $1', [String(ownerEmail).toLowerCase().trim()]);
       if (owner.rows[0]) {
         await pg.query('UPDATE users SET account_id = $2, workspace_id = $3 WHERE id = $1', [owner.rows[0].id, rows[0].id, provisionedWorkspaceId]);
+        // One trial per owner: a repeat owner gets this workspace with its
+        // trial already ended (trial_ends_at in the past).
+        trialEligible = await recordTrialUsage(pg, owner.rows[0].id, rows[0].id);
+        if (!trialEligible) {
+          await pg.query("UPDATE accounts SET trial_ends_at = NOW() - INTERVAL '1 second' WHERE id = $1", [rows[0].id]);
+        }
       }
     }
-    res.status(201).json({ workspace: rows[0] });
+    res.status(201).json({ workspace: rows[0], trialEligible });
   } catch (err: unknown) {
     logger.error({ err }, 'Failed to create enterprise workspace');
     res.status(500).json({ error: 'Failed to create workspace' });
@@ -850,7 +910,7 @@ enterpriseRouter.get('/workspaces/:id', async (req: AuthenticatedRequest, res: R
       [req.params.id],
     );
     const planLimits = await getPlanLimits(pg, ws.rows[0].plan, req.params.id);
-    const extraUsage = { departments: 0, templates: 0, aiCredits: 0 };
+    const extraUsage = { departments: 0, templates: 0, aiCredits: 0, storageMb: 0 };
     try {
       const wsIdForUsage = ws.rows[0].workspace_id ?? null;
       if (wsIdForUsage) {
@@ -858,6 +918,7 @@ enterpriseRouter.get('/workspaces/:id', async (req: AuthenticatedRequest, res: R
           'SELECT COUNT(*)::int AS count FROM teams WHERE workspace_id = $1', [wsIdForUsage],
         )).rows[0]?.count ?? 0;
         extraUsage.aiCredits = await getAiCreditsUsed(pg, wsIdForUsage);
+        extraUsage.storageMb = Math.round((await getStorageUsedBytes(pg, req.params.id, wsIdForUsage)) / 1_000_000);
       }
       extraUsage.templates = (await pg.query<{ count: number }>(
         'SELECT COUNT(*)::int AS count FROM message_templates WHERE account_id = $1', [req.params.id],
@@ -894,6 +955,7 @@ enterpriseRouter.get('/workspaces/:id', async (req: AuthenticatedRequest, res: R
         departments: { used: extraUsage.departments, limit: planLimits.departments },
         templates: { used: extraUsage.templates, limit: planLimits.templates },
         aiCredits: { used: extraUsage.aiCredits, limit: planLimits.aiCredits },
+        storageMb: { used: extraUsage.storageMb, limit: planLimits.storageMb },
       },
       receipts: receipts.rows,
     });
@@ -909,11 +971,20 @@ enterpriseRouter.get('/workspaces/:id', async (req: AuthenticatedRequest, res: R
 enterpriseRouter.get('/receipts', async (req: AuthenticatedRequest, res: Response) => {
   const pg = req.app.locals.pg as Pool;
   try {
-    const { rows } = await pg.query<{ id: string; invoice_number: string; account_name: string | null; amount: string; tax: string; currency: string; billing_date: string }>(
-      `SELECT r.id, r.invoice_number, a.name AS account_name, r.amount::text, r.tax::text, r.currency, r.billing_date::text
-       FROM enterprise_receipts r LEFT JOIN accounts a ON a.id = r.account_id
-       ORDER BY r.billing_date DESC, r.created_at DESC LIMIT 200`,
-    );
+    const q = String(req.query.q ?? '').trim();
+    const { rows } = q
+      ? await pg.query<{ id: string; invoice_number: string; account_name: string | null; amount: string; tax: string; currency: string; billing_date: string }>(
+          `SELECT r.id, r.invoice_number, a.name AS account_name, r.amount::text, r.tax::text, r.currency, r.billing_date::text
+           FROM enterprise_receipts r LEFT JOIN accounts a ON a.id = r.account_id
+           WHERE r.invoice_number ILIKE $1
+           ORDER BY r.billing_date DESC, r.created_at DESC LIMIT 200`,
+          [`%${q}%`],
+        )
+      : await pg.query<{ id: string; invoice_number: string; account_name: string | null; amount: string; tax: string; currency: string; billing_date: string }>(
+          `SELECT r.id, r.invoice_number, a.name AS account_name, r.amount::text, r.tax::text, r.currency, r.billing_date::text
+           FROM enterprise_receipts r LEFT JOIN accounts a ON a.id = r.account_id
+           ORDER BY r.billing_date DESC, r.created_at DESC LIMIT 200`,
+        );
     res.json({
       receipts: rows.map((r) => ({ id: r.id, invoiceNumber: r.invoice_number, workspace: r.account_name, amount: Number(r.amount), tax: Number(r.tax), currency: r.currency, billingDate: r.billing_date })),
     });
@@ -972,6 +1043,58 @@ enterpriseRouter.get('/receipts/:id', async (req: AuthenticatedRequest, res: Res
   }
 });
 
+// GET /receipts/:id/pdf — downloadable PDF receipt (Mixpost DownloadReceipt parity).
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+enterpriseRouter.get('/receipts/:id/pdf', async (req: AuthenticatedRequest, res: Response) => {
+  const pg = req.app.locals.pg as Pool;
+  try {
+    const { rows } = await pg.query<{
+      invoice_number: string; amount: string; tax: string; currency: string; billing_date: string;
+      account_name: string | null; owner_name: string | null; owner_email: string | null;
+    }>(
+      `SELECT r.invoice_number, r.amount::text, r.tax::text, r.currency, r.billing_date::text,
+              a.name AS account_name, u.display_name AS owner_name, u.email AS owner_email
+       FROM enterprise_receipts r
+       LEFT JOIN accounts a ON a.id = r.account_id
+       LEFT JOIN users u ON u.id = (SELECT u2.id FROM users u2 WHERE u2.account_id = a.id ORDER BY u2.created_at ASC LIMIT 1)
+       WHERE r.id = $1`,
+      [req.params.id],
+    );
+    const r = rows[0];
+    if (!r) {
+      res.status(404).json({ error: 'Receipt not found' });
+      return;
+    }
+    const PDFDocument = (await import('pdfkit')).default;
+    const amount = Number(r.amount);
+    const tax = Number(r.tax);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="receipt-${r.invoice_number}.pdf"`);
+    const doc = new PDFDocument({ size: 'A4', margin: 56 });
+    doc.pipe(res);
+    doc.fontSize(20).text('Receipt', { align: 'left' });
+    doc.moveDown();
+    doc.fontSize(11);
+    const line = (label: string, value: string) => {
+      doc.font('Helvetica-Bold').text(label, { continued: true }).font('Helvetica').text(`  ${value}`);
+    };
+    line('Invoice', r.invoice_number);
+    line('Workspace', r.account_name ?? '—');
+    if (r.owner_name) line('Customer', `${r.owner_name} (${r.owner_email ?? ''})`);
+    line('Billing date', new Date(r.billing_date).toLocaleDateString());
+    doc.moveDown();
+    line('Subtotal', `${r.currency} ${(amount - tax).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
+    line('Tax', `${r.currency} ${tax.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
+    line('Total', `${r.currency} ${amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
+    doc.moveDown();
+    doc.fontSize(9).fillColor('#666666').text('ConvoCX — Bluespace Marketing and Technologies LTD');
+    doc.end();
+  } catch (err: unknown) {
+    logger.error({ err }, 'Failed to generate receipt PDF');
+    if (!res.headersSent) res.status(500).json({ error: 'Failed to generate receipt PDF' });
+  }
+});
+
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 enterpriseRouter.delete('/receipts/:id', async (req: AuthenticatedRequest, res: Response) => {
   const pg = req.app.locals.pg as Pool;
@@ -995,16 +1118,16 @@ enterpriseRouter.get('/plans', async (req: AuthenticatedRequest, res: Response) 
   const pg = req.app.locals.pg as Pool;
   try {
     const { rows } = await pg.query(
-      'SELECT tier, name, monthly::text, yearly::text, currency, active, recommended, sort_order, limits FROM enterprise_plans ORDER BY sort_order ASC, name ASC',
+      'SELECT tier, name, monthly::text, yearly::text, currency, active, recommended, sort_order, limits, monthly_discount_percent, monthly_discount_code, yearly_discount_percent, yearly_discount_code FROM enterprise_plans ORDER BY sort_order ASC, name ASC',
     );
     // Always surface the four canonical tiers so their limits are editable
     // even before an admin creates a DB override row (builtin:true rows are
     // saved via POST upsert; limits default to PLAN_LIMITS, null = unlimited).
     const BUILTINS: Record<string, { name: string; monthly: number; yearly: number; limits: Record<string, number | null> }> = {
-      starter: { name: 'Starter', monthly: 0, yearly: 0, limits: { channels: 1, users: 1, conversationsPerDay: 50, departments: 1, templates: 10, aiCredits: 0 } },
-      growth: { name: 'Growth', monthly: 7900, yearly: 79000, limits: { channels: 5, users: 5, conversationsPerDay: 500, departments: 10, templates: 100, aiCredits: 300 } },
-      business: { name: 'Business', monthly: 19500, yearly: 195000, limits: { channels: null, users: null, conversationsPerDay: null, departments: null, templates: null, aiCredits: null } },
-      unlimited: { name: 'Unlimited', monthly: 0, yearly: 0, limits: { channels: null, users: null, conversationsPerDay: null, departments: null, templates: null, aiCredits: null } },
+      starter: { name: 'Starter', monthly: 0, yearly: 0, limits: { channels: 1, users: 1, conversationsPerDay: 50, departments: 1, templates: 10, aiCredits: 0, storageMb: 500 } },
+      growth: { name: 'Growth', monthly: 7900, yearly: 79000, limits: { channels: 5, users: 5, conversationsPerDay: 500, departments: 10, templates: 100, aiCredits: 300, storageMb: 2048 } },
+      business: { name: 'Business', monthly: 19500, yearly: 195000, limits: { channels: null, users: null, conversationsPerDay: null, departments: null, templates: null, aiCredits: null, storageMb: null } },
+      unlimited: { name: 'Unlimited', monthly: 0, yearly: 0, limits: { channels: null, users: null, conversationsPerDay: null, departments: null, templates: null, aiCredits: null, storageMb: null } },
     };
     const seen = new Set(rows.map((r: { tier: string }) => r.tier));
     const plans = [...rows];
@@ -1013,6 +1136,7 @@ enterpriseRouter.get('/plans', async (req: AuthenticatedRequest, res: Response) 
         plans.push({
           tier, name: b.name, monthly: String(b.monthly), yearly: String(b.yearly),
           currency: 'NGN', active: true, recommended: false, sort_order: 99, limits: b.limits, builtin: true,
+          monthly_discount_percent: null, monthly_discount_code: null, yearly_discount_percent: null, yearly_discount_code: null,
         });
       }
     }
@@ -1026,18 +1150,30 @@ enterpriseRouter.get('/plans', async (req: AuthenticatedRequest, res: Response) 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 enterpriseRouter.post('/plans', async (req: AuthenticatedRequest, res: Response) => {
   const pg = req.app.locals.pg as Pool;
-  const { tier, name, monthly, yearly, active = true, recommended = false, sortOrder = 0, limits } = req.body as Record<string, unknown>;
+  const { tier, name, monthly, yearly, active = true, recommended = false, sortOrder = 0, limits, monthlyDiscountPercent, monthlyDiscountCode, yearlyDiscountPercent, yearlyDiscountCode } = req.body as Record<string, unknown>;
   if (!tier || !name) {
     res.status(422).json({ error: 'Tier and name are required' });
     return;
   }
   try {
+    const clampPct = (v: unknown): number | null => {
+      if (v === null || v === undefined || v === '') return null;
+      const n = Number(v);
+      return Number.isFinite(n) ? Math.min(100, Math.max(0, Math.trunc(n))) : null;
+    };
     const { rows } = await pg.query<{ tier: string }>(
-      `INSERT INTO enterprise_plans (tier, name, monthly, yearly, active, recommended, sort_order, limits)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)
-       ON CONFLICT (tier) DO UPDATE SET name = $2, monthly = $3, yearly = $4, active = $5, recommended = $6, sort_order = $7, limits = COALESCE(enterprise_plans.limits, '{}'::jsonb) || $8::jsonb, updated_at = NOW()
+      `INSERT INTO enterprise_plans (tier, name, monthly, yearly, active, recommended, sort_order, limits, monthly_discount_percent, monthly_discount_code, yearly_discount_percent, yearly_discount_code)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10, $11, $12)
+       ON CONFLICT (tier) DO UPDATE SET name = $2, monthly = $3, yearly = $4, active = $5, recommended = $6, sort_order = $7, limits = COALESCE(enterprise_plans.limits, '{}'::jsonb) || $8::jsonb,
+         monthly_discount_percent = COALESCE($9, enterprise_plans.monthly_discount_percent),
+         monthly_discount_code = COALESCE($10, enterprise_plans.monthly_discount_code),
+         yearly_discount_percent = COALESCE($11, enterprise_plans.yearly_discount_percent),
+         yearly_discount_code = COALESCE($12, enterprise_plans.yearly_discount_code),
+         updated_at = NOW()
        RETURNING tier`,
-      [String(tier).toLowerCase().replace(/[^a-z0-9_]/g, '_').slice(0, 30), String(name).slice(0, 60), Number(monthly ?? 0), Number(yearly ?? 0), !!active, !!recommended, Number(sortOrder ?? 0), JSON.stringify(limits ?? {})],
+      [String(tier).toLowerCase().replace(/[^a-z0-9_]/g, '_').slice(0, 30), String(name).slice(0, 60), Number(monthly ?? 0), Number(yearly ?? 0), !!active, !!recommended, Number(sortOrder ?? 0), JSON.stringify(limits ?? {}),
+       clampPct(monthlyDiscountPercent), monthlyDiscountCode ? String(monthlyDiscountCode).slice(0, 100) : null,
+       clampPct(yearlyDiscountPercent), yearlyDiscountCode ? String(yearlyDiscountCode).slice(0, 100) : null],
     );
     invalidatePlanLimitsCache();
     logger.info({ tier: rows[0].tier, by: req.auth!.userId }, 'Enterprise plan upserted');
@@ -1051,7 +1187,7 @@ enterpriseRouter.post('/plans', async (req: AuthenticatedRequest, res: Response)
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 enterpriseRouter.patch('/plans/:tier', async (req: AuthenticatedRequest, res: Response) => {
   const pg = req.app.locals.pg as Pool;
-  const { active, recommended, monthly, yearly, limits } = req.body as Record<string, unknown>;
+  const { active, recommended, monthly, yearly, limits, monthlyDiscountPercent, monthlyDiscountCode, yearlyDiscountPercent, yearlyDiscountCode } = req.body as Record<string, unknown>;
   try {
     const sets: string[] = ['updated_at = NOW()'];
     const values: unknown[] = [];
@@ -1061,6 +1197,15 @@ enterpriseRouter.patch('/plans/:tier', async (req: AuthenticatedRequest, res: Re
     if (monthly !== undefined) { sets.push(`monthly = $${i++}`); values.push(Number(monthly)); }
     if (yearly !== undefined) { sets.push(`yearly = $${i++}`); values.push(Number(yearly)); }
     if (limits !== undefined) { sets.push(`limits = COALESCE(limits, '{}'::jsonb) || $${i++}::jsonb`); values.push(JSON.stringify(limits ?? {})); }
+    const clampPct = (v: unknown): number | null => {
+      if (v === null || v === undefined || v === '') return null;
+      const n = Number(v);
+      return Number.isFinite(n) ? Math.min(100, Math.max(0, Math.trunc(n))) : null;
+    };
+    if (monthlyDiscountPercent !== undefined) { sets.push(`monthly_discount_percent = $${i++}`); values.push(clampPct(monthlyDiscountPercent)); }
+    if (monthlyDiscountCode !== undefined) { sets.push(`monthly_discount_code = $${i++}`); values.push(monthlyDiscountCode ? String(monthlyDiscountCode).slice(0, 100) : null); }
+    if (yearlyDiscountPercent !== undefined) { sets.push(`yearly_discount_percent = $${i++}`); values.push(clampPct(yearlyDiscountPercent)); }
+    if (yearlyDiscountCode !== undefined) { sets.push(`yearly_discount_code = $${i++}`); values.push(yearlyDiscountCode ? String(yearlyDiscountCode).slice(0, 100) : null); }
     values.push(req.params.tier);
     const { rowCount } = await pg.query(
       `UPDATE enterprise_plans SET ${sets.join(', ')} WHERE tier = $${i++}`,

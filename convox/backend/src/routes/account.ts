@@ -4,6 +4,7 @@ import { authMiddleware } from '../middleware/auth';
 import { AuthenticatedRequest } from '../middleware/types';
 import { getPlanLimits } from '../services/planLimits';
 import { getAiCreditsUsed } from '../services/aiCredits';
+import { getStorageUsedBytes } from '../services/storageUsage';
 import { logger } from '../config/logger';
 import type { Db } from '../services/conversations';
 
@@ -72,6 +73,7 @@ accountRouter.get('/', async (req: AuthenticatedRequest, res: Response): Promise
       departments: limits.departments,
       templates: limits.templates,
       aiCredits: limits.aiCredits,
+      storageMb: limits.storageMb,
       features: limits.features,
     },
     trial: isTrial ? { endsAt: trialEndsAt, daysLeft: trialDaysLeft } : null,
@@ -128,6 +130,7 @@ accountRouter.get('/limits', async (req: AuthenticatedRequest, res: Response): P
       departments: { used: deptResult.rows[0]?.count ?? 0, limit: limits.departments },
       templates: { used: tplResult.rows[0]?.count ?? 0, limit: limits.templates },
       aiCredits: { used: await getAiCreditsUsed((req.app.locals.pg as Pool), auth.workspaceId), limit: limits.aiCredits },
+      storageMb: { used: Math.round((await getStorageUsedBytes((req.app.locals.pg as Pool), auth.accountId, auth.workspaceId)) / 1_000_000), limit: limits.storageMb },
     });
   } catch (err) {
     logger.error({ err }, 'Failed to fetch plan limits');

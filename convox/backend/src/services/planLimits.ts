@@ -49,7 +49,7 @@ export function hasPlanFeature(limits: PlanLimits, feature: string): boolean {
   return Array.isArray(limits.features) && limits.features.includes(feature);
 }
 
-const NUMERIC_KEYS = ['channels', 'users', 'conversationsPerDay', 'departments', 'templates', 'aiCredits'] as const;
+const NUMERIC_KEYS = ['channels', 'users', 'conversationsPerDay', 'departments', 'templates', 'aiCredits', 'storageMb'] as const;
 
 /**
  * Account-aware limits: plan-tier stored limits, then the workspace's
@@ -84,6 +84,7 @@ export async function getPlanLimits(pg: Pool, tier: string, accountId?: string |
         departments: normalizeLimit(stored.departments, defaults.departments),
         templates: normalizeLimit(stored.templates, defaults.templates),
         aiCredits: normalizeLimit(stored.aiCredits, defaults.aiCredits),
+      storageMb: normalizeLimit(stored.storageMb, defaults.storageMb),
         features: Array.isArray(stored.features)
           ? (stored.features as unknown[]).filter((f): f is string => typeof f === 'string')
           : defaults.features,

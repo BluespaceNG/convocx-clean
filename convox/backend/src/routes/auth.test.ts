@@ -183,6 +183,7 @@ describe('POST /api/auth/register', () => {
       .mockResolvedValueOnce({
         rows: [{ id: 'user-1', email: 'new@test.com', display_name: 'TestCo', role: 'workspace_admin' }],
       })
+      .mockResolvedValueOnce({ rows: [{ user_id: 'user-1' }] }) // trial_usages insert
       .mockResolvedValueOnce({}); // COMMIT
     // getUserRbac queries
     queryMock
@@ -230,6 +231,7 @@ describe('POST /api/auth/register', () => {
       departments: 1,
       templates: 10,
       aiCredits: 0,
+      storageMb: 500,
       features: ['unified_inbox'],
     });
   });
@@ -355,6 +357,7 @@ describe('POST /api/auth/login', () => {
       departments: 10,
       templates: 100,
       aiCredits: 300,
+      storageMb: 2048,
       features: ['unified_inbox', 'analytics', 'canned_responses', 'webhooks', 'csat', 'campaigns', 'ai_assist'],
     });
   });

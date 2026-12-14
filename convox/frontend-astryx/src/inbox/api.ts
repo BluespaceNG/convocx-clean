@@ -908,6 +908,7 @@ export const api = {
     workspacesChart: { day: string; count: number }[];
     disconnectedChannels: number;
     warnings: string[];
+    attention?: Array<{ key: string; label: string; count: number; section: string }>;
   }> {
     return request('/api/enterprise/overview');
   },
@@ -943,10 +944,11 @@ export const api = {
     return request('/api/enterprise/users', { method: 'POST', body: JSON.stringify(payload) });
   },
 
-  enterpriseWorkspaces(params?: { q?: string; plan?: string; page?: number; perPage?: number }): Promise<{ workspaces: { id: string; name: string; plan: string; planStatus?: string; owner?: string | null; channels: number; createdAt: string }[]; total?: number; page?: number; perPage?: number }> {
+  enterpriseWorkspaces(params?: { q?: string; plan?: string; statusTab?: string; page?: number; perPage?: number }): Promise<{ workspaces: { id: string; name: string; plan: string; planStatus?: string; owner?: string | null; channels: number; createdAt: string }[]; total?: number; page?: number; perPage?: number; statusCounts?: { all: number; paying: number; active: number; trialing: number; past_due: number; canceled: number } }> {
     const qs = new URLSearchParams();
     if (params?.q) qs.set('q', params.q);
     if (params?.plan) qs.set('plan', params.plan);
+    if (params?.statusTab) qs.set('statusTab', params.statusTab);
     if (params?.page) qs.set('page', String(params.page));
     if (params?.perPage) qs.set('perPage', String(params.perPage));
     const s = qs.toString();
@@ -1028,8 +1030,38 @@ export const api = {
     return request(`/api/enterprise/workspaces/${encodeURIComponent(id)}`);
   },
 
-  enterpriseReceipts(): Promise<{ receipts: { id: string; invoiceNumber: string; workspace?: string | null; amount: number; tax: number; currency: string; billingDate: string }[] }> {
-    return request('/api/enterprise/receipts');
+  enterpriseReceipts(q?: string): Promise<{ receipts: { id: string; invoiceNumber: string; workspace?: string | null; amount: number; tax: number; currency: string; billingDate: string }[] }> {
+    return request(`/api/enterprise/receipts${q ? `?q=${encodeURIComponent(q)}` : ''}`);
+  },
+
+  /** Download a receipt PDF (authed fetch -> blob -> anchor download). */
+  async enterpriseReceiptPdf(id: string, invoiceNumber: string): Promise<void> {
+    const token = getToken();
+    const res = await fetch(`/api/enterprise/receipts/${encodeURIComponent(id)}/pdf`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) throw new ApiError('Failed to download receipt PDF', res.status);
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `receipt-${invoiceNumber}.pdf`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
+
+  // ── RBAC matrix (Admin Console) ──────────────────────────────────────
+  listRbacRoles(): Promise<{ roles: Array<{ key: string; name: string; description: string | null; scope: string; isSystem: boolean; permissions: Array<{ key: string; name: string; category: string; enabled: boolean }> }> }> {
+    return request('/api/rbac/roles');
+  },
+
+  setRbacPermission(roleKey: string, permissionKey: string, enabled: boolean): Promise<{ updated: boolean }> {
+    return request(`/api/rbac/roles/${encodeURIComponent(roleKey)}/permissions/${encodeURIComponent(permissionKey)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ enabled }),
+    });
   },
 
   enterpriseCreateReceipt(payload: { invoiceNumber: string; accountId?: string; planLabel?: string; amount: number; tax?: number; currency?: string; billingDate?: string }): Promise<{ receipt: { id: string } }> {
@@ -1040,15 +1072,15 @@ export const api = {
     return request(`/api/enterprise/receipts/${encodeURIComponent(id)}`, { method: 'DELETE' });
   },
 
-  enterprisePlans(): Promise<{ plans: { tier: string; name: string; monthly: string; yearly: string; currency: string; active: boolean; recommended: boolean; sort_order: number; limits?: { channels?: number | null; users?: number | null; conversationsPerDay?: number | null; departments?: number | null; templates?: number | null; aiCredits?: number | null; features?: string[] } | null; builtin?: boolean }[] }> {
+  enterprisePlans(): Promise<{ plans: { tier: string; name: string; monthly: string; yearly: string; currency: string; active: boolean; recommended: boolean; sort_order: number; limits?: { channels?: number | null; users?: number | null; conversationsPerDay?: number | null; departments?: number | null; templates?: number | null; aiCredits?: number | null; storageMb?: number | null; features?: string[] } | null; builtin?: boolean; monthly_discount_percent?: number | null; monthly_discount_code?: string | null; yearly_discount_percent?: number | null; yearly_discount_code?: string | null }[] }> {
     return request('/api/enterprise/plans');
   },
 
-  enterpriseUpsertPlan(payload: { tier: string; name: string; monthly?: number; yearly?: number; active?: boolean; recommended?: boolean; sortOrder?: number; limits?: { channels?: number | null; users?: number | null; conversationsPerDay?: number | null; departments?: number | null; templates?: number | null; aiCredits?: number | null; features?: string[] } }): Promise<{ plan: { tier: string } }> {
+  enterpriseUpsertPlan(payload: { tier: string; name: string; monthly?: number; yearly?: number; active?: boolean; recommended?: boolean; sortOrder?: number; limits?: { channels?: number | null; users?: number | null; conversationsPerDay?: number | null; departments?: number | null; templates?: number | null; aiCredits?: number | null; storageMb?: number | null; features?: string[] }; monthlyDiscountPercent?: number | null; monthlyDiscountCode?: string | null; yearlyDiscountPercent?: number | null; yearlyDiscountCode?: string | null }): Promise<{ plan: { tier: string } }> {
     return request('/api/enterprise/plans', { method: 'POST', body: JSON.stringify(payload) });
   },
 
-  enterpriseUpdatePlan(tier: string, patch: { active?: boolean; recommended?: boolean; monthly?: number; yearly?: number; limits?: { channels?: number | null; users?: number | null; conversationsPerDay?: number | null; departments?: number | null; templates?: number | null; aiCredits?: number | null; features?: string[] } }): Promise<{ updated: boolean }> {
+  enterpriseUpdatePlan(tier: string, patch: { active?: boolean; recommended?: boolean; monthly?: number; yearly?: number; limits?: { channels?: number | null; users?: number | null; conversationsPerDay?: number | null; departments?: number | null; templates?: number | null; aiCredits?: number | null; storageMb?: number | null; features?: string[] }; monthlyDiscountPercent?: number | null; monthlyDiscountCode?: string | null; yearlyDiscountPercent?: number | null; yearlyDiscountCode?: string | null }): Promise<{ updated: boolean }> {
     return request(`/api/enterprise/plans/${encodeURIComponent(tier)}`, {
       method: 'PATCH',
       body: JSON.stringify(patch),

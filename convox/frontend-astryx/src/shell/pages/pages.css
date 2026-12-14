@@ -3210,3 +3210,15 @@
     max-height: 220px;
   }
 }
+
+/* Attention bar links (Enterprise dashboard) */
+.ccx-adminconsole__banner-link {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  cursor: pointer;
+  padding: 0;
+}
