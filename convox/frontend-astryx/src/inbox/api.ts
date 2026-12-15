@@ -938,6 +938,13 @@ export const api = {
     return request(`/api/integrations/${encodeURIComponent(provider)}`, { method: 'DELETE' });
   },
 
+  wooAuthorize(storeUrl: string): Promise<{ url: string; storeUrl: string }> {
+    return request('/api/integrations/woocommerce/authorize', {
+      method: 'POST',
+      body: JSON.stringify({ storeUrl }),
+    });
+  },
+
   shopifyAuthorize(shop: string): Promise<{ url: string; shop: string }> {
     return request('/api/integrations/shopify/authorize', {
       method: 'POST',

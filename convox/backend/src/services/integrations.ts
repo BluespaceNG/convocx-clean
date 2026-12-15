@@ -42,11 +42,11 @@ export const PROVIDER_FIELDS: Record<IntegrationProvider, ProviderFieldDef[]> = 
     { key: 'storeDomain', label: 'Store domain (xxx.myshopify.com)', required: true },
     { key: 'accessToken', label: 'Admin API access token', secret: true },
   ],
-  paystack: [{ key: 'secretKey', label: 'Secret key', secret: true, required: true }],
-  flutterwave: [{ key: 'secretHash', label: 'Secret hash', secret: true, required: true }],
+  paystack: [{ key: 'secretKey', label: 'Secret key (optional — enables signature verification)', secret: true }],
+  flutterwave: [{ key: 'secretHash', label: 'Secret hash (optional — enables signature verification)', secret: true }],
   monnify: [
-    { key: 'apiKey', label: 'API key', required: true },
-    { key: 'contractCode', label: 'Contract code', required: true },
+    { key: 'apiKey', label: 'API key (optional)', },
+    { key: 'contractCode', label: 'Contract code (optional)', },
   ],
   custom: [{ key: 'secret', label: 'Shared secret (optional)', secret: true }],
 };
@@ -248,4 +248,35 @@ export function verifyShopifyCallbackHmac(query: Record<string, string>, secret:
     .join('&');
   const expected = crypto.createHmac('sha256', secret).update(message, 'utf8').digest('hex');
   return safeEqual(expected, hmac);
+}
+
+// ── WooCommerce one-click (built-in Application Authentication endpoint) ──
+// WooCommerce ships /wc-auth/v1/authorize for exactly this: the store owner
+// approves ConvoCX in their own WP admin, WooCommerce generates a read/write
+// key pair and POSTs it to our callback — the user never sees or types a key.
+
+/** Normalize a merchant-entered store URL; null when unusable. */
+export function normalizeStoreUrl(raw: string): string | null {
+  try {
+    const u = new URL(raw.trim());
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+    const path = u.pathname.replace(/\/+$/, '');
+    return `${u.protocol}//${u.host}${path}`;
+  } catch {
+    return null;
+  }
+}
+
+export function buildWooAuthorizeUrl(
+  storeUrl: string,
+  opts: { state: string; returnUrl: string; callbackUrl: string; appName?: string },
+): string {
+  const params = new URLSearchParams({
+    app_name: opts.appName ?? 'ConvoCX',
+    scope: 'read_write',
+    user_id: opts.state,
+    return_url: opts.returnUrl,
+    callback_url: opts.callbackUrl,
+  });
+  return `${storeUrl.replace(/\/+$/, '')}/wc-auth/v1/authorize?${params.toString()}`;
 }
