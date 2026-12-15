@@ -12,6 +12,7 @@ import { sendEmailReply } from '../services/emailIngest';
 import { sendWhatsAppReply } from '../services/whatsappIngest';
 import { sendWhatsAppReaction } from '../services/whatsapp';
 import { storeAttachmentBestEffort } from '../services/objectStore';
+import { scanAttachment } from '../services/attachmentScanner';
 import { getStorageUsedBytes } from '../services/storageUsage';
 import { getPlanLimits } from '../services/planLimits';
 import { sendInstagramMessage, sendMessengerMessage, sendMetaAttachment, sendMetaReaction } from '../services/metaGraph';
@@ -308,6 +309,15 @@ conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (re
       if (!a || typeof a.dataBase64 !== 'string' || a.dataBase64.length === 0 || typeof a.contentType !== 'string') continue;
       try {
         const buffer = Buffer.from(a.dataBase64, 'base64');
+        // Malware scan (same gate as widget uploads): blocked files never store.
+        const verdict = await scanAttachment({ name: a.filename ?? 'attachment', contentType: a.contentType, buffer });
+        if (verdict.status === 'blocked') {
+          res.status(422).json({
+            error: `Attachment "${a.filename ?? 'file'}" was blocked: ${verdict.reasons.join('; ')}`,
+            code: 'ATTACHMENT_BLOCKED',
+          });
+          return;
+        }
         const extension = (a.filename ?? '').includes('.') ? (a.filename ?? '').split('.').pop() : undefined;
         const key = `inbox/${req.params.id}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${extension ?? 'bin'}`;
         const stored = await storeAttachmentBestEffort(key, buffer, a.contentType, `data:${a.contentType};base64,${a.dataBase64}`, a.filename);
@@ -755,6 +765,42 @@ conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (re
   } catch (err: any) {
     logger.error({ err }, 'Failed to send message');
     res.status(500).json({ error: err.message || 'Failed to send message' });
+  }
+});
+
+// POST /:id/widget-options — agent activates widget capabilities per
+// conversation (customer attachments, screen share). Stored on
+// conversations.metadata.widgetOptions; the public widget poll surfaces them.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+conversationsRouter.post('/:id/widget-options', async (req: AuthenticatedRequest, res: Response) => {
+  const pg = req.db ?? (req.app.locals.pg as Pool);
+  const body = (req.body ?? {}) as { allowAttachments?: unknown; allowScreenShare?: unknown };
+  const patch: Record<string, boolean> = {};
+  if (typeof body.allowAttachments === 'boolean') patch.allowAttachments = body.allowAttachments;
+  if (typeof body.allowScreenShare === 'boolean') patch.allowScreenShare = body.allowScreenShare;
+  if (Object.keys(patch).length === 0) {
+    res.status(422).json({ error: 'allowAttachments and/or allowScreenShare booleans are required' });
+    return;
+  }
+  try {
+    const { rows } = await pg.query<{ metadata: Record<string, unknown> | null }>(
+      `UPDATE conversations
+       SET metadata = COALESCE(metadata, '{}'::jsonb) ||
+           jsonb_build_object('widgetOptions', COALESCE(metadata->'widgetOptions', '{}'::jsonb) || $3::jsonb),
+           updated_at = NOW()
+       WHERE id::text = $1 AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $4::uuid
+       RETURNING metadata`,
+      [req.params.id, req.auth!.accountId, JSON.stringify(patch), req.auth!.workspaceId ?? null],
+    );
+    if (!rows[0]) {
+      res.status(404).json({ error: 'Conversation not found' });
+      return;
+    }
+    const opts = ((rows[0].metadata ?? {}) as { widgetOptions?: Record<string, unknown> }).widgetOptions ?? {};
+    res.json({ options: { allowAttachments: opts.allowAttachments === true, allowScreenShare: opts.allowScreenShare === true } });
+  } catch (err) {
+    logger.error({ err }, 'Widget options update failed');
+    res.status(500).json({ error: 'Failed to update widget options' });
   }
 });
 

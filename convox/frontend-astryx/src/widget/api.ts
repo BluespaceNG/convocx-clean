@@ -27,9 +27,10 @@ export interface WidgetConfigResponse {
     chatBubble: string;
     siteKey: string;
     title?: string;
+    position?: 'left' | 'right';
     preChat?: {
       enabled: boolean;
-      fields: Array<{ key: 'name' | 'email' | 'phone'; label: string; required: boolean }>;
+      fields: Array<{ key: string; label: string; required: boolean; type?: 'text' | 'email' | 'phone' | 'number' }>;
     };
   };
 }
@@ -42,9 +43,33 @@ export interface WidgetMessageResponse {
 
 export interface WidgetIngestPayload {
   siteKey: string;
-  visitor?: { name?: string; email?: string; phone?: string; externalId?: string };
+  visitor?: Record<string, string>;
   body: string;
   metadata?: Record<string, unknown>;
+  attachments?: Array<{ filename: string; contentType: string; dataBase64: string }>;
+}
+
+export interface WidgetPollMessage {
+  id: string;
+  direction: 'in' | 'out';
+  body: string;
+  at: string;
+  attachments?: Array<{ name?: string; fileType?: string; dataUrl?: string }>;
+  system?: boolean;
+}
+
+export interface WidgetConversationState {
+  status: string;
+  options: { allowAttachments: boolean; allowScreenShare: boolean };
+  messages: WidgetPollMessage[];
+}
+
+export interface WidgetArticle {
+  id: string;
+  title: string;
+  category: string;
+  body: string;
+  updatedAt: string;
 }
 
 export class WidgetApiError extends Error {
@@ -78,10 +103,12 @@ export async function postWidgetMessage(
   cfg: WidgetInitConfig,
   payload: WidgetIngestPayload,
   signal?: AbortSignal,
-): Promise<WidgetMessageResponse> {
+  opts?: { visitorToken?: string | null },
+): Promise<WidgetMessageResponse & { visitorToken?: string }> {
   const base = normalizeApiBase(cfg.apiBase);
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (cfg.identityJwt) headers['Authorization'] = `Bearer ${cfg.identityJwt}`;
+  else if (opts?.visitorToken) headers['Authorization'] = `Bearer ${opts.visitorToken}`;
 
   const res = await fetch(`${base}/widget/messages`, {
     method: 'POST',
@@ -96,4 +123,66 @@ export async function postWidgetMessage(
   }
 
   return (await res.json()) as WidgetMessageResponse;
+}
+/** Poll agent replies + widget options for this visitor's conversation. */
+export async function fetchConversationState(
+  cfg: WidgetInitConfig,
+  visitorToken: string,
+): Promise<WidgetConversationState | null> {
+  const base = normalizeApiBase(cfg.apiBase);
+  try {
+    const res = await fetch(`${base}/widget/conversation`, {
+      headers: { Authorization: `Bearer ${visitorToken}` },
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as WidgetConversationState;
+  } catch {
+    return null;
+  }
+}
+
+/** Public help-centre articles for this widget's workspace. */
+export async function fetchWidgetArticles(cfg: WidgetInitConfig): Promise<WidgetArticle[]> {
+  const base = normalizeApiBase(cfg.apiBase);
+  try {
+    const res = await fetch(`${base}/widget/articles?siteKey=${encodeURIComponent(cfg.siteKey)}`);
+    if (!res.ok) return [];
+    const data = (await res.json()) as { articles?: WidgetArticle[] };
+    return data.articles ?? [];
+  } catch {
+    return [];
+  }
+}
+
+export async function endWidgetChat(cfg: WidgetInitConfig, visitorToken: string): Promise<boolean> {
+  const base = normalizeApiBase(cfg.apiBase);
+  try {
+    const res = await fetch(`${base}/widget/end`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${visitorToken}`, 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function transferWidgetEmail(
+  cfg: WidgetInitConfig,
+  visitorToken: string,
+  email: string,
+  name?: string,
+): Promise<{ transferred: boolean; emailSent?: boolean }> {
+  const base = normalizeApiBase(cfg.apiBase);
+  const res = await fetch(`${base}/widget/transfer-email`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${visitorToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, ...(name ? { name } : {}) }),
+  });
+  if (!res.ok) {
+    const detail = await res.json().catch(() => null);
+    throw new WidgetApiError(detail?.error || 'Could not transfer to email', res.status);
+  }
+  return (await res.json()) as { transferred: boolean; emailSent?: boolean };
 }

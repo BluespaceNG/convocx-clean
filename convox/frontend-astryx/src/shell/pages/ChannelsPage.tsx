@@ -143,6 +143,8 @@ export function ChannelsPage(_props: ChannelsPageProps) {
   const [widgetGreeting, setWidgetGreeting] = useState('');
   const [widgetColor, setWidgetColor] = useState('#1db954');
   const [widgetPreEnabled, setWidgetPreEnabled] = useState(true);
+  const [widgetPosition, setWidgetPosition] = useState<'left' | 'right'>('right');
+  const [widgetCustomFields, setWidgetCustomFields] = useState<Array<{ key: string; label: string; type: 'text' | 'email' | 'phone' | 'number'; required: boolean }>>([]);
   const [widgetFields, setWidgetFields] = useState<Array<{ key: 'name' | 'email' | 'phone'; label: string; required: boolean }>>([
     { key: 'name', label: 'Your name', required: false },
     { key: 'email', label: 'Email address', required: true },
@@ -336,8 +338,21 @@ export function ChannelsPage(_props: ChannelsPageProps) {
     setWidgetTitle(String(meta.widgetTitle ?? ''));
     setWidgetGreeting(String(meta.greeting ?? ''));
     setWidgetColor(String(meta.primaryColor ?? '#1db954'));
-    const pc = (meta.preChat ?? {}) as { enabled?: unknown; fields?: unknown };
+    const pc = (meta.preChat ?? {}) as { enabled?: unknown; fields?: unknown; customFields?: unknown };
     setWidgetPreEnabled(pc.enabled !== false);
+    setWidgetPosition(meta.widgetPosition === 'left' ? 'left' : 'right');
+    setWidgetCustomFields(
+      Array.isArray(pc.customFields)
+        ? (pc.customFields as Array<Record<string, unknown>>)
+            .filter((f) => f && typeof f.key === 'string' && typeof f.label === 'string')
+            .map((f) => ({
+              key: String(f.key),
+              label: String(f.label),
+              type: (['text', 'email', 'phone', 'number'].includes(String(f.type)) ? String(f.type) : 'text') as 'text' | 'email' | 'phone' | 'number',
+              required: f.required === true,
+            }))
+        : [],
+    );
     const defaults = [
       { key: 'name' as const, label: 'Your name', required: false },
       { key: 'email' as const, label: 'Email address', required: true },
@@ -360,7 +375,8 @@ export function ChannelsPage(_props: ChannelsPageProps) {
           widgetTitle: widgetTitle.trim() || undefined,
           greeting: widgetGreeting.trim() || undefined,
           primaryColor: widgetColor,
-          preChat: { enabled: widgetPreEnabled, fields: widgetFields },
+          widgetPosition,
+          preChat: { enabled: widgetPreEnabled, fields: widgetFields, customFields: widgetCustomFields },
         },
       });
       toast({ body: 'Widget settings saved' });
@@ -1201,7 +1217,8 @@ export function ChannelsPage(_props: ChannelsPageProps) {
                           widgetTitle: widgetTitle.trim() || undefined,
                           greeting: widgetGreeting.trim() || undefined,
                           primaryColor: widgetColor,
-                          preChat: { enabled: widgetPreEnabled, fields: widgetFields },
+                          widgetPosition,
+                          preChat: { enabled: widgetPreEnabled, fields: widgetFields, customFields: widgetCustomFields },
                         },
                       });
                       toast({ body: 'Website channel created — add the embed snippet from its Widget settings' });
@@ -1234,12 +1251,47 @@ export function ChannelsPage(_props: ChannelsPageProps) {
                     <TextInput label="" autoComplete="off" value={widgetColor} onChange={setWidgetColor} data-testid="widget-color-text" />
                   </span>
                 </label>
+                <label className="ccx-templates__field">
+                  <span className="ccx-templates__field-label">Launcher position</span>
+                  <select className="ccx-templates__wa-select" value={widgetPosition} onChange={(e) => setWidgetPosition(e.target.value === 'left' ? 'left' : 'right')} data-testid="widget-position-select">
+                    <option value="right">Bottom right</option>
+                    <option value="left">Bottom left</option>
+                  </select>
+                </label>
                 <label className="ccx-notifications__pref">
                   <input type="checkbox" checked={widgetPreEnabled} onChange={(e) => setWidgetPreEnabled(e.target.checked)} data-testid="widget-prechat-enabled" />
                   <span className="ccx-notifications__pref-text"><strong>Pre-chat form</strong><span>Ask for details before the first message. Untick to open the chat directly.</span></span>
                 </label>
                 {widgetPreEnabled && (
                   <div className="ccx-templates__editor">
+                    <p className="ccx-channels__cred-desc">Custom fields (e.g. your own customer ID, order number) appear in the pre-chat form after the standard fields.</p>
+                    {widgetCustomFields.map((f, idx) => (
+                      <div key={`${f.key}-${idx}`} className="ccx-departments__add">
+                        <TextInput label="" autoComplete="off" value={f.label} onChange={(v) => setWidgetCustomFields((prev) => prev.map((x, i) => (i === idx ? { ...x, label: v } : x)))} placeholder="Field label e.g. Customer ID" data-testid={`widget-custom-label-${idx}`} />
+                        <select className="ccx-templates__wa-select" value={f.type} onChange={(e) => setWidgetCustomFields((prev) => prev.map((x, i) => (i === idx ? { ...x, type: e.target.value as typeof x.type } : x)))} data-testid={`widget-custom-type-${idx}`}>
+                          <option value="text">Text</option>
+                          <option value="email">Email</option>
+                          <option value="phone">Phone</option>
+                          <option value="number">Number</option>
+                        </select>
+                        <label className="ccx-notifications__pref">
+                          <input type="checkbox" checked={f.required} onChange={(e) => setWidgetCustomFields((prev) => prev.map((x, i) => (i === idx ? { ...x, required: e.target.checked } : x)))} data-testid={`widget-custom-required-${idx}`} />
+                          <span className="ccx-notifications__pref-text"><strong>Required</strong></span>
+                        </label>
+                        <Button label="Remove" variant="ghost" size="sm" onClick={() => setWidgetCustomFields((prev) => prev.filter((_, i) => i !== idx))} data-testid={`widget-custom-remove-${idx}`} />
+                      </div>
+                    ))}
+                    <div className="ccx-channels__cred-actions">
+                      <Button label="Add custom field" variant="ghost" size="sm" onClick={() => {
+                        const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'field';
+                        setWidgetCustomFields((prev) => {
+                          let n = prev.length + 1;
+                          let key = slug(`customer_field_${n}`);
+                          while (prev.some((f) => f.key === key)) { n += 1; key = slug(`customer_field_${n}`); }
+                          return [...prev, { key, label: '', type: 'text', required: false }];
+                        });
+                      }} data-testid="widget-custom-add" />
+                    </div>
                     {widgetFields.map((f, idx) => (
                       <label key={f.key} className="ccx-notifications__pref">
                         <input
@@ -1262,6 +1314,15 @@ export function ChannelsPage(_props: ChannelsPageProps) {
                     value={`<script src="${typeof window !== 'undefined' ? window.location.origin : 'https://app.convocx.com'}/widget/widget.js" defer></script>\n<script>\n  (function () {\n    function initWidget() {\n      if (window.ConvoCXWidget) window.ConvoCXWidget.init({\n        siteKey: '${widgetChannel ? String((widgetChannel.platformMetadata as Record<string, unknown> | null)?.widgetKey ?? '') : ''}',\n        apiBase: '${typeof window !== 'undefined' ? window.location.origin : 'https://app.convocx.com'}/api',\n      });\n    }\n    // The widget bundle is deferred: it loads AFTER this inline script runs,\n    // so init must wait for DOMContentLoaded (deferred scripts run before it).\n    if (document.readyState !== 'loading') initWidget();\n    else document.addEventListener('DOMContentLoaded', initWidget);\n  })();\n</script>`}
                     data-testid="widget-embed-snippet"
                     onFocus={(e) => e.currentTarget.select()}
+                  />
+                </label>
+                <label className="ccx-templates__field">
+                  <span className="ccx-templates__field-label">Live preview (click the bubble)</span>
+                  <iframe
+                    title="Widget preview"
+                    data-testid="widget-preview"
+                    style={{ width: '100%', height: 440, border: '1px solid var(--color-border, #e5e7eb)', borderRadius: 12, background: '#f3f4f6' }}
+                    srcDoc={`<!doctype html><html><body style="margin:0;font-family:sans-serif;background:#f3f4f6"><p style="padding:16px;color:#6b7280">Your website preview — the chat bubble sits where visitors will see it.</p><script src="${window.location.origin}/widget/widget.js" defer><\/script><script>(function(){function go(){if(window.ConvoCXWidget)window.ConvoCXWidget.init({siteKey:'preview',apiBase:${JSON.stringify(`${window.location.origin}/api`)},primaryColor:${JSON.stringify(widgetColor)},title:${JSON.stringify(widgetTitle || undefined)},greeting:${JSON.stringify(widgetGreeting || undefined)},position:${JSON.stringify(widgetPosition)}});}if(document.readyState!=='loading')go();else document.addEventListener('DOMContentLoaded',go);})();<\/script></body></html>`}
                   />
                 </label>
                 <div className="ccx-channels__cred-actions">

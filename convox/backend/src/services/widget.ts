@@ -6,13 +6,17 @@
 // rather than bypassed. This service resolves branding config for the widget
 // and exposes typed helpers for the route layer.
 import type { Pool } from 'pg';
+import jwt from 'jsonwebtoken';
 import { logger } from '../config/logger';
+import { config } from '../config';
 
 export interface WidgetVisitor {
   name?: string;
   email?: string;
   externalId?: string;
   phone?: string;
+  /** Custom pre-chat fields (business-specific, e.g. customer_id) ride along. */
+  [key: string]: string | undefined;
 }
 
 export interface WidgetMessageInput {
@@ -44,9 +48,10 @@ export interface WidgetConfigResult {
   chatBubble: string;
   siteKey: string;
   title: string;
+  position: 'left' | 'right';
   preChat: {
     enabled: boolean;
-    fields: Array<{ key: 'name' | 'email' | 'phone'; label: string; required: boolean }>;
+    fields: Array<{ key: string; label: string; required: boolean; type?: 'text' | 'email' | 'phone' | 'number' }>;
   };
 }
 
@@ -73,7 +78,7 @@ export async function getWidgetConfig(
   if (!row) return null;
 
   const meta = (row.platform_metadata ?? {}) as Record<string, unknown>;
-  const preChatRaw = (meta.preChat ?? {}) as { enabled?: unknown; fields?: unknown };
+  const preChatRaw = (meta.preChat ?? {}) as { enabled?: unknown; fields?: unknown; customFields?: unknown };
   const defaultFields = [
     { key: 'name' as const, label: 'Your name', required: false },
     { key: 'email' as const, label: 'Email address', required: true },
@@ -85,6 +90,9 @@ export async function getWidgetConfig(
         return hit ? { key: d.key, label: String(hit.label || d.label), required: hit.required === true } : d;
       })
     : defaultFields;
+  // Business-custom pre-chat fields (unique customer ID, order number, …):
+  // sanitized — slug keys only, whitelisted types, capped count/length.
+  const customFields = sanitizeCustomFields(preChatRaw.customFields);
   return {
     enabled: row.is_active,
     name: row.channel_name || 'ConvoCX',
@@ -93,10 +101,140 @@ export async function getWidgetConfig(
     chatBubble: '/chat-bubble.svg',
     siteKey,
     title: String(meta.widgetTitle ?? '') || row.channel_name || 'ConvoCX',
+    position: meta.widgetPosition === 'left' || meta.position === 'left' ? 'left' : 'right',
     preChat: {
       enabled: preChatRaw.enabled !== false,
-      fields,
+      fields: [...fields, ...customFields],
     },
+  };
+}
+
+const CUSTOM_FIELD_TYPES = new Set(['text', 'email', 'phone', 'number']);
+const RESERVED_FIELD_KEYS = new Set(['name', 'email', 'phone', 'externalid', 'conversationid', 'sitekey']);
+
+/** Sanitize workspace-admin-defined pre-chat fields from channel metadata. */
+export function sanitizeCustomFields(raw: unknown): Array<{ key: string; label: string; required: boolean; type: 'text' | 'email' | 'phone' | 'number' }> {
+  if (!Array.isArray(raw)) return [];
+  const out: Array<{ key: string; label: string; required: boolean; type: 'text' | 'email' | 'phone' | 'number' }> = [];
+  const seen = new Set<string>();
+  for (const item of raw.slice(0, 10)) {
+    if (!item || typeof item !== 'object') continue;
+    const f = item as Record<string, unknown>;
+    const key = String(f.key ?? '').toLowerCase().replace(/[^a-z0-9_]/g, '_').slice(0, 40);
+    const label = String(f.label ?? '').trim().slice(0, 80);
+    if (!key || !/^[a-z]/.test(key) || !label || seen.has(key) || RESERVED_FIELD_KEYS.has(key)) continue;
+    const type = CUSTOM_FIELD_TYPES.has(String(f.type)) ? (String(f.type) as 'text' | 'email' | 'phone' | 'number') : 'text';
+    seen.add(key);
+    out.push({ key, label, required: f.required === true, type });
+  }
+  return out;
+}
+
+// ── Visitor-scoped conversation access (poll / end / transfer) ───────────
+// The widget never holds workspace credentials. On first message the server
+// issues a signed visitor token bound to (conversation, siteKey); polls and
+// actions present it as a Bearer token. Tokens expire in 30 days.
+
+export interface VisitorTokenPayload {
+  cid: string;
+  sk: string;
+  purpose: 'widget-visitor';
+  exp?: number;
+}
+
+export function signVisitorToken(conversationId: string, siteKey: string): string {
+  return jwt.sign({ cid: conversationId, sk: siteKey, purpose: 'widget-visitor' }, config.jwt.secret, { expiresIn: '30d' });
+}
+
+export function verifyVisitorToken(token: string): VisitorTokenPayload | null {
+  try {
+    const payload = jwt.verify(token, config.jwt.secret) as VisitorTokenPayload;
+    return payload.purpose === 'widget-visitor' && payload.cid && payload.sk ? payload : null;
+  } catch {
+    return null;
+  }
+}
+
+export interface WidgetArticle {
+  id: string;
+  title: string;
+  category: string;
+  body: string;
+  updatedAt: string;
+}
+
+/** Help-centre articles for the widget (public by siteKey, workspace-scoped). */
+export async function getWidgetArticles(pg: Pool, siteKey: string): Promise<WidgetArticle[]> {
+  const ch = await pg.query<{ account_id: string; workspace_id: string | null }>(
+    `SELECT account_id, workspace_id FROM channels
+     WHERE platform = 'website' AND is_active = true AND platform_metadata->>'widgetKey' = $1 LIMIT 1`,
+    [siteKey],
+  );
+  const row = ch.rows[0];
+  if (!row?.account_id) return [];
+  const { rows } = await pg.query<{ id: string; title: string; category: string; body: string; updated_at: string }>(
+    `SELECT id, title, category, body, updated_at FROM knowledge_articles
+     WHERE account_id = $1 AND workspace_id IS NOT DISTINCT FROM $2::uuid
+     ORDER BY updated_at DESC LIMIT 50`,
+    [row.account_id, row.workspace_id],
+  );
+  return rows.map((r) => ({ id: r.id, title: r.title, category: r.category, body: r.body, updatedAt: r.updated_at }));
+}
+
+export interface WidgetPollMessage {
+  id: string;
+  direction: 'in' | 'out';
+  body: string;
+  at: string;
+  attachments?: Array<{ name?: string; fileType?: string; dataUrl?: string }>;
+  system?: boolean;
+}
+
+export interface WidgetConversationState {
+  status: string;
+  options: { allowAttachments: boolean; allowScreenShare: boolean };
+  messages: WidgetPollMessage[];
+}
+
+/** Poll state for a visitor token: agent replies + options + status. */
+export async function getWidgetConversationState(
+  pg: Pool,
+  payload: VisitorTokenPayload,
+): Promise<WidgetConversationState | null> {
+  const conv = await pg.query<{ id: string; status: string; metadata: Record<string, unknown> | null }>(
+    `SELECT c.id, c.status, c.metadata
+     FROM conversations c JOIN channels ch ON ch.id = c.channel_id
+     WHERE c.id = $1 AND ch.platform = 'website' AND ch.platform_metadata->>'widgetKey' = $2
+     LIMIT 1`,
+    [payload.cid, payload.sk],
+  );
+  const row = conv.rows[0];
+  if (!row) return null;
+  const { rows } = await pg.query<{ id: string; direction: string; body: string | null; created_at: string; metadata: Record<string, unknown> | null }>(
+    `SELECT id, direction, body, created_at, metadata FROM messages
+     WHERE conversation_id = $1 AND COALESCE(is_private, false) = false
+     ORDER BY created_at ASC LIMIT 200`,
+    [payload.cid],
+  );
+  const widgetOptions = ((row.metadata ?? {}) as { widgetOptions?: Record<string, unknown> }).widgetOptions ?? {};
+  return {
+    status: row.status,
+    options: {
+      allowAttachments: widgetOptions.allowAttachments === true,
+      allowScreenShare: widgetOptions.allowScreenShare === true,
+    },
+    messages: rows.map((m) => {
+      const meta = (m.metadata ?? {}) as { attachments?: Array<{ name?: string; fileType?: string; dataUrl?: string }>; widgetSystem?: unknown };
+      return {
+        id: m.id,
+        // DB outbound = agent = "in" for the visitor; DB inbound = visitor = "out".
+        direction: (m.direction === 'outbound' ? 'in' : 'out') as 'in' | 'out',
+        body: m.body ?? '',
+        at: m.created_at,
+        ...(Array.isArray(meta.attachments) && meta.attachments.length ? { attachments: meta.attachments } : {}),
+        ...(meta.widgetSystem === true ? { system: true } : {}),
+      };
+    }),
   };
 }
 
