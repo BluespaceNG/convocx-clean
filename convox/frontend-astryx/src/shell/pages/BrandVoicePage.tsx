@@ -217,7 +217,7 @@ export function BrandVoicePage(_props: BrandVoicePageProps) {
           <h2 className="ccx-templates__wa-title">Identity</h2>
           <div className="ccx-brandvoice__field">
             <span className="ccx-templates__field-label">Business Name</span>
-            <TextInput label="" placeholder="e.g. Acme Corp" value={voice.businessName ?? ''} onChange={(v) => patch({ businessName: v })} data-testid="brandvoice-name" />
+            <TextInput autoComplete="off" label="" placeholder="e.g. Acme Corp" value={voice.businessName ?? ''} onChange={(v) => patch({ businessName: v })} data-testid="brandvoice-name" />
           </div>
           <div className="ccx-brandvoice__field">
             <span className="ccx-templates__field-label">Mission</span>
@@ -225,7 +225,7 @@ export function BrandVoicePage(_props: BrandVoicePageProps) {
           </div>
           <div className="ccx-brandvoice__field">
             <span className="ccx-templates__field-label">Industry</span>
-            <TextInput label="" placeholder="e.g. SaaS, Fashion, Healthcare" value={voice.industry ?? ''} onChange={(v) => patch({ industry: v })} data-testid="brandvoice-industry" />
+            <TextInput autoComplete="off" label="" placeholder="e.g. SaaS, Fashion, Healthcare" value={voice.industry ?? ''} onChange={(v) => patch({ industry: v })} data-testid="brandvoice-industry" />
           </div>
           <div className="ccx-brandvoice__field">
             <span className="ccx-templates__field-label">Personality</span>

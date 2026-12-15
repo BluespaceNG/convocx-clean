@@ -254,7 +254,7 @@ export function ConversationQueue({
           })}
         </div>
         <div className="ccx-queue__search">
-          <TextInput
+          <TextInput autoComplete="off"
             label="Search conversations"
             isLabelHidden
             placeholder="Search conversations…"

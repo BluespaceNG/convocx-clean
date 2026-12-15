@@ -70,8 +70,11 @@ const INTEGRATIONS: IntegrationDef[] = [
     id: 'paystack',
     name: 'Paystack',
     group: 'Payments',
-    description: 'Payment success, failure and refund events from your Paystack account. No keys needed: click Connect, then paste the webhook URL below into Paystack (Settings → API Keys & Webhooks). Adding your secret key is optional — it only enables signature verification.',
-    fields: [{ key: 'secretKey', label: 'Secret key (optional — signature verification only)', type: 'password' }],
+    description: 'Payment success, failure and refund events from your Paystack account. No keys needed: click Connect, then in the NEW Paystack dashboard go to Developers → API configuration and paste the webhook URL below — separately for Test mode and Live mode (they have separate URL fields). For signature verification, generate a Webhook signing secret (whsec_…) under Developers → API configuration → Webhook signing secrets and paste it here; the legacy secret key also still works.',
+    fields: [
+      { key: 'signingSecret', label: 'Webhook signing secret (whsec_… — recommended, optional)', type: 'password' },
+      { key: 'secretKey', label: 'Secret key (legacy verification, optional)', type: 'password' },
+    ],
     recommended: true,
   },
   {
@@ -366,8 +369,8 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
           and each workspace keeps its own token. Redirect URI to register:
           {' '}<code>{window.location.origin}/api/integrations/shopify/callback</code>
         </p>
-        <TextInput label="Shopify Client ID (platform app)" value={platformShopify.oauthClientId} onChange={(v) => setPlatformShopify((p) => ({ ...p, oauthClientId: v }))} data-testid="integrations-platform-shopify-clientid" />
-        <TextInput label="Shopify Client secret (platform app)" type="password" value={platformShopify.oauthClientSecret} onChange={(v) => setPlatformShopify((p) => ({ ...p, oauthClientSecret: v }))} data-testid="integrations-platform-shopify-secret" />
+        <TextInput label="Shopify Client ID (platform app)" autoComplete="off" value={platformShopify.oauthClientId} onChange={(v) => setPlatformShopify((p) => ({ ...p, oauthClientId: v }))} data-testid="integrations-platform-shopify-clientid" />
+        <TextInput label="Shopify Client secret (platform app)" type="password" autoComplete="new-password" value={platformShopify.oauthClientSecret} onChange={(v) => setPlatformShopify((p) => ({ ...p, oauthClientSecret: v }))} data-testid="integrations-platform-shopify-secret" />
         <div className="ccx-channels__cred-actions">
           <Button label="Save platform Shopify app" variant="primary" size="sm" isDisabled={savingPlatform} onClick={() => void savePlatformShopify()} data-testid="integrations-platform-save" />
         </div>
@@ -409,6 +412,7 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
                   key={f.key}
                   label={f.label}
                   type={f.type === 'password' ? 'password' : 'text'}
+                  autoComplete={f.type === 'password' ? 'new-password' : 'off'}
                   value={draft[f.key] ?? ''}
                   onChange={(v) => setDraft((prev) => ({ ...prev, [f.key]: v }))}
                   data-testid={`integrations-field-${f.key}`}

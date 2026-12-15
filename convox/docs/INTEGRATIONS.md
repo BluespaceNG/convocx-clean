@@ -34,13 +34,21 @@ Now there are two levels, like Mixpost's service model:
      Connect is for platforms onboarding *sub*-merchants, not account
      linking), so we don't ask for keys at all: click Connect, paste the
      workspace webhook URL into the provider dashboard
-     (Paystack: Settings → API Keys & Webhooks; Flutterwave: Settings →
-     Webhooks). The unguessable per-workspace token in the URL scopes events
-     to the workspace. Adding the secret key/hash is **optional** — it only
-     enables signature verification (Paystack signs with the secret key);
-     a Paystack **restricted key** (`rk_…`, `transactions:read`) is the
-     least-privilege option if you want verification without sharing the
-     full secret.
+     (Flutterwave: Settings → Webhooks). The unguessable per-workspace token
+     in the URL scopes events to the workspace.
+   - **Paystack (new dashboard, 2026):** Developers → API configuration →
+     paste the URL into the Webhook URL field **separately for Test and Live
+     modes** (each mode has its own field and its own events; delivery
+     history/resend live under Developers → Webhooks). Signature verification
+     has also changed: Paystack now signs with a dedicated **webhook signing
+     secret** (`whsec_…`, Developers → API configuration → Webhook signing
+     secrets; header `Paystack-Signature: t=…,v1=<kid>:<hex>`, HMAC-SHA512 of
+     `t.rawBody`, 300s tolerance — implemented in `verifyPaystackSignedHeader`).
+     The legacy `x-paystack-signature` (HMAC-SHA512 with the secret key) is
+     still verified when only a secret key is stored; either secret is
+     optional for webhook-only connect. The signing secret can only verify
+     webhooks — it cannot move money or call APIs — so it is the
+     least-privilege credential to share, unlike a full secret key.
 
    Manual credentials, where used, are AES-encrypted at rest, write-only
    (the API never returns them again), scoped to that workspace, and deleted

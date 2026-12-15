@@ -16,6 +16,7 @@ import {
   extractCustomer,
   matchOrCreateContact,
   verifyPaystackSignature,
+  verifyPaystackSignedHeader,
   verifyShopifySignature,
   verifyWooSignature,
   getPlatformIntegrationConfig,
@@ -238,7 +239,14 @@ webhooksRouter.post('/integrations/:provider/:token', async (req: Request, res: 
     const creds = decryptCredentials(conn.credentials ?? {});
     const rawBody = (req as unknown as { rawBody?: Buffer }).rawBody?.toString('utf8')
       ?? (typeof req.body === 'string' ? req.body : JSON.stringify(req.body ?? {}));
-    if (provider === 'paystack' && creds.secretKey) {
+    if (provider === 'paystack' && creds.signingSecret) {
+      // New dashboard scheme: Paystack-Signature header, whsec_ signing secret.
+      const sig = req.headers['paystack-signature'] as string | undefined;
+      if (!verifyPaystackSignedHeader(rawBody, sig, String(creds.signingSecret))) {
+        res.status(401).json({ error: 'Invalid Paystack signature' });
+        return;
+      }
+    } else if (provider === 'paystack' && creds.secretKey) {
       const sig = req.headers['x-paystack-signature'] as string | undefined;
       if (!verifyPaystackSignature(rawBody, sig, String(creds.secretKey))) {
         res.status(401).json({ error: 'Invalid Paystack signature' });

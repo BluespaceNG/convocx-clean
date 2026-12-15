@@ -116,12 +116,6 @@ billingRouter.post('/cancel', authMiddleware(true), validate(cancelSchema), asyn
  */
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 billingRouter.post('/webhook', async (req: Request, res: Response) => {
-  const signature = req.headers['x-paystack-signature'] as string;
-  if (!signature) {
-    res.status(400).json({ error: 'Missing x-paystack-signature header' });
-    return;
-  }
-
   try {
     const rawBody = (req as any).rawBody as Buffer;
     if (!rawBody) {
@@ -129,7 +123,24 @@ billingRouter.post('/webhook', async (req: Request, res: Response) => {
       return;
     }
 
-    const valid = verifyWebhookSignature(rawBody, signature);
+    // Paystack's new dashboard signs with a whsec_ signing secret
+    // (Paystack-Signature header) and deprecates x-paystack-signature.
+    // Prefer the new header when PAYSTACK_WEBHOOK_SIGNING_SECRET is set;
+    // otherwise verify the legacy header with the secret key as before.
+    const signedHeader = req.headers['paystack-signature'] as string | undefined;
+    const signingSecret = process.env.PAYSTACK_WEBHOOK_SIGNING_SECRET || '';
+    let valid: boolean;
+    if (signedHeader && signingSecret) {
+      const { verifyPaystackSignedHeader } = await import('../services/integrations');
+      valid = verifyPaystackSignedHeader(rawBody.toString('utf8'), signedHeader, signingSecret);
+    } else {
+      const signature = req.headers['x-paystack-signature'] as string;
+      if (!signature) {
+        res.status(400).json({ error: 'Missing x-paystack-signature header' });
+        return;
+      }
+      valid = verifyWebhookSignature(rawBody, signature);
+    }
     if (!valid) {
       res.status(401).json({ error: 'Invalid webhook signature' });
       return;

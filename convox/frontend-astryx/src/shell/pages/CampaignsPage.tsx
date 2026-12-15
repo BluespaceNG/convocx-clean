@@ -251,7 +251,7 @@ export function CampaignsPage(_props: CampaignsPageProps) {
                 The broadcast uses the channel's own send path (WhatsApp Cloud API, Gmail, …) and only reaches conversations on that channel.
               </p>
               <div className="ccx-templates__editor-row">
-                <TextInput label="Campaign name" value={draftName} onChange={setDraftName} data-testid="campaigns-name-input" />
+                <TextInput autoComplete="off" label="Campaign name" value={draftName} onChange={setDraftName} data-testid="campaigns-name-input" />
                 <label className="ccx-templates__field">
                   <span className="ccx-templates__field-label">Channel</span>
                   <select className="ccx-templates__wa-select" value={draftChannel} onChange={(e) => setDraftChannel(e.target.value)} data-testid="campaigns-channel-input">

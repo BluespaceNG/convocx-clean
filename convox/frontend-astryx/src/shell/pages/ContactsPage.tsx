@@ -399,9 +399,9 @@ export function ContactsPage(_props: ContactsPageProps) {
           content={
             <LayoutContent>
               <div className="ccx-templates__editor">
-                <TextInput label="Full name *" value={fName} onChange={setFName} data-testid="contacts-create-name" />
-                <TextInput label="Email" value={fEmail} onChange={setFEmail} data-testid="contacts-create-email" />
-                <TextInput label="Phone" value={fPhone} onChange={setFPhone} data-testid="contacts-create-phone" />
+                <TextInput autoComplete="off" label="Full name *" value={fName} onChange={setFName} data-testid="contacts-create-name" />
+                <TextInput autoComplete="off" label="Email" value={fEmail} onChange={setFEmail} data-testid="contacts-create-email" />
+                <TextInput autoComplete="off" label="Phone" value={fPhone} onChange={setFPhone} data-testid="contacts-create-phone" />
                 <div className="ccx-channels__cred-actions">
                   <Button label="Cancel" variant="ghost" onClick={() => setCreateOpen(false)} />
                   <Button label="Create contact" variant="primary" isDisabled={saving || !fName.trim()} onClick={() => void createContact()} data-testid="contacts-create-save" />
@@ -418,12 +418,12 @@ export function ContactsPage(_props: ContactsPageProps) {
           content={
             <LayoutContent>
               <div className="ccx-templates__editor">
-                <TextInput label="Full name" value={fName} onChange={setFName} data-testid="contacts-edit-name" />
-                <TextInput label="Email" value={fEmail} onChange={setFEmail} data-testid="contacts-edit-email" />
-                <TextInput label="Phone" value={fPhone} onChange={setFPhone} data-testid="contacts-edit-phone" />
-                <TextInput label="Job title" value={fTitle} onChange={setFTitle} />
-                <TextInput label="Company" value={fCompany} onChange={setFCompany} />
-                <TextInput label="Location" value={fLocation} onChange={setFLocation} placeholder="City, Country (or discovered from visitor IP)" />
+                <TextInput autoComplete="off" label="Full name" value={fName} onChange={setFName} data-testid="contacts-edit-name" />
+                <TextInput autoComplete="off" label="Email" value={fEmail} onChange={setFEmail} data-testid="contacts-edit-email" />
+                <TextInput autoComplete="off" label="Phone" value={fPhone} onChange={setFPhone} data-testid="contacts-edit-phone" />
+                <TextInput autoComplete="off" label="Job title" value={fTitle} onChange={setFTitle} />
+                <TextInput autoComplete="off" label="Company" value={fCompany} onChange={setFCompany} />
+                <TextInput autoComplete="off" label="Location" value={fLocation} onChange={setFLocation} placeholder="City, Country (or discovered from visitor IP)" />
                 <div className="ccx-channels__cred-actions">
                   <Button label="Cancel" variant="ghost" onClick={() => setEditOpen(false)} />
                   <Button label="Save changes" variant="primary" isDisabled={saving} onClick={() => void saveEdit()} data-testid="contacts-edit-save" />
@@ -441,7 +441,7 @@ export function ContactsPage(_props: ContactsPageProps) {
             <LayoutContent>
               <div className="ccx-templates__editor">
                 <p className="ccx-channels__cred-desc">Search for the surviving record — identities, conversations and notes move to it; this record is removed.</p>
-                <TextInput label="Search contacts" value={mergeQuery} onChange={(v) => void searchMergeTargets(v)} data-testid="contacts-merge-search" />
+                <TextInput autoComplete="off" label="Search contacts" value={mergeQuery} onChange={(v) => void searchMergeTargets(v)} data-testid="contacts-merge-search" />
                 {mergeResults.map((c) => (
                   <div className="ccx-contacts__row" key={c.id}>
                     <span>{c.name} ({c.email || c.phone || 'no email/phone'})</span>

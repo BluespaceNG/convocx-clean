@@ -479,8 +479,8 @@ export function TemplatesPage(_props: TemplatesPageProps) {
           <LayoutContent>
             <div className="ccx-templates__editor">
               <div className="ccx-templates__editor-row">
-                <TextInput label="Template name" value={draftName} onChange={setDraftName} data-testid="templates-name-input" />
-                <TextInput label="Category" value={draftCategory} onChange={setDraftCategory} data-testid="templates-category-input" />
+                <TextInput autoComplete="off" label="Template name" value={draftName} onChange={setDraftName} data-testid="templates-name-input" />
+                <TextInput autoComplete="off" label="Category" value={draftCategory} onChange={setDraftCategory} data-testid="templates-category-input" />
               </div>
               <div className="ccx-templates__editor-row">
                 <label className="ccx-templates__field">
@@ -497,7 +497,7 @@ export function TemplatesPage(_props: TemplatesPageProps) {
                   </select>
                 </label>
                 {draftPlatform === 'email' && (
-                  <TextInput label="Email subject" value={draftSubject} onChange={setDraftSubject} data-testid="templates-subject-input" />
+                  <TextInput autoComplete="off" label="Email subject" value={draftSubject} onChange={setDraftSubject} data-testid="templates-subject-input" />
                 )}
               </div>
               <div className="ccx-templates__field">
@@ -567,7 +567,7 @@ export function TemplatesPage(_props: TemplatesPageProps) {
             <div className="ccx-templates__editor">
               <p className="ccx-channels__cred-desc">Meta reviews every template. Use `{'{{1}}'}`-style placeholders for variables.</p>
               <div className="ccx-templates__editor-row">
-                <TextInput label="Template name" value={waName} onChange={setWaName} data-testid="templates-wa-name-input" />
+                <TextInput autoComplete="off" label="Template name" value={waName} onChange={setWaName} data-testid="templates-wa-name-input" />
                 <label className="ccx-templates__field">
                   <span className="ccx-templates__field-label">Category</span>
                   <select className="ccx-templates__wa-select" value={waCategory} onChange={(e) => setWaCategory(e.target.value)} data-testid="templates-wa-category-input">
@@ -581,12 +581,12 @@ export function TemplatesPage(_props: TemplatesPageProps) {
                   </select>
                 </label>
               </div>
-              <TextInput label="Header (optional)" value={waHeader} onChange={setWaHeader} data-testid="templates-wa-header-input" />
+              <TextInput autoComplete="off" label="Header (optional)" value={waHeader} onChange={setWaHeader} data-testid="templates-wa-header-input" />
               <div className="ccx-templates__field">
                 <span className="ccx-templates__field-label">Body</span>
                 <TextArea label="" value={waBody} onChange={(v) => setWaBody(v)} data-testid="templates-wa-body-input" />
               </div>
-              <TextInput label="Footer (optional)" value={waFooter} onChange={setWaFooter} data-testid="templates-wa-footer-input" />
+              <TextInput autoComplete="off" label="Footer (optional)" value={waFooter} onChange={setWaFooter} data-testid="templates-wa-footer-input" />
               <div className="ccx-channels__cred-actions">
                 <Button label="Cancel" variant="ghost" onClick={() => setWaEditorOpen(false)} />
                 <Button label="Submit to Meta" variant="primary" isDisabled={waSaving} onClick={() => void saveWa()} data-testid="templates-wa-save" />
@@ -691,7 +691,7 @@ function SavedRepliesSection() {
           The <strong>Resolve</strong> action also sends the CSAT survey, exactly like resolving manually.
           Plain-text canned responses live under the Canned Responses tab.
         </p>
-        <TextInput label="Name" value={name} onChange={setName} placeholder="e.g. Refund approved + resolve" data-testid="saved-reply-name" />
+        <TextInput autoComplete="off" label="Name" value={name} onChange={setName} placeholder="e.g. Refund approved + resolve" data-testid="saved-reply-name" />
         <TextArea label="Reply text (tokens: {{name}}, {{firstName}}, {{email}}, {{phone}})" value={reply} onChange={setReply} rows={3} data-testid="saved-reply-body" />
         <label className="ccx-notifications__pref">
           <input type="checkbox" checked={resolve} onChange={(e) => setResolve(e.target.checked)} data-testid="saved-reply-resolve" />

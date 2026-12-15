@@ -77,8 +77,8 @@ export function JoinPage({ token }: { token: string }) {
           <p>You were invited to <strong>{info.accountName}</strong> as {info.role} ({info.email}). Set a password to join.</p>
           <div className="ccx-public-auth__fields">
             <label>Your name<input className="ccx-input" value={displayName} onChange={(e) => setDisplayName(e.target.value)} data-testid="join-name" /></label>
-            <label>Password<input className="ccx-input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} data-testid="join-password" /></label>
-            <label>Confirm password<input className="ccx-input" type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)} data-testid="join-confirm" /></label>
+            <label>Password<input className="ccx-input" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} data-testid="join-password" /></label>
+            <label>Confirm password<input className="ccx-input" type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} data-testid="join-confirm" /></label>
           </div>
           {error && <p className="ccx-csat__error">{error}</p>}
           <Button label="Join workspace" variant="primary" width="fill" onClick={() => void join()} data-testid="join-submit" />
@@ -153,8 +153,8 @@ export function ResetPasswordPage({ token }: { token: string }) {
       ) : (
         <>
           <div className="ccx-public-auth__fields">
-            <label>New password<input className="ccx-input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} data-testid="reset-password" /></label>
-            <label>Confirm password<input className="ccx-input" type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)} data-testid="reset-confirm" /></label>
+            <label>New password<input className="ccx-input" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} data-testid="reset-password" /></label>
+            <label>Confirm password<input className="ccx-input" type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} data-testid="reset-confirm" /></label>
           </div>
           {error && <p className="ccx-csat__error">{error}</p>}
           <Button label="Update password" variant="primary" width="fill" onClick={() => void submit()} data-testid="reset-submit" />

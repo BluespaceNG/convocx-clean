@@ -334,7 +334,7 @@ export function AutomationsPage(_props: AutomationsPageProps) {
           content={
             <LayoutContent>
               <div className="ccx-templates__editor">
-                <TextInput label="Rule name" value={fName} onChange={setFName} placeholder="e.g. Angry billing messages → Support" data-testid="automation-name" />
+                <TextInput autoComplete="off" label="Rule name" value={fName} onChange={setFName} placeholder="e.g. Angry billing messages → Support" data-testid="automation-name" />
                 <label className="ccx-templates__field">
                   <span className="ccx-templates__field-label">Channel (blank = all)</span>
                   <select className="ccx-templates__wa-select" value={fChannel} onChange={(e) => setFChannel(e.target.value)} data-testid="automation-channel">
@@ -342,7 +342,7 @@ export function AutomationsPage(_props: AutomationsPageProps) {
                     {channels.map((c) => (<option key={c.id} value={c.id}>{c.name} ({c.platform})</option>))}
                   </select>
                 </label>
-                <TextInput label="Keywords (comma-separated, any match)" value={fKeywords} onChange={setFKeywords} placeholder="refund, broken, cancel…" data-testid="automation-keywords" />
+                <TextInput autoComplete="off" label="Keywords (comma-separated, any match)" value={fKeywords} onChange={setFKeywords} placeholder="refund, broken, cancel…" data-testid="automation-keywords" />
                 <label className="ccx-templates__field">
                   <span className="ccx-templates__field-label">Tone</span>
                   <select className="ccx-templates__wa-select" value={fTone} onChange={(e) => setFTone(e.target.value)} data-testid="automation-tone">

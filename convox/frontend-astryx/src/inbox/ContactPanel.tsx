@@ -504,18 +504,18 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
 
             {editing && (
               <div className="ccx-contact__edit" data-testid="contact-edit-form">
-                <TextInput label="Name" value={editName} onChange={setEditName} />
-                <TextInput label="Email" value={editEmail} onChange={setEditEmail} />
-                <TextInput label="Phone" value={editPhone} onChange={setEditPhone} />
-                <TextInput label="Job title" value={editTitle} onChange={setEditTitle} placeholder="e.g. Founder, CEO" />
-                <TextInput label="Company" value={editCompany} onChange={setEditCompany} />
-                <TextInput label="Location" value={editLocation} onChange={setEditLocation} placeholder="City, Country" />
+                <TextInput autoComplete="off" label="Name" value={editName} onChange={setEditName} />
+                <TextInput autoComplete="off" label="Email" value={editEmail} onChange={setEditEmail} />
+                <TextInput autoComplete="off" label="Phone" value={editPhone} onChange={setEditPhone} />
+                <TextInput autoComplete="off" label="Job title" value={editTitle} onChange={setEditTitle} placeholder="e.g. Founder, CEO" />
+                <TextInput autoComplete="off" label="Company" value={editCompany} onChange={setEditCompany} />
+                <TextInput autoComplete="off" label="Location" value={editLocation} onChange={setEditLocation} placeholder="City, Country" />
                 <div className="ccx-contact__social-grid">
-                  <TextInput label="Facebook" value={editSocial.facebook} onChange={(v) => setEditSocial((s) => ({ ...s, facebook: v }))} placeholder="handle or URL" />
-                  <TextInput label="Twitter / X" value={editSocial.twitter} onChange={(v) => setEditSocial((s) => ({ ...s, twitter: v }))} placeholder="handle or URL" />
-                  <TextInput label="LinkedIn" value={editSocial.linkedin} onChange={(v) => setEditSocial((s) => ({ ...s, linkedin: v }))} placeholder="handle or URL" />
-                  <TextInput label="GitHub" value={editSocial.github} onChange={(v) => setEditSocial((s) => ({ ...s, github: v }))} placeholder="handle or URL" />
-                  <TextInput label="Instagram" value={editSocial.instagram} onChange={(v) => setEditSocial((s) => ({ ...s, instagram: v }))} placeholder="@handle or URL" />
+                  <TextInput autoComplete="off" label="Facebook" value={editSocial.facebook} onChange={(v) => setEditSocial((s) => ({ ...s, facebook: v }))} placeholder="handle or URL" />
+                  <TextInput autoComplete="off" label="Twitter / X" value={editSocial.twitter} onChange={(v) => setEditSocial((s) => ({ ...s, twitter: v }))} placeholder="handle or URL" />
+                  <TextInput autoComplete="off" label="LinkedIn" value={editSocial.linkedin} onChange={(v) => setEditSocial((s) => ({ ...s, linkedin: v }))} placeholder="handle or URL" />
+                  <TextInput autoComplete="off" label="GitHub" value={editSocial.github} onChange={(v) => setEditSocial((s) => ({ ...s, github: v }))} placeholder="handle or URL" />
+                  <TextInput autoComplete="off" label="Instagram" value={editSocial.instagram} onChange={(v) => setEditSocial((s) => ({ ...s, instagram: v }))} placeholder="@handle or URL" />
                 </div>
                 <div className="ccx-contact__row">
                   <Button label="Save" variant="primary" size="sm" onClick={() => void saveEdit()} data-testid="contact-save" />
@@ -526,7 +526,7 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
 
             {merging && (
               <div className="ccx-contact__edit" data-testid="contact-merge-form">
-                <TextInput label="Search existing contacts" value={linkQuery} onChange={setLinkQuery} placeholder="Name, email or phone…" />
+                <TextInput autoComplete="off" label="Search existing contacts" value={linkQuery} onChange={setLinkQuery} placeholder="Name, email or phone…" />
                 <div className="ccx-contact__merge-results" data-testid="contact-merge-results">
                   {linkSearching && <div className="ccx-contact__empty">Searching…</div>}
                   {!linkSearching && linkResults.length === 0 && <div className="ccx-contact__empty">No matching contacts.</div>}
@@ -590,7 +590,7 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
             <button type="button" className={`ccx-contact__section-toggle${openSections.macros ? ' is-open' : ''}`} aria-expanded={!!openSections.macros} onClick={() => toggleSection('macros')} data-testid="contact-macros-toggle"><h4>Saved replies ({macros.length})</h4><span className="ccx-contact__section-chevron">▸</span></button>
             {openSections.macros && (<>
             <div className="ccx-contact__note-form">
-              <TextInput label="Name" value={macroName} onChange={setMacroName} placeholder="e.g. Refund approved" data-testid="macro-name" />
+              <TextInput autoComplete="off" label="Name" value={macroName} onChange={setMacroName} placeholder="e.g. Refund approved" data-testid="macro-name" />
               <TextArea label="Reply text" value={macroReply} onChange={setMacroReply} placeholder="Message dropped into the composer when run…" rows={3} data-testid="macro-reply" />
               <label className="ccx-notifications__pref">
                 <input type="checkbox" checked={macroResolve} onChange={(e) => setMacroResolve(e.target.checked)} data-testid="macro-resolve" />

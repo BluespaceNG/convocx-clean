@@ -216,7 +216,7 @@ function SettingsSection() {
     <div className="ccx-wssettings__detail-row">
       <span className="ccx-wssettings__detail-label">Name</span>
       <div style={{ flex: 1, maxWidth: 380 }}>
-        <TextInput label="" value={name} onChange={setName} data-testid="ws-settings-name" />
+        <TextInput autoComplete="off" label="" value={name} onChange={setName} data-testid="ws-settings-name" />
       </div>
     </div>
     <Button label="Save" variant="primary" isDisabled={saving || (!name.trim() && !dirty)} onClick={() => void save()} data-testid="ws-settings-save" />
@@ -333,7 +333,7 @@ function TeamSection() {
           <LayoutContent>
             <div className="ccx-templates__editor">
               <p className="ccx-channels__cred-desc">Invite: the person joins via email link and sets their own password. Use “Add user” (admins) to create the account instantly with a temporary password instead.</p>
-              <TextInput label="Email" placeholder="Enter email address" value={inviteEmail} onChange={setInviteEmail} data-testid="ws-invite-email" />
+              <TextInput autoComplete="off" label="Email" placeholder="Enter email address" value={inviteEmail} onChange={setInviteEmail} data-testid="ws-invite-email" />
               <label className="ccx-notifications__pref" data-testid="ws-invite-role-admin">
                 <input type="radio" name="invite-role" checked={inviteRole === 'admin'} onChange={() => setInviteRole('admin')} />
                 <span className="ccx-notifications__pref-text"><strong>Admin</strong><span>Can access and edit everything.</span></span>
@@ -613,7 +613,7 @@ function SecuritySection() {
               <p className="ccx-channels__cred-desc">
                 This permanently deletes the workspace and everything in it: channels, conversations, templates and campaigns. This cannot be undone.
               </p>
-              <TextInput
+              <TextInput autoComplete="off"
                 label={`Type "${wsName}" to confirm`}
                 value={confirmText}
                 onChange={setConfirmText}

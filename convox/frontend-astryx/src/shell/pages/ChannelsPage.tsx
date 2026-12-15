@@ -1089,6 +1089,7 @@ export function ChannelsPage(_props: ChannelsPageProps) {
                       key={field.key}
                       label={field.label + (field.required ? ' *' : '')}
                       type={field.type === 'number' ? 'text' : (field.type as 'text' | 'email' | 'password')}
+                      autoComplete={field.type === 'password' ? 'new-password' : 'off'}
                       placeholder={field.placeholder}
                       value={credentials[field.key] ?? ''}
                       onChange={(v) => setCredentials((prev) => ({ ...prev, [field.key]: v }))}
@@ -1162,14 +1163,14 @@ export function ChannelsPage(_props: ChannelsPageProps) {
             <LayoutContent>
               <div className="ccx-templates__editor">
                 <p className="ccx-channels__cred-desc">Configure the chat widget first — saving creates the Website channel with this branding and pre-chat form. You can change everything later from the channel menu.</p>
-                <TextInput label="Channel name" value={widgetCreateName} onChange={setWidgetCreateName} data-testid="widget-create-name" />
-                <TextInput label="Chat header title" value={widgetTitle} onChange={setWidgetTitle} placeholder="Defaults to channel name" data-testid="widget-create-title" />
-                <TextInput label="Greeting subtitle" value={widgetGreeting} onChange={setWidgetGreeting} data-testid="widget-create-greeting" />
+                <TextInput label="Channel name" autoComplete="off" value={widgetCreateName} onChange={setWidgetCreateName} data-testid="widget-create-name" />
+                <TextInput label="Chat header title" autoComplete="off" value={widgetTitle} onChange={setWidgetTitle} placeholder="Defaults to channel name" data-testid="widget-create-title" />
+                <TextInput label="Greeting subtitle" autoComplete="off" value={widgetGreeting} onChange={setWidgetGreeting} data-testid="widget-create-greeting" />
                 <label className="ccx-templates__field">
                   <span className="ccx-templates__field-label">Launcher color</span>
                   <span className="ccx-departments__add">
                     <input type="color" value={/^#[0-9a-f]{6}$/i.test(widgetColor) ? widgetColor : '#1db954'} onChange={(e) => setWidgetColor(e.target.value)} data-testid="widget-create-color" />
-                    <TextInput label="" value={widgetColor} onChange={setWidgetColor} />
+                    <TextInput label="" autoComplete="off" value={widgetColor} onChange={setWidgetColor} />
                   </span>
                 </label>
                 <label className="ccx-notifications__pref">
@@ -1224,13 +1225,13 @@ export function ChannelsPage(_props: ChannelsPageProps) {
           content={
             <LayoutContent>
               <div className="ccx-templates__editor">
-                <TextInput label="Chat header title" value={widgetTitle} onChange={setWidgetTitle} placeholder="Defaults to channel name" data-testid="widget-title-input" />
-                <TextInput label="Greeting subtitle" value={widgetGreeting} onChange={setWidgetGreeting} placeholder="We typically reply in minutes" data-testid="widget-greeting-input" />
+                <TextInput label="Chat header title" autoComplete="off" value={widgetTitle} onChange={setWidgetTitle} placeholder="Defaults to channel name" data-testid="widget-title-input" />
+                <TextInput label="Greeting subtitle" autoComplete="off" value={widgetGreeting} onChange={setWidgetGreeting} placeholder="We typically reply in minutes" data-testid="widget-greeting-input" />
                 <label className="ccx-templates__field">
                   <span className="ccx-templates__field-label">Launcher color</span>
                   <span className="ccx-departments__add">
                     <input type="color" value={/^#[0-9a-f]{6}$/i.test(widgetColor) ? widgetColor : '#1db954'} onChange={(e) => setWidgetColor(e.target.value)} data-testid="widget-color-input" />
-                    <TextInput label="" value={widgetColor} onChange={setWidgetColor} data-testid="widget-color-text" />
+                    <TextInput label="" autoComplete="off" value={widgetColor} onChange={setWidgetColor} data-testid="widget-color-text" />
                   </span>
                 </label>
                 <label className="ccx-notifications__pref">
@@ -1279,7 +1280,7 @@ export function ChannelsPage(_props: ChannelsPageProps) {
           content={
             <LayoutContent>
               <div className="ccx-channels__dialog-body">
-                <TextInput label="Channel suffix (shown after the profile name)" value={renameValue} onChange={setRenameValue} placeholder="e.g. Support" />
+                <TextInput label="Channel suffix (shown after the profile name)" autoComplete="off" value={renameValue} onChange={setRenameValue} placeholder="e.g. Support" />
                 {renaming && Array.isArray((renaming.platformMetadata as Record<string, unknown> | null)?.grantedScopes) &&
                   ((renaming.platformMetadata as Record<string, unknown>).grantedScopes as string[]).length > 0 && (
                   <p className="ccx-channels__cred-desc" data-testid="channels-granted-scopes">
@@ -1294,6 +1295,7 @@ export function ChannelsPage(_props: ChannelsPageProps) {
                         key={f.key}
                         label={f.label + (f.required ? ' *' : '')}
                         type={f.type === 'number' ? 'text' : (f.type as 'text' | 'email' | 'password')}
+                        autoComplete={f.type === 'password' ? 'new-password' : 'off'}
                         placeholder={f.required ? 'unchanged' : ''}
                         value={renameCreds[f.key] ?? ''}
                         onChange={(v) => setRenameCreds((prev) => ({ ...prev, [f.key]: v }))}

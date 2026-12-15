@@ -4,6 +4,7 @@ import {
   extractCustomer,
   validateCredentials,
   verifyPaystackSignature,
+  verifyPaystackSignedHeader,
   verifyShopifySignature,
   verifyWooSignature,
   verifyShopifyCallbackHmac,
@@ -126,5 +127,29 @@ describe('WooCommerce one-click authorize URL', () => {
     expect(u.searchParams.get('scope')).toBe('read_write');
     expect(u.searchParams.get('user_id')).toBe('STATE.JWT');
     expect(u.searchParams.get('callback_url')).toContain('/api/integrations/woocommerce/callback');
+  });
+});
+
+describe('verifyPaystackSignedHeader (new whsec_ scheme)', () => {
+  const secret = 'whsec_test_abc123';
+  const body = '{"event":"charge.success"}';
+  const t0 = 1760270400;
+  const sign = (ts: number, bodyStr: string, key = secret) =>
+    crypto.createHmac('sha512', key).update(`${ts}.`).update(bodyStr).digest('hex');
+
+  it('accepts a correctly signed header and checks every v1', () => {
+    const good = sign(t0, body);
+    const header = `t=${t0},v1=whk_dead:${'0'.repeat(128)},v1=whk_live:${good}`;
+    expect(verifyPaystackSignedHeader(body, header, secret, t0 + 10)).toBe(true);
+  });
+
+  it('rejects tampered body, wrong secret, and stale timestamps', () => {
+    const good = sign(t0, body);
+    const header = `t=${t0},v1=whk_live:${good}`;
+    expect(verifyPaystackSignedHeader('{"event":"charge.failed"}', header, secret, t0)).toBe(false);
+    expect(verifyPaystackSignedHeader(body, header, 'whsec_wrong', t0)).toBe(false);
+    expect(verifyPaystackSignedHeader(body, header, secret, t0 + 301)).toBe(false);
+    expect(verifyPaystackSignedHeader(body, header, secret, t0 - 301)).toBe(false);
+    expect(verifyPaystackSignedHeader(body, undefined, secret, t0)).toBe(false);
   });
 });

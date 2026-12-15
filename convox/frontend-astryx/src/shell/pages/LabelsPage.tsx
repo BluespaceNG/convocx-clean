@@ -230,7 +230,7 @@ export function LabelsPage(_props: LabelsPageProps) {
         content={
           <LayoutContent>
             <div className="ccx-labels__editor">
-              <TextInput label="Label name" value={draftName} onChange={setDraftName} data-testid="labels-name-input" />
+              <TextInput autoComplete="off" label="Label name" value={draftName} onChange={setDraftName} data-testid="labels-name-input" />
               {tab === 'tag' ? (
                 <span className="ccx-channels__cred-desc">Tags are plain keyword chips — no colour, searchable from the queue.</span>
               ) : (
