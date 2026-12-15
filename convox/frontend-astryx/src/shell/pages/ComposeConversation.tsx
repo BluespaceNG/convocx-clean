@@ -25,10 +25,12 @@ export interface ComposeConversationProps {
   open: boolean;
   /** Preselected channel id (e.g. from a Channels card menu). */
   initialChannelId?: string;
+  /** Prefilled message body (e.g. Web Share Target text shared into the inbox). */
+  initialBody?: string;
   onOpenChange: (open: boolean) => void;
 }
 
-export function ComposeConversationDialog({ open, initialChannelId, onOpenChange }: ComposeConversationProps) {
+export function ComposeConversationDialog({ open, initialChannelId, initialBody, onOpenChange }: ComposeConversationProps) {
   const toast = useToast();
   const [channels, setChannels] = useState<{ id: string; name: string; platform: string }[]>([]);
   const [platforms, setPlatforms] = useState<Map<string, string>>(new Map());
@@ -46,7 +48,7 @@ export function ComposeConversationDialog({ open, initialChannelId, onOpenChange
     setChannelId(initialChannelId ?? '');
     setRecipient({});
     setSubject('');
-    setBody('');
+    setBody(initialBody ?? '');
     void (async () => {
       try {
         const [{ channels: chs }, { platforms: pfs }] = await Promise.all([api.listChannels(), api.listPlatforms()]);
@@ -58,8 +60,7 @@ export function ComposeConversationDialog({ open, initialChannelId, onOpenChange
         setChannels([]);
       }
     })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, initialChannelId]);
+  }, [open, initialChannelId, initialBody]);
 
   const platform = channels.find((c) => c.id === channelId)?.platform;
   const isWhatsApp = platform === 'whatsapp';

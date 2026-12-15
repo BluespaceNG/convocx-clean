@@ -430,6 +430,26 @@ export function Shell({ mode, onToggleMode }: ShellProps) {
   const { user } = useAuth();
   const impersonation = useImpersonation();
   const [composeOpen, setComposeOpen] = useState(false);
+  const [sharedBody, setSharedBody] = useState<string | null>(null);
+
+  // Web Share Target: /share-target.html redirects to #/inbox?shared=<text>.
+  // Open the compose dialog prefilled with the shared text, then clean the hash.
+  useEffect(() => {
+    const check = () => {
+      const m = /[?&#]shared=([^&]+)/.exec(window.location.hash ?? '');
+      if (!m) return;
+      try {
+        setSharedBody(decodeURIComponent(m[1]));
+      } catch {
+        setSharedBody(m[1]);
+      }
+      setComposeOpen(true);
+      window.history.replaceState(null, '', '#/inbox');
+    };
+    check();
+    window.addEventListener('hashchange', check);
+    return () => window.removeEventListener('hashchange', check);
+  }, []);
   const { path, navigate } = useHashRoute();
   const openConversations = useOpenConversationCount();
   const counts = useMemo(() => {
@@ -583,7 +603,11 @@ export function Shell({ mode, onToggleMode }: ShellProps) {
         </a>
       ))}
     </nav>
-    <ComposeConversationDialog open={composeOpen} onOpenChange={setComposeOpen} />
+    <ComposeConversationDialog
+      open={composeOpen}
+      initialBody={sharedBody ?? undefined}
+      onOpenChange={(open) => { setComposeOpen(open); if (!open) setSharedBody(null); }}
+    />
     </>
   );
 }

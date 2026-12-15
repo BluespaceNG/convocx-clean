@@ -1,6 +1,7 @@
 import type { Pool } from 'pg';
 import { logger } from '../config/logger';
 import { evaluateAutomation } from './automation';
+import { notifyNewInboundMessage } from './push';
 import { maybeAutoReply } from './autoReply';
 import { decryptCredentials } from '../utils/crypto';
 
@@ -334,6 +335,7 @@ export async function ingestWhatsAppEvent(
     conversationId, accountId: channel.account_id, workspaceId: channel.workspace_id,
     channelId: channel.id, body: event.text,
   }).catch(() => undefined);
+  void notifyNewInboundMessage(pg as unknown as import('pg').Pool, { conversationId, accountId: channel.account_id, workspaceId: channel.workspace_id, senderName: event.contactName || event.from, snippet: event.text }).catch(() => undefined);
   void maybeAutoReply(pg as unknown as import('pg').Pool, undefined, { conversationId, accountId: channel.account_id, workspaceId: channel.workspace_id, channelId: channel.id }).catch(() => undefined);
 
   await pg.query(

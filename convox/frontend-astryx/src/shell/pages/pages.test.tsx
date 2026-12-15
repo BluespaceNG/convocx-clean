@@ -936,6 +936,15 @@ describe('+ New conversation compose', () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
+  it('prefills the body from the share-target initialBody prop', async () => {
+    render(<Harness><ComposeConversationDialog open initialChannelId="ch-1" initialBody="Shared from another app" onOpenChange={() => {}} /></Harness>);
+    await screen.findByTestId('compose-channel', {}, { timeout: 3000 });
+    await waitFor(() => {
+      const body = screen.getByTestId('compose-body').querySelector('textarea') as HTMLTextAreaElement | null;
+      expect(body?.value ?? (screen.getByTestId('compose-body') as HTMLTextAreaElement).value).toContain('Shared from another app');
+    });
+  });
+
   it('lists connected channels and creates a conversation through the API', async () => {
     render(<Harness><ComposeConversationDialog open initialChannelId="ch-1" onOpenChange={() => {}} /></Harness>);
     await screen.findByTestId('compose-channel', {}, { timeout: 3000 });

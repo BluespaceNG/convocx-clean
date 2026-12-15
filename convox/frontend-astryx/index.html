@@ -44,10 +44,27 @@
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
     <script>
-      // Register the PWA service worker on load (offline + installable shell).
+      // Register the PWA service worker on load (offline + installable shell),
+      // then register Background Sync / Periodic Sync against it. Periodic
+      // Sync only registers when the browser has already granted it (the
+      // permission usually follows a Notification prompt, e.g. enabling push
+      // in Notifications); anything unsupported is silently skipped.
       if ('serviceWorker' in navigator) {
         window.addEventListener('load', () => {
-          navigator.serviceWorker.register('/sw.js').catch(() => {});
+          navigator.serviceWorker.register('/sw.js').then((reg) => {
+            if ('sync' in reg) {
+              reg.sync.register('convox-sync').catch(() => {});
+            }
+            if ('periodicSync' in reg && navigator.permissions) {
+              navigator.permissions.query({ name: 'periodic-background-sync' })
+                .then((status) => {
+                  if (status.state === 'granted') {
+                    reg.periodicSync.register('convox-inbox', { minInterval: 24 * 60 * 60 * 1000 }).catch(() => {});
+                  }
+                })
+                .catch(() => {});
+            }
+          }).catch(() => {});
         });
       }
     </script>

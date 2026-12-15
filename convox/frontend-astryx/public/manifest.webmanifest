@@ -63,6 +63,13 @@
       "type": "image/png",
       "form_factor": "wide",
       "label": "ConvoCX unified inbox \u2014 light"
+    },
+    {
+      "src": "/screenshots/convocx-mobile.png",
+      "sizes": "780x1688",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "ConvoCX inbox \u2014 mobile"
     }
   ],
   "shortcuts": [
@@ -73,9 +80,46 @@
       "icons": [
         {
           "src": "/icons/icon-192.png",
-          "sizes": "192x192"
+          "sizes": "192x192",
+          "type": "image/png"
         }
       ]
+    }
+  ],
+  "launch_handler": {
+    "client_mode": [
+      "auto",
+      "focus-existing"
+    ]
+  },
+  "protocol_handlers": [
+    {
+      "protocol": "web+convocx",
+      "url": "/#/inbox?protocol=%s"
+    }
+  ],
+  "share_target": {
+    "action": "/share-target.html",
+    "method": "GET",
+    "enctype": "application/x-www-form-urlencoded",
+    "params": {
+      "title": "title",
+      "text": "text",
+      "url": "url"
+    }
+  },
+  "edge_side_panel": {
+    "preferred_width": 400
+  },
+  "scope_extensions": [
+    {
+      "origin": "https://app.convocx.com"
+    },
+    {
+      "origin": "https://staging.convocx.com"
+    },
+    {
+      "origin": "https://inbox.allpost.co"
     }
   ]
 }
