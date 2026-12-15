@@ -99,6 +99,14 @@ describe('widget mount (jsdom smoke)', () => {
     expect(shadow?.querySelector('#ccx-email')).not.toBeNull();
   });
 
+  it('aligns visitor bubbles right and agent bubbles left (CSS classes)', async () => {
+    const { WIDGET_CSS } = await import('./styles');
+    expect(WIDGET_CSS).toContain('.ccx-msg.out');
+    expect(WIDGET_CSS).toContain('align-self: flex-end');
+    expect(WIDGET_CSS).toContain('.ccx-msg.in');
+    expect(WIDGET_CSS).toContain('align-self: flex-start');
+  });
+
   it('throws when siteKey is missing', () => {
     expect(() => init({} as never)).toThrow(/siteKey/);
   });

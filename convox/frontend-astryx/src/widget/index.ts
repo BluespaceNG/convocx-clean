@@ -336,6 +336,8 @@ function updateAttachVisibility(ctx: RenderCtx): void {
 }
 
 function renderPreChat(ctx: RenderCtx): void {
+  // Composer stays hidden until the pre-chat form is completed (when enabled).
+  ctx.el.composer.classList.add('ccx-hidden');
   const preChat = ctx.preChat;
   if (preChat && preChat.enabled === false) {
     ctx.started = true;

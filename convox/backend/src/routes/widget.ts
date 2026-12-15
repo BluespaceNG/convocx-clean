@@ -85,6 +85,44 @@ function bearerVisitor(req: Request): VisitorTokenPayload | null {
   return token ? verifyVisitorToken(token) : null;
 }
 
+/**
+ * Private system note for widget lifecycle events (chat ended / transferred
+ * to email). Renders in the inbox thread as a full-width private-note card
+ * (date-separator style) and is excluded from the visitor poll. Publishes
+ * Redis events so open inbox sessions update immediately — no reload, and
+ * (for ended chats) no CSAT: this path resolves via direct SQL, bypassing
+ * the agent-resolve CSAT hook on purpose.
+ */
+async function insertWidgetSystemNote(
+  pg: Pool,
+  redis: RedisClientType,
+  ctx: { conversationId: string; accountId: string; workspaceId: string | null; body: string; kind: string },
+): Promise<void> {
+  const { rows } = await pg.query(
+    `INSERT INTO messages (conversation_id, direction, body, sender_data, metadata, workspace_id, is_private)
+     VALUES ($1, 'outbound', $2, $3::jsonb, $4::jsonb, $5, true)
+     RETURNING *`,
+    [
+      ctx.conversationId,
+      ctx.body,
+      JSON.stringify({ name: 'System', source: 'widget' }),
+      JSON.stringify({ widgetSystem: true, kind: ctx.kind }),
+      ctx.workspaceId,
+    ],
+  );
+  const message = rows[0];
+  const event = JSON.stringify({ type: 'new_message', message });
+  const convoEvent = JSON.stringify({
+    type: 'conversation_updated',
+    conversation: { id: ctx.conversationId, last_message_preview: ctx.body.slice(0, 120), last_message_at: new Date().toISOString(), status: ctx.kind === 'chat-ended' ? 'resolved' : undefined },
+  });
+  await Promise.all([
+    redis.publish(`conversation:${ctx.conversationId}:messages`, event),
+    redis.publish(`conversation:${ctx.conversationId}:updates`, convoEvent),
+    redis.publish(`account:${ctx.accountId}:updates`, convoEvent),
+  ].map((pr) => pr.catch((e) => logger.error({ err: e }, 'Widget lifecycle Redis publish failed'))));
+}
+
 export const widgetMessage = widgetMessageSchema;
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
@@ -121,6 +159,29 @@ widgetRouter.post('/messages', validate(widgetMessageSchema), async (req: Reques
     // A first-ever message (no visitor token yet) may attach once — e.g. a
     // screenshot of the problem — but continuing conversations need the
     // agent's enable. Every file is malware-scanned before storage.
+    // Pre-chat enforcement (server-side): a NEW conversation (no valid
+    // visitor token) must complete the workspace's pre-chat form when it is
+    // enabled — the widget UI hides the composer until then, and API clients
+    // cannot bypass it either.
+    if (!bearerVisitor(req)) {
+      const cfg = await getWidgetConfig(pg, siteKey).catch(() => null);
+      if (cfg?.preChat?.enabled) {
+        const missing = cfg.preChat.fields
+          .filter((f) => f.required && !String(visitor[f.key] ?? '').trim())
+          .map((f) => f.label);
+        const emailField = cfg.preChat.fields.find((f) => f.key === 'email');
+        const emailValue = String(visitor.email ?? '');
+        if (emailField && emailValue && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(emailValue)) missing.push('valid email address');
+        if (missing.length > 0) {
+          res.status(422).json({
+            error: `Please complete the pre-chat form first (missing: ${missing.join(', ')}).`,
+            code: 'PRECHAT_REQUIRED',
+            missing,
+          });
+          return;
+        }
+      }
+    }
     const scanned: Array<{ filename: string; contentType: string; buffer: Buffer }> = [];
     if (rawAttachments.length > 0) {
       const existing = bearerVisitor(req);
@@ -326,7 +387,19 @@ widgetRouter.post('/end', async (req: Request, res: Response) => {
       res.status(404).json({ error: 'Conversation not found' });
       return;
     }
+    const conv = await pg.query<{ account_id: string; workspace_id: string | null }>(
+      'SELECT account_id, workspace_id FROM conversations WHERE id = $1 LIMIT 1',
+      [payload.cid],
+    );
     await pg.query("UPDATE conversations SET status = 'resolved', updated_at = NOW() WHERE id = $1", [payload.cid]);
+    const redis = req.app.locals.redis as RedisClientType;
+    await insertWidgetSystemNote(pg, redis, {
+      conversationId: payload.cid,
+      accountId: conv.rows[0]?.account_id ?? '',
+      workspaceId: conv.rows[0]?.workspace_id ?? null,
+      body: 'Chat ended by the customer from the website widget. No CSAT survey was sent for widget-ended chats.',
+      kind: 'chat-ended',
+    }).catch((err) => logger.warn({ err }, 'End-chat system note failed'));
     res.json({ ended: true });
   } catch (err) {
     logger.error({ err }, 'Widget end-chat failed');
@@ -357,23 +430,25 @@ widgetRouter.post('/transfer-email', validate(transferEmailSchema), async (req: 
     await pg.query(
       `UPDATE conversations
        SET participant_data = COALESCE(participant_data, '{}'::jsonb) ||
-           jsonb_build_object('email', $2, 'transferredToEmail', true, 'transferEmail', $2) ||
+           jsonb_build_object('email', $2::text, 'transferredToEmail', true, 'transferEmail', $2::text) ||
            CASE WHEN $3::text IS NOT NULL AND $3::text <> '' THEN jsonb_build_object('name', $3::text) ELSE '{}'::jsonb END,
-           metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('transferredToEmail', $2, 'transferredAt', to_jsonb(NOW())),
+           metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('transferredToEmail', $2::text, 'transferredAt', to_jsonb(NOW())),
            updated_at = NOW()
        WHERE id = $1`,
       [payload.cid, email.toLowerCase(), name ?? null],
     );
-    await pg.query(
-      `INSERT INTO messages (conversation_id, direction, body, sender_data, metadata)
-       VALUES ($1, 'inbound', $2, $3::jsonb, $4::jsonb)`,
-      [
-        payload.cid,
-        `Customer ended the chat and asked to continue by email (${email}). Reply by email from the contact record, or reopen the chat here.`,
-        JSON.stringify({ name: name ?? '', email, source: 'widget' }),
-        JSON.stringify({ widgetSystem: true, transferredToEmail: email }),
-      ],
+    const convRow = await pg.query<{ account_id: string; workspace_id: string | null }>(
+      'SELECT account_id, workspace_id FROM conversations WHERE id = $1 LIMIT 1',
+      [payload.cid],
     );
+    const redis = req.app.locals.redis as RedisClientType;
+    await insertWidgetSystemNote(pg, redis, {
+      conversationId: payload.cid,
+      accountId: convRow.rows[0]?.account_id ?? '',
+      workspaceId: convRow.rows[0]?.workspace_id ?? null,
+      body: `Customer ended the chat and asked to continue by email (${email}). Reply by email from the contact record, or reopen the chat here.`,
+      kind: 'email-transfer',
+    }).catch((err) => logger.warn({ err }, 'Transfer system note failed'));
     // Best-effort confirmation email via platform SMTP (when configured).
     let emailSent = false;
     if (process.env.SMTP_HOST) {
