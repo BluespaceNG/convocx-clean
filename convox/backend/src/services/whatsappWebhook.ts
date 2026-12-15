@@ -1,6 +1,7 @@
 import type { Pool } from 'pg';
 import { logger } from '../config/logger';
 import { evaluateAutomation } from './automation';
+import { maybeAutoReply } from './autoReply';
 import { decryptCredentials } from '../utils/crypto';
 
 export interface WhatsAppInboundEvent {
@@ -333,6 +334,7 @@ export async function ingestWhatsAppEvent(
     conversationId, accountId: channel.account_id, workspaceId: channel.workspace_id,
     channelId: channel.id, body: event.text,
   }).catch(() => undefined);
+  void maybeAutoReply(pg as unknown as import('pg').Pool, undefined, { conversationId, accountId: channel.account_id, workspaceId: channel.workspace_id, channelId: channel.id }).catch(() => undefined);
 
   await pg.query(
     'UPDATE conversations SET last_message_at = $2, updated_at = NOW() WHERE id = $1',

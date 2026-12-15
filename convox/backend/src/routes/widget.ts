@@ -19,6 +19,7 @@ import { validate } from '../validation';
 import { ingestWidgetMessage, getWidgetConfig } from '../services/widget';
 import { lookupIpLocation } from '../services/geoIp';
 import { evaluateAutomation } from '../services/automation';
+import { maybeAutoReply } from '../services/autoReply';
 
 export const widgetRouter: Router = Router();
 
@@ -127,6 +128,20 @@ widgetRouter.post('/messages', validate(widgetMessageSchema), async (req: Reques
       conversationId: ingest.conversation_id, accountId: ingest.account_id, workspaceId: ingest.workspace_id,
       channelId: null, body,
     }).catch(() => undefined);
+    void (async () => {
+      let widgetChannelId: string | null = null;
+      try {
+        const ch = await pg.query<{ id: string }>(
+          "SELECT id FROM channels WHERE workspace_id = $1 AND is_active = true AND platform = 'website' LIMIT 1",
+          [ingest.workspace_id],
+        );
+        widgetChannelId = ch.rows[0]?.id ?? null;
+      } catch { /* channel lookup is best-effort for auto-reply */ }
+      await maybeAutoReply(pg, redis, {
+        conversationId: ingest.conversation_id, accountId: ingest.account_id, workspaceId: ingest.workspace_id,
+        channelId: widgetChannelId,
+      }).catch(() => undefined);
+    })();
 
     // Notify the unified inbox the same way agent-side sends do, keyed by the
     // workspace's account so every connected agent session updates live.

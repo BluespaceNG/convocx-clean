@@ -77,11 +77,11 @@ export const PLATFORM_ICONS: Record<string, { icon: ReactNode; color: string }> 
   },
   outlook: {
     color: '#0F6CBD',
-    icon: svg(<path d="M21.17 3H3.83A.83.83 0 0 0 3 3.83v16.34c0 .46.37.83.83.83h17.34c.46 0 .83-.37.83-.83V3.83c0-.46-.37-.83-.83-.83zM11 16.67H7.5v-1.67h3.5V9.17H7.5V7.5H11c.92 0 1.67.75 1.67 1.67V15c0 .92-.75 1.67-1.67 1.67zm7.5 0H15c-.92 0-1.67-.75-1.67-1.67V9.17c0-.92.75-1.67 1.67-1.67h3.5v1.67H15V11h3.5v1.67H15V15h3.5v1.67z" />),
+    icon: svg(<><rect x="2.5" y="2.5" width="19" height="19" rx="3.5" fill="#0F6CBD" /><circle cx="10.2" cy="12" r="4.6" fill="none" stroke="#fff" strokeWidth="2.4" /><path d="M14.5 8.2 20 5.6v3.9l-5.5-1.3z" fill="#fff" opacity="0.85" /></>),
   },
   zoho: {
     color: '#C8202F',
-    icon: svg(<path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm3.14 12.86c-.7.53-1.66.8-2.63.8-.27 0-.55-.03-.82-.08l-2.36 1.45.5-1.86c-1.08-.72-1.83-1.95-1.83-3.17 0-2.07 1.78-3.52 4-3.52 2.5 0 4 1.68 4 3.52 0 .74-.28 1.44-.86 1.86z" />),
+    icon: svg(<><rect x="3" y="3" width="8" height="8" rx="1.6" fill="#E42527" /><rect x="13" y="3" width="8" height="8" rx="1.6" fill="#FDBD12" /><rect x="3" y="13" width="8" height="8" rx="1.6" fill="#226DB4" /><rect x="13" y="13" width="8" height="8" rx="1.6" fill="#2AB673" /></>),
   },
   line: {
     color: '#06C755',

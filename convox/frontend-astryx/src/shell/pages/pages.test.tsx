@@ -210,22 +210,21 @@ describe('ChannelsPage (AllPost Social Accounts parity)', () => {
     expect(await screen.findByTestId('channels-oauth-unavailable-facebook')).toBeTruthy();
   });
 
-  it('manual platforms keep the credential form and submit through the API', async () => {
+  it('website tile opens the widget configuration before saving the channel', async () => {
     render(<Harness><ChannelsPage /></Harness>);
     await waitFor(() => expect(screen.getByTestId('channels-grid')).toBeTruthy(), { timeout: 3000 });
     fireEvent.click(screen.getByTestId('channels-connect'));
     fireEvent.click(await screen.findByTestId('channels-platform-website'));
-    expect(await screen.findByTestId('channels-field-domain')).toBeTruthy();
-    fireEvent.click(screen.getByTestId('channels-connect-submit'));
-    await waitFor(() => {
-      const posts = fetchMock.mock.calls.filter(([u, i]) => String(u).startsWith('/api/channels') && (i?.method ?? 'GET') === 'POST');
-      expect(posts.length).toBe(0); // required domain missing — no submit
-    });
-    fireEvent.change(screen.getByTestId('channels-field-domain'), { target: { value: 'example.com' } });
-    fireEvent.click(screen.getByTestId('channels-connect-submit'));
+    // Configuration-first: widget settings dialog, not an immediate create.
+    expect(await screen.findByTestId('widget-create-name')).toBeTruthy();
+    expect(screen.getByTestId('widget-create-save')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('widget-create-save'));
     await waitFor(() => {
       const posts = fetchMock.mock.calls.filter(([u, i]) => String(u).startsWith('/api/channels') && (i?.method ?? 'GET') === 'POST');
       expect(posts.length).toBe(1);
+      const body = JSON.parse(String(posts[0][1]?.body ?? '{}')) as Record<string, unknown>;
+      expect(body.platform).toBe('website');
+      expect(body.widgetConfig).toBeTruthy();
     });
   });
 

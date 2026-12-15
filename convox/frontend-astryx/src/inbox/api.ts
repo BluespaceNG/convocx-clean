@@ -475,7 +475,7 @@ export const api = {
     return request<{ platforms: ChannelPlatform[] }>('/api/channels/platforms/list');
   },
 
-  createChannel(payload: { name: string; platform: string; credentials?: Record<string, unknown> }): Promise<{
+  createChannel(payload: { name: string; platform: string; credentials?: Record<string, unknown>; widgetConfig?: Record<string, unknown> }): Promise<{
     channel: Channel;
   }> {
     return request<{ channel: Channel }>('/api/channels', {
@@ -507,7 +507,7 @@ export const api = {
 
   updateChannel(
     id: string,
-    payload: { name?: string; credentials?: Record<string, unknown>; group?: string | null; widgetConfig?: Record<string, unknown> },
+    payload: { name?: string; credentials?: Record<string, unknown>; group?: string | null; widgetConfig?: Record<string, unknown>; autoReply?: { enabled: boolean; message: string } },
   ): Promise<{ channel: Channel }> {
     return request<{ channel: Channel }>(`/api/channels/${encodeURIComponent(id)}`, {
       method: 'PATCH',

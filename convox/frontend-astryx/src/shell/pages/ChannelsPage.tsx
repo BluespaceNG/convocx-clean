@@ -149,6 +149,8 @@ export function ChannelsPage(_props: ChannelsPageProps) {
     { key: 'phone', label: 'Phone (optional)', required: false },
   ]);
   const [widgetSaving, setWidgetSaving] = useState(false);
+  const [widgetCreateOpen, setWidgetCreateOpen] = useState(false);
+  const [widgetCreateName, setWidgetCreateName] = useState('');
   const [renameValue, setRenameValue] = useState('');
   /** Credential patch for the Update dialog (merge semantics on the API). */
   const [renameCreds, setRenameCreds] = useState<Record<string, string>>({});
@@ -493,6 +495,22 @@ export function ChannelsPage(_props: ChannelsPageProps) {
    *  Embedded Signup directly (the tile click is the user gesture, so the FB
    *  SDK popup is allowed). Manual tiles open the credential form directly. */
   const pickTile = (t: DisplayTile) => {
+    // Website channels are configured BEFORE they are saved: the widget
+    // settings dialog doubles as the create form for a new website channel.
+    if (t.backendId === 'website') {
+      setWidgetCreateName(t.name || 'Website');
+      setWidgetTitle('');
+      setWidgetGreeting('Hi there! How can we help?');
+      setWidgetColor('#1db954');
+      setWidgetPreEnabled(true);
+      setWidgetFields([
+        { key: 'name', label: 'Your name', required: false },
+        { key: 'email', label: 'Email address', required: true },
+        { key: 'phone', label: 'Phone (optional)', required: false },
+      ]);
+      setWidgetCreateOpen(true);
+      return;
+    }
     if (t.syntheticId === 'whatsapp') {
       // Single step: pre-open the popup window INSIDE the click handler
       // (popup blockers reject window.open after an await fetch), then
@@ -1110,6 +1128,69 @@ export function ChannelsPage(_props: ChannelsPageProps) {
             <Button label="Cancel" variant="ghost" size="sm" onClick={() => setWaManualOpen(false)} />
           </div>
         </div>
+      </Dialog>
+      <Dialog isOpen={widgetCreateOpen} onOpenChange={(o) => !o && setWidgetCreateOpen(false)} width={560}>
+        <Layout
+          header={<DialogHeader title="Configure website widget" onOpenChange={() => setWidgetCreateOpen(false)} />}
+          content={
+            <LayoutContent>
+              <div className="ccx-templates__editor">
+                <p className="ccx-channels__cred-desc">Configure the chat widget first — saving creates the Website channel with this branding and pre-chat form. You can change everything later from the channel menu.</p>
+                <TextInput label="Channel name" value={widgetCreateName} onChange={setWidgetCreateName} data-testid="widget-create-name" />
+                <TextInput label="Chat header title" value={widgetTitle} onChange={setWidgetTitle} placeholder="Defaults to channel name" data-testid="widget-create-title" />
+                <TextInput label="Greeting subtitle" value={widgetGreeting} onChange={setWidgetGreeting} data-testid="widget-create-greeting" />
+                <label className="ccx-templates__field">
+                  <span className="ccx-templates__field-label">Launcher color</span>
+                  <span className="ccx-departments__add">
+                    <input type="color" value={/^#[0-9a-f]{6}$/i.test(widgetColor) ? widgetColor : '#1db954'} onChange={(e) => setWidgetColor(e.target.value)} data-testid="widget-create-color" />
+                    <TextInput label="" value={widgetColor} onChange={setWidgetColor} />
+                  </span>
+                </label>
+                <label className="ccx-notifications__pref">
+                  <input type="checkbox" checked={widgetPreEnabled} onChange={(e) => setWidgetPreEnabled(e.target.checked)} data-testid="widget-create-prechat" />
+                  <span className="ccx-notifications__pref-text"><strong>Pre-chat form</strong><span>Ask for details before the first message.</span></span>
+                </label>
+                {widgetPreEnabled && widgetFields.map((f, idx) => (
+                  <label key={f.key} className="ccx-notifications__pref">
+                    <input
+                      type="checkbox"
+                      checked={f.required}
+                      onChange={(e) => setWidgetFields((prev) => prev.map((x, i) => (i === idx ? { ...x, required: e.target.checked } : x)))}
+                      data-testid={`widget-create-field-${f.key}`}
+                    />
+                    <span className="ccx-notifications__pref-text"><strong>{f.label} required</strong></span>
+                  </label>
+                ))}
+                <div className="ccx-channels__cred-actions">
+                  <Button label="Cancel" variant="ghost" onClick={() => setWidgetCreateOpen(false)} />
+                  <Button label="Create website channel" variant="primary" isDisabled={widgetSaving || !widgetCreateName.trim()} onClick={() => void (async () => {
+                    setWidgetSaving(true);
+                    try {
+                      await api.createChannel({
+                        name: widgetCreateName.trim(),
+                        platform: 'website',
+                        credentials: {},
+                        widgetConfig: {
+                          widgetTitle: widgetTitle.trim() || undefined,
+                          greeting: widgetGreeting.trim() || undefined,
+                          primaryColor: widgetColor,
+                          preChat: { enabled: widgetPreEnabled, fields: widgetFields },
+                        },
+                      });
+                      toast({ body: 'Website channel created — add the embed snippet from its Widget settings' });
+                      setWidgetCreateOpen(false);
+                      void load();
+                    } catch (err: unknown) {
+                      toast({ body: err instanceof Error ? err.message : 'Could not create website channel', type: 'error' });
+                    } finally {
+                      setWidgetSaving(false);
+                    }
+                  })()} data-testid="widget-create-save" />
+                </div>
+              </div>
+            </LayoutContent>
+          }
+        />
       </Dialog>
       <Dialog isOpen={widgetChannel != null} onOpenChange={(o) => !o && setWidgetChannel(null)} width={560}>
         <Layout

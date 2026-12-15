@@ -18,6 +18,20 @@ const REQUIRED_CREDENTIAL_FIELDS: Record<string, string[]> = {
   instagram: ['pageAccessToken', 'pageId', 'instagramPageId'],
 };
 
+const widgetConfigSchema = z.object({
+  greeting: z.string().max(400).optional(),
+  primaryColor: z.string().max(32).optional(),
+  widgetTitle: z.string().max(120).optional(),
+  preChat: z.object({
+    enabled: z.boolean().optional(),
+    fields: z.array(z.object({
+      key: z.enum(['name', 'email', 'phone']),
+      label: z.string().max(80).optional(),
+      required: z.boolean().optional(),
+    })).optional(),
+  }).optional(),
+});
+
 export const createChannelSchema = z
   .object({
     name: z.string().min(1, 'Name is required').max(200),
@@ -25,6 +39,7 @@ export const createChannelSchema = z
       message: `Unsupported platform. Must be one of: ${SUPPORTED_PLATFORMS.join(', ')}`,
     }),
     credentials: z.record(z.string(), z.unknown()).optional(),
+    widgetConfig: widgetConfigSchema.optional(),
   })
   .superRefine((data, ctx) => {
     if (data.platform === 'website') return;
@@ -56,6 +71,11 @@ export const createChannelSchema = z
 export const updateChannelSchema = z.object({
   name: z.string().min(1, 'Name cannot be empty').max(200).optional(),
   credentials: z.record(z.string(), z.unknown()).optional(),
+  widgetConfig: widgetConfigSchema.optional(),
+  autoReply: z.object({
+    enabled: z.boolean(),
+    message: z.string().max(2000),
+  }).optional(),
 });
 
 // OAuth-driven platforms connect via an authorize URL instead of pasted
