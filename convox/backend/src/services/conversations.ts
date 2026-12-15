@@ -145,6 +145,7 @@ async function attachNeedsReplyCounts(pg: Db, conversations: Conversation[]): Pr
            SELECT 1 FROM messages o
            WHERE o.conversation_id = m.conversation_id AND o.direction = 'outbound'
              AND o.is_private = false AND o.created_at >= m.created_at
+             AND COALESCE(o.metadata->>'autoReply', 'false') <> 'true'
          )
        GROUP BY m.conversation_id`,
       [ids],
