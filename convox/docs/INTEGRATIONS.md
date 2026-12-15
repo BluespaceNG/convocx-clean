@@ -17,19 +17,35 @@ Now there are two levels, like Mixpost's service model:
    `platform_settings.integration.<provider>`). Only where a provider offers
    merchant OAuth (today: **Shopify**).
 2. **Workspace level (workspace admin):** connect *this workspace's own*
-   store/account. With a platform app configured this is **one-click**
-   (Shopify asks the store owner to approve; ConvoCX receives a per-workspace
-   token, stores it encrypted, and registers order webhooks automatically).
-   Without one — or where the provider has no merchant OAuth — the admin
-   pastes the workspace's own credentials (still per-workspace, encrypted):
-   - **WooCommerce** (self-hosted): WP-admin REST API key pair. No central
-     OAuth exists for self-hosted stores, so a one-time paste is unavoidable;
-     ConvoCX then registers `order.created/updated` + `refund.created`
-     webhooks with the store itself.
-   - **Paystack / Flutterwave / Monnify:** account secret keys (used to verify
-     webhook signatures). The admin points the provider webhook at the
-     workspace-unique URL shown in the dialog — copy/paste of a URL, not keys,
-     is the only manual step left.
+   store/account. **No workspace ever has to type a provider secret where the
+   provider offers a connect flow:**
+   - **Shopify — one-click OAuth** (platform app above). The store owner
+     approves; ConvoCX stores the per-workspace token encrypted and registers
+     order webhooks. Manual Admin-API-token paste remains only as a fallback
+     (hidden when one-click is configured).
+   - **WooCommerce — one-click via its built-in app-auth endpoint**
+     (`/wc-auth/v1/authorize`, no platform registration needed). Enter the
+     store URL, approve ConvoCX in your own WP admin, and WooCommerce
+     generates a scoped read/write key pair delivered straight to ConvoCX —
+     the merchant never sees or types a key. Webhooks register automatically.
+     Manual key-pair paste is the fallback.
+   - **Paystack / Flutterwave / Monnify — webhook-only connect.** These
+     providers offer no merchant OAuth/"connect your account" flow (Paystack
+     Connect is for platforms onboarding *sub*-merchants, not account
+     linking), so we don't ask for keys at all: click Connect, paste the
+     workspace webhook URL into the provider dashboard
+     (Paystack: Settings → API Keys & Webhooks; Flutterwave: Settings →
+     Webhooks). The unguessable per-workspace token in the URL scopes events
+     to the workspace. Adding the secret key/hash is **optional** — it only
+     enables signature verification (Paystack signs with the secret key);
+     a Paystack **restricted key** (`rk_…`, `transactions:read`) is the
+     least-privilege option if you want verification without sharing the
+     full secret.
+
+   Manual credentials, where used, are AES-encrypted at rest, write-only
+   (the API never returns them again), scoped to that workspace, and deleted
+   on disconnect — revoke in the provider dashboard any time to cut access
+   instantly.
 
 ## Entitlements
 

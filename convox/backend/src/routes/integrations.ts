@@ -29,6 +29,8 @@ import {
   validateCredentials,
   getPlatformIntegrationConfig,
   shopifyOauthConfigured,
+  normalizeStoreUrl,
+  buildWooAuthorizeUrl,
 } from '../services/integrations';
 
 export const integrationsRouter: Router = Router();
@@ -94,7 +96,7 @@ function publicConnection(req: AuthenticatedRequest, row: ConnectionRow) {
 // redirects the browser there with no Authorization header, and the signed
 // state JWT (verified in the handler) carries the workspace authz instead.
 integrationsRouter.use(((req: AuthenticatedRequest, res: Response, next: () => void) => {
-  if (req.path === '/shopify/callback') return next();
+  if (req.path === '/shopify/callback' || req.path === '/woocommerce/callback') return next();
   return (authMiddleware(true) as unknown as (r: AuthenticatedRequest, s: Response, n: () => void) => void)(req, res, next);
 }) as never);
 
@@ -280,6 +282,88 @@ integrationsRouter.post('/shopify/authorize', async (req: AuthenticatedRequest, 
   const redirectUri = `https://${host}/api/integrations/shopify/callback`;
   const url = `https://${shop}/admin/oauth/authorize?client_id=${encodeURIComponent(cfg.oauthClientId!)}&scope=${encodeURIComponent(SHOPIFY_SCOPES)}&redirect_uri=${encodeURIComponent(redirectUri)}&state=${encodeURIComponent(state)}`;
   res.json({ url, shop });
+});
+
+// ── WooCommerce one-click ─────────────────────────────────────────────────
+// No platform registration needed: every WooCommerce store ships the
+// /wc-auth/v1/authorize approval endpoint. The store owner approves ConvoCX
+// inside their own WP admin; WooCommerce then POSTs the generated key pair
+// server-to-server to our callback (user_id carries our signed state JWT).
+
+interface WooState {
+  accountId: string;
+  workspaceId: string | null;
+  userId: string;
+  storeUrl: string;
+  exp?: number;
+}
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+integrationsRouter.post('/woocommerce/authorize', async (req: AuthenticatedRequest, res: Response) => {
+  if (!adminGate(req, res)) return;
+  if (!(await planAllowsIntegrations(req, res))) return;
+  const storeUrl = normalizeStoreUrl(String((req.body as { storeUrl?: string } | undefined)?.storeUrl ?? ''));
+  if (!storeUrl) {
+    res.status(422).json({ error: 'Enter a valid store URL like https://your-shop.com' });
+    return;
+  }
+  const state = jwt.sign(
+    { accountId: req.auth!.accountId, workspaceId: req.auth!.workspaceId ?? null, userId: req.auth!.userId, storeUrl } satisfies Omit<WooState, 'exp'>,
+    config.jwt.secret,
+    { expiresIn: '30m' },
+  );
+  const host = req.get('host') ?? 'app.convocx.com';
+  const url = buildWooAuthorizeUrl(storeUrl, {
+    state,
+    returnUrl: `https://${host}/#/integrations?woocommerce=connected`,
+    callbackUrl: `https://${host}/api/integrations/woocommerce/callback`,
+  });
+  res.json({ url, storeUrl });
+});
+
+// WooCommerce POSTs the generated keys here (server-to-server, no Bearer);
+// the signed state in user_id is the authz. MUST answer 200 on success —
+// WooCommerce deletes the new key if the callback does not.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+integrationsRouter.post('/woocommerce/callback', async (req: AuthenticatedRequest, res: Response) => {
+  const pg = req.app.locals.pg as Pool;
+  const body = (req.body ?? {}) as { consumer_key?: string; consumer_secret?: string; user_id?: string; key_permissions?: string };
+  try {
+    if (!body.consumer_key || !body.consumer_secret || !body.user_id) {
+      res.status(400).json({ error: 'Missing key material' });
+      return;
+    }
+    let parsed: WooState;
+    try {
+      parsed = jwt.verify(body.user_id, config.jwt.secret) as WooState;
+    } catch {
+      res.status(400).json({ error: 'Invalid or expired state' });
+      return;
+    }
+    const credentials = { storeUrl: parsed.storeUrl, consumerKey: body.consumer_key, consumerSecret: body.consumer_secret };
+    const { rows } = await pg.query<ConnectionRow>(
+      `INSERT INTO workspace_integrations (account_id, workspace_id, provider, status, credentials, config, connected_by)
+       VALUES ($1, $2, 'woocommerce', 'connected', $3::jsonb, $4::jsonb, $5)
+       ON CONFLICT (account_id, provider) DO UPDATE
+         SET status = 'connected', credentials = $3::jsonb, config = $4::jsonb,
+             workspace_id = $2, connected_by = $5, updated_at = NOW()
+       RETURNING *`,
+      [
+        parsed.accountId,
+        parsed.workspaceId,
+        JSON.stringify(encryptCredentials(credentials)),
+        JSON.stringify({ storeUrl: parsed.storeUrl }),
+        parsed.userId,
+      ],
+    );
+    const callbackUrl = webhookUrlFor(req, 'woocommerce', rows[0].webhook_token);
+    await registerWooWebhooks(parsed.storeUrl, body.consumer_key, body.consumer_secret, callbackUrl)
+      .catch((err) => { logger.warn({ err }, 'Woo webhook registration after one-click failed'); return { ok: false }; });
+    res.json({ ok: true });
+  } catch (err) {
+    logger.error({ err }, 'WooCommerce one-click callback failed');
+    res.status(500).json({ error: 'Failed to store WooCommerce keys' });
+  }
 });
 
 // Shopify redirects the browser here — no Bearer header survives that hop, so

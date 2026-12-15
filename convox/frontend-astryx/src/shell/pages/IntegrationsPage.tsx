@@ -46,14 +46,14 @@ const INTEGRATIONS: IntegrationDef[] = [
     id: 'woocommerce',
     name: 'WooCommerce',
     group: 'E-commerce',
-    description: 'Orders, refunds and customer updates from your WooCommerce store — events land on the matching ConvoCX contact. We register the webhooks with your store automatically.',
+    description: 'Orders, refunds and customer updates from your WooCommerce store — events land on the matching ConvoCX contact. One-click connect approves ConvoCX inside your own WP admin and registers webhooks automatically — you never type or share an API key.',
     fields: [
       { key: 'storeUrl', label: 'Store URL', type: 'text' },
       { key: 'consumerKey', label: 'Consumer key', type: 'text' },
       { key: 'consumerSecret', label: 'Consumer secret', type: 'password' },
     ],
     recommended: true,
-    oneClickNote: 'Self-hosted WooCommerce issues API keys per site (WordPress admin → WooCommerce → Settings → Advanced → REST API) — paste them here once and we wire the webhooks up.',
+    oneClickNote: 'One-click: enter your store URL and approve ConvoCX on the WooCommerce authorization screen in your WP admin. WooCommerce generates a scoped key pair for ConvoCX and sends it straight to us — no copy/pasting keys. The manual key fields below are only a fallback.',
   },
   {
     id: 'shopify',
@@ -70,16 +70,16 @@ const INTEGRATIONS: IntegrationDef[] = [
     id: 'paystack',
     name: 'Paystack',
     group: 'Payments',
-    description: 'Payment success, failure and refund events from your Paystack account — point your Paystack webhook at the URL below. Signatures are verified with your secret key.',
-    fields: [{ key: 'secretKey', label: 'Secret key', type: 'password' }],
+    description: 'Payment success, failure and refund events from your Paystack account. No keys needed: click Connect, then paste the webhook URL below into Paystack (Settings → API Keys & Webhooks). Adding your secret key is optional — it only enables signature verification.',
+    fields: [{ key: 'secretKey', label: 'Secret key (optional — signature verification only)', type: 'password' }],
     recommended: true,
   },
   {
     id: 'flutterwave',
     name: 'Flutterwave',
     group: 'Payments',
-    description: 'Transaction events from Flutterwave across cards, bank transfer and USSD.',
-    fields: [{ key: 'secretHash', label: 'Secret hash', type: 'password' }],
+    description: 'Transaction events from Flutterwave across cards, bank transfer and USSD. No keys needed: click Connect, then paste the webhook URL below into Flutterwave (Settings → Webhooks). The secret hash is optional.',
+    fields: [{ key: 'secretHash', label: 'Secret hash (optional — signature verification only)', type: 'password' }],
     recommended: true,
   },
   {
@@ -88,8 +88,8 @@ const INTEGRATIONS: IntegrationDef[] = [
     group: 'Payments',
     description: 'Bank transfer and reserve-account events from Monnify.',
     fields: [
-      { key: 'apiKey', label: 'API key', type: 'text' },
-      { key: 'contractCode', label: 'Contract code', type: 'text' },
+      { key: 'apiKey', label: 'API key (optional — only needed to query Monnify later)', type: 'text' },
+      { key: 'contractCode', label: 'Contract code (optional)', type: 'text' },
     ],
   },
   {
@@ -151,9 +151,12 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
 
   useEffect(() => {
     void load();
-    // Shopify OAuth callback lands back here with ?shopify=connected.
+    // Shopify/WooCommerce one-click callbacks land back here flagged.
     if (/shopify=connected/.test(window.location.hash)) {
       toast({ body: 'Shopify connected to this workspace' });
+      window.history.replaceState(null, '', '#/integrations');
+    } else if (/woocommerce=connected/.test(window.location.hash)) {
+      toast({ body: 'WooCommerce connected to this workspace' });
       window.history.replaceState(null, '', '#/integrations');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -224,6 +227,22 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
       window.location.href = url;
     } catch (err: unknown) {
       toast({ body: err instanceof Error ? err.message : 'Could not start Shopify connect', type: 'error' });
+      setSaving(false);
+    }
+  };
+
+  const connectWooOneClick = async () => {
+    const storeUrl = (draft.storeUrl ?? '').trim();
+    if (!storeUrl) {
+      toast({ body: 'Enter your store URL first (https://your-shop.com)', type: 'error' });
+      return;
+    }
+    setSaving(true);
+    try {
+      const { url } = await api.wooAuthorize(storeUrl);
+      window.location.href = url;
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not start WooCommerce connect', type: 'error' });
       setSaving(false);
     }
   };
@@ -372,12 +391,20 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
                   </div>
                 </div>
               )}
+              {selected?.id === 'woocommerce' && (
+                <div className="ccx-channels__cred-actions" data-testid="integrations-woo-oneclick">
+                  <Button label="Connect with WooCommerce (one-click)" variant="primary" size="sm" isDisabled={saving || !planHas} onClick={() => void connectWooOneClick()} data-testid="integrations-woo-connect" />
+                </div>
+              )}
               {selected?.id === 'shopify' && shopifyOneClick && (
                 <div className="ccx-channels__cred-actions" data-testid="integrations-shopify-oneclick">
                   <Button label="Connect with Shopify (one-click)" variant="primary" size="sm" isDisabled={saving || !planHas} onClick={() => void connectShopifyOneClick()} data-testid="integrations-shopify-connect" />
                 </div>
               )}
-              {(selected?.fields ?? []).map((f) => (
+              <p className="ccx-channels__cred-desc" data-testid="integrations-security-note">
+                Security: anything you paste here is encrypted at rest, write-only (never shown again or sent to the browser), scoped to this workspace only, and deleted when you disconnect. Where a provider offers it, prefer a restricted / read-only key.
+              </p>
+              {(selected?.fields ?? []).filter((f) => !(selected?.id === 'shopify' && shopifyOneClick && f.key === 'accessToken')).map((f) => (
                 <TextInput
                   key={f.key}
                   label={f.label}

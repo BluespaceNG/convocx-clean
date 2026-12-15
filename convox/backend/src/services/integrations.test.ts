@@ -7,6 +7,8 @@ import {
   verifyShopifySignature,
   verifyWooSignature,
   verifyShopifyCallbackHmac,
+  normalizeStoreUrl,
+  buildWooAuthorizeUrl,
 } from './integrations';
 
 describe('extractCustomer', () => {
@@ -56,9 +58,13 @@ describe('extractCustomer', () => {
 });
 
 describe('validateCredentials', () => {
-  it('requires Paystack secret key', () => {
-    expect(validateCredentials('paystack', {})).toMatch(/Secret key/);
+  it('paystack/flutterwave/monnify connect webhook-only (secret optional)', () => {
+    // No merchant OAuth exists for these — webhook-only connect shares NO
+    // provider secret; the key is optional signature-verification only.
+    expect(validateCredentials('paystack', {})).toBeNull();
     expect(validateCredentials('paystack', { secretKey: 'sk_test' })).toBeNull();
+    expect(validateCredentials('flutterwave', {})).toBeNull();
+    expect(validateCredentials('monnify', {})).toBeNull();
   });
 
   it('requires WooCommerce key pair + store url', () => {
@@ -98,5 +104,27 @@ describe('signatures', () => {
     const hmac = crypto.createHmac('sha256', 'secret').update(msg, 'utf8').digest('hex');
     expect(verifyShopifyCallbackHmac({ ...q, hmac }, 'secret')).toBe(true);
     expect(verifyShopifyCallbackHmac({ ...q, hmac: 'bad' }, 'secret')).toBe(false);
+  });
+});
+
+describe('WooCommerce one-click authorize URL', () => {
+  it('normalizes store urls', () => {
+    expect(normalizeStoreUrl('https://shop.example.com/')).toBe('https://shop.example.com');
+    expect(normalizeStoreUrl('shop.example.com')).toBeNull();
+    expect(normalizeStoreUrl('ftp://x.co')).toBeNull();
+  });
+
+  it('builds the wc-auth authorize URL with state + callback', () => {
+    const url = buildWooAuthorizeUrl('https://shop.example.com', {
+      state: 'STATE.JWT',
+      returnUrl: 'https://staging.convocx.com/#/integrations?woocommerce=connected',
+      callbackUrl: 'https://staging.convocx.com/api/integrations/woocommerce/callback',
+    });
+    const u = new URL(url);
+    expect(u.pathname).toBe('/wc-auth/v1/authorize');
+    expect(u.searchParams.get('app_name')).toBe('ConvoCX');
+    expect(u.searchParams.get('scope')).toBe('read_write');
+    expect(u.searchParams.get('user_id')).toBe('STATE.JWT');
+    expect(u.searchParams.get('callback_url')).toContain('/api/integrations/woocommerce/callback');
   });
 });
