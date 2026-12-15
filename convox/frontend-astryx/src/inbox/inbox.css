@@ -2613,3 +2613,66 @@
   letter-spacing: 0.04em;
   color: var(--color-text-secondary);
 }
+
+/* ── Mobile overhaul (390px audit): profile access + queue header wrap ── */
+.ccx-thread__profile-btn {
+  display: none;
+}
+
+@media (max-width: 1024px) {
+  .ccx-thread__profile-btn {
+    display: inline-flex;
+  }
+  .ccx-inbox__collapse {
+    display: none !important;
+  }
+  .ccx-inbox.details-collapsed .ccx-inbox__side {
+    width: min(360px, 92vw);
+    max-width: 92vw;
+  }
+  .ccx-thread__header {
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 768px) {
+  .ccx-queue__title-row {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+  .ccx-queue__title-row > * {
+    min-width: 0;
+    flex-shrink: 1;
+  }
+  .ccx-queue__tabs {
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    scrollbar-width: none;
+  }
+  .ccx-queue__tabs::-webkit-scrollbar {
+    display: none;
+  }
+  .ccx-queue__tab {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+  .ccx-queue__bulk-menu {
+    right: auto;
+    left: 0;
+  }
+}
+
+.ccx-composer__call-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 8px 12px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--status-warning-border, var(--color-border));
+  border-radius: var(--radius-md);
+  background: var(--status-warning-bg, var(--color-background-muted));
+  color: var(--color-text-primary);
+  font-size: 13px;
+  font-weight: 600;
+}

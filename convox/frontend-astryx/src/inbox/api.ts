@@ -1155,7 +1155,14 @@ export const api = {
   },
 
   // ── Workspace management (rename / delete / switcher) ──────────────────
-  listWorkspaces(): Promise<{ workspaces: { id: string; name: string; role: string; current: boolean }[] }> {
+  switchWorkspace(accountId: string): Promise<{ token: string; workspace: { id: string; workspaceId: string | null; name: string } }> {
+    return request('/api/auth/workspaces/switch', {
+      method: 'POST',
+      body: JSON.stringify({ accountId }),
+    });
+  },
+
+  listWorkspaces(): Promise<{ workspaces: { id: string; workspaceId?: string | null; name: string; role: string; current: boolean }[] }> {
     return request('/api/auth/workspaces-managed');
   },
 
@@ -1220,6 +1227,21 @@ export const api = {
     deliveries: { id: string; event: string; status: string; response_code: number | null; response_body: string | null; error: string | null; attempt: number; payload: string | null; created_at: string }[];
   }> {
     return request(`/api/webhooks-out/${encodeURIComponent(id)}/deliveries${status ? `?status=${status}` : ''}`);
+  },
+
+  /** WhatsApp voice: initiate an outbound call on a connected channel. */
+  initiateWhatsAppCall(channelId: string, payload: { to: string; conversationId?: string }): Promise<{ callId: string | null; messageId: string | null }> {
+    return request(`/api/channels/oauth/whatsapp/${encodeURIComponent(channelId)}/calls`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  whatsappCallAction(channelId: string, payload: { callId: string; action: 'answer' | 'reject' | 'mute' | 'unmute' | 'terminate' }): Promise<{ ok: boolean }> {
+    return request(`/api/channels/oauth/whatsapp/${encodeURIComponent(channelId)}/calls/action`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
   },
 
   resendWebhookDelivery(webhookId: string, deliveryId: string): Promise<{ delivery: { id: string; status: string; response_code: number | null; created_at: string } }> {

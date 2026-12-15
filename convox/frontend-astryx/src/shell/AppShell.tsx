@@ -233,6 +233,24 @@ function WorkspaceMenu({ routeName }: { routeName: string }) {
   const [open, setOpen] = useState(false);
   const [prompting, setPrompting] = useState(false);
   const [name, setName] = useState('');
+  const [switchList, setSwitchList] = useState<Array<{ id: string; workspaceId?: string | null; name: string; role: string; current: boolean }>>([]);
+  const [switchingId, setSwitchingId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    void api.listWorkspaces().then((r) => setSwitchList(r.workspaces ?? [])).catch(() => setSwitchList([]));
+  }, [open]);
+
+  const switchTo = async (accountId: string) => {
+    setSwitchingId(accountId);
+    try {
+      const { token } = await api.switchWorkspace(accountId);
+      setToken(token);
+      window.location.reload();
+    } catch {
+      setSwitchingId(null);
+    }
+  };
 
   const submit = async () => {
     const trimmed = name.trim();
@@ -267,12 +285,23 @@ function WorkspaceMenu({ routeName }: { routeName: string }) {
       <DropdownMenuItem label="Subscription" icon={<CreditCardIcon />} onClick={() => navigate('/workspace?section=subscription')} data-testid="shell-menu-billing" />
       <DropdownMenuDivider />
       <DropdownMenuItem label="Switch workspaces" isDisabled />
-      <DropdownMenuItem
-        label={wsName}
-        icon={<span className="ccx-shell__ws-avatar" aria-hidden="true">{wsName.charAt(0).toUpperCase()}</span>}
-        onClick={() => setOpen(false)}
-        data-testid="shell-menu-current-workspace"
-      />
+      {switchList.length > 0 ? switchList.map((w) => (
+        <DropdownMenuItem
+          key={w.id}
+          label={`${w.name}${w.current ? ' (current)' : ''}`}
+          icon={<span className="ccx-shell__ws-avatar" aria-hidden="true">{w.name.charAt(0).toUpperCase()}</span>}
+          isDisabled={w.current || switchingId === w.id}
+          onClick={() => void switchTo(w.id)}
+          data-testid={`shell-menu-switch-${w.id}`}
+        />
+      )) : (
+        <DropdownMenuItem
+          label={wsName}
+          icon={<span className="ccx-shell__ws-avatar" aria-hidden="true">{wsName.charAt(0).toUpperCase()}</span>}
+          onClick={() => setOpen(false)}
+          data-testid="shell-menu-current-workspace"
+        />
+      )}
       {prompting ? (
         <div className="ccx-shell__workspace-form" data-testid="shell-workspace-create">
           <TextInput

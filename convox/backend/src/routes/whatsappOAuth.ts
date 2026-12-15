@@ -13,6 +13,8 @@ import {
   createWhatsAppTemplate,
   deleteWhatsAppTemplate,
   isWhatsAppConfigured,
+  initiateWhatsAppCall,
+  whatsappCallAction,
 } from '../services/whatsapp';
 import { encryptCredentials, decryptCredentials } from '../utils/crypto';
 import { upsertOAuthChannel } from '../services/channelUpsert';
@@ -184,6 +186,111 @@ whatsappOAuthRouter.post('/whatsapp/embedded/connect', authMiddleware(true), asy
   } catch (err: any) {
     logger.error({ err }, 'WhatsApp Embedded Signup connect failed');
     res.status(500).json({ error: err.message || 'Failed to connect WhatsApp channel' });
+  }
+});
+
+async function whatsappChannelCreds(req: AuthenticatedRequest, res: Response, channelId: string) {
+  const pg: Db = req.db ?? (req.app.locals.pg as Pool);
+  const auth = req.auth!;
+  const channelResult = await pg.query<{ credentials: Record<string, unknown>; platform_metadata: Record<string, unknown> }>(
+    'SELECT credentials, platform_metadata FROM channels WHERE id = $1 AND account_id = $2 AND workspace_id = $3',
+    [channelId, auth.accountId, auth.workspaceId ?? null],
+  );
+  if (channelResult.rows.length === 0) {
+    res.status(404).json({ error: 'Channel not found' });
+    return null;
+  }
+  const creds = decryptCredentials(channelResult.rows[0].credentials) as Record<string, string>;
+  if (!creds.phoneNumberId || !creds.accessToken) {
+    res.status(400).json({ error: 'Channel is missing WhatsApp credentials (phone number id / access token)' });
+    return null;
+  }
+  return { pg, creds, auth };
+}
+
+// POST /whatsapp/:channelId/calls — initiate an outbound voice call.
+// Requires Meta's WhatsApp Calling permission on the app/WABA; Graph errors
+// surface honestly. When conversationId is given, an outbound call message
+// is recorded in the thread.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+whatsappOAuthRouter.post('/whatsapp/:channelId/calls', authMiddleware(true), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const found = await whatsappChannelCreds(req, res, req.params.channelId);
+    if (!found) return;
+    const { pg, creds, auth } = found;
+    const { to, conversationId } = req.body as { to?: string; conversationId?: string };
+    if (!to?.trim()) {
+      res.status(422).json({ error: 'A recipient WhatsApp number (wa_id) is required to place a call' });
+      return;
+    }
+    const result = await initiateWhatsAppCall(creds.phoneNumberId, creds.accessToken, to.trim());
+    if (result.error) {
+      res.status(502).json({ error: result.error, code: 'WHATSAPP_CALL_FAILED' });
+      return;
+    }
+    let messageId: string | null = null;
+    if (conversationId) {
+      const inserted = await pg.query<{ id: string }>(
+        `INSERT INTO messages (conversation_id, external_id, direction, body, metadata, sender_data, workspace_id, delivered_at)
+         VALUES ($1, $2, 'outbound', '📞 Outgoing voice call', $3, $4, $5, NOW()) RETURNING id`,
+        [
+          conversationId,
+          result.callId ? `call:${result.callId}` : null,
+          JSON.stringify({ call: { callId: result.callId ?? null, status: 'initiating', direction: 'business_initiated', from: to.trim() } }),
+          JSON.stringify({ name: 'Agent', type: 'agent' }),
+          auth.workspaceId ?? null,
+        ],
+      );
+      messageId = inserted.rows[0]?.id ?? null;
+      await pg.query('UPDATE conversations SET last_message_at = NOW(), updated_at = NOW() WHERE id = $1', [conversationId]);
+    }
+    res.status(201).json({ callId: result.callId ?? null, messageId });
+  } catch (err: any) {
+    logger.error({ err }, 'WhatsApp call initiation failed');
+    res.status(502).json({ error: err instanceof Error ? err.message : 'WhatsApp call initiation failed', code: 'WHATSAPP_CALL_FAILED' });
+  }
+});
+
+// POST /whatsapp/:channelId/calls/action — answer/reject/mute/unmute/terminate.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+whatsappOAuthRouter.post('/whatsapp/:channelId/calls/action', authMiddleware(true), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const found = await whatsappChannelCreds(req, res, req.params.channelId);
+    if (!found) return;
+    const { pg, creds } = found;
+    const { callId, action } = req.body as { callId?: string; action?: string };
+    const VALID = ['answer', 'reject', 'mute', 'unmute', 'terminate'];
+    if (!callId || !action || !VALID.includes(action)) {
+      res.status(422).json({ error: `callId and action (${VALID.join(' | ')}) are required` });
+      return;
+    }
+    const result = await whatsappCallAction(creds.phoneNumberId, creds.accessToken, callId, action as 'answer' | 'reject' | 'mute' | 'unmute' | 'terminate');
+    if (!result.ok) {
+      res.status(502).json({ error: result.error, code: 'WHATSAPP_CALL_ACTION_FAILED' });
+      return;
+    }
+    // Reflect the new state on the local call message (best-effort).
+    const statusMap: Record<string, string> = { answer: 'ongoing', reject: 'rejected', terminate: 'ended' };
+    const newStatus = statusMap[action];
+    if (newStatus) {
+      await pg.query(
+        `UPDATE messages
+         SET metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), '{call,status}', to_jsonb($2::text)),
+             body = $3
+         WHERE external_id = $4 AND metadata->'call'->>'callId' = $5`,
+        [
+          null as unknown as string,
+          newStatus,
+          action === 'answer' ? '📞 Voice call in progress' : action === 'reject' ? '📞 Voice call rejected' : '📞 Voice call ended',
+          `call:${callId}`,
+          callId,
+        ],
+      ).catch(() => undefined);
+    }
+    res.json({ ok: true, callId, action });
+  } catch (err: any) {
+    logger.error({ err }, 'WhatsApp call action failed');
+    res.status(502).json({ error: err instanceof Error ? err.message : 'WhatsApp call action failed', code: 'WHATSAPP_CALL_ACTION_FAILED' });
   }
 });
 

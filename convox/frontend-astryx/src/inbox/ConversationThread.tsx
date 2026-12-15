@@ -106,10 +106,14 @@ interface ThreadProps {
   currentUserId?: string | null;
   onLoadEarlier?: (conversationId: string) => Promise<number>;
   onToggleNeedsReply?: (messageId: string, needed: boolean) => void;
+  /** Mobile/tablet: open the customer profile side panel as an overlay. */
+  onToggleDetails?: () => void;
+  /** Refresh the open thread's messages (after call actions). */
+  onRefreshMessages?: () => void;
 }
 
 
-export function ConversationThread({ conversation, messages, loading, sending, onSend, onBack, canSend, onToggleStar, onToggleArchive, onStatusChange, privateNote, onPrivateNoteChange, typingUsers = [], onReact, team = [], departments = [], currentUserId, onLoadEarlier, onToggleNeedsReply }: ThreadProps & { privateNote: boolean; onPrivateNoteChange: (v: boolean) => void }) {
+export function ConversationThread({ conversation, messages, loading, sending, onSend, onBack, canSend, onToggleStar, onToggleArchive, onStatusChange, privateNote, onPrivateNoteChange, typingUsers = [], onReact, team = [], departments = [], currentUserId, onLoadEarlier, onToggleNeedsReply, onToggleDetails, onRefreshMessages }: ThreadProps & { privateNote: boolean; onPrivateNoteChange: (v: boolean) => void }) {
   const listRef = useRef<HTMLDivElement>(null);
   const [draft, setDraft] = useState('');
   const [, setSuggesting] = useState(false);
@@ -280,6 +284,39 @@ export function ConversationThread({ conversation, messages, loading, sending, o
     });
   };
 
+  const [callBusy, setCallBusy] = useState(false);
+  const startCall = async () => {
+    if (!conversation?.channel_id || callBusy) return;
+    const pd = (conversation.participant_data ?? {}) as Record<string, unknown>;
+    const to = String(pd.phone ?? pd.external_id ?? pd.providerId ?? '').replace(/^whatsapp:/, '');
+    if (!to) return;
+    setCallBusy(true);
+    try {
+      await api.initiateWhatsAppCall(conversation.channel_id, { to, conversationId: conversation.id });
+      onRefreshMessages?.();
+    } catch (err: unknown) {
+      // surfaced via composer error state below
+      setSuggestError(err instanceof Error ? err.message : 'Call failed');
+    } finally {
+      setCallBusy(false);
+    }
+  };
+  const actOnCall = async (callId: string, action: 'answer' | 'reject') => {
+    if (!conversation?.channel_id || callBusy) return;
+    setCallBusy(true);
+    try {
+      await api.whatsappCallAction(conversation.channel_id, { callId, action });
+      onRefreshMessages?.();
+    } catch (err: unknown) {
+      setSuggestError(err instanceof Error ? err.message : 'Call action failed');
+    } finally {
+      setCallBusy(false);
+    }
+  };
+  const ringingCall = [...messages].reverse().find((mm) => {
+    const call = ((mm.metadata ?? {}) as { call?: { status?: string; callId?: string } }).call;
+    return mm.direction === 'inbound' && call?.status === 'ringing' && call?.callId;
+  });
   const waWindow = conversation?.channel_platform === 'whatsapp' ? (conversation.wa_window ?? null) : null;
   const waClosed = !!waWindow && !waWindow.within24h;
   const selectedTemplate = templates.find((x) => x.name === templateName) ?? null;
@@ -450,6 +487,30 @@ export function ConversationThread({ conversation, messages, loading, sending, o
           </div>
         </div>
         <div className="ccx-thread__actions">
+          {conversation?.channel_platform === 'whatsapp' && conversation.channel_id && (
+            <Button
+              label="Call customer on WhatsApp"
+              isIconOnly
+              variant="ghost"
+              size="sm"
+              icon={uiIcon('phone', 16)}
+              isDisabled={callBusy}
+              onClick={() => void startCall()}
+              data-testid="thread-call"
+            />
+          )}
+          {onToggleDetails && (
+            <Button
+              label="Customer profile"
+              isIconOnly
+              variant="ghost"
+              size="sm"
+              icon={uiIcon('user', 17)}
+              onClick={onToggleDetails}
+              className="ccx-thread__profile-btn"
+              data-testid="thread-profile-toggle"
+            />
+          )}
           <Button
             label={summarising ? 'Summarising…' : 'Summarise conversation'}
             isIconOnly
@@ -712,6 +773,13 @@ export function ConversationThread({ conversation, messages, loading, sending, o
               <input className="ccx-composer__field" placeholder="Cc" value={cc} onChange={(e) => setCc(e.target.value)} data-testid="composer-cc" />
               <input className="ccx-composer__field" placeholder="Bcc" value={bcc} onChange={(e) => setBcc(e.target.value)} data-testid="composer-bcc" />
             </div>
+          </div>
+        )}
+        {ringingCall && (
+          <div className="ccx-composer__call-banner" data-testid="composer-call-banner">
+            <span>📞 Incoming WhatsApp call…</span>
+            <Button label="Answer" variant="primary" size="sm" isDisabled={callBusy} onClick={() => void actOnCall(((ringingCall.metadata as { call?: { callId?: string } }).call?.callId ?? ''), 'answer')} data-testid="composer-call-answer" />
+            <Button label="Reject" variant="ghost" size="sm" isDisabled={callBusy} onClick={() => void actOnCall(((ringingCall.metadata as { call?: { callId?: string } }).call?.callId ?? ''), 'reject')} data-testid="composer-call-reject" />
           </div>
         )}
         {conversation?.channel_platform === 'whatsapp' && !privateNote && waWindow && (
