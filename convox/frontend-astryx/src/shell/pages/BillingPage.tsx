@@ -77,6 +77,11 @@ export function BillingPage(_props: BillingPageProps) {
 
   const currentTier = ((account?.plan as { tier?: string } | undefined)?.tier ?? 'starter') as PlanTier;
   const ssoLinked = (account as unknown as { ssoLinked?: boolean } | null)?.ssoLinked === true;
+  const mixpostWorkspaceUuid = (account as unknown as { mixpostWorkspaceUuid?: string | null } | null)?.mixpostWorkspaceUuid ?? null;
+  // Mixpost Enterprise billing lives at /in/{workspaceUuid}/billing (NOT /in/billing).
+  const allpostBillingUrl = mixpostWorkspaceUuid
+    ? `https://app.allpost.co/in/${mixpostWorkspaceUuid}/billing`
+    : 'https://app.allpost.co/in';
   const mixpostPlan = (account as unknown as { mixpostPlan?: { planName: string | null; monthlyAmount: number | null; free: boolean } | null } | null)?.mixpostPlan ?? null;
   const trialDaysLeft = account?.trial?.daysLeft ?? 0;
 
@@ -130,7 +135,7 @@ export function BillingPage(_props: BillingPageProps) {
             {mixpostPlan ? <> Current AllPost plan: <strong>{mixpostPlan.planName ?? '—'}</strong>{mixpostPlan.free ? ' (free/comped)' : mixpostPlan.monthlyAmount ? ` · ₦${Number(mixpostPlan.monthlyAmount).toLocaleString()}/mo` : ''}.</> : null}
           </p>
           <div className="ccx-channels__cred-actions">
-            <Button label="Open AllPost billing" variant="primary" size="sm" onClick={() => { window.location.href = 'https://app.allpost.co/in'; }} data-testid="billing-allpost-open" />
+            <Button label="Open AllPost billing" variant="primary" size="sm" onClick={() => { window.location.href = allpostBillingUrl; }} data-testid="billing-allpost-open" />
           </div>
           <p className="ccx-channels__cred-desc">Plan changes made here for standalone workspaces still apply; linked workspaces follow the AllPost plan automatically.</p>
         </section>

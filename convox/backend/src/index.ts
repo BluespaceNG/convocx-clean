@@ -58,11 +58,18 @@ import { categorizeError, type ErrorResponse } from './utils/errors';
 const app = express();
 
 app.use(helmet());
-app.use(cors({ origin: config.frontendUrl }));
 // The embeddable web chat widget (FR-3.2.1) is loaded cross-origin from any
 // page that embeds it; the site key is its authz, so the widget surface must
 // allow arbitrary origins while everything else stays pinned to the frontend.
-app.use('/api/widget', cors({ origin: true }));
+// ONE conditional middleware (not two stacked cors mounts): the global mount
+// would otherwise terminate widget OPTIONS preflights with the frontend
+// origin, and browsers would block the widget's JSON POSTs from host sites.
+app.use(((req: express.Request, res: express.Response, next: express.NextFunction) => {
+  const handler = req.path.startsWith('/api/widget')
+    ? cors({ origin: true })
+    : cors({ origin: config.frontendUrl });
+  return (handler as unknown as express.RequestHandler)(req, res, next);
+}) as unknown as express.RequestHandler);
 app.use(requestIdMiddleware as unknown as RequestHandler);
 app.use(metricsMiddleware as unknown as RequestHandler);
 app.use(

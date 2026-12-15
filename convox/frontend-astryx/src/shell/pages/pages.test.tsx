@@ -197,8 +197,10 @@ describe('ChannelsPage (AllPost Social Accounts parity)', () => {
   it('OAuth tile falls back to an honest note when the provider is not configured', async () => {
     const withStatus = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      if (url.endsWith('/api/channels/oauth/status')) {
-        return new Response(JSON.stringify({ platform: 'facebook', configured: false, note: 'Meta app not set' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      // Direct launch: no status pre-check — the authorize endpoint itself
+      // 503s honestly when the provider app is not configured.
+      if (url.endsWith('/api/channels/oauth/authorize')) {
+        return new Response(JSON.stringify({ error: 'Meta OAuth is not configured', code: 'META_NOT_CONFIGURED' }), { status: 503, headers: { 'Content-Type': 'application/json' } });
       }
       return (fetchMock as ReturnType<typeof vi.fn>)(input, init);
     });
@@ -207,7 +209,8 @@ describe('ChannelsPage (AllPost Social Accounts parity)', () => {
     await waitFor(() => expect(screen.getByTestId('channels-grid')).toBeTruthy(), { timeout: 3000 });
     fireEvent.click(screen.getByTestId('channels-connect'));
     fireEvent.click(await screen.findByTestId('channels-platform-facebook'));
-    expect(await screen.findByTestId('channels-oauth-unavailable-facebook')).toBeTruthy();
+    const note = await screen.findByTestId('channels-oauth-unavailable-facebook');
+    expect(note.textContent).toContain('Meta OAuth is not configured');
   });
 
   it('website tile opens the widget configuration before saving the channel', async () => {

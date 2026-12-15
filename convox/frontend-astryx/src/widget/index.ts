@@ -59,6 +59,12 @@ const SELF_ID = 'convocx-widget';
 export function init(cfg: WidgetInitConfig): void {
   if (!cfg?.siteKey) throw new Error('ConvoCXWidget.init requires a siteKey');
   if (document.getElementById(SELF_ID)) return;
+  // Pasted into <head> (or otherwise before <body> exists)? Wait for DOMContentLoaded
+  // instead of throwing on appendChild — the button must appear regardless of placement.
+  if (!document.body) {
+    document.addEventListener('DOMContentLoaded', () => init(cfg), { once: true });
+    return;
+  }
 
   const host = document.createElement('div');
   host.id = SELF_ID;

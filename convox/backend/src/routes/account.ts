@@ -53,12 +53,13 @@ accountRouter.get('/', async (req: AuthenticatedRequest, res: Response): Promise
     : 0;
 
   // SSO linkage + Mixpost plan (best-effort; never breaks the account payload).
-  const ssoInfo: { linked: boolean; mixpostPlan: Awaited<ReturnType<typeof getMixpostWorkspacePlan>> } = { linked: false, mixpostPlan: null };
+  const ssoInfo: { linked: boolean; mixpostWorkspaceUuid: string | null; mixpostPlan: Awaited<ReturnType<typeof getMixpostWorkspacePlan>> } = { linked: false, mixpostWorkspaceUuid: null, mixpostPlan: null };
   try {
     const pgAcc = req.app.locals.pg as Pool;
     const uuid = await findLinkedMixpostWorkspace(pgAcc, auth.accountId);
     if (uuid) {
       ssoInfo.linked = true;
+      ssoInfo.mixpostWorkspaceUuid = uuid;
       ssoInfo.mixpostPlan = await getMixpostWorkspacePlan(uuid).catch(() => null);
     }
   } catch { /* advisory */ }
@@ -92,6 +93,7 @@ accountRouter.get('/', async (req: AuthenticatedRequest, res: Response): Promise
     trial: isTrial ? { endsAt: trialEndsAt, daysLeft: trialDaysLeft } : null,
     // Unified bundle billing: linked workspaces bill through AllPost.
     ssoLinked: ssoInfo.linked,
+    mixpostWorkspaceUuid: ssoInfo.mixpostWorkspaceUuid,
     mixpostPlan: ssoInfo.mixpostPlan,
     nextPaymentDate: auth.nextPaymentDate,
   });

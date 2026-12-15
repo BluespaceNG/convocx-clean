@@ -539,28 +539,23 @@ export function ChannelsPage(_props: ChannelsPageProps) {
         .finally(() => setOauthBusy(false));
       return;
     }
-    setSelectedTile(t);
-    setSelectedPlatform(platforms.find((p) => p.id === t.backendId) ?? null);
-    setCredentials({});
     const kind = OAUTH_KINDS[t.syntheticId];
     if (kind) {
-      // Immediate launch: pre-open a blank popup inside the click handler
-      // (popup blockers require the gesture), then navigate it straight to
-      // the provider OAuth — no intermediate dialog, no pause.
+      // DIRECT LAUNCH — one click, straight to the provider. The popup is
+      // pre-opened inside the click handler (popup blockers require the
+      // gesture), then navigated to the authorize URL from a SINGLE request:
+      // no status pre-check round-trip, and the connect dialog does not switch
+      // to a "connecting" view behind the popup. The authorize endpoint itself
+      // 503s honestly when the provider app isn't configured; only then do we
+      // fall back to the explanatory dialog (with a retry Connect button).
       const preopened = window.open('', `${kind.kind}_oauth`, 'width=980,height=760');
       setOauthBusy(true);
       void (async () => {
         try {
-          const status = await api.oauthStatus(kind.kind);
-          if (!status.configured) {
-            try { if (preopened && !preopened.closed) preopened.close(); } catch { /* noop */ }
-            setOauthReady({ status: 'unavailable', note: status.note });
-            setConnectOpen(true);
-            return;
-          }
           const { url } = await api.oauthAuthorize(kind.kind, t.backendId);
           if (preopened && !preopened.closed) {
             preopened.location.href = url;
+            setConnectOpen(false);
             // Refresh the grid when the OAuth popup is closed (connect finished).
             const watcher = setInterval(() => {
               if (preopened.closed) {
@@ -573,13 +568,23 @@ export function ChannelsPage(_props: ChannelsPageProps) {
           }
         } catch (err: unknown) {
           try { if (preopened && !preopened.closed) preopened.close(); } catch { /* noop */ }
-          toast({ body: err instanceof Error ? err.message : `Could not start ${kind.label} connect`, type: 'error' });
+          setSelectedTile(t);
+          setSelectedPlatform(platforms.find((p) => p.id === t.backendId) ?? null);
+          setCredentials({});
+          setOauthReady({
+            status: 'unavailable',
+            note: err instanceof Error ? err.message : `Could not start ${kind.label} connect`,
+          });
+          setConnectOpen(true);
         } finally {
           setOauthBusy(false);
         }
       })();
       return;
     }
+    setSelectedTile(t);
+    setSelectedPlatform(platforms.find((p) => p.id === t.backendId) ?? null);
+    setCredentials({});
     setOauthReady({ status: 'unchecked' });
     setConnectOpen(true);
   };
@@ -1253,7 +1258,7 @@ export function ChannelsPage(_props: ChannelsPageProps) {
                     className="ccx-templates__wa-select"
                     readOnly
                     rows={4}
-                    value={`<script src="${typeof window !== 'undefined' ? window.location.origin : 'https://app.convocx.com'}/widget/widget.js" defer></script>\n<script>\n  window.ConvoCXWidget && window.ConvoCXWidget.init({\n    siteKey: '${widgetChannel ? String((widgetChannel.platformMetadata as Record<string, unknown> | null)?.widgetKey ?? '') : ''}',\n    apiBase: '${typeof window !== 'undefined' ? window.location.origin : 'https://app.convocx.com'}/api',\n  });\n</script>`}
+                    value={`<script src="${typeof window !== 'undefined' ? window.location.origin : 'https://app.convocx.com'}/widget/widget.js" defer></script>\n<script>\n  (function () {\n    function initWidget() {\n      if (window.ConvoCXWidget) window.ConvoCXWidget.init({\n        siteKey: '${widgetChannel ? String((widgetChannel.platformMetadata as Record<string, unknown> | null)?.widgetKey ?? '') : ''}',\n        apiBase: '${typeof window !== 'undefined' ? window.location.origin : 'https://app.convocx.com'}/api',\n      });\n    }\n    // The widget bundle is deferred: it loads AFTER this inline script runs,\n    // so init must wait for DOMContentLoaded (deferred scripts run before it).\n    if (document.readyState !== 'loading') initWidget();\n    else document.addEventListener('DOMContentLoaded', initWidget);\n  })();\n</script>`}
                     data-testid="widget-embed-snippet"
                     onFocus={(e) => e.currentTarget.select()}
                   />
