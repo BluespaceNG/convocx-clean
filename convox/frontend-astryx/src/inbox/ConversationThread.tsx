@@ -18,7 +18,7 @@ import { useAuth } from './auth';
 import { uiIcon } from '../brand/uiIcons';
 import { AvatarCircle } from '../brand/AvatarCircle';
 import { AiSettingsDialog } from './AiSettingsDialog';
-import { approvedTemplates, buildTemplateComponents, templateVarCount } from './whatsappTemplates';
+import { approvedTemplates, buildTemplateComponents, substituteTemplateTokens, templateVarCount } from './whatsappTemplates';
 import type { Conversation, ConversationStatus, Message, TeamMember } from './types';
 
 function senderOf(m: Message): 'user' | 'assistant' {
@@ -836,7 +836,16 @@ export function ConversationThread({ conversation, messages, loading, sending, o
                 key={c.id}
                 type="button"
                 className="ccx-composer__canned-item"
-                onClick={() => { setDraft(c.body); setDraftWithFocus(c.body, c.body.length, c.body.length); }}
+                onClick={() => {
+                    const pd = (conversation?.participant_data ?? {}) as Record<string, unknown>;
+                    const substituted = substituteTemplateTokens(c.body, {
+                      name: String(pd.contactName ?? pd.name ?? ''),
+                      email: typeof pd.email === 'string' ? pd.email : null,
+                      phone: typeof pd.phone === 'string' ? pd.phone : null,
+                    });
+                    setDraft(substituted);
+                    setDraftWithFocus(substituted, substituted.length, substituted.length);
+                  }}
                 data-testid={`composer-canned-${c.id}`}
               >
                 <span className="ccx-composer__canned-name">{c.name}</span>
