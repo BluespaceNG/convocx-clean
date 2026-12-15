@@ -42,7 +42,7 @@ interface Manifest {
   protocol_handlers?: { protocol: string; url: string }[];
   share_target?: { action: string; method?: string; params?: Record<string, string> };
   edge_side_panel?: { preferred_width?: number };
-  scope_extensions?: { origin: string }[];
+  scope_extensions?: { type?: string; origin: string }[];
 }
 
 const publicDir = resolve(__dirname, '../public');
@@ -118,6 +118,18 @@ describe('PWA manifest (CON-835 / PWABuilder)', () => {
     const origins = (manifest.scope_extensions || []).map((s) => s.origin);
     expect(origins).toContain('https://inbox.allpost.co');
     expect(origins).toContain('https://app.convocx.com');
+    for (const ext of manifest.scope_extensions || []) {
+      expect(ext.type).toBe('origin');
+    }
+    // Scope Extensions only take effect when each associated origin serves
+    // /.well-known/web-app-origin-association naming this app's ids. The same
+    // static file ships on every bundle host, so it lists all origins' ids.
+    const assocPath = resolve(publicDir, '.well-known/web-app-origin-association');
+    expect(existsSync(assocPath)).toBe(true);
+    const assoc = JSON.parse(readFileSync(assocPath, 'utf8')) as Record<string, { scope?: string }>;
+    for (const origin of origins) {
+      expect(assoc[`${origin}/`]?.scope).toBe('/');
+    }
   });
 
   it('declares shortcut icon types matching their PNG files (PWABuilder ShortcutIconTypesAreValid)', () => {
