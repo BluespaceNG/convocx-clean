@@ -3350,3 +3350,33 @@
     white-space: nowrap;
   }
 }
+
+/* ── Mobile nav wrap + API key row (key on top, button below) ────────── */
+@media (max-width: 900px) {
+  .ccx-wssettings > .ccx-wssettings__nav,
+  .ccx-adminconsole__body > .ccx-wssettings__nav {
+    flex-wrap: wrap;
+    overflow-x: visible;
+    overflow-y: visible;
+  }
+  .ccx-wssettings__nav .ccx-wssettings__group {
+    flex-wrap: wrap;
+  }
+}
+
+.ccx-wssettings__api-row {
+  flex-direction: column;
+  align-items: stretch;
+  width: 100%;
+  max-width: 520px;
+  align-self: flex-start;
+}
+
+.ccx-wssettings__api-row code {
+  flex: none;
+  overflow-wrap: anywhere;
+}
+
+.ccx-wssettings__api-row button {
+  align-self: flex-start;
+}

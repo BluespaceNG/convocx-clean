@@ -2684,3 +2684,25 @@
   font-size: 13px;
   font-weight: 600;
 }
+
+@media (max-width: 768px) {
+  /* Leave room for the fixed mobile tab bar, and let queue dropdowns
+     shrink/wrap instead of clipping off-screen. */
+  .ccx-inbox.has-thread,
+  .ccx-inbox {
+    height: calc(100% - 64px);
+  }
+  .ccx-queue__title-row > * {
+    flex: 1 1 30%;
+    min-width: 0;
+  }
+  .ccx-queue__title-row button {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .ccx-queue__title-spacer {
+    display: none;
+  }
+}
