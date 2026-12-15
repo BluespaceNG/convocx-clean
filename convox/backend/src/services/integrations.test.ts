@@ -191,3 +191,15 @@ describe('verifyStripeSignature', () => {
     expect(verifyStripeSignature('tampered', `t=${t0},v1=${sig}`, 'whsec_x', t0)).toBe(false);
   });
 });
+
+describe('extractCustomer (Stripe)', () => {
+  it('extracts checkout session customer_details', () => {
+    const c = extractCustomer('stripe', {
+      id: 'evt_1',
+      type: 'checkout.session.completed',
+      data: { object: { id: 'cs_1', customer_details: { email: 'Buyer@Example.com', name: 'Probe Buyer' } } },
+    });
+    expect(c.email).toBe('buyer@example.com');
+    expect(c.name).toBe('Probe Buyer');
+  });
+});

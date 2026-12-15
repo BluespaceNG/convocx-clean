@@ -233,10 +233,19 @@ export function extractCustomer(provider: string, payload: unknown): ExtractedCu
   const customer = obj(root.customer);
   const billing = obj(root.billing);
   const shipping = obj(root.shipping);
-  const contactLike = { ...customer, ...obj(data.customer), ...obj(root.contact), ...obj(root.visitor) };
+  const dataObject = obj(data.object);
+  const contactLike = {
+    ...customer,
+    ...obj(data.customer),
+    ...obj(dataObject.customer_details),
+    ...(typeof dataObject.customer === 'object' ? obj(dataObject.customer) : {}),
+    ...obj(root.contact),
+    ...obj(root.visitor),
+  };
 
   const email =
-    str(contactLike.email) ?? str(data.email) ?? str(root.email) ?? str(billing.email) ?? str(shipping.email) ?? str(obj(root.plan).email);
+    str(contactLike.email) ?? str(data.email) ?? str(root.email) ?? str(billing.email) ?? str(shipping.email) ??
+    str(dataObject.customer_email) ?? str(dataObject.email);
   const phone =
     str(contactLike.phone) ?? str(contactLike.phone_number) ?? str(data.phone) ?? str(root.phone) ??
     str(billing.phone) ?? str(obj(billing_addressOf(root)).phone);
