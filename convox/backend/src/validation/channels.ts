@@ -22,6 +22,7 @@ const widgetConfigSchema = z.object({
   greeting: z.string().max(400).optional(),
   primaryColor: z.string().max(32).optional(),
   widgetTitle: z.string().max(120).optional(),
+  widgetPosition: z.enum(['left', 'right']).optional(),
   preChat: z.object({
     enabled: z.boolean().optional(),
     fields: z.array(z.object({
@@ -29,6 +30,12 @@ const widgetConfigSchema = z.object({
       label: z.string().max(80).optional(),
       required: z.boolean().optional(),
     })).optional(),
+    customFields: z.array(z.object({
+      key: z.string().min(1).max(40),
+      label: z.string().max(80),
+      type: z.enum(['text', 'email', 'phone', 'number']).optional(),
+      required: z.boolean().optional(),
+    })).max(10).optional(),
   }).optional(),
 });
 
