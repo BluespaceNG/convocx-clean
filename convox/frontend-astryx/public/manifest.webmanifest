@@ -113,12 +113,15 @@
   },
   "scope_extensions": [
     {
+      "type": "origin",
       "origin": "https://app.convocx.com"
     },
     {
+      "type": "origin",
       "origin": "https://staging.convocx.com"
     },
     {
+      "type": "origin",
       "origin": "https://inbox.allpost.co"
     }
   ]

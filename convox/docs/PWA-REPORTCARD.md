@@ -13,7 +13,7 @@ Analysis status at audit: **Completed, `canPackage: true`** ("store ready").
 | 2 | Protocol Handlers (`protocol_handlers`) | `web+convocx` scheme → `/#/inbox`. Other apps/pages can deep-link into the inbox. |
 | 3 | Share Target (`share_target`) | Manifest `share_target` (GET, title/text/url) → static `/share-target.html` → redirects to `/#/inbox?shared=…` → AppShell opens **New conversation** prefilled with the shared text (`initialBody`). |
 | 4 | Edge Side Panel (`edge_side_panel`) | `{"preferred_width": 400}` — inbox can be pinned from Edge's sidebar. |
-| 5 | Scope Extensions (`scope_extensions`) | Added `app.convocx.com`, `staging.convocx.com`, `inbox.allpost.co` so navigating between bundle hosts stays in-app (no address-bar ejection). |
+| 5 | Scope Extensions (`scope_extensions`) | Added `app.convocx.com`, `staging.convocx.com`, `inbox.allpost.co` (`{"type":"origin","origin":…}`) so navigating between bundle hosts stays in-app (no address-bar ejection), **plus** `/.well-known/web-app-origin-association` naming each origin's app id — the association file Chrome/PWABuilder require before honouring the extension (without it the check stays Failed). |
 | 6 | Narrow screenshot (`HasNarrowScreenshot`) | Real 390×844 device capture of the signed-in inbox (`/screenshots/convocx-mobile.png`, 780×1688 @2x), `form_factor: "narrow"` in the manifest. |
 | 7 | Periodic Sync | SW `periodicsync` listener (tag `convox-inbox`, refreshes the app-shell cache) + registration in `index.html` — only when the `periodic-background-sync` permission is already `granted` (no surprise prompts). |
 | 8 | Background Sync | SW `sync` listener (tag `convox-sync`) + `reg.sync.register('convox-sync')` after SW registration. Revalidates the shell when connectivity returns. |
