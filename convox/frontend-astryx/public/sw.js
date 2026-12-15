@@ -2,7 +2,7 @@
  * Network-first for navigations, stale-while-revalidate for static assets.
  * API traffic is NEVER cached (auth tokens + customer data must not leak into
  * the Cache Storage). Versioned cache; bumped on release to invalidate. */
-const VERSION = 'convocx-v0.2.0';
+const VERSION = 'convocx-v0.3.0';
 const CORE = 'convocx-core';
 const PAGES = 'convocx-pages';
 const OFFLINE = '/offline.html';
@@ -78,6 +78,56 @@ self.addEventListener('fetch', (event) => {
         })
         .catch(() => cached);
       return cached || network;
+    }),
+  );
+});
+// ── Periodic Sync: refresh the cached app shell in the background ───────
+async function refreshCoreCaches() {
+  const cache = await caches.open(CORE);
+  const urls = ['/', '/offline.html', '/manifest.webmanifest', '/chat-bubble.svg', '/icons/icon-192.png', '/icons/icon-512.png'];
+  await Promise.allSettled(urls.map((u) => cache.add(u)));
+}
+
+self.addEventListener('periodicsync', (event) => {
+  if (event.tag === 'convox-inbox') {
+    event.waitUntil(refreshCoreCaches());
+  }
+});
+
+// ── Background Sync: revalidate when connectivity returns ───────────────
+self.addEventListener('sync', (event) => {
+  if (event.tag === 'convox-sync') {
+    event.waitUntil(refreshCoreCaches());
+  }
+});
+
+// ── Web Push: new-message notifications (payload JSON {title, body, url}) ─
+self.addEventListener('push', (event) => {
+  let data = {};
+  try { data = event.data ? event.data.json() : {}; } catch { data = {}; }
+  const title = data.title || 'ConvoCX';
+  const options = {
+    body: data.body || 'You have a new message',
+    icon: '/icons/icon-192.png',
+    badge: '/icons/icon-192.png',
+    tag: data.tag || 'convocx-message',
+    data: { url: data.url || '/#/inbox' },
+  };
+  event.waitUntil(self.registration.showNotification(title, options));
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const target = (event.notification.data && event.notification.data.url) || '/#/inbox';
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+      for (const client of clients) {
+        if ('focus' in client) {
+          client.navigate(target).catch(() => undefined);
+          return client.focus();
+        }
+      }
+      return self.clients.openWindow(target);
     }),
   );
 });

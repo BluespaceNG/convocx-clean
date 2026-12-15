@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Button } from '@astryxdesign/core';
 import { api } from '../../inbox/api';
+import { pushSupported, getExistingSubscription, enablePush, disablePush } from '../../inbox/pushSubscribe';
 import type { Conversation } from '../../inbox/types';
 import './pages.css';
 
@@ -56,6 +57,8 @@ export function NotificationsPage(_props: NotificationsPageProps) {
   const [error, setError] = useState<string | null>(null);
   const [prefs, setPrefs] = useState<Prefs>(readPrefs);
   const [mentions, setMentions] = useState<Array<{ id: string; conversation_id: string; body: string | null; created_at: string; sender_name: string | null; conversation_subject: string | null; channel_platform: string | null }>>([]);
+  const [pushState, setPushState] = useState<'unsupported' | 'off' | 'on' | 'busy'>('unsupported');
+  const [pushMessage, setPushMessage] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -85,6 +88,45 @@ export function NotificationsPage(_props: NotificationsPageProps) {
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (!pushSupported()) {
+      setPushState('unsupported');
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      const sub = await getExistingSubscription();
+      if (!cancelled) setPushState(sub ? 'on' : 'off');
+    })();
+    return () => { cancelled = true; };
+  }, []);
+
+  const onEnablePush = async () => {
+    setPushState('busy');
+    setPushMessage(null);
+    try {
+      await enablePush();
+      setPushState('on');
+      setPushMessage('Push is on for this device — new inbound messages will notify you even when ConvoCX is closed.');
+    } catch (err: unknown) {
+      setPushState('off');
+      setPushMessage(err instanceof Error ? err.message : 'Could not enable push notifications.');
+    }
+  };
+
+  const onDisablePush = async () => {
+    setPushState('busy');
+    setPushMessage(null);
+    try {
+      await disablePush();
+      setPushState('off');
+      setPushMessage('Push is off for this device.');
+    } catch (err: unknown) {
+      setPushState('off');
+      setPushMessage(err instanceof Error ? err.message : 'Could not disable push notifications.');
+    }
+  };
 
   const toggle = (key: keyof Prefs) => {
     setPrefs((prev) => {
@@ -193,6 +235,28 @@ export function NotificationsPage(_props: NotificationsPageProps) {
               </span>
             </label>
           ))}
+        </div>
+      </section>
+
+      <section className="ccx-notifications__prefs" data-testid="notifications-push">
+        <h2 className="ccx-templates__wa-title">Browser push notifications</h2>
+        <p className="ccx-channels__cred-desc">
+          Get a system notification for new inbound messages on this device, even when ConvoCX is closed.
+          Follows your “New conversations” preference above.
+        </p>
+        <p className="ccx-channels__cred-desc" data-testid="notifications-push-status">
+          {pushState === 'unsupported' && 'Push notifications are not supported in this browser.'}
+          {pushState === 'on' && 'Push is on for this device.'}
+          {pushState === 'off' && 'Push is off for this device.'}
+          {pushState === 'busy' && 'Working…'}
+        </p>
+        {pushMessage && <p className="ccx-channels__cred-desc" data-testid="notifications-push-message">{pushMessage}</p>}
+        <div className="ccx-channels__cred-actions">
+          {pushState === 'unsupported' ? null : pushState === 'on' ? (
+            <Button label="Turn off push on this device" variant="ghost" size="sm" onClick={() => void onDisablePush()} data-testid="notifications-push-disable" />
+          ) : (
+            <Button label="Enable push on this device" variant="primary" size="sm" isDisabled={pushState === 'busy'} onClick={() => void onEnablePush()} data-testid="notifications-push-enable" />
+          )}
         </div>
       </section>
     </div>

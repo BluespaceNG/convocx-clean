@@ -17,6 +17,7 @@ import type { Pool, PoolClient } from 'pg';
 import { logger } from '../config/logger';
 import { decryptCredentials } from '../utils/crypto';
 import { evaluateAutomation } from './automation';
+import { notifyNewInboundMessage } from './push';
 import { maybeAutoReply } from './autoReply';
 
 interface TelegramChannelRow {
@@ -164,6 +165,7 @@ async function ingestUpdate(client: PoolClient, channel: TelegramChannelRow, upd
     conversationId, accountId: channel.account_id, workspaceId: channel.workspace_id,
     channelId: channel.id, body: text,
   }).catch(() => undefined);
+  void notifyNewInboundMessage(client as unknown as Pool, { conversationId, accountId: channel.account_id, workspaceId: channel.workspace_id, senderName: name, snippet: text }).catch(() => undefined);
   void maybeAutoReply(client as unknown as Pool, undefined, { conversationId, accountId: channel.account_id, workspaceId: channel.workspace_id, channelId: channel.id }).catch(() => undefined);
   return inserted.rows.length > 0;
 }

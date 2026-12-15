@@ -20,6 +20,7 @@ import { ingestWidgetMessage, getWidgetConfig } from '../services/widget';
 import { lookupIpLocation } from '../services/geoIp';
 import { evaluateAutomation } from '../services/automation';
 import { maybeAutoReply } from '../services/autoReply';
+import { notifyNewInboundMessage } from '../services/push';
 
 export const widgetRouter: Router = Router();
 
@@ -127,6 +128,10 @@ widgetRouter.post('/messages', validate(widgetMessageSchema), async (req: Reques
     void evaluateAutomation(pg, {
       conversationId: ingest.conversation_id, accountId: ingest.account_id, workspaceId: ingest.workspace_id,
       channelId: null, body,
+    }).catch(() => undefined);
+    void notifyNewInboundMessage(pg, {
+      conversationId: ingest.conversation_id, accountId: ingest.account_id, workspaceId: ingest.workspace_id,
+      senderName: visitor?.name || 'Website visitor', snippet: body,
     }).catch(() => undefined);
     void (async () => {
       let widgetChannelId: string | null = null;

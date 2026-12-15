@@ -1150,6 +1150,19 @@ export const api = {
     return request('/api/auth/me/notification-prefs', { method: 'PUT', body: JSON.stringify({ prefs }) });
   },
 
+  // ── Web Push (VAPID) ───────────────────────────────────────────────────
+  getVapidPublicKey(): Promise<{ publicKey: string | null }> {
+    return request('/api/push/vapid-public-key');
+  },
+
+  subscribePush(subscription: { endpoint: string; keys: { p256dh: string; auth: string } }): Promise<{ subscribed: boolean }> {
+    return request('/api/push/subscribe', { method: 'POST', body: JSON.stringify(subscription) });
+  },
+
+  unsubscribePush(endpoint: string): Promise<{ unsubscribed: boolean }> {
+    return request('/api/push/unsubscribe', { method: 'DELETE', body: JSON.stringify({ endpoint }) });
+  },
+
   changePassword(payload: { currentPassword: string; newPassword: string }): Promise<{ changed: boolean }> {
     return request('/api/auth/change-password', { method: 'POST', body: JSON.stringify(payload) });
   },
