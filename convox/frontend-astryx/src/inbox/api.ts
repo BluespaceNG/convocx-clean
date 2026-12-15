@@ -361,6 +361,16 @@ export const api = {
     return request(`/api/macros/${encodeURIComponent(id)}`, { method: 'DELETE' });
   },
 
+  setConversationWidgetOptions(
+    id: string,
+    patch: { allowAttachments?: boolean; allowScreenShare?: boolean },
+  ): Promise<{ options: { allowAttachments: boolean; allowScreenShare: boolean } }> {
+    return request(`/api/conversations/${encodeURIComponent(id)}/widget-options`, {
+      method: 'POST',
+      body: JSON.stringify(patch),
+    });
+  },
+
   updateConversation(id: string, patch: {
     status?: ConversationStatus;
     priority?: Conversation['priority'];

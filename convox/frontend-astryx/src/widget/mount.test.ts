@@ -53,6 +53,52 @@ describe('widget mount (jsdom smoke)', () => {
     expect(document.querySelectorAll('#convocx-widget')).toHaveLength(1);
   });
 
+  it('shows Powered by AllPost × ConvoCX linking to allpost.co', () => {
+    init({ siteKey: SITE_KEY, apiBase: '/api' });
+    const shadow = document.getElementById('convocx-widget')?.shadowRoot;
+    const link = shadow?.querySelector('.ccx-powered a') as HTMLAnchorElement | null;
+    expect(link?.getAttribute('href')).toBe('https://allpost.co');
+    expect(link?.textContent).toContain('AllPost');
+  });
+
+  it('places the launcher on the left when position=left', () => {
+    init({ siteKey: SITE_KEY, apiBase: '/api', position: 'left' });
+    const shadow = document.getElementById('convocx-widget')?.shadowRoot;
+    expect(shadow?.querySelector('.ccx-root.ccx-left')).not.toBeNull();
+  });
+
+  it('renders business-custom pre-chat fields from config', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        config: {
+          enabled: true,
+          name: 'Acme',
+          greeting: 'Hi',
+          primaryColor: '#1db954',
+          chatBubble: '',
+          siteKey: SITE_KEY,
+          title: 'Acme Support',
+          preChat: {
+            enabled: true,
+            fields: [
+              { key: 'name', label: 'Your name', required: false },
+              { key: 'email', label: 'Email address', required: true },
+              { key: 'customer_id', label: 'Customer ID', required: true, type: 'text' },
+            ],
+          },
+        },
+      }),
+    }));
+    init({ siteKey: SITE_KEY, apiBase: '/api' });
+    await new Promise((r) => setTimeout(r, 50));
+    const shadow = document.getElementById('convocx-widget')?.shadowRoot;
+    (shadow?.querySelector('.ccx-launcher') as HTMLElement).click();
+    expect(shadow?.querySelector('#ccx-customer_id')).not.toBeNull();
+    expect(shadow?.querySelector('#ccx-email')).not.toBeNull();
+  });
+
   it('throws when siteKey is missing', () => {
     expect(() => init({} as never)).toThrow(/siteKey/);
   });

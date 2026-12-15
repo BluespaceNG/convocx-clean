@@ -186,6 +186,49 @@ export const WIDGET_CSS = `
 
 .ccx-status { padding: 8px 16px; font-size: 12px; color: var(--ccx-text-muted); background: var(--ccx-surface); border-top: 1px solid var(--ccx-border); }
 .ccx-status.ccx-offline { color: var(--ccx-danger); }
+/* ── Left placement, unread badge, powered-by, actions, KB, attachments ── */
+.ccx-root.ccx-left .ccx-launcher { right: auto; left: 20px; }
+.ccx-root.ccx-left .ccx-window { right: auto; left: 20px; }
+.ccx-badge {
+  position: absolute; top: -2px; right: -2px; min-width: 20px; height: 20px;
+  border-radius: 10px; background: var(--ccx-danger); color: #fff; font-size: 11px;
+  font-weight: 700; display: flex; align-items: center; justify-content: center; padding: 0 5px;
+}
+.ccx-badge.ccx-hidden { display: none; }
+.ccx-powered { text-align: center; font-size: 10px; color: var(--ccx-text-muted); padding: 6px 0 8px; }
+.ccx-powered a { color: var(--ccx-text-muted); text-decoration: none; font-weight: 600; }
+.ccx-powered a:hover { color: var(--ccx-primary); text-decoration: underline; }
+.ccx-actions { display: flex; gap: 6px; padding: 6px 12px 0; flex-wrap: wrap; }
+.ccx-actions.ccx-hidden { display: none; }
+.ccx-action-btn {
+  border: 1px solid var(--ccx-border); background: var(--ccx-canvas); color: var(--ccx-text);
+  border-radius: 999px; font-size: 11px; padding: 4px 10px; cursor: pointer;
+}
+.ccx-action-btn:hover { border-color: var(--ccx-primary); color: var(--ccx-primary); }
+.ccx-action-btn--danger:hover { border-color: var(--ccx-danger); color: var(--ccx-danger); }
+.ccx-help-link {
+  background: none; border: none; color: var(--ccx-primary); font-size: 12px; cursor: pointer;
+  padding: 4px 0; text-align: left;
+}
+.ccx-help-link:hover { text-decoration: underline; }
+.ccx-article-row {
+  display: flex; flex-direction: column; gap: 2px; width: 100%; text-align: left;
+  background: var(--ccx-canvas); border: 1px solid var(--ccx-border); border-radius: 10px;
+  padding: 8px 10px; margin: 6px 0; cursor: pointer; font-size: 13px; color: var(--ccx-text);
+}
+.ccx-article-row:hover { border-color: var(--ccx-primary); }
+.ccx-article-cat { font-size: 10px; text-transform: uppercase; letter-spacing: .04em; color: var(--ccx-text-muted); }
+.ccx-article-body { white-space: pre-wrap; font-size: 13px; line-height: 1.5; padding: 8px 2px; }
+.ccx-attach { cursor: pointer; font-size: 16px; padding: 4px 2px; }
+.ccx-attach.ccx-hidden { display: none; }
+.ccx-attach-chips { display: flex; gap: 6px; flex-wrap: wrap; padding: 4px 12px; }
+.ccx-attach-chips.ccx-hidden { display: none; }
+.ccx-chip {
+  font-size: 11px; background: var(--ccx-primary-soft); color: var(--ccx-primary);
+  border-radius: 999px; padding: 2px 8px; display: inline-flex; gap: 4px; align-items: center;
+}
+.ccx-chip button { background: none; border: none; cursor: pointer; color: inherit; font-size: 12px; padding: 0; }
+
 `;
 
 // Chat Bubble mark (design-system-v1) — the ONLY approved ConvoCX logo.

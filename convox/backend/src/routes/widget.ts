@@ -16,7 +16,18 @@ import type { RedisClientType } from 'redis';
 import { z } from 'zod';
 import { logger } from '../config/logger';
 import { validate } from '../validation';
-import { ingestWidgetMessage, getWidgetConfig } from '../services/widget';
+import nodemailer from 'nodemailer';
+import {
+  ingestWidgetMessage,
+  getWidgetConfig,
+  getWidgetArticles,
+  getWidgetConversationState,
+  signVisitorToken,
+  verifyVisitorToken,
+  type VisitorTokenPayload,
+} from '../services/widget';
+import { scanAttachment } from '../services/attachmentScanner';
+import { storeAttachmentBestEffort } from '../services/objectStore';
 import { lookupIpLocation } from '../services/geoIp';
 import { evaluateAutomation } from '../services/automation';
 import { maybeAutoReply } from '../services/autoReply';
@@ -42,10 +53,36 @@ const widgetMessageSchema = z.object({
       phone: z.string().max(60).optional(),
       externalId: z.string().max(320).optional(),
     })
+    .passthrough()
     .optional(),
-  body: z.string().min(1, 'message body is required').max(5000),
+  body: z.string().max(5000),
   metadata: z.record(z.string(), z.unknown()).optional(),
+  attachments: z
+    .array(
+      z.object({
+        filename: z.string().min(1).max(200),
+        contentType: z.string().max(120),
+        dataBase64: z.string().min(1).max(15_000_000),
+      }),
+    )
+    .max(5)
+    .optional(),
 });
+
+function cleanVisitor(raw: unknown): Record<string, string> {
+  if (!raw || typeof raw !== 'object') return {};
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof v === 'string' && v.trim()) out[k.slice(0, 40)] = v.trim().slice(0, 320);
+  }
+  return out;
+}
+
+function bearerVisitor(req: Request): VisitorTokenPayload | null {
+  const header = req.headers.authorization ?? '';
+  const token = header.startsWith('Bearer ') ? header.slice(7) : '';
+  return token ? verifyVisitorToken(token) : null;
+}
 
 export const widgetMessage = widgetMessageSchema;
 
@@ -71,7 +108,42 @@ widgetRouter.post('/messages', validate(widgetMessageSchema), async (req: Reques
   const redis: RedisClientType = req.app.locals.redis;
 
   try {
-    const { siteKey, visitor, body, metadata } = req.body;
+    const { siteKey, metadata } = req.body;
+    const body = String(req.body.body ?? '');
+    const visitor = cleanVisitor(req.body.visitor);
+    const rawAttachments = (req.body.attachments ?? []) as Array<{ filename: string; contentType: string; dataBase64: string }>;
+    if (!body.trim() && rawAttachments.length === 0) {
+      res.status(422).json({ error: 'message body is required' });
+      return;
+    }
+    // Attachments: agent enables them per conversation (metadata.widgetOptions).
+    // A first-ever message (no visitor token yet) may attach once — e.g. a
+    // screenshot of the problem — but continuing conversations need the
+    // agent's enable. Every file is malware-scanned before storage.
+    const scanned: Array<{ filename: string; contentType: string; buffer: Buffer }> = [];
+    if (rawAttachments.length > 0) {
+      const existing = bearerVisitor(req);
+      if (existing) {
+        const st = await getWidgetConversationState(pg, existing).catch(() => null);
+        if (st && !st.options.allowAttachments) {
+          res.status(403).json({ error: 'File attachments are not enabled in this chat yet — ask our team to enable them.', code: 'ATTACHMENTS_NOT_ENABLED' });
+          return;
+        }
+      }
+      for (const att of rawAttachments) {
+        const buffer = Buffer.from(att.dataBase64, 'base64');
+        if (buffer.length > 10 * 1024 * 1024) {
+          res.status(422).json({ error: `Attachment "${att.filename}" is larger than 10 MB`, code: 'ATTACHMENT_TOO_LARGE' });
+          return;
+        }
+        const verdict = await scanAttachment({ name: att.filename, contentType: att.contentType, buffer });
+        if (verdict.status === 'blocked') {
+          res.status(422).json({ error: `Attachment "${att.filename}" was blocked: ${verdict.reasons.join('; ')}`, code: 'ATTACHMENT_BLOCKED' });
+          return;
+        }
+        scanned.push({ filename: att.filename, contentType: att.contentType, buffer });
+      }
+    }
     // Server-observed visitor IP — feeds location discovery below.
     const visitorIp =
       ((req.headers['cf-connecting-ip'] as string | undefined) ??
@@ -176,14 +248,175 @@ widgetRouter.post('/messages', validate(widgetMessageSchema), async (req: Reques
       redis.publish(`account:${ingest.account_id}:updates`, convoEvent),
     ].map((p) => p.catch((e) => logger.error({ err: e }, 'Widget Redis publish failed'))));
 
+    if (scanned.length > 0) {
+      const stored: Array<Awaited<ReturnType<typeof storeAttachmentBestEffort>>> = [];
+      for (const att of scanned) {
+        const safeName = att.filename.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120);
+        const key = `widget/${ingest.conversation_id}/${ingest.message_id}-${safeName}`;
+        const fallback = `data:${att.contentType};base64,${att.buffer.toString('base64')}`;
+        stored.push(await storeAttachmentBestEffort(key, att.buffer, att.contentType, fallback, att.filename));
+      }
+      await pg.query(
+        `UPDATE messages SET metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('attachments', $2::jsonb) WHERE id = $1`,
+        [ingest.message_id, JSON.stringify(stored)],
+      ).catch((err: unknown) => logger.warn({ err }, 'Widget attachment metadata update failed'));
+    }
+    // Custom pre-chat fields (business-specific) onto the conversation record.
+    const customFields = Object.fromEntries(
+      Object.entries(visitor).filter(([k]) => !['name', 'email', 'phone', 'externalId'].includes(k)),
+    );
+    if (Object.keys(customFields).length > 0) {
+      await pg.query(
+        `UPDATE conversations
+         SET participant_data = COALESCE(participant_data, '{}'::jsonb) ||
+             jsonb_build_object('customFields', $2::jsonb)
+         WHERE id = $1`,
+        [ingest.conversation_id, JSON.stringify(customFields)],
+      ).catch(() => undefined);
+    }
+
     res.status(201).json({
       ok: true,
       conversation_id: ingest.conversation_id,
       message_id: ingest.message_id,
+      visitorToken: signVisitorToken(ingest.conversation_id, siteKey),
     });
   } catch (err: unknown) {
     const statusCode = (err as { statusCode?: number }).statusCode ?? 500;
     logger.warn({ err }, `Widget message ingest failed (${statusCode})`);
     res.status(statusCode).json({ error: (err as Error).message || 'Widget message ingest failed' });
+  }
+});
+// ── Visitor conversation actions (poll / end / transfer / help) ──────────
+// All require the signed visitor token issued on first message (Bearer).
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+widgetRouter.get('/conversation', async (req: Request, res: Response) => {
+  const payload = bearerVisitor(req);
+  if (!payload) {
+    res.status(401).json({ error: 'Invalid or missing visitor token' });
+    return;
+  }
+  const pg = req.app.locals.pg as Pool;
+  try {
+    const state = await getWidgetConversationState(pg, payload);
+    if (!state) {
+      res.status(404).json({ error: 'Conversation not found' });
+      return;
+    }
+    res.json(state);
+  } catch (err) {
+    logger.error({ err }, 'Widget conversation poll failed');
+    res.status(500).json({ error: 'Failed to load conversation' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+widgetRouter.post('/end', async (req: Request, res: Response) => {
+  const payload = bearerVisitor(req);
+  if (!payload) {
+    res.status(401).json({ error: 'Invalid or missing visitor token' });
+    return;
+  }
+  const pg = req.app.locals.pg as Pool;
+  try {
+    const state = await getWidgetConversationState(pg, payload);
+    if (!state) {
+      res.status(404).json({ error: 'Conversation not found' });
+      return;
+    }
+    await pg.query("UPDATE conversations SET status = 'resolved', updated_at = NOW() WHERE id = $1", [payload.cid]);
+    res.json({ ended: true });
+  } catch (err) {
+    logger.error({ err }, 'Widget end-chat failed');
+    res.status(500).json({ error: 'Failed to end chat' });
+  }
+});
+
+const transferEmailSchema = z.object({
+  email: z.string().email().max(320),
+  name: z.string().max(200).optional(),
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+widgetRouter.post('/transfer-email', validate(transferEmailSchema), async (req: Request, res: Response) => {
+  const payload = bearerVisitor(req);
+  if (!payload) {
+    res.status(401).json({ error: 'Invalid or missing visitor token' });
+    return;
+  }
+  const pg = req.app.locals.pg as Pool;
+  const { email, name } = req.body as { email: string; name?: string };
+  try {
+    const state = await getWidgetConversationState(pg, payload);
+    if (!state) {
+      res.status(404).json({ error: 'Conversation not found' });
+      return;
+    }
+    await pg.query(
+      `UPDATE conversations
+       SET participant_data = COALESCE(participant_data, '{}'::jsonb) ||
+           jsonb_build_object('email', $2, 'transferredToEmail', true, 'transferEmail', $2) ||
+           CASE WHEN $3::text IS NOT NULL AND $3::text <> '' THEN jsonb_build_object('name', $3::text) ELSE '{}'::jsonb END,
+           metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('transferredToEmail', $2, 'transferredAt', to_jsonb(NOW())),
+           updated_at = NOW()
+       WHERE id = $1`,
+      [payload.cid, email.toLowerCase(), name ?? null],
+    );
+    await pg.query(
+      `INSERT INTO messages (conversation_id, direction, body, sender_data, metadata)
+       VALUES ($1, 'inbound', $2, $3::jsonb, $4::jsonb)`,
+      [
+        payload.cid,
+        `Customer ended the chat and asked to continue by email (${email}). Reply by email from the contact record, or reopen the chat here.`,
+        JSON.stringify({ name: name ?? '', email, source: 'widget' }),
+        JSON.stringify({ widgetSystem: true, transferredToEmail: email }),
+      ],
+    );
+    // Best-effort confirmation email via platform SMTP (when configured).
+    let emailSent = false;
+    if (process.env.SMTP_HOST) {
+      try {
+        const port = Number(process.env.SMTP_PORT ?? 587);
+        const transporter = nodemailer.createTransport({
+          host: process.env.SMTP_HOST,
+          port,
+          secure: port === 465,
+          requireTLS: port !== 465,
+          auth: process.env.SMTP_USER ? { user: process.env.SMTP_USER, pass: process.env.SMTP_PASSWORD ?? '' } : undefined,
+          connectionTimeout: 10_000,
+        });
+        await transporter.sendMail({
+          from: process.env.MAIL_FROM || 'ConvoCX <no-reply@convocx.com>',
+          to: email,
+          subject: 'We’ll continue by email',
+          text: `Thanks${name ? ` ${name}` : ''} — you asked to move this chat to email.\n\nOur team will email you at ${email} to continue. If anything is urgent, reply to that email and we’ll pick it up from there.\n\n— ConvoCX`,
+        });
+        emailSent = true;
+      } catch (err) {
+        logger.warn({ err }, 'Transfer confirmation email failed');
+      }
+    }
+    res.json({ transferred: true, emailSent });
+  } catch (err) {
+    logger.error({ err }, 'Widget transfer-to-email failed');
+    res.status(500).json({ error: 'Failed to transfer to email' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+widgetRouter.get('/articles', async (req: Request, res: Response) => {
+  const siteKey = String(req.query.siteKey ?? '');
+  if (siteKey.length < 8) {
+    res.status(422).json({ error: 'siteKey is required' });
+    return;
+  }
+  const pg = req.app.locals.pg as Pool;
+  try {
+    const articles = await getWidgetArticles(pg, siteKey);
+    res.json({ articles });
+  } catch (err) {
+    logger.error({ err }, 'Widget articles failed');
+    res.status(500).json({ error: 'Failed to load articles' });
   }
 });

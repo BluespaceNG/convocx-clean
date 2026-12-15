@@ -124,6 +124,29 @@ export function ConversationThread({ conversation, messages, loading, sending, o
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [aiSettingsOpen, setAiSettingsOpen] = useState(false);
   const [attachments, setAttachments] = useState<Array<{ filename: string; contentType: string; dataBase64: string; fileType: string; dataUrl: string }>>([]);
+  const [widgetOptions, setWidgetOptions] = useState({ allowAttachments: false, allowScreenShare: false });
+
+  // Agent-activated widget capabilities (website chat only), from conversation metadata.
+  useEffect(() => {
+    const meta = (conversation?.metadata ?? {}) as { widgetOptions?: { allowAttachments?: unknown; allowScreenShare?: unknown } };
+    setWidgetOptions({
+      allowAttachments: meta.widgetOptions?.allowAttachments === true,
+      allowScreenShare: meta.widgetOptions?.allowScreenShare === true,
+    });
+  }, [conversation?.id, conversation?.metadata]);
+
+  const toggleWidgetOption = async (key: 'allowAttachments' | 'allowScreenShare') => {
+    if (!conversation) return;
+    const next = { ...widgetOptions, [key]: !widgetOptions[key] };
+    setWidgetOptions(next);
+    try {
+      const res = await api.setConversationWidgetOptions(conversation.id, { [key]: next[key] });
+      setWidgetOptions(res.options);
+    } catch (err: unknown) {
+      setWidgetOptions(widgetOptions);
+      setSuggestError(err instanceof Error ? err.message : 'Could not update widget options');
+    }
+  };
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [recording, setRecording] = useState(false);
   const [reactionFor, setReactionFor] = useState<string | null>(null);
@@ -487,6 +510,20 @@ export function ConversationThread({ conversation, messages, loading, sending, o
           </div>
         </div>
         <div className="ccx-thread__actions">
+          {(conversation?.channel_platform === 'website' || conversation?.channel_platform === 'web') && (
+            <>
+              <Button
+                label={widgetOptions.allowAttachments ? 'Customer attachments enabled' : 'Allow customer attachments'}
+                isIconOnly
+                variant={widgetOptions.allowAttachments ? 'primary' : 'ghost'}
+                size="sm"
+                icon={uiIcon('paperclip', 16)}
+                onClick={() => void toggleWidgetOption('allowAttachments')}
+                data-testid="thread-widget-attach-toggle"
+                aria-pressed={widgetOptions.allowAttachments}
+              />
+            </>
+          )}
           {conversation?.channel_platform === 'whatsapp' && conversation.channel_id && (
             <Button
               label="Call customer on WhatsApp"
