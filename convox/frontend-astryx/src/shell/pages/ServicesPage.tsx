@@ -303,6 +303,7 @@ export function ServicesPage(_props: ServicesPageProps) {
                     <input
                       id={`svc-${provider.id}-appid`}
                       className="ccx-input"
+                      autoComplete="off"
                       value={draft.appId}
                       onChange={(e) => setField({ appId: e.target.value })}
                       data-testid={`services-${provider.id}-appid`}
@@ -318,6 +319,7 @@ export function ServicesPage(_props: ServicesPageProps) {
                     <input
                       id={`svc-${provider.id}-secret`}
                       className="ccx-input"
+                      autoComplete="new-password"
                       type={showSecret ? 'text' : 'password'}
                       value={draft.appSecret}
                       onChange={(e) => setField({ appSecret: e.target.value })}

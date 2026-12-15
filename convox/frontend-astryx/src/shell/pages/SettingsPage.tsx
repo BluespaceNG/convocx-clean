@@ -93,9 +93,9 @@ export function SettingsPage(_props: SettingsPageProps) {
         <div className="ccx-services__card" data-testid="settings-profile">
           <h4 className="ccx-services__card-title">Profile</h4>
           <div className="ccx-settings__grid">
-            <TextInput label="Display name" value={user?.displayName ?? ''} onChange={() => undefined} isDisabled data-testid="settings-name" />
-            <TextInput label="Email" value={user?.email ?? ''} onChange={() => undefined} isDisabled data-testid="settings-email" />
-            <TextInput label="Workspace" value={account?.accountName ?? ''} onChange={() => undefined} isDisabled data-testid="settings-workspace" />
+            <TextInput autoComplete="off" label="Display name" value={user?.displayName ?? ''} onChange={() => undefined} isDisabled data-testid="settings-name" />
+            <TextInput autoComplete="off" label="Email" value={user?.email ?? ''} onChange={() => undefined} isDisabled data-testid="settings-email" />
+            <TextInput autoComplete="off" label="Workspace" value={account?.accountName ?? ''} onChange={() => undefined} isDisabled data-testid="settings-workspace" />
           </div>
           <p className="ccx-channels__cred-desc">
             Profile changes currently go through the account API — edit is read-only in this phase.

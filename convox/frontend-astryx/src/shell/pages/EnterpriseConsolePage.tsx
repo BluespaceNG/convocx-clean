@@ -291,7 +291,7 @@ function UsersSection({ onOpenWorkspace }: { onOpenWorkspace?: (accountId: strin
   return (
     <section className="ccx-wssettings__card" data-testid="enterprise-users">
       <div className="ccx-wssettings__card-head">
-        <TextInput label="" placeholder="Search name or email" value={search} onChange={(v) => { setSearch(v); setPage(1); }} data-testid="enterprise-users-search" />
+        <TextInput autoComplete="off" label="" placeholder="Search name or email" value={search} onChange={(v) => { setSearch(v); setPage(1); }} data-testid="enterprise-users-search" />
         <Selector
           label="Role"
           isLabelHidden
@@ -338,9 +338,9 @@ function UsersSection({ onOpenWorkspace }: { onOpenWorkspace?: (accountId: strin
           content={
             <LayoutContent>
               <div className="ccx-templates__editor">
-                <TextInput label="Name" value={draftName} onChange={setDraftName} data-testid="enterprise-user-name" />
-                <TextInput label="Email" type="email" value={draftEmail} onChange={setDraftEmail} data-testid="enterprise-user-email" />
-                <TextInput label="Password" type="password" placeholder="At least 8 characters" value={draftPassword} onChange={setDraftPassword} data-testid="enterprise-user-password" />
+                <TextInput autoComplete="off" label="Name" value={draftName} onChange={setDraftName} data-testid="enterprise-user-name" />
+                <TextInput autoComplete="off" label="Email" type="email" value={draftEmail} onChange={setDraftEmail} data-testid="enterprise-user-email" />
+                <TextInput autoComplete="new-password" label="Password" type="password" placeholder="At least 8 characters" value={draftPassword} onChange={setDraftPassword} data-testid="enterprise-user-password" />
                 <div className="ccx-channels__cred-actions">
                   <Button label="Cancel" variant="ghost" onClick={() => setCreateOpen(false)} />
                   <Button label="Create" variant="primary" isDisabled={saving} onClick={() => void create()} data-testid="enterprise-user-save" />
@@ -528,7 +528,7 @@ function WorkspacesSection({ focusId }: { focusId?: string | null }) {
   return (
     <section className="ccx-wssettings__card" data-testid="enterprise-workspaces">
       <div className="ccx-wssettings__card-head">
-        <TextInput label="" placeholder="Search workspaces" value={search} onChange={(v) => { setSearch(v); setPage(1); }} data-testid="enterprise-ws-search" />
+        <TextInput autoComplete="off" label="" placeholder="Search workspaces" value={search} onChange={(v) => { setSearch(v); setPage(1); }} data-testid="enterprise-ws-search" />
         <Selector
           label="Plan"
           isLabelHidden
@@ -624,8 +624,8 @@ function CreateWorkspaceButton({ onCreated }: { onCreated: () => void }) {
           content={
             <LayoutContent>
               <div className="ccx-templates__editor">
-                <TextInput label="Workspace name" value={name} onChange={setName} data-testid="enterprise-ws-name" />
-                <TextInput label="Owner email (optional — attaches an existing user)" value={ownerEmail} onChange={setOwnerEmail} data-testid="enterprise-ws-owner" />
+                <TextInput autoComplete="off" label="Workspace name" value={name} onChange={setName} data-testid="enterprise-ws-name" />
+                <TextInput autoComplete="off" label="Owner email (optional — attaches an existing user)" value={ownerEmail} onChange={setOwnerEmail} data-testid="enterprise-ws-owner" />
                 <div className="ccx-channels__cred-actions">
                   <Button label="Cancel" variant="ghost" onClick={() => setOpen(false)} />
                   <Button label="Create" variant="primary" isDisabled={saving || !name.trim()} onClick={() => void create()} data-testid="enterprise-ws-create-save" />
@@ -1066,7 +1066,7 @@ function ReceiptsSection() {
     <section className="ccx-wssettings__card" data-testid="enterprise-receipts">
       <div className="ccx-wssettings__card-head">
         <span className="ccx-departments__add">
-          <TextInput label="" placeholder="Search invoice number" value={receiptSearch} onChange={setReceiptSearch} data-testid="enterprise-receipts-search" />
+          <TextInput autoComplete="off" label="" placeholder="Search invoice number" value={receiptSearch} onChange={setReceiptSearch} data-testid="enterprise-receipts-search" />
           <Button label="Create receipt" variant="primary" onClick={() => setCreateOpen(true)} data-testid="enterprise-receipts-create" />
         </span>
       </div>
@@ -1097,7 +1097,7 @@ function ReceiptsSection() {
           content={
             <LayoutContent>
               <div className="ccx-templates__editor">
-                <TextInput label="Invoice number" value={invoiceNumber} onChange={setInvoiceNumber} data-testid="enterprise-receipt-number" />
+                <TextInput autoComplete="off" label="Invoice number" value={invoiceNumber} onChange={setInvoiceNumber} data-testid="enterprise-receipt-number" />
                 <label className="ccx-templates__field">
                   <span className="ccx-templates__field-label">Workspace</span>
                   <select className="ccx-templates__wa-select" value={accountId} onChange={(e) => setAccountId(e.target.value)} data-testid="enterprise-receipt-ws">
@@ -1105,12 +1105,12 @@ function ReceiptsSection() {
                     {workspaces.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
                   </select>
                 </label>
-                <TextInput label="Plan label" value={planLabel} onChange={setPlanLabel} data-testid="enterprise-receipt-plan" />
+                <TextInput autoComplete="off" label="Plan label" value={planLabel} onChange={setPlanLabel} data-testid="enterprise-receipt-plan" />
                 <div className="ccx-templates__editor-row">
-                  <TextInput label="Amount" type="text" value={amount} onChange={setAmount} data-testid="enterprise-receipt-amount" />
-                  <TextInput label="Tax" type="text" value={tax} onChange={setTax} data-testid="enterprise-receipt-tax" />
+                  <TextInput autoComplete="off" label="Amount" type="text" value={amount} onChange={setAmount} data-testid="enterprise-receipt-amount" />
+                  <TextInput autoComplete="off" label="Tax" type="text" value={tax} onChange={setTax} data-testid="enterprise-receipt-tax" />
                 </div>
-                <TextInput label="Billing date" placeholder="YYYY-MM-DD" value={billingDate} onChange={setBillingDate} data-testid="enterprise-receipt-date" />
+                <TextInput autoComplete="off" label="Billing date" placeholder="YYYY-MM-DD" value={billingDate} onChange={setBillingDate} data-testid="enterprise-receipt-date" />
                 <div className="ccx-channels__cred-actions">
                   <Button label="Cancel" variant="ghost" onClick={() => setCreateOpen(false)} />
                   <Button label="Create" variant="primary" isDisabled={saving || !invoiceNumber.trim() || !amount} onClick={() => void create()} data-testid="enterprise-receipt-save" />
@@ -1432,10 +1432,10 @@ function PlansSection() {
           <Button label="Save features" variant="primary" size="sm" isDisabled={savingFeat || !featPlan} onClick={() => void saveFeatures()} data-testid="enterprise-plan-features-save" />
         </div>
         <div className="ccx-departments__add" data-testid="enterprise-plan-discount">
-          <TextInput label="Monthly discount %" type="text" value={discMPct} onChange={setDiscMPct} data-testid="enterprise-plan-disc-m-pct" />
-          <TextInput label="Monthly coupon code" type="text" value={discMCode} onChange={setDiscMCode} data-testid="enterprise-plan-disc-m-code" />
-          <TextInput label="Yearly discount %" type="text" value={discYPct} onChange={setDiscYPct} data-testid="enterprise-plan-disc-y-pct" />
-          <TextInput label="Yearly coupon code" type="text" value={discYCode} onChange={setDiscYCode} data-testid="enterprise-plan-disc-y-code" />
+          <TextInput autoComplete="off" label="Monthly discount %" type="text" value={discMPct} onChange={setDiscMPct} data-testid="enterprise-plan-disc-m-pct" />
+          <TextInput autoComplete="off" label="Monthly coupon code" type="text" value={discMCode} onChange={setDiscMCode} data-testid="enterprise-plan-disc-m-code" />
+          <TextInput autoComplete="off" label="Yearly discount %" type="text" value={discYPct} onChange={setDiscYPct} data-testid="enterprise-plan-disc-y-pct" />
+          <TextInput autoComplete="off" label="Yearly coupon code" type="text" value={discYCode} onChange={setDiscYCode} data-testid="enterprise-plan-disc-y-code" />
           <Button label="Save discount" variant="ghost" size="sm" isDisabled={savingDisc || !featPlan} onClick={() => void saveDiscount()} data-testid="enterprise-plan-discount-save" />
         </div>
         <div className="ccx-plans__feature-list">
@@ -1454,28 +1454,28 @@ function PlansSection() {
           content={
             <LayoutContent>
               <div className="ccx-templates__editor">
-                <TextInput label="Tier (unique key)" value={tier} onChange={setTier} data-testid="enterprise-plan-tier" />
-                <TextInput label="Name" value={name} onChange={setName} data-testid="enterprise-plan-name" />
+                <TextInput autoComplete="off" label="Tier (unique key)" value={tier} onChange={setTier} data-testid="enterprise-plan-tier" />
+                <TextInput autoComplete="off" label="Name" value={name} onChange={setName} data-testid="enterprise-plan-name" />
                 <div className="ccx-templates__editor-row">
-                  <TextInput label="Monthly (₦)" type="text" value={monthly} onChange={setMonthly} data-testid="enterprise-plan-monthly" />
-                  <TextInput label="Yearly (₦)" type="text" value={yearly} onChange={setYearly} data-testid="enterprise-plan-yearly" />
+                  <TextInput autoComplete="off" label="Monthly (₦)" type="text" value={monthly} onChange={setMonthly} data-testid="enterprise-plan-monthly" />
+                  <TextInput autoComplete="off" label="Yearly (₦)" type="text" value={yearly} onChange={setYearly} data-testid="enterprise-plan-yearly" />
                 </div>
                 <div className="ccx-templates__editor-row">
-                  <TextInput label="Channels limit (blank = unlimited)" type="text" value={cChannels} onChange={setCChannels} data-testid="enterprise-plan-create-channels" />
-                  <TextInput label="Users limit (blank = unlimited)" type="text" value={cUsers} onChange={setCUsers} data-testid="enterprise-plan-create-users" />
-                  <TextInput label="Conv./day limit (blank = unlimited)" type="text" value={cCpd} onChange={setCCpd} data-testid="enterprise-plan-create-cpd" />
+                  <TextInput autoComplete="off" label="Channels limit (blank = unlimited)" type="text" value={cChannels} onChange={setCChannels} data-testid="enterprise-plan-create-channels" />
+                  <TextInput autoComplete="off" label="Users limit (blank = unlimited)" type="text" value={cUsers} onChange={setCUsers} data-testid="enterprise-plan-create-users" />
+                  <TextInput autoComplete="off" label="Conv./day limit (blank = unlimited)" type="text" value={cCpd} onChange={setCCpd} data-testid="enterprise-plan-create-cpd" />
                 </div>
                 <div className="ccx-templates__editor-row">
-                  <TextInput label="Departments limit (blank = unlimited)" type="text" value={cDepartments} onChange={setCDepartments} data-testid="enterprise-plan-create-departments" />
-                  <TextInput label="Templates limit (blank = unlimited)" type="text" value={cTemplates} onChange={setCTemplates} data-testid="enterprise-plan-create-templates" />
-                  <TextInput label="AI credits/mo (blank = unlimited)" type="text" value={cAiCredits} onChange={setCAiCredits} data-testid="enterprise-plan-create-aicredits" />
-                  <TextInput label="Storage MB (blank = unlimited)" type="text" value={cStorage} onChange={setCStorage} data-testid="enterprise-plan-create-storage" />
+                  <TextInput autoComplete="off" label="Departments limit (blank = unlimited)" type="text" value={cDepartments} onChange={setCDepartments} data-testid="enterprise-plan-create-departments" />
+                  <TextInput autoComplete="off" label="Templates limit (blank = unlimited)" type="text" value={cTemplates} onChange={setCTemplates} data-testid="enterprise-plan-create-templates" />
+                  <TextInput autoComplete="off" label="AI credits/mo (blank = unlimited)" type="text" value={cAiCredits} onChange={setCAiCredits} data-testid="enterprise-plan-create-aicredits" />
+                  <TextInput autoComplete="off" label="Storage MB (blank = unlimited)" type="text" value={cStorage} onChange={setCStorage} data-testid="enterprise-plan-create-storage" />
                 </div>
                 <div className="ccx-templates__editor-row">
-                  <TextInput label="Monthly discount % (optional)" type="text" value={cDiscMPercent} onChange={setCDiscMPercent} data-testid="enterprise-plan-create-disc-m-pct" />
-                  <TextInput label="Monthly coupon code" type="text" value={cDiscMCode} onChange={setCDiscMCode} data-testid="enterprise-plan-create-disc-m-code" />
-                  <TextInput label="Yearly discount % (optional)" type="text" value={cDiscYPercent} onChange={setCDiscYPercent} data-testid="enterprise-plan-create-disc-y-pct" />
-                  <TextInput label="Yearly coupon code" type="text" value={cDiscYCode} onChange={setCDiscYCode} data-testid="enterprise-plan-create-disc-y-code" />
+                  <TextInput autoComplete="off" label="Monthly discount % (optional)" type="text" value={cDiscMPercent} onChange={setCDiscMPercent} data-testid="enterprise-plan-create-disc-m-pct" />
+                  <TextInput autoComplete="off" label="Monthly coupon code" type="text" value={cDiscMCode} onChange={setCDiscMCode} data-testid="enterprise-plan-create-disc-m-code" />
+                  <TextInput autoComplete="off" label="Yearly discount % (optional)" type="text" value={cDiscYPercent} onChange={setCDiscYPercent} data-testid="enterprise-plan-create-disc-y-pct" />
+                  <TextInput autoComplete="off" label="Yearly coupon code" type="text" value={cDiscYCode} onChange={setCDiscYCode} data-testid="enterprise-plan-create-disc-y-code" />
                 </div>
                 <p className="ccx-channels__cred-desc">Discounts apply at Paystack checkout via the coupon code (codes stay server-side; customers only see the reduced price).</p>
                 <div className="ccx-channels__cred-actions">
@@ -1566,7 +1566,7 @@ function EnterpriseSettingsSection() {
               <option value="KES">KES · Kenyan Shilling</option>
             </select>
           </label>
-          <TextInput label="Trial days" value={String(settings['enterprise.trialDays'] ?? 0)} onChange={(v) => patch('enterprise.trialDays', Number(v) || 0)} data-testid="enterprise-settings-trial" />
+          <TextInput autoComplete="off" label="Trial days" value={String(settings['enterprise.trialDays'] ?? 0)} onChange={(v) => patch('enterprise.trialDays', Number(v) || 0)} data-testid="enterprise-settings-trial" />
           {yesNo('enterprise.prorate', 'Prorate charges when swapping between plans', settings['enterprise.prorate'], 'enterprise-settings-prorate')}
           <TextArea label="Company details (receipt footer)" value={String(settings['enterprise.companyDetails'] ?? 'Bluespace Marketing and Technologies LTD')} onChange={(v) => patch('enterprise.companyDetails', v)} data-testid="enterprise-settings-company" />
           <Button label="Save" variant="primary" isDisabled={saving} onClick={() => void save('enterprise.billing', {
@@ -1584,7 +1584,7 @@ function EnterpriseSettingsSection() {
           {yesNo('enterprise.allowRegister', 'Allow register', settings['enterprise.allowRegister'], 'enterprise-settings-register')}
           {yesNo('enterprise.emailVerification', 'Email verification', settings['enterprise.emailVerification'], 'enterprise-settings-verify')}
           {yesNo('enterprise.deleteUnverified', 'Delete unverified users after 30 days', settings['enterprise.deleteUnverified'], 'enterprise-settings-delete')}
-          <TextInput label="Form title" value={String(settings['enterprise.formTitle'] ?? 'Create an account')} onChange={(v) => patch('enterprise.formTitle', v)} data-testid="enterprise-settings-formtitle" />
+          <TextInput autoComplete="off" label="Form title" value={String(settings['enterprise.formTitle'] ?? 'Create an account')} onChange={(v) => patch('enterprise.formTitle', v)} data-testid="enterprise-settings-formtitle" />
           <Button label="Save" variant="primary" isDisabled={saving} onClick={() => void save('enterprise.onboarding', {
             allowRegister: settings['enterprise.allowRegister'] === true,
             emailVerification: settings['enterprise.emailVerification'] === true,

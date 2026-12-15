@@ -304,7 +304,7 @@ function WorkspaceMenu({ routeName }: { routeName: string }) {
       )}
       {prompting ? (
         <div className="ccx-shell__workspace-form" data-testid="shell-workspace-create">
-          <TextInput
+          <TextInput autoComplete="off"
             label="Workspace name"
             isLabelHidden
             placeholder="e.g. Acme Support"

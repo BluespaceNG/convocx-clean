@@ -239,8 +239,8 @@ export function WebhooksPage(_props: WebhooksPageProps) {
           <LayoutContent>
             <div className="ccx-templates__editor">
               <h3 className="ccx-webhooks__section-title">Details</h3>
-              <TextInput label="Name *" value={draftName} onChange={setDraftName} data-testid="webhooks-name-input" />
-              <TextInput label="Callback URL *" placeholder="https://example.com/webhook" value={draftUrl} onChange={setDraftUrl} data-testid="webhooks-url-input" />
+              <TextInput autoComplete="off" label="Name *" value={draftName} onChange={setDraftName} data-testid="webhooks-name-input" />
+              <TextInput autoComplete="off" label="Callback URL *" placeholder="https://example.com/webhook" value={draftUrl} onChange={setDraftUrl} data-testid="webhooks-url-input" />
               <div className="ccx-templates__editor-row">
                 <label className="ccx-templates__field">
                   <span className="ccx-templates__field-label">Method</span>
@@ -268,7 +268,7 @@ export function WebhooksPage(_props: WebhooksPageProps) {
               </label>
 
               <h3 className="ccx-webhooks__section-title">Security</h3>
-              <TextInput label="Secret (optional)" type="password" placeholder="Signs deliveries with X-ConvoCX-Signature" value={draftSecret} onChange={setDraftSecret} data-testid="webhooks-secret-input" />
+              <TextInput autoComplete="new-password" label="Secret (optional)" type="password" placeholder="Signs deliveries with X-ConvoCX-Signature" value={draftSecret} onChange={setDraftSecret} data-testid="webhooks-secret-input" />
 
               <h3 className="ccx-webhooks__section-title">Events</h3>
               <div className="ccx-webhooks__events" data-testid="webhooks-events">

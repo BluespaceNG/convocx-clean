@@ -42,7 +42,10 @@ export const PROVIDER_FIELDS: Record<IntegrationProvider, ProviderFieldDef[]> = 
     { key: 'storeDomain', label: 'Store domain (xxx.myshopify.com)', required: true },
     { key: 'accessToken', label: 'Admin API access token', secret: true },
   ],
-  paystack: [{ key: 'secretKey', label: 'Secret key (optional — enables signature verification)', secret: true }],
+  paystack: [
+    { key: 'signingSecret', label: 'Webhook signing secret (whsec_… — recommended)', secret: true },
+    { key: 'secretKey', label: 'Secret key (legacy x-paystack-signature verification, optional)', secret: true },
+  ],
   flutterwave: [{ key: 'secretHash', label: 'Secret hash (optional — enables signature verification)', secret: true }],
   monnify: [
     { key: 'apiKey', label: 'API key (optional)', },
@@ -221,6 +224,40 @@ export function verifyPaystackSignature(rawBody: string, signature: string | und
   if (!signature) return false;
   const expected = crypto.createHmac('sha512', secretKey).update(rawBody).digest('hex');
   return safeEqual(expected, signature);
+}
+
+/**
+ * Paystack's NEW signature scheme (2026 dashboard): header
+ * `Paystack-Signature: t=<unix>,v1=<keyid>:<hex>[,v1=…]` where hex is
+ * HMAC-SHA512(signingSecret incl. the `whsec_` prefix, `<t>.<rawBody>`).
+ * Reject timestamps >300s skewed (replay), check EVERY v1 (rotation window).
+ */
+export function verifyPaystackSignedHeader(
+  rawBody: string,
+  header: string | undefined,
+  signingSecret: string,
+  nowSeconds: number = Math.floor(Date.now() / 1000),
+): boolean {
+  if (!header || !signingSecret) return false;
+  let t: number | null = null;
+  const sigs: string[] = [];
+  for (const part of header.split(',')) {
+    const i = part.indexOf('=');
+    if (i === -1) continue;
+    const key = part.slice(0, i).trim();
+    const value = part.slice(i + 1).trim();
+    if (key === 't') {
+      if (t !== null || !/^[0-9]+$/.test(value)) return false;
+      t = Number(value);
+    } else if (key === 'v1') {
+      const j = value.indexOf(':');
+      if (j !== -1) sigs.push(value.slice(j + 1));
+    }
+  }
+  if (t === null || sigs.length === 0) return false;
+  if (Math.abs(nowSeconds - t) > 300) return false;
+  const expected = crypto.createHmac('sha512', signingSecret).update(`${t}.`).update(rawBody).digest('hex');
+  return sigs.some((s) => safeEqual(expected, s));
 }
 
 /** Shopify: base64 HMAC-SHA256 of the raw body with the app shared secret. */

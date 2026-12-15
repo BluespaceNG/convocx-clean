@@ -387,8 +387,8 @@ function SystemWebhooksSection() {
           content={
             <LayoutContent>
               <div className="ccx-templates__editor">
-                <TextInput label="Name" value={draftName} onChange={setDraftName} data-testid="admin-webhooks-name" />
-                <TextInput label="Callback URL" placeholder="https://example.com/webhook" value={draftUrl} onChange={setDraftUrl} data-testid="admin-webhooks-url" />
+                <TextInput autoComplete="off" label="Name" value={draftName} onChange={setDraftName} data-testid="admin-webhooks-name" />
+                <TextInput autoComplete="off" label="Callback URL" placeholder="https://example.com/webhook" value={draftUrl} onChange={setDraftUrl} data-testid="admin-webhooks-url" />
                 <div className="ccx-channels__cred-actions">
                   <Button label="Cancel" variant="ghost" onClick={() => setCreateOpen(false)} />
                   <Button label="Create" variant="primary" isDisabled={saving} onClick={() => void create()} data-testid="admin-webhooks-save" />
@@ -585,10 +585,10 @@ function UsersSection() {
           content={
             <LayoutContent>
               <div className="ccx-templates__editor">
-                <TextInput label="Email address" type="email" value={draftEmail} onChange={setDraftEmail} placeholder="person@company.com" isRequired data-testid="admin-create-email" />
-                <TextInput label="Display name" value={draftName} onChange={setDraftName} placeholder="Full name" data-testid="admin-create-name" />
-                <TextInput label="Password" type="password" value={draftPassword} onChange={setDraftPassword} placeholder="At least 8 characters" isRequired data-testid="admin-create-password" />
-                <TextInput label="Workspace / company name (optional)" value={draftWorkspace} onChange={setDraftWorkspace} placeholder="Defaults to the person's name" data-testid="admin-create-workspace" />
+                <TextInput autoComplete="off" label="Email address" type="email" value={draftEmail} onChange={setDraftEmail} placeholder="person@company.com" isRequired data-testid="admin-create-email" />
+                <TextInput autoComplete="off" label="Display name" value={draftName} onChange={setDraftName} placeholder="Full name" data-testid="admin-create-name" />
+                <TextInput autoComplete="new-password" label="Password" type="password" value={draftPassword} onChange={setDraftPassword} placeholder="At least 8 characters" isRequired data-testid="admin-create-password" />
+                <TextInput autoComplete="off" label="Workspace / company name (optional)" value={draftWorkspace} onChange={setDraftWorkspace} placeholder="Defaults to the person's name" data-testid="admin-create-workspace" />
                 <Selector
                   label="Role"
                   value={draftRole}

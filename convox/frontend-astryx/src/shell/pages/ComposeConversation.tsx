@@ -155,11 +155,11 @@ export function ComposeConversationDialog({ open, initialChannelId, initialBody,
                   ))}
                 </select>
               </label>
-              <TextInput label="Recipient name (optional)" value={recipient.name ?? ''} onChange={(v) => setRecipient((p) => ({ ...p, name: v }))} data-testid="compose-recipient-name" />
-              {showEmail && <TextInput label="Recipient email *" type="email" value={recipient.email ?? ''} onChange={(v) => setRecipient((p) => ({ ...p, email: v }))} data-testid="compose-recipient-email" />}
-              {showPhone && <TextInput label="Recipient phone *" value={recipient.phone ?? ''} onChange={(v) => setRecipient((p) => ({ ...p, phone: v }))} data-testid="compose-recipient-phone" />}
-              {showExternal && <TextInput label="Recipient chat / user ID *" value={recipient.externalId ?? ''} onChange={(v) => setRecipient((p) => ({ ...p, externalId: v }))} data-testid="compose-recipient-external" />}
-              {showEmail && <TextInput label="Subject" value={subject} onChange={setSubject} data-testid="compose-subject" />}
+              <TextInput autoComplete="off" label="Recipient name (optional)" value={recipient.name ?? ''} onChange={(v) => setRecipient((p) => ({ ...p, name: v }))} data-testid="compose-recipient-name" />
+              {showEmail && <TextInput autoComplete="off" label="Recipient email *" type="email" value={recipient.email ?? ''} onChange={(v) => setRecipient((p) => ({ ...p, email: v }))} data-testid="compose-recipient-email" />}
+              {showPhone && <TextInput autoComplete="off" label="Recipient phone *" value={recipient.phone ?? ''} onChange={(v) => setRecipient((p) => ({ ...p, phone: v }))} data-testid="compose-recipient-phone" />}
+              {showExternal && <TextInput autoComplete="off" label="Recipient chat / user ID *" value={recipient.externalId ?? ''} onChange={(v) => setRecipient((p) => ({ ...p, externalId: v }))} data-testid="compose-recipient-external" />}
+              {showEmail && <TextInput autoComplete="off" label="Subject" value={subject} onChange={setSubject} data-testid="compose-subject" />}
               {isWhatsApp && (
                 <>
                   <label className="ccx-templates__field">
@@ -186,6 +186,7 @@ export function ComposeConversationDialog({ open, initialChannelId, initialBody,
                       {Array.from({ length: waVarCount }, (_, i) => i + 1).map((n) => (
                         <TextInput
                           key={n}
+                          autoComplete="off"
                           label={`{{${n}}}`}
                           value={waTemplateVars[n] ?? ''}
                           onChange={(v) => setWaTemplateVars((prev) => ({ ...prev, [n]: v }))}

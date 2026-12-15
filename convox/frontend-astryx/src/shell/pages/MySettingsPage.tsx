@@ -132,7 +132,7 @@ export function MySettingsPage(_props: MySettingsPageProps) {
       <div className="ccx-wssettings__detail-row">
         <span className="ccx-wssettings__detail-label">Name</span>
         <div style={{ flex: 1, maxWidth: 380 }}>
-          <TextInput label="" value={name} onChange={(v) => { setName(v); setDirty(true); }} data-testid="my-name-input" />
+          <TextInput autoComplete="off" label="" value={name} onChange={(v) => { setName(v); setDirty(true); }} data-testid="my-name-input" />
         </div>
       </div>
       <Button label="Save" variant="primary" isDisabled={saving || (!dirty && !name.trim())} onClick={() => void save()} data-testid="my-profile-save" />
@@ -140,8 +140,8 @@ export function MySettingsPage(_props: MySettingsPageProps) {
 
     <section className="ccx-wssettings__card" data-testid="my-security">
       <h2 className="ccx-templates__wa-title">Password</h2>
-      <TextInput label="Current password" type="password" value={currentPassword} onChange={setCurrentPassword} data-testid="my-pw-current" />
-      <TextInput label="New password" type="password" placeholder="At least 8 characters" value={newPassword} onChange={setNewPassword} data-testid="my-pw-new" />
+      <TextInput autoComplete="current-password" label="Current password" type="password" value={currentPassword} onChange={setCurrentPassword} data-testid="my-pw-current" />
+      <TextInput autoComplete="new-password" label="New password" type="password" placeholder="At least 8 characters" value={newPassword} onChange={setNewPassword} data-testid="my-pw-new" />
       <Button label="Change password" variant="primary" isDisabled={changingPw || !currentPassword || newPassword.length < 8} onClick={() => void changePassword()} data-testid="my-pw-save" />
     </section>
   </div>

@@ -234,7 +234,7 @@ export function KnowledgePage(_props: KnowledgePageProps) {
           <LayoutContent>
             <div className="ccx-templates__editor">
               <div className="ccx-templates__editor-row">
-                <TextInput label="Title" value={draftTitle} onChange={setDraftTitle} data-testid="knowledge-title-input" />
+                <TextInput autoComplete="off" label="Title" value={draftTitle} onChange={setDraftTitle} data-testid="knowledge-title-input" />
                 <label className="ccx-templates__field">
                   <span className="ccx-templates__field-label">Category</span>
                   <select
@@ -259,7 +259,7 @@ export function KnowledgePage(_props: KnowledgePageProps) {
                 </label>
               </div>
               {categoryIsNew && (
-                <TextInput label="New category name" value={draftCategory} onChange={setDraftCategory} data-testid="knowledge-category-new" />
+                <TextInput autoComplete="off" label="New category name" value={draftCategory} onChange={setDraftCategory} data-testid="knowledge-category-new" />
               )}
               <div className="ccx-templates__field">
                 <span className="ccx-templates__field-label">Content</span>
