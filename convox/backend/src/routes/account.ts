@@ -5,6 +5,8 @@ import { AuthenticatedRequest } from '../middleware/types';
 import { getPlanLimits } from '../services/planLimits';
 import { getAiCreditsUsed } from '../services/aiCredits';
 import { getStorageUsedBytes } from '../services/storageUsage';
+import { findLinkedMixpostWorkspace } from '../services/planResolution';
+import { getMixpostWorkspacePlan } from '../services/mixpostPlanSync';
 import { logger } from '../config/logger';
 import type { Db } from '../services/conversations';
 
@@ -50,6 +52,17 @@ accountRouter.get('/', async (req: AuthenticatedRequest, res: Response): Promise
     ? Math.max(0, Math.ceil((new Date(trialEndsAt).getTime() - now.getTime()) / (24 * 60 * 60 * 1000)))
     : 0;
 
+  // SSO linkage + Mixpost plan (best-effort; never breaks the account payload).
+  const ssoInfo: { linked: boolean; mixpostPlan: Awaited<ReturnType<typeof getMixpostWorkspacePlan>> } = { linked: false, mixpostPlan: null };
+  try {
+    const pgAcc = req.app.locals.pg as Pool;
+    const uuid = await findLinkedMixpostWorkspace(pgAcc, auth.accountId);
+    if (uuid) {
+      ssoInfo.linked = true;
+      ssoInfo.mixpostPlan = await getMixpostWorkspacePlan(uuid).catch(() => null);
+    }
+  } catch { /* advisory */ }
+
   res.json({
     accountId: auth.accountId,
     accountName: auth.accountName,
@@ -77,6 +90,9 @@ accountRouter.get('/', async (req: AuthenticatedRequest, res: Response): Promise
       features: limits.features,
     },
     trial: isTrial ? { endsAt: trialEndsAt, daysLeft: trialDaysLeft } : null,
+    // Unified bundle billing: linked workspaces bill through AllPost.
+    ssoLinked: ssoInfo.linked,
+    mixpostPlan: ssoInfo.mixpostPlan,
     nextPaymentDate: auth.nextPaymentDate,
   });
 });

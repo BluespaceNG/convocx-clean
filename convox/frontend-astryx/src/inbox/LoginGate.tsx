@@ -157,6 +157,13 @@ export function LoginGate() {
                 </button>
               </Text>
             )}
+            {mode === 'signup' && (
+              <Text type="supporting" color="secondary" style={{ textAlign: 'center' }}>
+                One account works for everything —{' '}
+                <a href="https://app.allpost.co/in/register" style={{ fontWeight: 600 }}>create an AllPost account</a>
+                {' '}and your inbox, plan and login come with it. Prefer standalone? Use the form below.
+              </Text>
+            )}
             <Divider label="or" />
           </VStack>
 

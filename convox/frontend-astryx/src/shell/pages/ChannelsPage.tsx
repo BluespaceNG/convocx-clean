@@ -544,24 +544,40 @@ export function ChannelsPage(_props: ChannelsPageProps) {
     setCredentials({});
     const kind = OAUTH_KINDS[t.syntheticId];
     if (kind) {
-      setOauthReady({ status: 'checking' });
-      void api
-        .oauthStatus(kind.kind)
-        .then((status) => {
-          if (status.configured) {
-            setOauthReady({ status: 'ready' });
-            void startOAuthTile(t);
-          } else {
-            // Backend not configured: fall through to the dialog with an
-            // honest explanation instead of a dead button.
+      // Immediate launch: pre-open a blank popup inside the click handler
+      // (popup blockers require the gesture), then navigate it straight to
+      // the provider OAuth — no intermediate dialog, no pause.
+      const preopened = window.open('', `${kind.kind}_oauth`, 'width=980,height=760');
+      setOauthBusy(true);
+      void (async () => {
+        try {
+          const status = await api.oauthStatus(kind.kind);
+          if (!status.configured) {
+            try { if (preopened && !preopened.closed) preopened.close(); } catch { /* noop */ }
             setOauthReady({ status: 'unavailable', note: status.note });
             setConnectOpen(true);
+            return;
           }
-        })
-        .catch(() => {
-          setOauthReady({ status: 'unavailable' });
-          setConnectOpen(true);
-        });
+          const { url } = await api.oauthAuthorize(kind.kind, t.backendId);
+          if (preopened && !preopened.closed) {
+            preopened.location.href = url;
+            // Refresh the grid when the OAuth popup is closed (connect finished).
+            const watcher = setInterval(() => {
+              if (preopened.closed) {
+                clearInterval(watcher);
+                void load();
+              }
+            }, 600);
+          } else {
+            window.location.href = url;
+          }
+        } catch (err: unknown) {
+          try { if (preopened && !preopened.closed) preopened.close(); } catch { /* noop */ }
+          toast({ body: err instanceof Error ? err.message : `Could not start ${kind.label} connect`, type: 'error' });
+        } finally {
+          setOauthBusy(false);
+        }
+      })();
       return;
     }
     setOauthReady({ status: 'unchecked' });
@@ -1044,11 +1060,16 @@ export function ChannelsPage(_props: ChannelsPageProps) {
                 <p className="ccx-channels__cred-desc">Opening {OAUTH_KINDS[selectedTile.syntheticId].label}…</p>
               )}
               {OAUTH_KINDS[selectedTile.syntheticId] && selectedTile.syntheticId !== 'whatsapp' && oauthReady.status === 'unavailable' && (
-                <p className="ccx-channels__cred-desc" data-testid={`channels-oauth-unavailable-${selectedTile.syntheticId}`}>
-                  One-click {OAUTH_KINDS[selectedTile.syntheticId].label} connect isn&apos;t set up on this
-                  workspace yet{oauthReady.note ? ` — ${oauthReady.note}` : ''}. Ask an admin to configure
-                  the provider app.
-                </p>
+                <>
+                  <p className="ccx-channels__cred-desc" data-testid={`channels-oauth-unavailable-${selectedTile.syntheticId}`}>
+                    One-click {OAUTH_KINDS[selectedTile.syntheticId].label} connect isn&apos;t set up on this
+                    workspace yet{oauthReady.note ? ` — ${oauthReady.note}` : ''}. Ask an admin to configure
+                    the provider app in Services, or try again below.
+                  </p>
+                  <div className="ccx-channels__cred-actions">
+                    <Button label={`Connect ${OAUTH_KINDS[selectedTile.syntheticId].label}`} variant="primary" size="sm" isDisabled={oauthBusy} onClick={() => void startOAuthTile(selectedTile)} data-testid="channels-oauth-retry" />
+                  </div>
+                </>
               )}
               {OAUTH_KINDS[selectedTile.syntheticId] && selectedTile.syntheticId !== 'whatsapp' && oauthReady.status !== 'checking' && (
                 <div className="ccx-channels__cred-actions">

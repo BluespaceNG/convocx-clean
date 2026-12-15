@@ -3380,3 +3380,14 @@
 .ccx-wssettings__api-row button {
   align-self: flex-start;
 }
+
+/* Queue header: dropdowns shrink and wrap instead of clipping (≤768px fix) */
+@media (max-width: 768px) {
+  .ccx-queue__title-row {
+    flex-wrap: wrap;
+  }
+  .ccx-queue__title-row > * {
+    flex: 1 1 30%;
+    min-width: 0;
+  }
+}

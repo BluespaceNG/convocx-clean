@@ -306,12 +306,13 @@ describe('ConvoCX app shell (CON-853)', () => {
     expect(screen.queryByTestId('shell-top-help')).toBeNull();
   });
 
-  it('hosts the profile dropdown with Integrations, My Settings, API, Sign Out (Admin Console for admins)', async () => {
+  it('hosts the profile dropdown with My Settings, API, Sign Out (Admin Console for admins)', async () => {
     loginRole = 'workspace_admin';
     render(<AuthenticatedHarness />);
     await waitFor(() => expect(screen.getByTestId('shell-profile-menu')).toBeTruthy(), { timeout: 3000 });
     fireEvent.click(screen.getByTestId('shell-profile-menu'));
-    expect(await screen.findByRole('menuitem', { name: 'Integrations' })).toBeTruthy();
+    // Integrations is a super-admin surface (platform-level config) — hidden here.
+    expect(screen.queryByRole('menuitem', { name: 'Integrations' })).toBeNull();
     expect(screen.getByRole('menuitem', { name: 'My Settings' })).toBeTruthy();
     expect(screen.getByRole('menuitem', { name: 'API' })).toBeTruthy();
     // Admin Console is gated to platform super admins (not workspace admins)
@@ -324,7 +325,7 @@ describe('ConvoCX app shell (CON-853)', () => {
     render(<AuthenticatedHarness />);
     await waitFor(() => expect(screen.getByTestId('shell-profile-menu')).toBeTruthy(), { timeout: 3000 });
     fireEvent.click(screen.getByTestId('shell-profile-menu'));
-    expect(await screen.findByRole('menuitem', { name: 'Integrations' })).toBeTruthy();
+    expect(screen.queryByRole('menuitem', { name: 'Integrations' })).toBeNull();
     expect(screen.queryByRole('menuitem', { name: 'Admin Console' })).toBeNull();
   });
 

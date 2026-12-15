@@ -1,19 +1,28 @@
 {
-  "name": "ConvoCX — Unified Messaging Inbox",
+  "name": "ConvoCX \u2014 Unified Messaging Inbox",
   "short_name": "ConvoCX",
   "description": "Consolidate social media, chat, web, and email messages into one unified inbox.",
   "id": "/",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "display_override": ["standalone", "minimal-ui", "window-controls-overlay", "fullscreen"],
+  "display_override": [
+    "standalone",
+    "minimal-ui",
+    "window-controls-overlay",
+    "fullscreen"
+  ],
   "orientation": "any",
   "dir": "ltr",
   "lang": "en",
   "background_color": "#f7f7fb",
   "theme_color": "#1db954",
   "prefer_related_applications": false,
-  "categories": ["business", "productivity", "communication"],
+  "categories": [
+    "business",
+    "productivity",
+    "communication"
+  ],
   "icons": [
     {
       "src": "/icons/icon-192.png",
@@ -46,14 +55,14 @@
       "sizes": "1440x900",
       "type": "image/png",
       "form_factor": "wide",
-      "label": "ConvoCX unified inbox — dark"
+      "label": "ConvoCX unified inbox \u2014 dark"
     },
     {
       "src": "/screenshots/convocx-light.png",
       "sizes": "1440x900",
       "type": "image/png",
       "form_factor": "wide",
-      "label": "ConvoCX unified inbox — light"
+      "label": "ConvoCX unified inbox \u2014 light"
     }
   ],
   "shortcuts": [
@@ -61,7 +70,12 @@
       "name": "All conversations",
       "short_name": "Inbox",
       "url": "/",
-      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+      "icons": [
+        {
+          "src": "/icons/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
     }
   ]
 }

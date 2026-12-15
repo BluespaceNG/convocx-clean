@@ -6,6 +6,7 @@ import { config } from '../config';
 import { logger } from '../config/logger';
 import { PlanTier, PlanStatus } from '../services/paystack';
 import { getUserRbac, type UserRbac } from '../services/rbac';
+import { resolveEffectiveTier } from '../services/planResolution';
 import { AuthenticatedRequest, AuthInfo, PLAN_LEVEL } from './types';
 
 interface JwtPayload {
@@ -183,6 +184,9 @@ export function authMiddleware(required: boolean = true) {
         logger.warn({ err: rbacErr }, 'Failed to load RBAC for user; falling back to agent role');
       }
 
+      // Unified bundle billing: linked workspaces bill via AllPost.
+      const effectiveTier = await resolveEffectiveTier(pg, row.account_id, row.plan);
+
       auth = {
         userId: row.user_id,
         userEmail: row.user_email,
@@ -190,9 +194,9 @@ export function authMiddleware(required: boolean = true) {
         accountName: row.account_name,
         workspaceId: row.workspace_id,
         plan: {
-          tier: row.plan,
+          tier: effectiveTier,
           status: row.plan_status,
-          level: PLAN_LEVEL[row.plan] ?? 0,
+          level: PLAN_LEVEL[effectiveTier] ?? 0,
         },
         createdAt: row.created_at,
         nextPaymentDate: row.next_payment_date,
