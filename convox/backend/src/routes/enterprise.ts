@@ -451,7 +451,14 @@ enterpriseRouter.post('/workspaces', async (req: AuthenticatedRequest, res: Resp
     if (ownerEmail) {
       const owner = await pg.query<{ id: string }>('SELECT id FROM users WHERE email = $1', [String(ownerEmail).toLowerCase().trim()]);
       if (owner.rows[0]) {
-        await pg.query('UPDATE users SET account_id = $2, workspace_id = $3 WHERE id = $1', [owner.rows[0].id, rows[0].id, provisionedWorkspaceId]);
+        // Membership, not a move: the owner keeps their home workspace and
+        // gains access to this one (switchable from the workspace menu).
+        await pg.query(
+          `INSERT INTO workspace_members (workspace_id, user_id, role_key, status, joined_at)
+           VALUES ($1, $2, 'workspace_admin', 'active', NOW())
+           ON CONFLICT (workspace_id, user_id) DO UPDATE SET role_key = 'workspace_admin', status = 'active'`,
+          [provisionedWorkspaceId, owner.rows[0].id],
+        );
         // One trial per owner: a repeat owner gets this workspace with its
         // trial already ended (trial_ends_at in the past).
         trialEligible = await recordTrialUsage(pg, owner.rows[0].id, rows[0].id);

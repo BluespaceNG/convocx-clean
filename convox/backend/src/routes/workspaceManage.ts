@@ -35,17 +35,25 @@ function generateToken(userId: string, email: string, accountId: string): string
 workspaceManageRouter.get('/', async (req: AuthenticatedRequest, res: Response) => {
   const pg: Pool = req.app.locals.pg;
   try {
-    const { rows } = await pg.query<{ id: string; name: string; role: string; created_at: string }>(
-      `SELECT id, name, 'workspace_admin' AS role, created_at::text
-       FROM accounts WHERE id = $1`,
-      [req.auth!.accountId],
+    const { rows } = await pg.query<{ id: string; name: string; role: string; workspace_id: string | null; created_at: string }>(
+      `SELECT a.id, a.name,
+              COALESCE(wm.role_key, 'workspace_admin') AS role,
+              w.id AS workspace_id, a.created_at::text AS created_at
+       FROM accounts a
+       LEFT JOIN workspaces w ON w.id = a.workspace_id
+       LEFT JOIN workspace_members wm ON wm.workspace_id = w.id AND wm.user_id = $1 AND wm.status = 'active'
+       WHERE a.id = (SELECT account_id FROM users WHERE id = $1)
+          OR wm.user_id IS NOT NULL
+       ORDER BY a.created_at ASC`,
+      [req.auth!.userId],
     );
     res.json({
       workspaces: rows.map((w) => ({
         id: w.id,
+        workspaceId: w.workspace_id,
         name: w.name,
         role: w.role,
-        current: true,
+        current: w.id === req.auth!.accountId,
       })),
     });
   } catch (err: unknown) {

@@ -207,6 +207,8 @@ export function InboxPage({ mode }: InboxPageProps) {
           currentUserId={inbox.currentUserId ?? null}
           onLoadEarlier={(id) => inbox.loadEarlierMessages(id)}
           onToggleNeedsReply={(messageId, needed) => selectedId && void inbox.setMessageNeedsReply(selectedId, messageId, needed).catch(() => {})}
+          onToggleDetails={() => setDetailsCollapsed((v) => !v)}
+          onRefreshMessages={() => selectedId && void inbox.refreshMessages(selectedId)}
           onStatusChange={handleStatusChange}
         />
 

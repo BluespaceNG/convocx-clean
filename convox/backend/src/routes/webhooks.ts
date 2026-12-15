@@ -14,6 +14,8 @@ import {
 import {
   parseWhatsAppWebhookEvents,
   parseWhatsAppStatusEvents,
+  parseWhatsAppCallEvents,
+  ingestWhatsAppCallEvent,
   findWhatsAppChannel,
   ingestWhatsAppEvent,
 } from '../services/whatsappWebhook';
@@ -146,7 +148,8 @@ webhooksRouter.post('/whatsapp', async (req: Request, res: Response) => {
     }
     const events = parseWhatsAppWebhookEvents(req.body);
     const statusEvents = parseWhatsAppStatusEvents(req.body);
-    res.status(200).json({ received: true, events: events.length + statusEvents.length });
+    const callEvents = parseWhatsAppCallEvents(req.body);
+    res.status(200).json({ received: true, events: events.length + statusEvents.length + callEvents.length });
     // Outbound receipts (WhatsApp statuses: sent/delivered/read) — Chatwoot
     // read-receipt parity on the message timeline.
     for (const st of statusEvents) {
@@ -179,6 +182,16 @@ webhooksRouter.post('/whatsapp', async (req: Request, res: Response) => {
         }
       } catch (err) {
         logger.error({ err, phoneNumberId: event.phoneNumberId }, 'WhatsApp event ingest failed');
+      }
+    }
+    for (const call of callEvents) {
+      try {
+        const channel = await findWhatsAppChannel(pg, { phoneNumberId: call.phoneNumberId } as never);
+        if (!channel) continue;
+        const result = await ingestWhatsAppCallEvent(pg, redis, channel, call);
+        logger.info({ channelId: channel.id, callId: call.callId, status: call.status, created: result.created }, 'WhatsApp call event ingested');
+      } catch (err) {
+        logger.error({ err, callId: call.callId }, 'WhatsApp call ingest failed');
       }
     }
   } catch (err) {

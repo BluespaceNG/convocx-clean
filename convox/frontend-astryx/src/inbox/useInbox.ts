@@ -415,6 +415,7 @@ export function useInbox(token: string | null) {
     assignLabel,
     removeLabel,
     fetchConversations,
+    refreshMessages: fetchMessages,
     total,
     hasMore: total > conversations.length,
     loadMoreConversations,

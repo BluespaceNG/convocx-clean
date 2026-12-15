@@ -546,14 +546,16 @@ describe('POST /api/auth/workspaces', () => {
     expect(res.status).toBe(422);
   });
 
-  it('creates a workspace and reassigns the user', async () => {
+  it('creates a workspace and adds membership without moving the user', async () => {
     queryMock
       .mockResolvedValueOnce({}) // BEGIN
       .mockResolvedValueOnce({ rows: [{ id: 'acct-2', name: 'New Co' }] }) // INSERT account
       .mockResolvedValueOnce({ rows: [] }) // SELECT workspaces (ensureDefaultWorkspace)
       .mockResolvedValueOnce({ rows: [{ id: 'ws-2' }] }) // INSERT workspace
       .mockResolvedValueOnce({}) // UPDATE accounts.workspace_id
-      .mockResolvedValueOnce({ rows: [] }) // UPDATE user
+      .mockResolvedValueOnce({ rows: [] }) // INSERT home membership (backfill)
+      .mockResolvedValueOnce({ rows: [] }) // INSERT new-workspace membership
+      .mockResolvedValueOnce({ rows: [{ user_id: 'user-1' }] }) // trial_usages insert (eligible)
       .mockResolvedValueOnce({}); // COMMIT
     // getUserRbac queries
     queryMock
@@ -570,5 +572,8 @@ describe('POST /api/auth/workspaces', () => {
     expect(res.body.workspace.name).toBe('New Co');
     expect(res.body.user.role).toBe('workspace_admin');
     expect(res.body.token).toBeTruthy();
+    // The user's home account must NOT be reassigned (that read as a rename).
+    expect(queryMock.mock.calls.some((c) => String(c[0]).includes('UPDATE users SET account_id'))).toBe(false);
+    expect(queryMock.mock.calls.some((c) => String(c[0]).includes('INSERT INTO workspace_members'))).toBe(true);
   });
 });
