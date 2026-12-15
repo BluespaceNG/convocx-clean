@@ -1,6 +1,23 @@
-# Integrations — per-workspace connections (Shopify, WooCommerce, Paystack…)
+# Apps (workspace integrations) + platform OAuth registry — Shopify, WooCommerce, Paystack…
 
 Date: 2026-12-15 · Supersedes the old global (super-admin-only) integrations config.
+
+## Who sees what (Apps vs Services)
+
+- **Apps** (workspace admins): the per-workspace catalogue. Connect *this
+  workspace's own* Shopify store / Slack workspace / Paystack account —
+  one-click where the provider supports OAuth, webhook-only where it
+  doesn't. Plan-gated (`integrations` feature, Growth+). Workspace users
+  never see platform credentials.
+- **Services** (super admins only): the platform registry. Each OAuth
+  provider app is registered **once** here (Integrations OAuth apps card):
+  Shopify/Slack/WordPress/Zoho client ID+secret, Google Translate/OpenAI
+  API keys. Saving writes `integration.<provider>` into `platform_settings`
+  — the same DB-backed settings store as channel OAuth, which **takes
+  precedence over env vars** (`SHOPIFY_CLIENT_ID`, `SLACK_CLIENT_ID`,
+  `WORDPRESS_CLIENT_ID`, `ZOHO_CLIENT_ID`, `GOOGLE_TRANSLATE_API_KEY`,
+  `OPENAI_API_KEY` also work as fallback). UI saves need no server-file
+  edits and no restart; env vars are the ops-only alternative.
 
 ## The model (why it changed)
 

@@ -84,14 +84,32 @@ export function validateCredentials(provider: string, credentials: Record<string
 export interface PlatformIntegrationConfig {
   oauthClientId?: string;
   oauthClientSecret?: string;
+  apiKey?: string;
   active?: boolean;
 }
 
 /** Super-admin-owned platform OAuth app config (integration.<provider>). */
+const PLATFORM_ENV_MAP: Record<string, { id?: string; secret?: string; apiKey?: string }> = {
+  shopify: { id: 'SHOPIFY_CLIENT_ID', secret: 'SHOPIFY_CLIENT_SECRET' },
+  slack: { id: 'SLACK_CLIENT_ID', secret: 'SLACK_CLIENT_SECRET' },
+  wordpress: { id: 'WORDPRESS_CLIENT_ID', secret: 'WORDPRESS_CLIENT_SECRET' },
+  'zoho-crm': { id: 'ZOHO_CLIENT_ID', secret: 'ZOHO_CLIENT_SECRET' },
+  'google-translate': { apiKey: 'GOOGLE_TRANSLATE_API_KEY' },
+  openai: { apiKey: 'OPENAI_API_KEY' },
+};
+
+/**
+ * Platform app config resolution: DB settings (set via Services UI) win,
+ * env vars are the fallback — same precedence as channel OAuth settings.
+ * This is the "stored in env" surface: UI saves land in platform_settings
+ * (persistent, deploy-proof, no server file edits or restarts needed);
+ * ops can equivalently set the env names and skip the UI entirely.
+ */
 export async function getPlatformIntegrationConfig(
   pg: Pool,
   provider: string,
 ): Promise<PlatformIntegrationConfig> {
+  let db: PlatformIntegrationConfig = {};
   try {
     const { rows } = await pg.query<{ value: unknown }>(
       'SELECT value FROM platform_settings WHERE key = $1 LIMIT 1',
@@ -99,13 +117,20 @@ export async function getPlatformIntegrationConfig(
     );
     let v: unknown = rows[0]?.value;
     if (typeof v === 'string') {
-      try { v = JSON.parse(v); } catch { return {}; }
+      try { v = JSON.parse(v); } catch { v = null; }
     }
-    if (v && typeof v === 'object') return v as PlatformIntegrationConfig;
-    return {};
+    if (v && typeof v === 'object') db = v as PlatformIntegrationConfig;
   } catch {
-    return {};
+    db = {};
   }
+  const envMap = PLATFORM_ENV_MAP[provider];
+  if (!envMap) return db;
+  return {
+    oauthClientId: db.oauthClientId || (envMap.id ? process.env[envMap.id] : undefined),
+    oauthClientSecret: db.oauthClientSecret || (envMap.secret ? process.env[envMap.secret] : undefined),
+    apiKey: db.apiKey || (envMap.apiKey ? process.env[envMap.apiKey] : undefined),
+    active: db.active,
+  };
 }
 
 export function shopifyOauthConfigured(cfg: PlatformIntegrationConfig): boolean {

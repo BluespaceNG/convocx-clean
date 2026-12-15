@@ -389,7 +389,7 @@ function ProfileMenu() {
       <DropdownMenuItem label="My Settings" icon={<CogIcon />} onClick={() => navigate('/my-settings')} data-testid="shell-menu-my-settings" />
       <DropdownMenuItem label="API" icon={<DocSearchIcon />} onClick={() => navigate('/api')} data-testid="shell-menu-api" />
       {(isSuperAdmin || isAdminRole(user?.role)) && (
-        <DropdownMenuItem label="Integrations" icon={<PuzzleIcon />} onClick={() => navigate('/integrations')} data-testid="shell-menu-integrations" />
+        <DropdownMenuItem label="Apps" icon={<PuzzleIcon />} onClick={() => navigate('/integrations')} data-testid="shell-menu-integrations" />
       )}
       {impersonation.email && (
         <DropdownMenuItem label="Stop impersonating" icon={<SignOutIcon />} onClick={impersonation.exit} data-testid="shell-menu-stop-impersonation" />

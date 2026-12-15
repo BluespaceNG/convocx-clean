@@ -8,10 +8,10 @@
  * are stored server-side per workspace, encrypted, and order/payment
  * events land on the matching ConvoCX contact (matched by email/phone).
  *
- * One-click where the provider offers merchant OAuth: the PLATFORM Shopify
- * app is registered ONCE by a super admin (section below, stored in
- * platform_settings); each workspace then connects its store with one
- * click and gets its own token. Providers without merchant OAuth
+ * One-click where the provider offers merchant OAuth: the PLATFORM app is
+ * registered ONCE by a super admin (Services → Platform OAuth apps, stored
+ * in platform_settings with env fallback); each workspace then connects with
+ * one click and gets its own token. Providers without merchant OAuth
  * (Paystack/Flutterwave keys, self-hosted WooCommerce key pairs) use the
  * guided credential form — still per-workspace, and WooCommerce/Shopify
  * webhooks are registered automatically where their APIs allow it.
@@ -27,8 +27,6 @@ import {
   useToast,
 } from '@astryxdesign/core';
 import { api } from '../../inbox/api';
-import { useAuth } from '../../inbox/auth';
-import { isSuperAdminRole } from '../navigation';
 import './pages.css';
 
 interface IntegrationDef {
@@ -185,8 +183,6 @@ export interface IntegrationsPageProps {
 
 export function IntegrationsPage(_props: IntegrationsPageProps) {
   const toast = useToast();
-  const { user } = useAuth();
-  const isSuper = isSuperAdminRole(user?.role);
   const [connections, setConnections] = useState<Connection[]>([]);
   const [planHas, setPlanHas] = useState(true);
   const [shopifyOneClick, setShopifyOneClick] = useState(false);
@@ -196,11 +192,6 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [events, setEvents] = useState<Array<{ id: string; created_at: string; payload: string | null; event_type?: string | null; contact_id?: string | null }>>([]);
   const [saving, setSaving] = useState(false);
-  const [platformApps, setPlatformApps] = useState<Record<string, { oauthClientId: string; oauthClientSecret: string; apiKey: string }>>({});
-  const platformApp = (id: string) => platformApps[id] ?? { oauthClientId: '', oauthClientSecret: '', apiKey: '' };
-  const setPlatformApp = (id: string, patch: Partial<{ oauthClientId: string; oauthClientSecret: string; apiKey: string }>) =>
-    setPlatformApps((prev) => ({ ...prev, [id]: { ...(prev[id] ?? { oauthClientId: '', oauthClientSecret: '', apiKey: '' }), ...patch } }));
-  const [savingPlatform, setSavingPlatform] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -238,26 +229,6 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  // Super admins also see the platform OAuth app fields (registered once).
-  useEffect(() => {
-    if (!isSuper) return;
-    void (async () => {
-      try {
-        const s = await api.adminSettings();
-        const next: Record<string, { oauthClientId: string; oauthClientSecret: string; apiKey: string }> = {};
-        for (const id of ['shopify', 'slack', 'wordpress', 'zoho-crm', 'google-translate', 'openai']) {
-          const cfg = (s[`integration.${id}`] as { oauthClientId?: string; oauthClientSecret?: string; apiKey?: string } | undefined) ?? {};
-          next[id] = {
-            oauthClientId: String(cfg.oauthClientId ?? ''),
-            oauthClientSecret: String(cfg.oauthClientSecret ?? ''),
-            apiKey: String(cfg.apiKey ?? ''),
-          };
-        }
-        setPlatformApps(next);
-      } catch { /* platform section stays blank */ }
-    })();
-  }, [isSuper]);
 
   const connectionOf = (id: string): Connection | undefined => connections.find((c) => c.provider === id);
 
@@ -369,27 +340,6 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
     }
   };
 
-  const savePlatformApp = async (provider: string, label: string) => {
-    setSavingPlatform(true);
-    try {
-      const v = platformApp(provider);
-      await api.updateAdminSettings({
-        [`integration.${provider}`]: {
-          oauthClientId: v.oauthClientId.trim(),
-          oauthClientSecret: v.oauthClientSecret.trim(),
-          apiKey: v.apiKey.trim(),
-          active: Boolean(v.oauthClientId.trim() || v.apiKey.trim()),
-        },
-      });
-      toast({ body: `Platform ${label} app saved — workspaces can now one-click connect` });
-      void load();
-    } catch (err: unknown) {
-      toast({ body: err instanceof Error ? err.message : 'Save failed', type: 'error' });
-    } finally {
-      setSavingPlatform(false);
-    }
-  };
-
   const copy = async (text: string) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -408,8 +358,8 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
     <div className="ccx-templates ccx-page">
       <div className="ccx-page__header" data-testid="ccx-templates-page-header">
         <div className="ccx-page__title-wrap">
-          <h1 className="ccx-page__title">Integrations</h1>
-          <p className="ccx-page__desc">Your business apps, connected per workspace.</p>
+          <h1 className="ccx-page__title">Apps</h1>
+          <p className="ccx-page__desc">Connect your business apps to this workspace.</p>
         </div>
       </div>
     <p className="ccx-channels__cred-desc" style={{ maxWidth: 720 }}>
@@ -467,41 +417,6 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
           </div>
         </div>
       ))
-    )}
-
-    {isSuper && (
-      <section className="ccx-notifications__prefs" data-testid="integrations-platform-apps">
-        <h2 className="ccx-templates__wa-title">Platform OAuth apps (super admin)</h2>
-        <p className="ccx-channels__cred-desc">
-          Register each provider app ONCE here (provider developer portal). Workspace admins then get a
-          one-click “Connect” for their own accounts — they never see these keys, and each workspace
-          keeps its own token. Redirect URLs to register per provider are shown under each app.
-        </p>
-        {([
-          { id: 'shopify', label: 'Shopify', kind: 'oauth' as const, redirect: '/api/integrations/shopify/callback' },
-          { id: 'slack', label: 'Slack', kind: 'oauth' as const, redirect: '/api/integrations/slack/callback' },
-          { id: 'wordpress', label: 'WordPress.com', kind: 'oauth' as const, redirect: '/api/integrations/wordpress/callback' },
-          { id: 'zoho-crm', label: 'Zoho CRM', kind: 'oauth' as const, redirect: '/api/integrations/zoho-crm/callback' },
-          { id: 'google-translate', label: 'Google Translate', kind: 'apiKey' as const, redirect: '' },
-          { id: 'openai', label: 'OpenAI (platform fallback key)', kind: 'apiKey' as const, redirect: '' },
-        ]).map((app) => (
-          <div key={app.id} data-testid={`integrations-platform-${app.id}`}>
-            <h3 className="ccx-templates__wa-title">{app.label}</h3>
-            {app.kind === 'oauth' ? (
-              <>
-                <TextInput label={`${app.label} Client ID (platform app)`} autoComplete="off" value={platformApp(app.id).oauthClientId} onChange={(v) => setPlatformApp(app.id, { oauthClientId: v })} data-testid={`integrations-platform-${app.id}-clientid`} />
-                <TextInput label={`${app.label} Client secret (platform app)`} type="password" autoComplete="new-password" value={platformApp(app.id).oauthClientSecret} onChange={(v) => setPlatformApp(app.id, { oauthClientSecret: v })} data-testid={`integrations-platform-${app.id}-secret`} />
-                <p className="ccx-channels__cred-desc">Redirect URI: <code>{window.location.origin}{app.redirect}</code></p>
-              </>
-            ) : (
-              <TextInput label={`${app.label} API key (platform)`} type="password" autoComplete="new-password" value={platformApp(app.id).apiKey} onChange={(v) => setPlatformApp(app.id, { apiKey: v })} data-testid={`integrations-platform-${app.id}-apikey`} />
-            )}
-            <div className="ccx-channels__cred-actions">
-              <Button label={`Save platform ${app.label} app`} variant="primary" size="sm" isDisabled={savingPlatform} onClick={() => void savePlatformApp(app.id, app.label)} data-testid={`integrations-platform-${app.id}-save`} />
-            </div>
-          </div>
-        ))}
-      </section>
     )}
 
     <Dialog isOpen={selected != null} onOpenChange={(o) => !o && setSelected(null)} width={520}>

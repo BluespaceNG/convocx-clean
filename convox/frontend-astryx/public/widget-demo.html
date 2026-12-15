@@ -38,7 +38,7 @@
         conversation queue for the workspace that owns this site key.
       </p>
       <p>Embed snippet:</p>
-      <code>&lt;script src="/widget/widget.js" defer&gt;&lt;/script&gt;
+      <code>&lt;script src="/widget/widget.js?v=4" defer&gt;&lt;/script&gt;
 &lt;script&gt;
   (function () {
     function initWidget() {
@@ -59,7 +59,7 @@
     </main>
 
     <!-- The built IIFE bundle: dist/widget/widget.js -->
-    <script src="/widget/widget.js" defer></script>
+    <script src="/widget/widget.js?v=4" defer></script>
     <script>
       const siteKey = new URLSearchParams(location.search).get('siteKey') || 'demo-site-key';
       if (window.ConvoCXWidget) {
