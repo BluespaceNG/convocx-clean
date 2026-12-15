@@ -129,13 +129,17 @@ widgetRouter.post('/messages', validate(widgetMessageSchema), async (req: Reques
       channelId: null, body,
     }).catch(() => undefined);
     void (async () => {
-      const ch = await pg.query<{ id: string }>(
-        "SELECT id FROM channels WHERE workspace_id = $1 AND platform = 'website' AND is_active = true LIMIT 1",
-        [ingest.workspace_id],
-      ).catch(() => ({ rows: [] as Array<{ id: string }> }));
+      let widgetChannelId: string | null = null;
+      try {
+        const ch = await pg.query<{ id: string }>(
+          "SELECT id FROM channels WHERE workspace_id = $1 AND is_active = true AND platform = 'website' LIMIT 1",
+          [ingest.workspace_id],
+        );
+        widgetChannelId = ch.rows[0]?.id ?? null;
+      } catch { /* channel lookup is best-effort for auto-reply */ }
       await maybeAutoReply(pg, redis, {
         conversationId: ingest.conversation_id, accountId: ingest.account_id, workspaceId: ingest.workspace_id,
-        channelId: ch.rows[0]?.id ?? null,
+        channelId: widgetChannelId,
       }).catch(() => undefined);
     })();
 
