@@ -40,11 +40,17 @@
       <p>Embed snippet:</p>
       <code>&lt;script src="/widget/widget.js" defer&gt;&lt;/script&gt;
 &lt;script&gt;
-  window.ConvoCXWidget &amp;&amp; window.ConvoCXWidget.init({
-    siteKey: 'PASTE_SITE_KEY_HERE',
-    apiBase: '/api',
-    // identityJwt: '...', // optional signed visitor identity (FR-3.2.1)
-  });
+  (function () {
+    function initWidget() {
+      if (window.ConvoCXWidget) window.ConvoCXWidget.init({
+        siteKey: 'PASTE_SITE_KEY_HERE',
+        apiBase: '/api',
+        // identityJwt: '...', // optional signed visitor identity (FR-3.2.1)
+      });
+    }
+    if (document.readyState !== 'loading') initWidget();
+    else document.addEventListener('DOMContentLoaded', initWidget);
+  })();
 &lt;/script&gt;</code>
       <p>
         Replace <code>PASTE_SITE_KEY_HERE</code> with the widget key generated when a
