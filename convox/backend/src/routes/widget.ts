@@ -27,6 +27,7 @@ import {
   type VisitorTokenPayload,
 } from '../services/widget';
 import { scanAttachment } from '../services/attachmentScanner';
+import { realtimeKitConfigured, getRealtimeKitConfig, addRealtimeKitParticipant } from '../services/realtimeKit';
 import { storeAttachmentBestEffort } from '../services/objectStore';
 import { lookupIpLocation } from '../services/geoIp';
 import { evaluateAutomation } from '../services/automation';
@@ -418,5 +419,45 @@ widgetRouter.get('/articles', async (req: Request, res: Response) => {
   } catch (err) {
     logger.error({ err }, 'Widget articles failed');
     res.status(500).json({ error: 'Failed to load articles' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+widgetRouter.post('/join-video', async (req: Request, res: Response) => {
+  const payload = bearerVisitor(req);
+  if (!payload) {
+    res.status(401).json({ error: 'Invalid or missing visitor token' });
+    return;
+  }
+  if (!realtimeKitConfigured()) {
+    res.status(503).json({ error: 'Video calls are not configured on this server yet.', code: 'REALTIMEKIT_NOT_CONFIGURED' });
+    return;
+  }
+  const pg = req.app.locals.pg as Pool;
+  try {
+    const state = await getWidgetConversationState(pg, payload);
+    if (!state?.videoMeetingId) {
+      res.status(403).json({ error: 'No video call is active in this chat yet — ask our team to start one.', code: 'VIDEO_NOT_STARTED' });
+      return;
+    }
+    if (!state.options.allowScreenShare) {
+      res.status(403).json({ error: 'Video and screen sharing are not enabled in this chat yet.', code: 'VIDEO_NOT_ENABLED' });
+      return;
+    }
+    const { rows } = await pg.query<{ participant_data: Record<string, unknown> | null }>(
+      'SELECT participant_data FROM conversations WHERE id = $1 LIMIT 1',
+      [payload.cid],
+    );
+    const name = String(rows[0]?.participant_data?.name ?? 'Visitor').slice(0, 120);
+    const cfg = getRealtimeKitConfig();
+    const participant = await addRealtimeKitParticipant(state.videoMeetingId, {
+      customParticipantId: `visitor-${payload.cid}`,
+      name,
+      presetName: cfg.presetParticipant,
+    });
+    res.json({ meetingId: state.videoMeetingId, authToken: participant.authToken });
+  } catch (err) {
+    logger.error({ err }, 'Widget join-video failed');
+    res.status(502).json({ error: err instanceof Error ? err.message : 'Could not join the video call', code: 'REALTIMEKIT_FAILED' });
   }
 });

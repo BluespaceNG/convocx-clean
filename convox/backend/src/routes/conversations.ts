@@ -13,6 +13,7 @@ import { sendWhatsAppReply } from '../services/whatsappIngest';
 import { sendWhatsAppReaction } from '../services/whatsapp';
 import { storeAttachmentBestEffort } from '../services/objectStore';
 import { scanAttachment } from '../services/attachmentScanner';
+import { realtimeKitConfigured, getRealtimeKitConfig, createRealtimeKitMeeting, addRealtimeKitParticipant } from '../services/realtimeKit';
 import { getStorageUsedBytes } from '../services/storageUsage';
 import { getPlanLimits } from '../services/planLimits';
 import { sendInstagramMessage, sendMessengerMessage, sendMetaAttachment, sendMetaReaction } from '../services/metaGraph';
@@ -801,6 +802,77 @@ conversationsRouter.post('/:id/widget-options', async (req: AuthenticatedRequest
   } catch (err) {
     logger.error({ err }, 'Widget options update failed');
     res.status(500).json({ error: 'Failed to update widget options' });
+  }
+});
+
+// POST /:id/video — agent starts/joins a Cloudflare RealtimeKit call for a
+// website-chat conversation (video + screen sharing inside the meeting UI).
+// Creates the meeting once (stored on conversation metadata), enables the
+// visitor's screen-share option, and returns the agent's participant token.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+conversationsRouter.post('/:id/video', async (req: AuthenticatedRequest, res: Response) => {
+  if (!realtimeKitConfigured()) {
+    res.status(503).json({
+      error: 'Video calls are not configured on this server yet (Cloudflare RealtimeKit app credentials missing). Screen sharing via RealtimeKit requires CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_API_TOKEN / REALTIMEKIT_APP_ID.',
+      code: 'REALTIMEKIT_NOT_CONFIGURED',
+    });
+    return;
+  }
+  const pg = req.db ?? (req.app.locals.pg as Pool);
+  try {
+    const { rows } = await pg.query<{
+      id: string; subject: string | null; metadata: Record<string, unknown> | null; platform: string;
+    }>(
+      `SELECT c.id, c.subject, c.metadata, ch.platform
+       FROM conversations c JOIN channels ch ON ch.id = c.channel_id
+       WHERE c.id::text = $1 AND c.account_id = $2 AND c.workspace_id IS NOT DISTINCT FROM $3::uuid
+       LIMIT 1`,
+      [req.params.id, req.auth!.accountId, req.auth!.workspaceId ?? null],
+    );
+    const convo = rows[0];
+    if (!convo) {
+      res.status(404).json({ error: 'Conversation not found' });
+      return;
+    }
+    if (convo.platform !== 'website') {
+      res.status(422).json({ error: 'Video calls from the inbox currently work on website-chat conversations (the customer joins from the chat widget).' });
+      return;
+    }
+    const meta = (convo.metadata ?? {}) as { videoMeeting?: { meetingId?: string }; widgetOptions?: Record<string, unknown> };
+    let meetingId = meta.videoMeeting?.meetingId;
+    if (!meetingId) {
+      meetingId = await createRealtimeKitMeeting(convo.subject ? `ConvoCX support — ${convo.subject}` : 'ConvoCX support call');
+      await pg.query(
+        `UPDATE conversations
+         SET metadata = COALESCE(metadata, '{}'::jsonb)
+             || jsonb_build_object('videoMeeting', jsonb_build_object('meetingId', $2::text, 'createdAt', to_jsonb(NOW())))
+             || jsonb_build_object('widgetOptions', COALESCE(metadata->'widgetOptions', '{}'::jsonb) || '{"allowScreenShare": true}'::jsonb),
+             updated_at = NOW()
+         WHERE id = $1`,
+        [convo.id, meetingId],
+      );
+    }
+    const cfg = getRealtimeKitConfig();
+    const participant = await addRealtimeKitParticipant(meetingId, {
+      customParticipantId: `agent-${req.auth!.userId}`,
+      name: req.auth!.userEmail || 'Support agent',
+      presetName: cfg.presetHost,
+    });
+    // System message so the customer (and transcript) see the call started.
+    await pg.query(
+      `INSERT INTO messages (conversation_id, direction, body, sender_data, metadata, workspace_id)
+       VALUES ($1, 'outbound', '🎥 Video call started — join from the chat window (camera, microphone and screen sharing available).', $2::jsonb, $3::jsonb, $4)`,
+      [
+        convo.id,
+        JSON.stringify({ name: req.auth!.userEmail, source: 'system' }),
+        JSON.stringify({ widgetSystem: false, videoMeetingId: meetingId }),
+        req.auth!.workspaceId ?? null,
+      ],
+    ).catch(() => undefined);
+    res.json({ meetingId, authToken: participant.authToken });
+  } catch (err) {
+    logger.error({ err }, 'RealtimeKit video start failed');
+    res.status(502).json({ error: err instanceof Error ? err.message : 'Could not start the video call', code: 'REALTIMEKIT_FAILED' });
   }
 });
 

@@ -361,6 +361,10 @@ export const api = {
     return request(`/api/macros/${encodeURIComponent(id)}`, { method: 'DELETE' });
   },
 
+  startConversationVideo(id: string): Promise<{ meetingId: string; authToken: string }> {
+    return request(`/api/conversations/${encodeURIComponent(id)}/video`, { method: 'POST', body: '{}' });
+  },
+
   setConversationWidgetOptions(
     id: string,
     patch: { allowAttachments?: boolean; allowScreenShare?: boolean },

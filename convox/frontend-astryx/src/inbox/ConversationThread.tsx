@@ -18,6 +18,7 @@ import { useAuth } from './auth';
 import { uiIcon } from '../brand/uiIcons';
 import { AvatarCircle } from '../brand/AvatarCircle';
 import { AiSettingsDialog } from './AiSettingsDialog';
+import { buildRealtimeKitJoinHtml } from '../widget/joinHtml';
 import { approvedTemplates, buildTemplateComponents, substituteTemplateTokens, templateVarCount } from './whatsappTemplates';
 import type { Conversation, ConversationStatus, Message, TeamMember } from './types';
 
@@ -125,6 +126,22 @@ export function ConversationThread({ conversation, messages, loading, sending, o
   const [aiSettingsOpen, setAiSettingsOpen] = useState(false);
   const [attachments, setAttachments] = useState<Array<{ filename: string; contentType: string; dataBase64: string; fileType: string; dataUrl: string }>>([]);
   const [widgetOptions, setWidgetOptions] = useState({ allowAttachments: false, allowScreenShare: false });
+  const [videoJoin, setVideoJoin] = useState<{ meetingId: string; authToken: string } | null>(null);
+  const [videoBusy, setVideoBusy] = useState(false);
+
+  const startVideoCall = async () => {
+    if (!conversation || videoBusy) return;
+    setVideoBusy(true);
+    try {
+      const res = await api.startConversationVideo(conversation.id);
+      setWidgetOptions((prev) => ({ ...prev, allowScreenShare: true }));
+      setVideoJoin(res);
+    } catch (err: unknown) {
+      setSuggestError(err instanceof Error ? err.message : 'Could not start the video call');
+    } finally {
+      setVideoBusy(false);
+    }
+  };
 
   // Agent-activated widget capabilities (website chat only), from conversation metadata.
   useEffect(() => {
@@ -510,7 +527,7 @@ export function ConversationThread({ conversation, messages, loading, sending, o
           </div>
         </div>
         <div className="ccx-thread__actions">
-          {(conversation?.channel_platform === 'website' || conversation?.channel_platform === 'web') && (
+          {conversation?.channel_platform === 'website' && (
             <>
               <Button
                 label={widgetOptions.allowAttachments ? 'Customer attachments enabled' : 'Allow customer attachments'}
@@ -521,6 +538,22 @@ export function ConversationThread({ conversation, messages, loading, sending, o
                 onClick={() => void toggleWidgetOption('allowAttachments')}
                 data-testid="thread-widget-attach-toggle"
                 aria-pressed={widgetOptions.allowAttachments}
+              />
+              <Button
+                label={widgetOptions.allowScreenShare ? 'Screen sharing on' : 'Allow screen sharing'}
+                variant={widgetOptions.allowScreenShare ? 'primary' : 'ghost'}
+                size="sm"
+                onClick={() => void toggleWidgetOption('allowScreenShare')}
+                data-testid="thread-widget-screenshare-toggle"
+                aria-pressed={widgetOptions.allowScreenShare}
+              />
+              <Button
+                label={videoBusy ? 'Starting…' : 'Video call'}
+                variant="ghost"
+                size="sm"
+                isDisabled={videoBusy}
+                onClick={() => void startVideoCall()}
+                data-testid="thread-video-call"
               />
             </>
           )}
@@ -905,6 +938,24 @@ export function ConversationThread({ conversation, messages, loading, sending, o
                 {s.name}
               </button>
             ))}
+          </div>
+        )}
+        {videoJoin && (
+          <div style={{ position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(0,0,0,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }} data-testid="thread-video-dialog">
+            <div style={{ width: 'min(980px, 96vw)', height: 'min(640px, 90vh)', background: '#111827', borderRadius: 12, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 12px', color: '#fff' }}>
+                <span>Video call — camera, mic and screen sharing are in the meeting controls</span>
+                <button type="button" onClick={() => setVideoJoin(null)} data-testid="thread-video-close" style={{ background: 'none', border: '1px solid #4b5563', color: '#fff', borderRadius: 6, padding: '4px 10px', cursor: 'pointer' }}>Leave</button>
+              </div>
+              <iframe
+                title="Video call"
+                style={{ flex: 1, border: 'none', width: '100%' }}
+                allow="camera; microphone; display-capture; fullscreen"
+                allowFullScreen
+                sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
+                srcDoc={buildRealtimeKitJoinHtml(videoJoin.authToken)}
+              />
+            </div>
           </div>
         )}
         <AiSettingsDialog open={aiSettingsOpen} onOpenChange={setAiSettingsOpen} />
