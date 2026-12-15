@@ -24,6 +24,7 @@ import { ComposeConversationDialog } from './ComposeConversation';
 
 let fetchMock: ReturnType<typeof vi.fn>;
 let patchedSettings: Record<string, unknown> | null = null;
+let patchedIntegration: Record<string, unknown> | null = null;
 
 const channels = [
   { id: 'ch-1', name: 'Support WhatsApp', platform: 'whatsapp', isActive: true, connectionStatus: 'connected', portalInboxId: 1, createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z' },
@@ -637,6 +638,13 @@ function pageMockApi() {
     });
     if (url.startsWith('/api/admin/console/webhooks')) return json({ webhooks: [{ id: 'swh-1', name: 'n8n all events', url: 'https://n8n.bluespace.ng/webhook/app', method: 'POST', maxAttempts: 3, active: true, hasSecret: true, events: ['conversation.created'] }] });
     if (url.startsWith('/api/rbac/super-admins/') && method === 'PUT') return json({ userId: url.split('/')[4], stage: 2 });
+    if (url.startsWith('/api/integrations/') && url.endsWith('/connect') && method === 'POST') {
+      patchedIntegration = JSON.parse(String(init?.body ?? '{}'));
+      const provider = url.split('/')[3];
+      return json({ connection: { id: 'conn-1', provider, status: 'connected', config: {}, webhookUrl: `http://local/api/webhooks/integrations/${provider}/tok-1`, createdAt: '2026-12-15T10:00:00Z' }, webhookUrl: `http://local/api/webhooks/integrations/${provider}/tok-1` }, 201);
+    }
+    if (url.startsWith('/api/integrations/') && url.endsWith('/events')) return json({ events: [{ id: 'ev-1', provider: 'paystack', payload: '{"event":"charge.success"}', event_type: 'charge.success', contact_id: 'ct-1', created_at: '2026-12-08T10:00:00Z' }] });
+    if (url === '/api/integrations') return json({ providers: {}, connections: [], platformOauth: { shopify: false }, planHasIntegrations: true });
     if (url.startsWith('/api/webhooks/integrations/')) return json({ events: [{ id: 'ev-1', provider: 'paystack', payload: '{"event":"charge.success"}', created_at: '2026-12-08T10:00:00Z' }] });
     if (url.startsWith('/api/admin/settings') && method === 'PATCH') {
       patchedSettings = JSON.parse(String(init?.body ?? '{}'));
@@ -899,9 +907,10 @@ describe('AdminConsolePage (impersonation console)', () => {
   });
 });
 
-describe('IntegrationsPage (e-commerce / payments / custom webhooks)', () => {
+describe('IntegrationsPage (per-workspace e-commerce / payments / custom webhooks)', () => {
   beforeEach(() => {
     patchedSettings = null;
+    patchedIntegration = null;
     fetchMock = pageMockApi();
     vi.stubGlobal('fetch', fetchMock);
   });
@@ -918,7 +927,7 @@ describe('IntegrationsPage (e-commerce / payments / custom webhooks)', () => {
     expect((screen.getByTestId('integrations-status-paystack')).textContent).toBe('Not connected');
   });
 
-  it('connects an integration through admin settings with its webhook URL', async () => {
+  it('connects an integration for THIS workspace with its own webhook URL', async () => {
     render(<Harness><IntegrationsPage /></Harness>);
     await waitFor(() => expect(screen.getByTestId('integrations-card-paystack')).toBeTruthy(), { timeout: 3000 });
     fireEvent.click(screen.getByTestId('integrations-card-paystack'));
@@ -926,8 +935,10 @@ describe('IntegrationsPage (e-commerce / payments / custom webhooks)', () => {
     expect(screen.getByTestId('integrations-webhook').textContent).toContain('/api/webhooks/integrations/paystack');
     fireEvent.change(screen.getByTestId('integrations-field-secretKey'), { target: { value: 'sk_test_x' } });
     fireEvent.click(screen.getByTestId('integrations-save'));
-    await waitFor(() => expect(patchedSettings).not.toBeNull());
-    expect(patchedSettings?.['integration.paystack']).toMatchObject({ configured: true, secretKey: 'sk_test_x' });
+    await waitFor(() => expect(patchedIntegration).not.toBeNull());
+    expect(patchedIntegration?.credentials).toMatchObject({ secretKey: 'sk_test_x' });
+    // No longer written into global platform settings.
+    expect(patchedSettings).toBeNull();
   });
 });
 

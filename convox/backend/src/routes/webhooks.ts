@@ -11,6 +11,15 @@ import {
   applyMetaReaction,
   applyMetaReceipt,
 } from '../services/metaWebhook';
+import { decryptCredentials } from '../utils/crypto';
+import {
+  extractCustomer,
+  matchOrCreateContact,
+  verifyPaystackSignature,
+  verifyShopifySignature,
+  verifyWooSignature,
+  getPlatformIntegrationConfig,
+} from '../services/integrations';
 import {
   parseWhatsAppWebhookEvents,
   parseWhatsAppStatusEvents,
@@ -201,10 +210,80 @@ webhooksRouter.post('/whatsapp', async (req: Request, res: Response) => {
 });
 
 // ── Integration webhook sink (WooCommerce, Shopify, Paystack, …) ─────
-// Generic receiver for integration providers configured on the Integrations
-// page. Every delivery is stored so the UI can show a live deliveries log
-// and providers can be verified against real traffic. HMAC verification is
-// provider-specific and applied downstream once credentials exist.
+// Per-workspace receiver: /api/webhooks/integrations/<provider>/<token> where
+// <token> is the connection's unguessable webhook_token. Signature-verified
+// where the provider signs (Paystack HMAC-SHA512, Shopify/Woo HMAC-SHA256),
+// stamped with account + connection, and the customer is matched/created as
+// a ConvoCX contact by email/phone (same record as the inbox identity).
+// The legacy /<provider> form (no token) still lands, unscoped (account
+// NULL) — kept for pre-workspace URLs; super admins can inspect those.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+webhooksRouter.post('/integrations/:provider/:token', async (req: Request, res: Response) => {
+  const pg: Pool = (req as Request & { app: { locals: { pg: Pool } } }).app.locals.pg;
+  const provider = String(req.params.provider || 'custom').slice(0, 40);
+  const token = String(req.params.token || '');
+  try {
+    const { rows } = await pg.query<{
+      id: string; account_id: string; workspace_id: string | null; credentials: Record<string, unknown>;
+    }>(
+      `SELECT id, account_id, workspace_id, credentials FROM workspace_integrations
+       WHERE webhook_token = $1::uuid AND provider = $2 AND status = 'connected' LIMIT 1`,
+      [token, provider],
+    );
+    const conn = rows[0];
+    if (!conn) {
+      res.status(404).json({ error: 'Unknown integration webhook token' });
+      return;
+    }
+    const creds = decryptCredentials(conn.credentials ?? {});
+    const rawBody = (req as unknown as { rawBody?: Buffer }).rawBody?.toString('utf8')
+      ?? (typeof req.body === 'string' ? req.body : JSON.stringify(req.body ?? {}));
+    if (provider === 'paystack' && creds.secretKey) {
+      const sig = req.headers['x-paystack-signature'] as string | undefined;
+      if (!verifyPaystackSignature(rawBody, sig, String(creds.secretKey))) {
+        res.status(401).json({ error: 'Invalid Paystack signature' });
+        return;
+      }
+    } else if (provider === 'shopify') {
+      const platformCfg = await getPlatformIntegrationConfig(pg, 'shopify');
+      const secret = platformCfg.oauthClientSecret;
+      const sig = req.headers['x-shopify-hmac-sha256'] as string | undefined;
+      if (secret && !verifyShopifySignature(rawBody, sig, secret)) {
+        res.status(401).json({ error: 'Invalid Shopify signature' });
+        return;
+      }
+    } else if (provider === 'woocommerce' && creds.consumerSecret) {
+      const sig = req.headers['x-wc-webhook-signature'] as string | undefined;
+      if (!verifyWooSignature(rawBody, sig, String(creds.consumerSecret))) {
+        res.status(401).json({ error: 'Invalid WooCommerce signature' });
+        return;
+      }
+    }
+    const payloadObj = (req.body && typeof req.body === 'object') ? req.body : {};
+    const customer = extractCustomer(provider, payloadObj);
+    const contactId = await matchOrCreateContact(pg, {
+      accountId: conn.account_id,
+      workspaceId: conn.workspace_id,
+      provider,
+      customer,
+    });
+    const eventType =
+      (req.headers['x-shopify-topic'] as string | undefined) ??
+      (typeof payloadObj.event === 'string' ? payloadObj.event : undefined) ??
+      (typeof (payloadObj as { action?: unknown }).action === 'string' ? String((payloadObj as { action?: unknown }).action) : undefined);
+    const { rows: ins } = await pg.query<{ id: string }>(
+      `INSERT INTO integration_events (provider, payload, account_id, connection_id, contact_id, event_type, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, NOW()) RETURNING id`,
+      [provider, rawBody.slice(0, 20000), conn.account_id, conn.id, contactId, eventType?.slice(0, 80) ?? null],
+    );
+    logger.info({ provider, eventId: ins[0]?.id, contactId }, 'Workspace integration webhook received');
+    res.json({ received: true, eventId: ins[0]?.id });
+  } catch (err) {
+    logger.error({ err, provider }, 'Failed to store workspace integration webhook event');
+    res.status(500).json({ error: 'Failed to store webhook event' });
+  }
+});
+
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 webhooksRouter.post('/integrations/:provider', async (req: Request, res: Response) => {
   const pg: Pool = (req as Request & { app: { locals: { pg: Pool } } }).app.locals.pg;
@@ -227,12 +306,19 @@ webhooksRouter.post('/integrations/:provider', async (req: Request, res: Respons
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 webhooksRouter.get('/integrations/:provider/events', authMiddleware(true), async (req: Request, res: Response) => {
+  // Legacy unscoped events are platform-level: super admins only.
+  // Workspace deliveries live behind /api/integrations/:provider/events.
+  const auth = (req as Request & { auth?: { isSuperAdmin?: boolean } }).auth;
+  if (!auth?.isSuperAdmin) {
+    res.status(403).json({ error: 'Super admin access required for legacy integration events' });
+    return;
+  }
   const pg: Pool = (req as Request & { app: { locals: { pg: Pool } } }).app.locals.pg;
   const provider = String(req.params.provider || 'custom').slice(0, 40);
   try {
     const { rows } = await pg.query(
       `SELECT id, provider, payload, created_at FROM integration_events
-       WHERE provider = $1 ORDER BY created_at DESC LIMIT 20`,
+       WHERE provider = $1 AND account_id IS NULL ORDER BY created_at DESC LIMIT 20`,
       [provider],
     );
     res.json({ events: rows });

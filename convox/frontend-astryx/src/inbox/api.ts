@@ -914,9 +914,39 @@ export const api = {
     });
   },
 
-  // ── Integrations (webhook deliveries per provider) ─────────────────────
-  integrationEvents(provider: string): Promise<{ events: { id: string; provider: string; payload: string | null; created_at: string }[] }> {
-    return request(`/api/webhooks/integrations/${encodeURIComponent(provider)}/events`);
+  // ── Integrations (per-workspace connections) ───────────────────────────
+  listIntegrations(): Promise<{
+    providers: Record<string, { key: string; label: string; secret?: boolean; required?: boolean }[]>;
+    connections: Array<{ id: string; provider: string; status: string; config: Record<string, unknown>; webhookUrl: string; createdAt: string }>;
+    platformOauth: { shopify: boolean };
+    planHasIntegrations: boolean;
+  }> {
+    return request('/api/integrations');
+  },
+
+  connectIntegration(
+    provider: string,
+    credentials: Record<string, string>,
+  ): Promise<{ connection: { id: string; provider: string; webhookUrl: string }; webhookUrl: string; webhookRegistration?: { ok: boolean; message?: string } }> {
+    return request(`/api/integrations/${encodeURIComponent(provider)}/connect`, {
+      method: 'POST',
+      body: JSON.stringify({ credentials }),
+    });
+  },
+
+  disconnectIntegration(provider: string): Promise<{ disconnected: boolean }> {
+    return request(`/api/integrations/${encodeURIComponent(provider)}`, { method: 'DELETE' });
+  },
+
+  shopifyAuthorize(shop: string): Promise<{ url: string; shop: string }> {
+    return request('/api/integrations/shopify/authorize', {
+      method: 'POST',
+      body: JSON.stringify({ shop }),
+    });
+  },
+
+  integrationEvents(provider: string): Promise<{ events: { id: string; provider: string; payload: string | null; event_type?: string | null; contact_id?: string | null; created_at: string }[] }> {
+    return request(`/api/integrations/${encodeURIComponent(provider)}/events`);
   },
 
   // ── Workspace settings (Brand Voice, AI behaviour) ──────────────────────
