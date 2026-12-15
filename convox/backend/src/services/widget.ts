@@ -193,6 +193,7 @@ export interface WidgetPollMessage {
 export interface WidgetConversationState {
   status: string;
   options: { allowAttachments: boolean; allowScreenShare: boolean };
+  videoMeetingId: string | null;
   messages: WidgetPollMessage[];
 }
 
@@ -216,9 +217,11 @@ export async function getWidgetConversationState(
      ORDER BY created_at ASC LIMIT 200`,
     [payload.cid],
   );
-  const widgetOptions = ((row.metadata ?? {}) as { widgetOptions?: Record<string, unknown> }).widgetOptions ?? {};
+  const metaAll = (row.metadata ?? {}) as { widgetOptions?: Record<string, unknown>; videoMeeting?: { meetingId?: unknown } };
+  const widgetOptions = metaAll.widgetOptions ?? {};
   return {
     status: row.status,
+    videoMeetingId: typeof metaAll.videoMeeting?.meetingId === 'string' ? metaAll.videoMeeting.meetingId : null,
     options: {
       allowAttachments: widgetOptions.allowAttachments === true,
       allowScreenShare: widgetOptions.allowScreenShare === true,

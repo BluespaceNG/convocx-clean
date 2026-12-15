@@ -23,6 +23,7 @@ import {
   fetchWidgetArticles,
   endWidgetChat,
   transferWidgetEmail,
+  joinWidgetVideoCall,
   WidgetApiError,
   normalizeApiBase,
   type WidgetInitConfig,
@@ -55,6 +56,7 @@ interface WidgetElements {
   articlesBtn: HTMLButtonElement;
   emailBtn: HTMLButtonElement;
   endBtn: HTMLButtonElement;
+  videoBtn: HTMLButtonElement;
   attachLabel: HTMLElement;
   attachInput: HTMLInputElement;
   attachChips: HTMLElement;
@@ -126,6 +128,7 @@ export function init(cfg: WidgetInitConfig): void {
       <div class="ccx-body"></div>
       <div class="ccx-status"></div>
       <div class="ccx-actions ccx-hidden">
+        <button class="ccx-action-btn ccx-hidden" type="button" data-act="video">🎥 Join video call</button>
         <button class="ccx-action-btn" type="button" data-act="articles">Help articles</button>
         <button class="ccx-action-btn" type="button" data-act="email">Continue by email</button>
         <button class="ccx-action-btn ccx-action-btn--danger" type="button" data-act="end">End chat</button>
@@ -160,6 +163,7 @@ export function init(cfg: WidgetInitConfig): void {
       articlesBtn: container.querySelector('[data-act="articles"]') as HTMLButtonElement,
       emailBtn: container.querySelector('[data-act="email"]') as HTMLButtonElement,
       endBtn: container.querySelector('[data-act="end"]') as HTMLButtonElement,
+      videoBtn: container.querySelector('[data-act="video"]') as HTMLButtonElement,
       attachLabel: container.querySelector('.ccx-attach') as HTMLElement,
       attachInput: container.querySelector('.ccx-attach input') as HTMLInputElement,
       attachChips: container.querySelector('.ccx-attach-chips') as HTMLElement,
@@ -239,6 +243,7 @@ function wire(ctx: RenderCtx): void {
   ctx.el.articlesBtn.addEventListener('click', () => void openArticles(ctx));
   ctx.el.emailBtn.addEventListener('click', () => { ctx.view = 'email'; renderEmailView(ctx); });
   ctx.el.endBtn.addEventListener('click', () => void endChat(ctx));
+  ctx.el.videoBtn.addEventListener('click', () => void joinVideoFromWidget(ctx));
   ctx.el.attachInput.addEventListener('change', () => {
     const files = [...(ctx.el.attachInput.files ?? [])];
     ctx.el.attachInput.value = '';
@@ -550,6 +555,7 @@ function startPolling(ctx: RenderCtx): void {
     const state = await fetchConversationState(ctx.cfg, ctx.visitorToken);
     if (!state || ctx.destroyed) return;
     ctx.options = state.options;
+    ctx.el.videoBtn.classList.toggle('ccx-hidden', !state.videoMeetingId);
     mergePolledMessages(ctx, state.messages);
     if (state.status === 'resolved' && !ctx.ended && state.options) {
       // Agent resolved in the inbox — reflect politely without yanking views.
@@ -779,6 +785,22 @@ async function onConnectivity(ctx: RenderCtx): Promise<void> {
   ctx.online = isOnline();
   renderStatus(ctx);
   if (ctx.online) await flushQueued(ctx);
+}
+
+async function joinVideoFromWidget(ctx: RenderCtx): Promise<void> {
+  if (!ctx.visitorToken) return;
+  try {
+    const { authToken } = await joinWidgetVideoCall(ctx.cfg, ctx.visitorToken);
+    const { buildRealtimeKitJoinHtml } = await import('./joinHtml');
+    const blob = new Blob([buildRealtimeKitJoinHtml(authToken)], { type: 'text/html' });
+    const url = URL.createObjectURL(blob);
+    const win = window.open(url, '_blank');
+    if (!win) {
+      ctx.el.status.textContent = 'Popup blocked — allow popups to join the video call.';
+    }
+  } catch (err) {
+    ctx.el.status.textContent = err instanceof Error ? err.message : 'Could not join the video call';
+  }
 }
 
 // Global registration: window.ConvoCXWidget

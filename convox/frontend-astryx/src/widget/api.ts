@@ -61,6 +61,7 @@ export interface WidgetPollMessage {
 export interface WidgetConversationState {
   status: string;
   options: { allowAttachments: boolean; allowScreenShare: boolean };
+  videoMeetingId?: string | null;
   messages: WidgetPollMessage[];
 }
 
@@ -185,4 +186,22 @@ export async function transferWidgetEmail(
     throw new WidgetApiError(detail?.error || 'Could not transfer to email', res.status);
   }
   return (await res.json()) as { transferred: boolean; emailSent?: boolean };
+}
+
+/** Exchange the visitor token for a RealtimeKit participant authToken. */
+export async function joinWidgetVideoCall(
+  cfg: WidgetInitConfig,
+  visitorToken: string,
+): Promise<{ meetingId: string; authToken: string }> {
+  const base = normalizeApiBase(cfg.apiBase);
+  const res = await fetch(`${base}/widget/join-video`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${visitorToken}`, 'Content-Type': 'application/json' },
+    body: '{}',
+  });
+  if (!res.ok) {
+    const detail = await res.json().catch(() => null);
+    throw new WidgetApiError(detail?.error || 'Could not join the video call', res.status);
+  }
+  return (await res.json()) as { meetingId: string; authToken: string };
 }
