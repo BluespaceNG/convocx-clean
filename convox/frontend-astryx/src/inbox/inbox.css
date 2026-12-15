@@ -2627,6 +2627,14 @@
     display: none !important;
   }
   .ccx-inbox.details-collapsed .ccx-inbox__side {
+    display: flex;
+    flex-direction: column;
+    position: absolute;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    z-index: 30;
+    box-shadow: -8px 0 24px rgba(0, 0, 0, 0.12);
     width: min(360px, 92vw);
     max-width: 92vw;
   }

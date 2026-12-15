@@ -116,10 +116,12 @@ macrosRouter.post('/:id/run', async (req: AuthenticatedRequest, res: Response) =
     const fullName = String(pd.contactName ?? pd.name ?? '').trim();
     const replyRaw = macro.rows[0].reply_body ?? '';
     const reply = replyRaw
+      .replace(/\{\{\s*first_?name\s*\}\}/gi, (fullName.split(' ')[0] || 'there'))
       .replace(/\{\{\s*name\s*\}\}/gi, fullName || 'there')
-      .replace(/\{\{\s*firstName\s*\}\}/gi, (fullName.split(' ')[0] || 'there'))
       .replace(/\{\{\s*email\s*\}\}/gi, String(pd.email ?? ''))
-      .replace(/\{\{\s*phone\s*\}\}/gi, String(pd.phone ?? ''));
+      .replace(/\{\{\s*phone\s*\}\}/gi, String(pd.phone ?? ''))
+      .replace(/\{\{\s*current_date\s*\}\}/gi, new Date().toLocaleDateString())
+      .replace(/\{\{\s*current_time\s*\}\}/gi, new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
     res.json({ reply, actions: macro.rows[0].actions });
   } catch (err) {
     logger.error({ err }, 'Failed to run macro');
