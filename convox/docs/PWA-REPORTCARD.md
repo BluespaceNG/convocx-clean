@@ -51,5 +51,7 @@ Bonus fix — **Shortcut icon types (was Skipped):** shortcut icons now declare
   shortcut icon types, SW sync/push handlers), `pushSubscribe.test.ts`
   (base64url key conversion), compose `initialBody` prefill test.
 - Backend: `push.test.ts` (VAPID env gating).
-- Re-run the PWABuilder report card after deploy to confirm items 1–9 (+ the
-  shortcut fix) flip to Passed; items 10–15 remain Failed by design.
+- Re-run after deploy: **all 9 implemented items flip to Passed** (Scope
+  Extensions needed the well-known association files — completed in a
+  follow-up), **plus the shortcut-icon fix**. The only remaining failures
+  are items 10–15 above, by design.
