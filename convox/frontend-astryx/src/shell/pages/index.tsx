@@ -16,6 +16,7 @@ import { CannedPage, type CannedPageProps } from './CannedPage';
 import { CampaignsPage, type CampaignsPageProps } from './CampaignsPage';
 import { NotificationsPage, type NotificationsPageProps } from './NotificationsPage';
 import { KnowledgePage, type KnowledgePageProps } from './KnowledgePage';
+import { AutomationsPage, type AutomationsPageProps } from './AutomationsPage';
 import { CsatPage, type CsatPageProps } from './CsatPage';
 import { HelpPage, type HelpPageProps } from './HelpPage';
 import { ApiPage, type ApiPageProps } from './ApiPage';
@@ -46,6 +47,7 @@ export const PAGES: PageMap = {
   campaigns: (props: RoutedPageProps) => <CampaignsPage {...(props as CampaignsPageProps)} />,
   labels: (props: RoutedPageProps) => <LabelsPage {...(props as LabelsPageProps)} />,
   knowledge: (props: RoutedPageProps) => <KnowledgePage {...(props as KnowledgePageProps)} />,
+  automations: (props: RoutedPageProps) => <AutomationsPage {...(props as AutomationsPageProps)} />,
   csat: (props: RoutedPageProps) => <CsatPage {...(props as CsatPageProps)} />,
   notifications: (props: RoutedPageProps) => <NotificationsPage {...(props as NotificationsPageProps)} />,
   help: (props: RoutedPageProps) => <HelpPage {...(props as HelpPageProps)} />,

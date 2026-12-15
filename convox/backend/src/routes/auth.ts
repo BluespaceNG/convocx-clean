@@ -1,4 +1,5 @@
 import { Router, Request, Response } from 'express';
+import { z } from 'zod';
 import { Pool } from 'pg';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
@@ -8,6 +9,7 @@ import { logger } from '../config/logger';
 import { authMiddleware } from '../middleware/auth';
 import { ensureDefaultWorkspace } from '../services/workspaceProvision';
 import { getPlanLimits } from '../services/planLimits';
+import { recordTrialUsage } from '../services/trialUsage';
 import { authLoginLimiter, authRegisterLimiter } from '../middleware/rateLimit';
 import { AuthenticatedRequest, PLAN_LIMITS } from '../middleware/types';
 import { getUserRbac, SSO_PROVIDERS, type SsoProvider, type UserRbac } from '../services/rbac';
@@ -31,10 +33,12 @@ import { createHash } from 'crypto';
 
 export const authRouter: Router = Router();
 
-function generateToken(userId: string, email: string, accountId: string): string {
-  return jwt.sign({ userId, email, accountId }, config.jwt.secret, {
-    expiresIn: config.jwt.expiresIn,
-  } as jwt.SignOptions);
+function generateToken(userId: string, email: string, accountId: string, workspaceId?: string): string {
+  return jwt.sign(
+    { userId, email, accountId, ...(workspaceId ? { workspaceId } : {}) },
+    config.jwt.secret,
+    { expiresIn: config.jwt.expiresIn } as jwt.SignOptions,
+  );
 }
 
 function roleResponse(rbac: UserRbac) {
@@ -105,6 +109,10 @@ authRouter.post('/register', authRegisterLimiter, validate(registerSchema), asyn
       [email.toLowerCase().trim(), passwordHash, displayName || accountName, account.id, verificationToken, workspaceId],
     );
 
+    // One free trial per owner: registration burns the owner's trial, so
+    // the same person can't farm trials via fresh enterprise workspaces.
+    await recordTrialUsage(client, userResult.rows[0].id, account.id);
+
     await client.query('COMMIT');
 
     const user = userResult.rows[0];
@@ -133,6 +141,7 @@ authRouter.post('/register', authRegisterLimiter, validate(registerSchema), asyn
           departments: limits.departments,
           templates: limits.templates,
           aiCredits: limits.aiCredits,
+          storageMb: limits.storageMb,
           features: limits.features,
         },
       },
@@ -301,6 +310,7 @@ authRouter.post('/login', authLoginLimiter, validate(loginSchema), async (req: R
           departments: limits.departments,
           templates: limits.templates,
           aiCredits: limits.aiCredits,
+          storageMb: limits.storageMb,
           features: limits.features,
         },
       },
@@ -346,6 +356,44 @@ authRouter.get('/verify', async (req: Request, res: Response): Promise<void> => 
 });
 
 // PATCH /api/auth/me — user settings (display name; avatar optional data URL).
+// GET/PUT /api/auth/me/notification-prefs — server-persisted per-user
+// notification preferences (replaces browser-localStorage-only prefs).
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+authRouter.get('/me/notification-prefs', authMiddleware(true), async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+  const pg: Pool = req.app.locals.pg;
+  try {
+    const { rows } = await pg.query<{ prefs: Record<string, unknown> }>(
+      'SELECT prefs FROM user_prefs WHERE user_id = $1',
+      [req.auth!.userId],
+    );
+    res.json({ prefs: rows[0]?.prefs ?? {} });
+  } catch (err: unknown) {
+    logger.error({ err }, 'Failed to load notification prefs');
+    res.status(500).json({ error: 'Failed to load notification preferences' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+authRouter.put('/me/notification-prefs', authMiddleware(true), async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+  const pg: Pool = req.app.locals.pg;
+  const prefs = (req.body as { prefs?: Record<string, unknown> }).prefs;
+  if (!prefs || typeof prefs !== 'object' || Array.isArray(prefs)) {
+    res.status(422).json({ error: 'prefs object is required' });
+    return;
+  }
+  try {
+    await pg.query(
+      `INSERT INTO user_prefs (user_id, prefs) VALUES ($1, $2::jsonb)
+       ON CONFLICT (user_id) DO UPDATE SET prefs = $2::jsonb, updated_at = NOW()`,
+      [req.auth!.userId, JSON.stringify(prefs)],
+    );
+    res.json({ prefs });
+  } catch (err: unknown) {
+    logger.error({ err }, 'Failed to save notification prefs');
+    res.status(500).json({ error: 'Failed to save notification preferences' });
+  }
+});
+
 authRouter.patch(
   '/me',
   // @ts-expect-error TS2769 — Express v5 router overload incompatibility
@@ -521,14 +569,34 @@ authRouter.post(
 
         const newWorkspaceId = await ensureDefaultWorkspace(client, account.id, account.name);
 
+        // Membership, not a move: the creator keeps their existing
+        // workspace(s) and gains access to the new one as its admin.
+        // (Previously this UPDATE relocated the user, which read as the
+        // current workspace being renamed/replaced.)
+        const creatorRole = auth.role === 'workspace_admin' ? 'workspace_admin' : 'agent';
+        if (auth.workspaceId) {
+          await client.query(
+            `INSERT INTO workspace_members (workspace_id, user_id, role_key, status, joined_at)
+             VALUES ($1, $2, $3, 'active', NOW())
+             ON CONFLICT (workspace_id, user_id) DO NOTHING`,
+            [auth.workspaceId, auth.userId, creatorRole],
+          );
+        }
         await client.query(
-          `UPDATE users SET account_id = $1, workspace_id = $3, updated_at = NOW() WHERE id = $2`,
-          [account.id, auth.userId, newWorkspaceId],
+          `INSERT INTO workspace_members (workspace_id, user_id, role_key, status, joined_at)
+           VALUES ($1, $2, 'workspace_admin', 'active', NOW())
+           ON CONFLICT (workspace_id, user_id) DO NOTHING`,
+          [newWorkspaceId, auth.userId],
         );
+        // One trial per owner across all their workspaces.
+        const eligible = await recordTrialUsage(client, auth.userId, account.id);
+        if (!eligible) {
+          await client.query("UPDATE accounts SET trial_ends_at = NOW() - INTERVAL '1 second' WHERE id = $1", [account.id]);
+        }
         await client.query('COMMIT');
 
         const rbac = await getUserRbac(pg, auth.userId);
-        const token = generateToken(auth.userId, auth.userEmail, account.id);
+        const token = generateToken(auth.userId, auth.userEmail, account.id, newWorkspaceId);
 
         res.status(201).json({
           token,
@@ -552,6 +620,52 @@ authRouter.post(
     } catch (err) {
       logger.error({ err }, 'Workspace creation failed');
       res.status(500).json({ error: 'Workspace creation failed' });
+    }
+  },
+);
+
+// POST /workspaces/switch — switch the session into another workspace the
+// user belongs to (home account or an active workspace_members row).
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+authRouter.post('/workspaces/switch', authMiddleware(true), validate(z.object({ accountId: z.string().uuid() })), async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+    const auth = req.auth!;
+    const pg: Pool = req.app.locals.pg;
+    const { accountId } = req.body as { accountId: string };
+    try {
+      const target = await pg.query<{ id: string; name: string; workspace_id: string | null }>(
+        `SELECT a.id, a.name, a.workspace_id,
+                EXISTS (SELECT 1 FROM users u WHERE u.id = $2 AND u.account_id = a.id) AS is_home,
+                EXISTS (
+                  SELECT 1 FROM workspace_members wm
+                  JOIN workspaces w ON w.id = wm.workspace_id
+                  WHERE wm.user_id = $2 AND wm.status = 'active' AND w.account_id = a.id
+                ) AS is_member
+         FROM accounts a WHERE a.id = $1`,
+        [accountId, auth.userId],
+      );
+      const row = target.rows[0] as { id: string; name: string; workspace_id: string | null; is_home: boolean; is_member: boolean } | undefined;
+      if (!row || (!row.is_home && !row.is_member)) {
+        res.status(403).json({ error: 'You do not belong to that workspace' });
+        return;
+      }
+      // Resolve the workspace to land in: membership row's workspace when
+      // present (multi-workspace accounts), else the account home workspace.
+      let workspaceId = row.workspace_id;
+      if (!row.is_home) {
+        const m = await pg.query<{ workspace_id: string }>(
+          `SELECT wm.workspace_id FROM workspace_members wm
+           JOIN workspaces w ON w.id = wm.workspace_id
+           WHERE wm.user_id = $1 AND wm.status = 'active' AND w.account_id = $2
+           ORDER BY wm.joined_at ASC NULLS LAST LIMIT 1`,
+          [auth.userId, accountId],
+        );
+        workspaceId = m.rows[0]?.workspace_id ?? workspaceId;
+      }
+      const token = generateToken(auth.userId, auth.userEmail, accountId, workspaceId ?? undefined);
+      res.json({ token, workspace: { id: accountId, workspaceId, name: row.name } });
+    } catch (err) {
+      logger.error({ err }, 'Workspace switch failed');
+      res.status(500).json({ error: 'Workspace switch failed' });
     }
   },
 );

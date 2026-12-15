@@ -26,6 +26,11 @@ export interface WidgetConfigResponse {
     primaryColor: string;
     chatBubble: string;
     siteKey: string;
+    title?: string;
+    preChat?: {
+      enabled: boolean;
+      fields: Array<{ key: 'name' | 'email' | 'phone'; label: string; required: boolean }>;
+    };
   };
 }
 
@@ -37,7 +42,7 @@ export interface WidgetMessageResponse {
 
 export interface WidgetIngestPayload {
   siteKey: string;
-  visitor?: { name?: string; email?: string; externalId?: string };
+  visitor?: { name?: string; email?: string; phone?: string; externalId?: string };
   body: string;
   metadata?: Record<string, unknown>;
 }

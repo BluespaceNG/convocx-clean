@@ -169,7 +169,13 @@ export function BillingPage(_props: BillingPageProps) {
         <div className="ccx-billing__plans" data-testid="billing-plans">
           {plans.map((plan) => {
             const isCurrent = plan.tier === currentTier;
-            const amount = cycle === 'monthly' ? plan.monthly : plan.annual;
+            const listAmount = cycle === 'monthly' ? plan.monthly : plan.annual;
+            const amount = cycle === 'monthly'
+              ? ((plan as { discountedMonthly?: number }).discountedMonthly ?? listAmount)
+              : ((plan as { discountedAnnual?: number }).discountedAnnual ?? listAmount);
+            const discountPct = cycle === 'monthly'
+              ? (plan as { discountPercentMonthly?: number }).discountPercentMonthly
+              : (plan as { discountPercentYearly?: number }).discountPercentYearly;
             return (
               <div className={`ccx-billing__plan${isCurrent ? ' is-current' : ''}`} key={plan.tier} data-testid={`billing-plan-${plan.tier}`}>
                 <div className="ccx-billing__plan-head">
@@ -177,8 +183,9 @@ export function BillingPage(_props: BillingPageProps) {
                   {isCurrent && <span className="ccx-billing__plan-current">Current</span>}
                 </div>
                 <div className="ccx-billing__plan-price">
-                  {money(amount, plan.currency)}
+                  {discountPct ? <s>{money(listAmount, plan.currency)}</s> : null} {money(amount, plan.currency)}
                   <span className="ccx-billing__plan-period">/{cycle === 'monthly' ? 'mo' : 'yr'}</span>
+                  {discountPct ? <span className="ccx-channels__cred-desc"> (-{discountPct}% applied at checkout)</span> : null}
                 </div>
                 <div className="ccx-billing__plan-limits">
                   {LIMIT_ROWS.map(({ key, label }) => {

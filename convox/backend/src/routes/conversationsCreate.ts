@@ -44,6 +44,11 @@ const createSchema = z.object({
     .optional(),
   subject: z.string().max(500).optional(),
   body: z.string().min(1),
+  template: z.object({
+    name: z.string().min(1).max(255),
+    language: z.string().max(32).optional(),
+    components: z.array(z.record(z.string(), z.unknown())).optional(),
+  }).optional(),
 });
 
 interface ChannelRow {
@@ -60,11 +65,12 @@ interface ChannelRow {
 conversationsCreateRouter.post('/', validate(createSchema), async (req: AuthenticatedRequest, res: Response) => {
   const auth = req.auth!;
   const pg: Db = req.db ?? (req.app.locals.pg as Pool);
-  const { channelId, recipient = {}, subject, body } = req.body as {
+  const { channelId, recipient = {}, subject, body, template } = req.body as {
     channelId: string;
     recipient?: { name?: string; email?: string; phone?: string; externalId?: string };
     subject?: string;
     body: string;
+    template?: { name: string; language?: string; components?: Array<Record<string, unknown>> };
   };
 
   try {
@@ -130,12 +136,23 @@ conversationsCreateRouter.post('/', validate(createSchema), async (req: Authenti
         res.status(422).json({ error: 'A phone number is required to start a WhatsApp conversation' });
         return;
       }
+      // A brand-new WhatsApp conversation has no inbound message, so it is
+      // always outside the 24h customer-service window: Meta only accepts an
+      // approved template as the first message. Require one explicitly
+      // instead of letting the Cloud API reject free-form text (131047).
+      if (!template?.name) {
+        res.status(422).json({
+          error: 'Starting a WhatsApp conversation requires an approved template message (the 24-hour window only opens after the customer writes first). Pick a template to send.',
+          code: 'WHATSAPP_TEMPLATE_REQUIRED',
+        });
+        return;
+      }
       const creds = decryptCredentials(channel.credentials) as Record<string, string>;
       const result = await sendWhatsAppMessage(
         creds.phoneNumberId ?? '',
         creds.accessToken ?? '',
         to,
-        { text: body },
+        { template: { name: template.name, language: { code: template.language || 'en_US' }, components: template.components } },
       );
       if (result.error) {
         res.status(502).json({ error: result.error });

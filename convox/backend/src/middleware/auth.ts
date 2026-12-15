@@ -107,7 +107,7 @@ export function authMiddleware(required: boolean = true) {
         next_payment_date: string | null;
         subscription_code: string | null;
       }>(
-        `SELECT u.id AS user_id, u.email AS user_email,
+        `SELECT u.id AS user_id, u.email AS user_email, u.status AS status,
                 a.id AS account_id, a.name AS account_name,
                 COALESCE(u.workspace_id, a.workspace_id) AS workspace_id,
                 a.plan, a.plan_status, a.created_at,
@@ -118,6 +118,37 @@ export function authMiddleware(required: boolean = true) {
         [payload.userId, payload.accountId],
       );
 
+      if (result.rows.length === 0) {
+        // Multi-workspace membership: the token's account is not the user's
+        // home account, but they hold an active workspace_members row in
+        // that account (created via Create workspace / switch). Resolve
+        // through the membership instead of rejecting.
+        const memberResult = await pg.query<typeof result.rows[number]>(
+          `SELECT u.id AS user_id, u.email AS user_email, u.status AS status,
+                  a.id AS account_id, a.name AS account_name,
+                  COALESCE(
+                    (SELECT w2.id FROM workspaces w2
+                     JOIN workspace_members wm2 ON wm2.workspace_id = w2.id
+                     WHERE wm2.user_id = u.id AND wm2.status = 'active' AND w2.account_id = a.id
+                     ORDER BY wm2.joined_at ASC NULLS LAST LIMIT 1),
+                    a.workspace_id
+                  ) AS workspace_id,
+                  a.plan, a.plan_status, a.created_at,
+                  a.next_payment_date, a.subscription_code
+           FROM users u
+           JOIN accounts a ON a.id = $2
+           WHERE u.id = $1
+             AND EXISTS (
+               SELECT 1 FROM workspace_members wm
+               JOIN workspaces w ON w.id = wm.workspace_id
+               WHERE wm.user_id = u.id AND wm.status = 'active' AND w.account_id = a.id
+             )`,
+          [payload.userId, payload.accountId],
+        );
+        if (memberResult.rows.length > 0) {
+          result.rows = memberResult.rows as never;
+        }
+      }
       if (result.rows.length === 0) {
         if (required) {
           res.status(401).json({ error: 'Account not found' });

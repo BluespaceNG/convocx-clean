@@ -106,6 +106,7 @@ describe('GET /api/conversations', () => {
       'test-account-id',
       null,
       expect.objectContaining({ limit: 10, offset: 5 }),
+      'test-user-id',
     );
   });
 
@@ -126,6 +127,7 @@ describe('GET /api/conversations', () => {
       'test-account-id',
       null,
       expect.objectContaining({ search: 'hello' }),
+      'test-user-id',
     );
   });
 
@@ -146,6 +148,7 @@ describe('GET /api/conversations', () => {
       'test-account-id',
       null,
       expect.objectContaining({ channel_id: ['chan-123'] }),
+      'test-user-id',
     );
   });
 
@@ -166,6 +169,7 @@ describe('GET /api/conversations', () => {
       'test-account-id',
       null,
       expect.objectContaining({ assigned_to: 'user-1' }),
+      'test-user-id',
     );
   });
 
@@ -186,6 +190,7 @@ describe('GET /api/conversations', () => {
       'test-account-id',
       null,
       expect.objectContaining({ date_from: '2025-01-01' }),
+      'test-user-id',
     );
   });
 
@@ -206,6 +211,7 @@ describe('GET /api/conversations', () => {
       'test-account-id',
       null,
       expect.objectContaining({ date_to: '2025-12-31' }),
+      'test-user-id',
     );
   });
 
@@ -226,6 +232,7 @@ describe('GET /api/conversations', () => {
       'test-account-id',
       null,
       expect.objectContaining({ status: ['closed'] }),
+      'test-user-id',
     );
   });
 
@@ -246,6 +253,7 @@ describe('GET /api/conversations', () => {
       'test-account-id',
       null,
       expect.objectContaining({ starred: true }),
+      'test-user-id',
     );
   });
 
@@ -266,6 +274,7 @@ describe('GET /api/conversations', () => {
       'test-account-id',
       null,
       expect.objectContaining({ archived: true }),
+      'test-user-id',
     );
   });
 
@@ -286,6 +295,7 @@ describe('GET /api/conversations', () => {
       'test-account-id',
       null,
       expect.objectContaining({ status: ['open'], starred: true, channel_id: ['ch-1'] }),
+      'test-user-id',
     );
   });
 
@@ -306,6 +316,7 @@ describe('GET /api/conversations', () => {
       'test-account-id',
       null,
       expect.objectContaining({ channel_id: ['whatsapp', 'email'], status: ['open', 'pending'] }),
+      'test-user-id',
     );
   });
 

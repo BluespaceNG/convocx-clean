@@ -144,7 +144,7 @@ export const config = {
 
   deployWebhookSecret: process.env.DEPLOY_WEBHOOK_SECRET || '',
 
-  maxBodySize: process.env.MAX_BODY_SIZE || '100kb',
+  maxBodySize: process.env.MAX_BODY_SIZE || '512kb',
 
   isProduction: process.env.NODE_ENV === 'production',
   isStaging: process.env.NODE_ENV === 'staging',

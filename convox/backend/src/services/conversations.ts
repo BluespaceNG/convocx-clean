@@ -8,6 +8,7 @@ import type {
   SendMessagePayload,
   UpdateConversationPayload,
 } from '../models/conversations';
+import { evaluate24hWindow } from './whatsapp';
 
 // Both the shared pool and a request-scoped client (req.db) expose query();
 // services accept either so they run on the connection that carries the RLS
@@ -24,6 +25,8 @@ interface ConversationRow {
   status: string;
   priority: string;
   assigned_to: string | null;
+  team_id?: string | null;
+  team_name?: string | null;
   assigned_to_name: string | null;
   participant_data: Record<string, unknown>;
   last_message_at: string | null;
@@ -65,6 +68,8 @@ function mapConversation(row: ConversationRow): Conversation {
     status: row.status as Conversation['status'],
     priority: row.priority as Conversation['priority'],
     assigned_to: row.assigned_to,
+    team_id: (row as ConversationRow & { team_id?: string | null }).team_id ?? undefined,
+    team_name: (row as ConversationRow & { team_name?: string | null }).team_name ?? undefined,
     assigned_to_name: row.assigned_to_name ?? undefined,
     participant_data: row.participant_data,
     last_message_at: row.last_message_at,
@@ -96,6 +101,160 @@ function mapMessage(row: MessageRow): Message {
     created_at: row.created_at,
     is_private: row.is_private ?? false,
   };
+}
+
+/** Attach the WhatsApp 24h-window state to WhatsApp conversations so the
+ *  composer can show the window and require a template outside it. One
+ *  grouped query for the whole page; other platforms get wa_window null. */
+async function attachWhatsAppWindows(pg: Db, conversations: Conversation[]): Promise<void> {
+  const wa = conversations.filter((c) => c.channel_platform === 'whatsapp');
+  if (wa.length === 0) return;
+  try {
+    const result = await pg.query<{ conversation_id: string; last_inbound_at: string | null }>(
+      `SELECT conversation_id, MAX(created_at)::text AS last_inbound_at
+       FROM messages WHERE conversation_id = ANY($1) AND direction = 'inbound'
+       GROUP BY conversation_id`,
+      [wa.map((c) => c.id)],
+    );
+    const byId = new Map(result.rows.map((r) => [r.conversation_id, r.last_inbound_at]));
+    for (const c of wa) {
+      const w = evaluate24hWindow(byId.get(c.id) ?? null);
+      c.wa_window = {
+        within24h: w.within24h,
+        lastInboundAt: w.lastInboundAt ? new Date(w.lastInboundAt).toISOString() : null,
+        hoursElapsed: w.hoursElapsed,
+      };
+    }
+  } catch { /* window state is advisory; send path still enforces */ }
+}
+
+/** Needs-reply triage counts (Mixpost Engagement parity): inbound messages
+ *  newer than the last outbound reply, excluding ones an agent marked
+ *  no-reply-needed. One grouped query for the page. */
+async function attachNeedsReplyCounts(pg: Db, conversations: Conversation[]): Promise<void> {
+  const ids = conversations.map((c) => c.id);
+  if (ids.length === 0) return;
+  try {
+    const result = await pg.query<{ conversation_id: string; count: number }>(
+      `SELECT m.conversation_id, COUNT(*)::int AS count
+       FROM messages m
+       JOIN conversations c ON c.id = m.conversation_id
+       WHERE m.conversation_id = ANY($1) AND m.direction = 'inbound' AND c.status <> 'resolved'
+         AND COALESCE(m.metadata->>'no_reply_needed', 'false') <> 'true'
+         AND NOT EXISTS (
+           SELECT 1 FROM messages o
+           WHERE o.conversation_id = m.conversation_id AND o.direction = 'outbound'
+             AND o.is_private = false AND o.created_at >= m.created_at
+             AND COALESCE(o.metadata->>'autoReply', 'false') <> 'true'
+         )
+       GROUP BY m.conversation_id`,
+      [ids],
+    );
+    const byId = new Map(result.rows.map((r) => [r.conversation_id, r.count]));
+    for (const c of conversations) c.needs_reply_count = byId.get(c.id) ?? 0;
+  } catch { /* advisory counts */ }
+}
+
+/** Unread private-note mentions of the current user (direct or via a team
+ *  they belong to), newer than the conversation's last_read_at. */
+async function attachMentionCounts(pg: Db, conversations: Conversation[], userId?: string | null): Promise<void> {
+  if (!userId) return;
+  const ids = conversations.map((c) => c.id);
+  if (ids.length === 0) return;
+  try {
+    const result = await pg.query<{ conversation_id: string; count: number }>(
+      `SELECT m.conversation_id, COUNT(*)::int AS count
+       FROM messages m
+       JOIN conversations c ON c.id = m.conversation_id
+       WHERE m.conversation_id = ANY($1) AND m.is_private = true
+         AND (c.last_read_at IS NULL OR m.created_at > c.last_read_at)
+         AND (
+           COALESCE(m.metadata->'mentionedUserIds', '[]'::jsonb) @> jsonb_build_array($2::text)
+           OR EXISTS (
+             SELECT 1 FROM team_members tm
+             WHERE tm.user_id = $2::uuid
+               AND COALESCE(m.metadata->'mentionedTeamIds', '[]'::jsonb) @> jsonb_build_array(tm.team_id::text)
+           )
+         )
+       GROUP BY m.conversation_id`,
+      [ids, userId],
+    );
+    const byId = new Map(result.rows.map((r) => [r.conversation_id, r.count]));
+    for (const c of conversations) c.mention_unread_count = byId.get(c.id) ?? 0;
+  } catch { /* advisory counts */ }
+}
+
+/** Resolve @Name tokens in a private note body to user/team ids (same
+ *  workspace): display names matched case-insensitively, longest first so
+ *  "Ada Lovelace" wins over "Ada". Exported for the send route. */
+export async function resolveNoteMentions(
+  pg: Db,
+  accountId: string,
+  body: string,
+): Promise<{ mentionedUserIds: string[]; mentionedTeamIds: string[] }> {
+  const userIds: string[] = [];
+  const teamIds: string[] = [];
+  try {
+    const users = await pg.query<{ id: string; display_name: string }>(
+      'SELECT id, display_name FROM users WHERE account_id = $1',
+      [accountId],
+    );
+    const teams = await pg.query<{ id: string; name: string }>(
+      `SELECT t.id, t.name FROM teams t
+       JOIN accounts a ON a.workspace_id = t.workspace_id
+       WHERE a.id = $1`,
+      [accountId],
+    );
+    const lower = body.toLowerCase();
+    const byLength = (a: { display_name?: string; name?: string }, b: { display_name?: string; name?: string }) =>
+      (b.display_name ?? b.name ?? '').length - (a.display_name ?? a.name ?? '').length;
+    for (const u of [...users.rows].sort(byLength)) {
+      const name = u.display_name?.trim().toLowerCase();
+      if (name && lower.includes(`@${name}`)) userIds.push(u.id);
+    }
+    for (const tm of [...teams.rows].sort(byLength)) {
+      const name = tm.name?.trim().toLowerCase();
+      if (name && lower.includes(`@${name}`)) teamIds.push(tm.id);
+    }
+  } catch { /* mentions are best-effort */ }
+  return { mentionedUserIds: userIds, mentionedTeamIds: teamIds };
+}
+
+/** Resolve the CRM contact name for known senders (identity match on
+ *  channel + source id) and stamp participant_data.contactName so the
+ *  queue shows the person's name instead of a raw platform id. */
+async function attachContactNames(pg: Db, conversations: Conversation[]): Promise<void> {
+  const candidates: Array<{ convoId: string; channelId: string; sourceId: string }> = [];
+  for (const c of conversations) {
+    if (!c.channel_id) continue;
+    const pd = (c.participant_data ?? {}) as Record<string, unknown>;
+    const ext = String(c.external_id ?? '');
+    const fromExt = ext.split(':').pop() ?? '';
+    const sources = [pd.providerId, pd.external_id, pd.externalId, pd.phone, fromExt]
+      .map((v) => (typeof v === 'string' ? v.trim() : ''))
+      .filter(Boolean);
+    for (const s of sources) candidates.push({ convoId: c.id, channelId: c.channel_id, sourceId: s });
+  }
+  if (candidates.length === 0) return;
+  try {
+    const pairs = candidates.map((c) => c.sourceId);
+    const channels = [...new Set(candidates.map((c) => c.channelId))];
+    const result = await pg.query<{ channel_id: string; source_id: string; name: string }>(
+      `SELECT ci.channel_id, ci.source_id, ct.name
+       FROM contact_identities ci JOIN contacts ct ON ct.id = ci.contact_id
+       WHERE ci.channel_id = ANY($1) AND ci.source_id = ANY($2)`,
+      [channels, pairs],
+    );
+    const byKey = new Map(result.rows.map((r) => [`${r.channel_id}:${r.source_id}`, r.name]));
+    for (const cand of candidates) {
+      const name = byKey.get(`${cand.channelId}:${cand.sourceId}`);
+      if (!name) continue;
+      const convo = conversations.find((c) => c.id === cand.convoId);
+      if (convo) {
+        convo.participant_data = { ...(convo.participant_data ?? {}), contactName: name };
+      }
+    }
+  } catch { /* advisory names */ }
 }
 
 async function attachLabels(pg: Db, conversations: Conversation[]): Promise<void> {
@@ -172,8 +331,9 @@ export async function listConversations(
   accountId: string,
   workspaceId: string | null,
   params: ListConversationsParams = {},
+  userId?: string | null,
 ): Promise<PaginatedResponse<Conversation>> {
-  const { status, priority, assigned_to, channel_id, search, date_from, date_to, archived, starred, limit = 50, offset = 0 } = params;
+  const { status, priority, assigned_to, channel_id, search, date_from, date_to, archived, starred, label, limit = 50, offset = 0 } = params;
   // IS NOT DISTINCT FROM: a user whose auth workspace is NULL (account-level
 // session, e.g. pre-workspace OAuth accounts) must see workspace-NULL
 // (account-level) conversations — plain `= NULL` never matches.
@@ -243,6 +403,13 @@ const conditions: string[] = ['c.account_id = $1', 'c.workspace_id IS NOT DISTIN
     conditions.push(`c.is_starred = $${paramIndex++}`);
     values.push(starred);
   }
+  if (label) {
+    const labelIds = (Array.isArray(label) ? label : [label]).filter(Boolean);
+    if (labelIds.length) {
+      conditions.push(`EXISTS (SELECT 1 FROM conversation_labels cl WHERE cl.conversation_id = c.id AND cl.label_id::text = ANY($${paramIndex++}))`);
+      values.push(labelIds);
+    }
+  }
 
   const whereClause = conditions.join(' AND ');
 
@@ -265,12 +432,13 @@ const conditions: string[] = ['c.account_id = $1', 'c.workspace_id IS NOT DISTIN
   const result = await pg.query<ConversationRow>(
     `SELECT c.*,
             ch.name AS channel_name, ch.platform AS channel_platform,
-            u.display_name AS assigned_to_name,
+            u.display_name AS assigned_to_name, tm.name AS team_name,
             lm.body AS last_message_preview,
             lm.direction AS last_message_direction
      FROM conversations c
      LEFT JOIN channels ch ON ch.id = c.channel_id
      LEFT JOIN users u ON u.id = c.assigned_to
+     LEFT JOIN teams tm ON tm.id = c.team_id
      LEFT JOIN LATERAL (
        SELECT m.body, m.direction
        FROM messages m
@@ -287,6 +455,10 @@ const conditions: string[] = ['c.account_id = $1', 'c.workspace_id IS NOT DISTIN
   const conversations = result.rows.map(mapConversation);
   await attachLabels(pg, conversations);
   await attachUnreadCounts(pg, conversations);
+  await attachWhatsAppWindows(pg, conversations);
+  await attachNeedsReplyCounts(pg, conversations);
+  await attachMentionCounts(pg, conversations, userId);
+  await attachContactNames(pg, conversations);
 
   return {
     data: conversations,
@@ -301,16 +473,18 @@ export async function getConversation(
   id: string,
   accountId: string,
   workspaceId: string | null,
+  userId?: string | null,
 ): Promise<Conversation | null> {
   const result = await pg.query<ConversationRow>(
     `SELECT c.*,
             ch.name AS channel_name, ch.platform AS channel_platform,
-            u.display_name AS assigned_to_name,
+            u.display_name AS assigned_to_name, tm.name AS team_name,
             lm.body AS last_message_preview,
             lm.direction AS last_message_direction
      FROM conversations c
      LEFT JOIN channels ch ON ch.id = c.channel_id
      LEFT JOIN users u ON u.id = c.assigned_to
+     LEFT JOIN teams tm ON tm.id = c.team_id
      LEFT JOIN LATERAL (
        SELECT m.body, m.direction
        FROM messages m
@@ -326,6 +500,10 @@ export async function getConversation(
   const conversation = mapConversation(result.rows[0]);
   await attachLabels(pg, [conversation]);
   await attachUnreadCounts(pg, [conversation]);
+  await attachWhatsAppWindows(pg, [conversation]);
+  await attachNeedsReplyCounts(pg, [conversation]);
+  await attachMentionCounts(pg, [conversation], userId);
+  await attachContactNames(pg, [conversation]);
   return conversation;
 }
 
@@ -415,8 +593,13 @@ export async function sendMessage(
       workspaceId,
       payload.isPrivate ?? false,
       // Attachments (Chatwoot parity): stored with the message as data URLs;
-      // read back by mapMessage.metadata.attachments.
-      JSON.stringify(payload.attachments?.length ? { attachments: payload.attachments } : {}),
+      // read back by mapMessage.metadata.attachments. Private-note mentions
+      // ride along for queue badges / the Mentions inbox.
+      JSON.stringify({
+        ...(payload.attachments?.length ? { attachments: payload.attachments } : {}),
+        ...(payload.mentionedUserIds?.length ? { mentionedUserIds: payload.mentionedUserIds } : {}),
+        ...(payload.mentionedTeamIds?.length ? { mentionedTeamIds: payload.mentionedTeamIds } : {}),
+      }),
     ],
   );
 
@@ -452,6 +635,10 @@ export async function updateConversation(
   if (payload.assigned_to !== undefined) {
     sets.push(`assigned_to = $${paramIndex++}`);
     values.push(payload.assigned_to);
+  }
+  if (payload.team_id !== undefined) {
+    sets.push(`team_id = $${paramIndex++}`);
+    values.push(payload.team_id);
   }
   if (payload.is_archived !== undefined) {
     sets.push(`is_archived = $${paramIndex++}`);

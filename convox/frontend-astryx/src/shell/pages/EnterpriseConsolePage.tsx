@@ -128,6 +128,19 @@ function DashboardSection({ onGo }: { onGo: (key: string) => void }) {
 
   return (
     <>
+      {data && (data.attention ?? []).length > 0 && (
+        <div className="ccx-adminconsole__banner" data-testid="enterprise-attention">
+          ⚠️ Needs attention:{' '}
+          {(data.attention ?? []).map((a, i) => (
+            <span key={a.key}>
+              {i > 0 ? ' · ' : ''}
+              <button type="button" className="ccx-adminconsole__banner-link" onClick={() => onGo(a.section)} data-testid={`enterprise-attention-${a.key}`}>
+                {a.count} {a.label}
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
       {data && data.disconnectedChannels > 0 && (
         <div className="ccx-adminconsole__banner" data-testid="enterprise-banner">
           ⚠️ {data.disconnectedChannels} disconnected channels across workspaces
@@ -485,17 +498,20 @@ function WorkspacesSection({ focusId }: { focusId?: string | null }) {
   }, [focusId]);
   const [search, setSearch] = useState('');
   const [planFilter, setPlanFilter] = useState('');
+  const [statusTab, setStatusTab] = useState('');
+  const [statusCounts, setStatusCounts] = useState<{ all: number; paying: number; active: number; trialing: number; past_due: number; canceled: number } | null>(null);
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const perPage = 20;
 
   const load = useCallback(async () => {
     try {
-      const res = await api.enterpriseWorkspaces({ q: search.trim() || undefined, plan: planFilter || undefined, page, perPage });
+      const res = await api.enterpriseWorkspaces({ q: search.trim() || undefined, plan: planFilter || undefined, statusTab: statusTab || undefined, page, perPage });
       setWorkspaces(res.workspaces ?? []);
       setTotal(res.total ?? (res.workspaces?.length ?? 0));
+      if (res.statusCounts) setStatusCounts(res.statusCounts);
     } catch { /* empty */ }
-  }, [search, planFilter, page]);
+  }, [search, planFilter, statusTab, page]);
 
   useEffect(() => {
     const tmr = setTimeout(() => { void load(); }, 250);
@@ -530,6 +546,28 @@ function WorkspacesSection({ focusId }: { focusId?: string | null }) {
         />
         <CreateWorkspaceButton onCreated={() => { setPage(1); void load(); }} />
       </div>
+      {statusCounts && (
+        <div className="ccx-templates__tabs" data-testid="enterprise-ws-status-tabs">
+          {([
+            ['all', 'All', statusCounts.all],
+            ['paying', 'Paying', statusCounts.paying],
+            ['active', 'Active', statusCounts.active],
+            ['trialing', 'Trialing', statusCounts.trialing],
+            ['past_due', 'Past due', statusCounts.past_due],
+            ['canceled', 'Canceled', statusCounts.canceled],
+          ] as const).map(([k, label, count]) => (
+            <button
+              key={k}
+              type="button"
+              className={(statusTab || 'all') === k ? 'is-active' : ''}
+              onClick={() => { setStatusTab(k === 'all' ? '' : k); setPage(1); }}
+              data-testid={`enterprise-ws-status-tab-${k}`}
+            >
+              {label} ({count})
+            </button>
+          ))}
+        </div>
+      )}
       <table className="ccx-webhooks__table" data-testid="enterprise-ws-table">
         <thead><tr><th>Name</th><th>Owner</th><th>Plan</th><th>Channels</th><th>Created At</th></tr></thead>
         <tbody>
@@ -974,6 +1012,7 @@ function ReceiptsSection() {
   const [createOpen, setCreateOpen] = useState(false);
   const [invoiceNumber, setInvoiceNumber] = useState('');
   const [accountId, setAccountId] = useState('');
+  const [receiptSearch, setReceiptSearch] = useState('');
   const [planLabel, setPlanLabel] = useState('');
   const [amount, setAmount] = useState('');
   const [tax, setTax] = useState('0');
@@ -982,11 +1021,11 @@ function ReceiptsSection() {
 
   const load = useCallback(async () => {
     try {
-      const [{ receipts: rows }, { workspaces: wss }] = await Promise.all([api.enterpriseReceipts(), api.enterpriseWorkspaces()]);
+      const [{ receipts: rows }, { workspaces: wss }] = await Promise.all([api.enterpriseReceipts(receiptSearch.trim() || undefined), api.enterpriseWorkspaces({ perPage: 100 })]);
       setReceipts(rows ?? []);
       setWorkspaces(wss ?? []);
     } catch { /* empty */ }
-  }, []);
+  }, [receiptSearch]);
 
   useEffect(() => {
     void load();
@@ -1026,7 +1065,10 @@ function ReceiptsSection() {
   return (
     <section className="ccx-wssettings__card" data-testid="enterprise-receipts">
       <div className="ccx-wssettings__card-head">
-        <Button label="Create receipt" variant="primary" onClick={() => setCreateOpen(true)} data-testid="enterprise-receipts-create" />
+        <span className="ccx-departments__add">
+          <TextInput label="" placeholder="Search invoice number" value={receiptSearch} onChange={setReceiptSearch} data-testid="enterprise-receipts-search" />
+          <Button label="Create receipt" variant="primary" onClick={() => setCreateOpen(true)} data-testid="enterprise-receipts-create" />
+        </span>
       </div>
       <table className="ccx-webhooks__table" data-testid="enterprise-receipts-table">
         <thead><tr><th>Invoice Number</th><th>Workspace</th><th>Amount</th><th>Tax</th><th>Currency</th><th>Billing date</th><th /></tr></thead>
@@ -1040,6 +1082,7 @@ function ReceiptsSection() {
               <td>{r.currency}</td>
               <td>{r.billingDate}</td>
               <td className="ccx-webhooks__actions">
+                <Button label="Download PDF" variant="ghost" size="sm" onClick={() => void api.enterpriseReceiptPdf(r.id, r.invoiceNumber).catch((err: unknown) => toast({ body: err instanceof Error ? err.message : 'Download failed', type: 'error' }))} data-testid={`enterprise-receipts-pdf-${r.id}`} />
                 <Button label={`Delete receipt ${r.invoiceNumber}`} variant="ghost" size="sm" onClick={() => void destroy(r.id)} data-testid={`enterprise-receipts-delete-${r.id}`} />
               </td>
             </tr>
@@ -1117,11 +1160,21 @@ function PlansSection() {
   const [cDepartments, setCDepartments] = useState('');
   const [cTemplates, setCTemplates] = useState('');
   const [cAiCredits, setCAiCredits] = useState('');
+  const [cStorage, setCStorage] = useState('');
+  const [cDiscMPercent, setCDiscMPercent] = useState('');
+  const [cDiscMCode, setCDiscMCode] = useState('');
+  const [cDiscYPercent, setCDiscYPercent] = useState('');
+  const [cDiscYCode, setCDiscYCode] = useState('');
   const [saving, setSaving] = useState(false);
   // Per-row limit drafts: tier -> {channels, users, conversationsPerDay} strings ('' = unlimited)
-  const [drafts, setDrafts] = useState<Record<string, { channels: string; users: string; conversationsPerDay: string; departments: string; templates: string; aiCredits: string }>>({});
+  const [drafts, setDrafts] = useState<Record<string, { channels: string; users: string; conversationsPerDay: string; departments: string; templates: string; aiCredits: string; storageMb: string }>>({});
   const [savingTier, setSavingTier] = useState<string | null>(null);
   const [featTier, setFeatTier] = useState<string>('growth');
+  const [discMPct, setDiscMPct] = useState('');
+  const [discMCode, setDiscMCode] = useState('');
+  const [discYPct, setDiscYPct] = useState('');
+  const [discYCode, setDiscYCode] = useState('');
+  const [savingDisc, setSavingDisc] = useState(false);
   const [featDraft, setFeatDraft] = useState<string[] | null>(null);
   const [savingFeat, setSavingFeat] = useState(false);
 
@@ -1139,8 +1192,9 @@ function PlansSection() {
     departments: fmtLimit(plan.limits?.departments),
     templates: fmtLimit(plan.limits?.templates),
     aiCredits: fmtLimit(plan.limits?.aiCredits),
+    storageMb: fmtLimit(plan.limits?.storageMb),
   };
-  const setDraft = (plan: PlanRow, field: 'channels' | 'users' | 'conversationsPerDay' | 'departments' | 'templates' | 'aiCredits', value: string) => {
+  const setDraft = (plan: PlanRow, field: 'channels' | 'users' | 'conversationsPerDay' | 'departments' | 'templates' | 'aiCredits' | 'storageMb', value: string) => {
     setDrafts((prev) => ({ ...prev, [plan.tier]: { ...draftFor(plan), [field]: value } }));
   };
 
@@ -1163,11 +1217,16 @@ function PlansSection() {
       await api.enterpriseUpsertPlan({
         tier: tier.trim(), name: name.trim(),
         monthly: Number(monthly) || 0, yearly: Number(yearly) || 0, active: true,
-        limits: { channels: parseLimit(cChannels), users: parseLimit(cUsers), conversationsPerDay: parseLimit(cCpd), departments: parseLimit(cDepartments), templates: parseLimit(cTemplates), aiCredits: parseLimit(cAiCredits) },
+        limits: { channels: parseLimit(cChannels), users: parseLimit(cUsers), conversationsPerDay: parseLimit(cCpd), departments: parseLimit(cDepartments), templates: parseLimit(cTemplates), aiCredits: parseLimit(cAiCredits), storageMb: parseLimit(cStorage) },
+        monthlyDiscountPercent: cDiscMPercent.trim() === '' ? null : Number(cDiscMPercent) || null,
+        monthlyDiscountCode: cDiscMCode.trim() || null,
+        yearlyDiscountPercent: cDiscYPercent.trim() === '' ? null : Number(cDiscYPercent) || null,
+        yearlyDiscountCode: cDiscYCode.trim() || null,
       });
       toast({ body: 'Plan saved — live on the pricing API, limits enforced immediately' });
       setCreateOpen(false);
-      setTier(''); setName(''); setCChannels(''); setCUsers(''); setCCpd(''); setCDepartments(''); setCTemplates(''); setCAiCredits('');
+      setTier(''); setName(''); setCChannels(''); setCUsers(''); setCCpd(''); setCDepartments(''); setCTemplates(''); setCAiCredits(''); setCStorage('');
+      setCDiscMPercent(''); setCDiscMCode(''); setCDiscYPercent(''); setCDiscYCode('');
       void load();
     } catch (err: unknown) {
       toast({ body: err instanceof Error ? err.message : 'Save failed', type: 'error' });
@@ -1195,6 +1254,7 @@ function PlansSection() {
       departments: parseLimit(d.departments),
       templates: parseLimit(d.templates),
       aiCredits: parseLimit(d.aiCredits),
+      storageMb: parseLimit(d.storageMb),
       features: plan.limits?.features ?? TIER_DEFAULT_FEATURES[plan.tier] ?? [],
     };
     setSavingTier(plan.tier);
@@ -1219,6 +1279,49 @@ function PlansSection() {
   };
 
   const featPlan = plans.find((p) => p.tier === featTier) ?? null;
+  useEffect(() => {
+    if (!featPlan) return;
+    setDiscMPct(featPlan.monthly_discount_percent != null ? String(featPlan.monthly_discount_percent) : '');
+    setDiscMCode(featPlan.monthly_discount_code ?? '');
+    setDiscYPct(featPlan.yearly_discount_percent != null ? String(featPlan.yearly_discount_percent) : '');
+    setDiscYCode(featPlan.yearly_discount_code ?? '');
+  }, [featTier]); // eslint-disable-line react-hooks/exhaustive-deps
+  const saveDiscount = async () => {
+    if (!featPlan) return;
+    setSavingDisc(true);
+    try {
+      const patch = {
+        monthlyDiscountPercent: discMPct.trim() === '' ? null : Math.trunc(Number(discMPct) || 0),
+        monthlyDiscountCode: discMCode.trim() || null,
+        yearlyDiscountPercent: discYPct.trim() === '' ? null : Math.trunc(Number(discYPct) || 0),
+        yearlyDiscountCode: discYCode.trim() || null,
+      };
+      if (featPlan.builtin) {
+        const d = draftFor(featPlan);
+        await api.enterpriseUpsertPlan({
+          tier: featPlan.tier, name: featPlan.name,
+          monthly: Number(featPlan.monthly) || 0, yearly: Number(featPlan.yearly) || 0,
+          active: featPlan.active, recommended: featPlan.recommended,
+          limits: {
+            channels: parseLimit(d.channels), users: parseLimit(d.users),
+            conversationsPerDay: parseLimit(d.conversationsPerDay),
+            departments: parseLimit(d.departments), templates: parseLimit(d.templates),
+            aiCredits: parseLimit(d.aiCredits), storageMb: parseLimit(d.storageMb),
+            features: featPlan.limits?.features ?? TIER_DEFAULT_FEATURES[featPlan.tier] ?? [],
+          },
+          ...patch,
+        });
+      } else {
+        await api.enterpriseUpdatePlan(featPlan.tier, patch);
+      }
+      toast({ body: `Discount saved for ${featPlan.name}` });
+      void load();
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Save failed', type: 'error' });
+    } finally {
+      setSavingDisc(false);
+    }
+  };
   const effectiveFeatures = featDraft ?? (featPlan?.limits?.features ?? TIER_DEFAULT_FEATURES[featTier] ?? []);
   const toggleFeature = (key: string) => {
     setFeatDraft((prev) => {
@@ -1271,7 +1374,7 @@ function PlansSection() {
       ) : (
         <div className="ccx-table-scroll">
           <table className="ccx-webhooks__table" data-testid="enterprise-plans-table">
-            <thead><tr><th>Name</th><th>Tier</th><th>Monthly</th><th>Yearly</th><th>Channels</th><th>Users</th><th>Conv./day</th><th>Departments</th><th>Templates</th><th>AI credits/mo</th><th>Status</th><th /></tr></thead>
+            <thead><tr><th>Name</th><th>Tier</th><th>Monthly</th><th>Yearly</th><th>Channels</th><th>Users</th><th>Conv./day</th><th>Departments</th><th>Templates</th><th>AI credits/mo</th><th>Storage (MB)</th><th>Status</th><th /></tr></thead>
             <tbody>
               {plans.map((plan) => {
                 const d = draftFor(plan);
@@ -1279,14 +1382,23 @@ function PlansSection() {
                   <tr key={plan.tier} data-testid="enterprise-plans-row">
                     <td>{plan.name}{plan.builtin ? <span className="ccx-channels__cred-desc"> (built-in)</span> : null}</td>
                     <td>{plan.tier}</td>
-                    <td>{fmt(Number(plan.monthly))}</td>
-                    <td>{fmt(Number(plan.yearly))}</td>
+                    <td>
+                      {plan.monthly_discount_percent ? (
+                        <><s>{fmt(Number(plan.monthly))}</s> {fmt(Math.round(Number(plan.monthly) * (100 - plan.monthly_discount_percent) / 100))} <span className="ccx-channels__cred-desc">(-{plan.monthly_discount_percent}%)</span></>
+                      ) : fmt(Number(plan.monthly))}
+                    </td>
+                    <td>
+                      {plan.yearly_discount_percent ? (
+                        <><s>{fmt(Number(plan.yearly))}</s> {fmt(Math.round(Number(plan.yearly) * (100 - plan.yearly_discount_percent) / 100))} <span className="ccx-channels__cred-desc">(-{plan.yearly_discount_percent}%)</span></>
+                      ) : fmt(Number(plan.yearly))}
+                    </td>
                     <td><input className="ccx-plans__limit-input" value={d.channels} onChange={(e) => setDraft(plan, 'channels', e.target.value)} aria-label={`Channels limit for ${plan.name}`} placeholder="∞" data-testid={`enterprise-plan-limit-channels-${plan.tier}`} /></td>
                     <td><input className="ccx-plans__limit-input" value={d.users} onChange={(e) => setDraft(plan, 'users', e.target.value)} aria-label={`Users limit for ${plan.name}`} placeholder="∞" data-testid={`enterprise-plan-limit-users-${plan.tier}`} /></td>
                     <td><input className="ccx-plans__limit-input" value={d.conversationsPerDay} onChange={(e) => setDraft(plan, 'conversationsPerDay', e.target.value)} aria-label={`Conversations per day limit for ${plan.name}`} placeholder="∞" data-testid={`enterprise-plan-limit-cpd-${plan.tier}`} /></td>
                     <td><input className="ccx-plans__limit-input" value={d.departments} onChange={(e) => setDraft(plan, 'departments', e.target.value)} aria-label={`Departments limit for ${plan.name}`} placeholder="∞" data-testid={`enterprise-plan-limit-departments-${plan.tier}`} /></td>
                     <td><input className="ccx-plans__limit-input" value={d.templates} onChange={(e) => setDraft(plan, 'templates', e.target.value)} aria-label={`Templates limit for ${plan.name}`} placeholder="∞" data-testid={`enterprise-plan-limit-templates-${plan.tier}`} /></td>
                     <td><input className="ccx-plans__limit-input" value={d.aiCredits} onChange={(e) => setDraft(plan, 'aiCredits', e.target.value)} aria-label={`AI credits per month limit for ${plan.name}`} placeholder="∞" data-testid={`enterprise-plan-limit-aicredits-${plan.tier}`} /></td>
+                    <td><input className="ccx-plans__limit-input" value={d.storageMb} onChange={(e) => setDraft(plan, 'storageMb', e.target.value)} aria-label={`Storage MB limit for ${plan.name}`} placeholder="∞" data-testid={`enterprise-plan-limit-storage-${plan.tier}`} /></td>
                     <td>
                       <button type="button" className={`ccx-webhooks__status${plan.active ? ' ccx-webhooks__status--on' : ''}`} onClick={() => void toggle(plan)} data-testid={`enterprise-plans-status-${plan.tier}`}>
                         {plan.active ? 'Enabled' : 'Disabled'}
@@ -1317,6 +1429,13 @@ function PlansSection() {
             data-testid="enterprise-plan-features-tier"
           />
           <Button label="Save features" variant="primary" size="sm" isDisabled={savingFeat || !featPlan} onClick={() => void saveFeatures()} data-testid="enterprise-plan-features-save" />
+        </div>
+        <div className="ccx-departments__add" data-testid="enterprise-plan-discount">
+          <TextInput label="Monthly discount %" type="text" value={discMPct} onChange={setDiscMPct} data-testid="enterprise-plan-disc-m-pct" />
+          <TextInput label="Monthly coupon code" type="text" value={discMCode} onChange={setDiscMCode} data-testid="enterprise-plan-disc-m-code" />
+          <TextInput label="Yearly discount %" type="text" value={discYPct} onChange={setDiscYPct} data-testid="enterprise-plan-disc-y-pct" />
+          <TextInput label="Yearly coupon code" type="text" value={discYCode} onChange={setDiscYCode} data-testid="enterprise-plan-disc-y-code" />
+          <Button label="Save discount" variant="ghost" size="sm" isDisabled={savingDisc || !featPlan} onClick={() => void saveDiscount()} data-testid="enterprise-plan-discount-save" />
         </div>
         <div className="ccx-plans__feature-list">
           {FEATURE_CATALOG.map((f) => (
@@ -1349,7 +1468,15 @@ function PlansSection() {
                   <TextInput label="Departments limit (blank = unlimited)" type="text" value={cDepartments} onChange={setCDepartments} data-testid="enterprise-plan-create-departments" />
                   <TextInput label="Templates limit (blank = unlimited)" type="text" value={cTemplates} onChange={setCTemplates} data-testid="enterprise-plan-create-templates" />
                   <TextInput label="AI credits/mo (blank = unlimited)" type="text" value={cAiCredits} onChange={setCAiCredits} data-testid="enterprise-plan-create-aicredits" />
+                  <TextInput label="Storage MB (blank = unlimited)" type="text" value={cStorage} onChange={setCStorage} data-testid="enterprise-plan-create-storage" />
                 </div>
+                <div className="ccx-templates__editor-row">
+                  <TextInput label="Monthly discount % (optional)" type="text" value={cDiscMPercent} onChange={setCDiscMPercent} data-testid="enterprise-plan-create-disc-m-pct" />
+                  <TextInput label="Monthly coupon code" type="text" value={cDiscMCode} onChange={setCDiscMCode} data-testid="enterprise-plan-create-disc-m-code" />
+                  <TextInput label="Yearly discount % (optional)" type="text" value={cDiscYPercent} onChange={setCDiscYPercent} data-testid="enterprise-plan-create-disc-y-pct" />
+                  <TextInput label="Yearly coupon code" type="text" value={cDiscYCode} onChange={setCDiscYCode} data-testid="enterprise-plan-create-disc-y-code" />
+                </div>
+                <p className="ccx-channels__cred-desc">Discounts apply at Paystack checkout via the coupon code (codes stay server-side; customers only see the reduced price).</p>
                 <div className="ccx-channels__cred-actions">
                   <Button label="Cancel" variant="ghost" onClick={() => setCreateOpen(false)} />
                   <Button label="Create" variant="primary" isDisabled={saving} onClick={() => void create()} data-testid="enterprise-plan-save" />

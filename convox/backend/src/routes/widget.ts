@@ -17,6 +17,9 @@ import { z } from 'zod';
 import { logger } from '../config/logger';
 import { validate } from '../validation';
 import { ingestWidgetMessage, getWidgetConfig } from '../services/widget';
+import { lookupIpLocation } from '../services/geoIp';
+import { evaluateAutomation } from '../services/automation';
+import { maybeAutoReply } from '../services/autoReply';
 
 export const widgetRouter: Router = Router();
 
@@ -35,6 +38,7 @@ const widgetMessageSchema = z.object({
     .object({
       name: z.string().max(200).optional(),
       email: z.string().email().max(320).optional(),
+      phone: z.string().max(60).optional(),
       externalId: z.string().max(320).optional(),
     })
     .optional(),
@@ -67,12 +71,77 @@ widgetRouter.post('/messages', validate(widgetMessageSchema), async (req: Reques
 
   try {
     const { siteKey, visitor, body, metadata } = req.body;
+    // Server-observed visitor IP — feeds location discovery below.
+    const visitorIp =
+      ((req.headers['cf-connecting-ip'] as string | undefined) ??
+        (req.headers['x-forwarded-for'] as string | undefined)?.split(',')[0]?.trim() ??
+        req.socket.remoteAddress) || null;
     const ingest = await ingestWidgetMessage(pg, {
       siteKey,
       visitor,
       body,
-      metadata,
+      metadata: {
+        ...(metadata ?? {}),
+        ipAddress: visitorIp,
+      },
     });
+
+    // Location discovery (fire-and-forget): resolve the visitor IP to a
+    // city/region/country and stamp it on the conversation + contact card
+    // (only fills an empty location — never overwrites a manual entry).
+    void (async () => {
+      try {
+        const visitorPhone = (visitor as { phone?: string } | undefined)?.phone;
+        if (visitorPhone) {
+          await pg.query(
+            `UPDATE conversations
+             SET participant_data = COALESCE(participant_data, '{}'::jsonb) || $2::jsonb
+             WHERE id = $1`,
+            [ingest.conversation_id, JSON.stringify({ phone: visitorPhone })],
+          );
+        }
+        const ip = visitorIp;
+        const location = await lookupIpLocation(ip ?? null);
+        if (!location) return;
+        await pg.query(
+          `UPDATE conversations
+           SET participant_data = COALESCE(participant_data, '{}'::jsonb) || $2::jsonb
+           WHERE id = $1`,
+          [ingest.conversation_id, JSON.stringify({ geoLocation: location, ...(ip ? { ipAddress: ip } : {}) })],
+        );
+        await pg.query(
+          `UPDATE contacts SET location = $2, updated_at = NOW()
+           WHERE (location IS NULL OR location = '')
+             AND id IN (
+               SELECT ci.contact_id FROM contact_identities ci
+               JOIN conversations c ON c.channel_id = ci.channel_id
+               WHERE c.id = $1
+             )`,
+          [ingest.conversation_id, location],
+        );
+      } catch (err) {
+        logger.warn({ err }, 'Widget IP location enrichment failed');
+      }
+    })();
+
+    void evaluateAutomation(pg, {
+      conversationId: ingest.conversation_id, accountId: ingest.account_id, workspaceId: ingest.workspace_id,
+      channelId: null, body,
+    }).catch(() => undefined);
+    void (async () => {
+      let widgetChannelId: string | null = null;
+      try {
+        const ch = await pg.query<{ id: string }>(
+          "SELECT id FROM channels WHERE workspace_id = $1 AND is_active = true AND platform = 'website' LIMIT 1",
+          [ingest.workspace_id],
+        );
+        widgetChannelId = ch.rows[0]?.id ?? null;
+      } catch { /* channel lookup is best-effort for auto-reply */ }
+      await maybeAutoReply(pg, redis, {
+        conversationId: ingest.conversation_id, accountId: ingest.account_id, workspaceId: ingest.workspace_id,
+        channelId: widgetChannelId,
+      }).catch(() => undefined);
+    })();
 
     // Notify the unified inbox the same way agent-side sends do, keyed by the
     // workspace's account so every connected agent session updates live.

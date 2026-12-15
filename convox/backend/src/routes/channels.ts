@@ -2,6 +2,7 @@ import { Router, Response } from 'express';
 import crypto from 'crypto';
 import { Pool } from 'pg';
 import { authMiddleware } from '../middleware/auth';
+import { denyIfMissingPermission } from '../middleware/permissions';
 import { AuthenticatedRequest } from '../middleware/types';
 import { getPlanLimits } from '../services/planLimits';
 import type { Db } from '../services/conversations';
@@ -319,6 +320,7 @@ channelsRouter.get('/:id', async (req: AuthenticatedRequest, res: Response) => {
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 channelsRouter.post('/', validate(createChannelSchema), async (req: AuthenticatedRequest, res: Response) => {
   const auth = req.auth!;
+  if (denyIfMissingPermission(req, res, 'channels.manage')) return;
   const pg: Db = req.db ?? (req.app.locals.pg as Pool);
 
   try {
@@ -358,6 +360,10 @@ channelsRouter.post('/', validate(createChannelSchema), async (req: Authenticate
       platformMetadata.widgetKey = crypto.randomBytes(24).toString('hex');
       platformMetadata.greeting = 'Hi there! How can we help?';
       platformMetadata.primaryColor = '#1db954'; // Allpost brand
+    }
+    const widgetConfig = (req.body as { widgetConfig?: Record<string, unknown> }).widgetConfig;
+    if (widgetConfig && typeof widgetConfig === 'object') {
+      platformMetadata = { ...platformMetadata, ...widgetConfig };
     }
 
     // For manual Messenger/Instagram connect, verify the page token against the
@@ -463,6 +469,18 @@ channelsRouter.patch('/:id', validate(updateChannelSchema), async (req: Authenti
     if (group !== undefined) {
       const groupName = group === null || group === '' ? null : String(group).slice(0, 60);
       const meta = { ...(existing.rows[0].platform_metadata ?? {}), group: groupName };
+      sets.push(`platform_metadata = $${paramIndex++}`);
+      values.push(JSON.stringify(meta));
+    }
+    const widgetConfig = (req.body as { widgetConfig?: Record<string, unknown> }).widgetConfig;
+    if (widgetConfig !== undefined) {
+      const meta = { ...(existing.rows[0].platform_metadata ?? {}), ...widgetConfig };
+      sets.push(`platform_metadata = $${paramIndex++}`);
+      values.push(JSON.stringify(meta));
+    }
+    const autoReply = (req.body as { autoReply?: { enabled: boolean; message: string } }).autoReply;
+    if (autoReply !== undefined) {
+      const meta = { ...(existing.rows[0].platform_metadata ?? {}), autoReply };
       sets.push(`platform_metadata = $${paramIndex++}`);
       values.push(JSON.stringify(meta));
     }

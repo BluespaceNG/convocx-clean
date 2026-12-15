@@ -37,7 +37,7 @@ export function InboxPage({ mode }: InboxPageProps) {
     extras?: {
       attachments?: Array<{ filename: string; contentType: string; dataBase64: string }>;
       subject?: string; cc?: string; bcc?: string;
-      template?: { name: string; language?: string };
+      template?: { name: string; language?: string; components?: Array<Record<string, unknown>> };
     },
   ) => {
     const attachments = extras?.attachments;
@@ -155,6 +155,11 @@ export function InboxPage({ mode }: InboxPageProps) {
           onTogglePin={(id) => inbox.togglePin(id)}
           currentUserId={inbox.currentUserId ?? null}
           onRetry={inbox.fetchConversations}
+          onLoadMore={() => void inbox.loadMoreConversations()}
+          hasMore={inbox.hasMore}
+          loadingMore={inbox.loadingMore}
+          onBulkStatus={(action) => { void inbox.bulkStatus(action); }}
+          labels={inbox.labels}
         />
 
         <button
@@ -197,6 +202,13 @@ export function InboxPage({ mode }: InboxPageProps) {
           onToggleArchive={() => selectedId && inbox.toggleArchive(selectedId)}
           typingUsers={inbox.typingUsers.filter((u) => u.conversationId === selectedId)}
           onReact={(messageId, emoji) => selectedId && inbox.reactToMessage(selectedId, messageId, emoji)}
+          team={inbox.team}
+          departments={inbox.departments}
+          currentUserId={inbox.currentUserId ?? null}
+          onLoadEarlier={(id) => inbox.loadEarlierMessages(id)}
+          onToggleNeedsReply={(messageId, needed) => selectedId && void inbox.setMessageNeedsReply(selectedId, messageId, needed).catch(() => {})}
+          onToggleDetails={() => setDetailsCollapsed((v) => !v)}
+          onRefreshMessages={() => selectedId && void inbox.refreshMessages(selectedId)}
           onStatusChange={handleStatusChange}
         />
 
@@ -237,6 +249,8 @@ export function InboxPage({ mode }: InboxPageProps) {
             conversation={selectedConversation}
             team={inbox.team}
             labels={inbox.labels}
+            departments={inbox.departments}
+            onAssignTeam={(teamId) => selectedId && inbox.updateConversation(selectedId, { team_id: teamId })}
             currentUserId={inbox.currentUserId ?? null}
             onAssign={handleAssign}
             onPriorityChange={(p) => selectedId && inbox.updateConversation(selectedId, { priority: p ?? undefined })}

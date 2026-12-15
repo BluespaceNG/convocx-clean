@@ -25,7 +25,7 @@ import { useAuth } from '../inbox/auth';
 import { api, tokenPayload, setToken } from '../inbox/api';
 import { useHashRoute, routeByName, DEFAULT_ROUTE, type ShellRoute } from './router';
 import { usePageMeta } from './usePageMeta';
-import { visibleNavSections, isAdminRole, isSuperAdminRole } from './navigation';
+import { visibleNavSections, isAdminRole, isSuperAdminRole, NAV_ICONS } from './navigation';
 import { pageFor } from './pages';
 import { ComposeConversationDialog } from './pages/ComposeConversation';
 import './shell.css';
@@ -233,6 +233,24 @@ function WorkspaceMenu({ routeName }: { routeName: string }) {
   const [open, setOpen] = useState(false);
   const [prompting, setPrompting] = useState(false);
   const [name, setName] = useState('');
+  const [switchList, setSwitchList] = useState<Array<{ id: string; workspaceId?: string | null; name: string; role: string; current: boolean }>>([]);
+  const [switchingId, setSwitchingId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    void api.listWorkspaces().then((r) => setSwitchList(r.workspaces ?? [])).catch(() => setSwitchList([]));
+  }, [open]);
+
+  const switchTo = async (accountId: string) => {
+    setSwitchingId(accountId);
+    try {
+      const { token } = await api.switchWorkspace(accountId);
+      setToken(token);
+      window.location.reload();
+    } catch {
+      setSwitchingId(null);
+    }
+  };
 
   const submit = async () => {
     const trimmed = name.trim();
@@ -267,12 +285,23 @@ function WorkspaceMenu({ routeName }: { routeName: string }) {
       <DropdownMenuItem label="Subscription" icon={<CreditCardIcon />} onClick={() => navigate('/workspace?section=subscription')} data-testid="shell-menu-billing" />
       <DropdownMenuDivider />
       <DropdownMenuItem label="Switch workspaces" isDisabled />
-      <DropdownMenuItem
-        label={wsName}
-        icon={<span className="ccx-shell__ws-avatar" aria-hidden="true">{wsName.charAt(0).toUpperCase()}</span>}
-        onClick={() => setOpen(false)}
-        data-testid="shell-menu-current-workspace"
-      />
+      {switchList.length > 0 ? switchList.map((w) => (
+        <DropdownMenuItem
+          key={w.id}
+          label={`${w.name}${w.current ? ' (current)' : ''}`}
+          icon={<span className="ccx-shell__ws-avatar" aria-hidden="true">{w.name.charAt(0).toUpperCase()}</span>}
+          isDisabled={w.current || switchingId === w.id}
+          onClick={() => void switchTo(w.id)}
+          data-testid={`shell-menu-switch-${w.id}`}
+        />
+      )) : (
+        <DropdownMenuItem
+          label={wsName}
+          icon={<span className="ccx-shell__ws-avatar" aria-hidden="true">{wsName.charAt(0).toUpperCase()}</span>}
+          onClick={() => setOpen(false)}
+          data-testid="shell-menu-current-workspace"
+        />
+      )}
       {prompting ? (
         <div className="ccx-shell__workspace-form" data-testid="shell-workspace-create">
           <TextInput
@@ -411,7 +440,7 @@ export function Shell({ mode, onToggleMode }: ShellProps) {
   let route: ShellRoute = routeByName(routeName);
   // Route-level role gating (least privilege): admin-only pages fall back to
   // the inbox for non-admin roles, matching the nav menu gating.
-  const adminOnly = ['teams', 'channels', 'templates', 'canned', 'labels', 'knowledge', 'csat', 'settings', 'billing', 'services', 'super', 'workspace'].includes(route.name);
+  const adminOnly = ['teams', 'channels', 'templates', 'canned', 'labels', 'knowledge', 'automations', 'csat', 'settings', 'billing', 'services', 'super', 'workspace'].includes(route.name);
   const isAdmin = isAdminRole(user?.role);
   if (adminOnly && !isAdmin) {
     route = routeByName(DEFAULT_ROUTE);
@@ -511,6 +540,47 @@ export function Shell({ mode, onToggleMode }: ShellProps) {
     >
       <Page mode={mode} onToggleMode={onToggleMode} />
     </AppShell>
+    <nav className="ccx-mobile-tabs" aria-label="Primary" data-testid="mobile-tab-bar">
+      {([
+        { name: 'inbox', label: 'Inbox', href: '#/inbox', icon: NAV_ICONS.inbox },
+        { name: 'contacts', label: 'Contacts', href: '#/contacts', icon: NAV_ICONS.contacts },
+      ]).map((item) => (
+        <a
+          key={item.name}
+          href={item.href}
+          className={`ccx-mobile-tabs__item${route.name === item.name ? ' is-active' : ''}`}
+          data-testid={`mobile-tab-${item.name}`}
+          aria-current={route.name === item.name ? 'page' : undefined}
+        >
+          <span className="ccx-mobile-tabs__icon">{item.icon}</span>
+          <span>{item.label}</span>
+        </a>
+      ))}
+      <button
+        type="button"
+        className="ccx-mobile-tabs__create"
+        aria-label="New conversation"
+        onClick={() => setComposeOpen(true)}
+        data-testid="mobile-tab-new"
+      >
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M12 4.5v15m7.5-7.5h-15" /></svg>
+      </button>
+      {([
+        { name: 'reports', label: 'Reports', href: '#/reports', icon: NAV_ICONS.reports },
+        { name: 'notifications', label: 'Alerts', href: '#/notifications', icon: NAV_ICONS.notifications },
+      ]).map((item) => (
+        <a
+          key={item.name}
+          href={item.href}
+          className={`ccx-mobile-tabs__item${route.name === item.name ? ' is-active' : ''}`}
+          data-testid={`mobile-tab-${item.name}`}
+          aria-current={route.name === item.name ? 'page' : undefined}
+        >
+          <span className="ccx-mobile-tabs__icon">{item.icon}</span>
+          <span>{item.label}</span>
+        </a>
+      ))}
+    </nav>
     <ComposeConversationDialog open={composeOpen} onOpenChange={setComposeOpen} />
     </>
   );

@@ -1,4 +1,5 @@
 import { Router, Request, Response } from 'express';
+import { z } from 'zod';
 import { Pool } from 'pg';
 import { v4 as uuidv4 } from 'uuid';
 import bcrypt from 'bcryptjs';
@@ -186,10 +187,11 @@ teamRouter.get('/members', async (req: AuthenticatedRequest, res: Response): Pro
       email: string;
       display_name: string;
       role: string;
+      status: string;
       avatar_url: string | null;
       created_at: string;
     }>(
-      'SELECT id, email, display_name, role, avatar_url, created_at FROM users WHERE account_id = $1 ORDER BY created_at ASC',
+      'SELECT id, email, display_name, role, status, avatar_url, created_at FROM users WHERE account_id = $1 ORDER BY created_at ASC',
       [auth.accountId],
     );
 
@@ -217,6 +219,7 @@ teamRouter.get('/members', async (req: AuthenticatedRequest, res: Response): Pro
         displayName: r.display_name,
         role: r.role,
         avatarUrl: r.avatar_url,
+        status: r.status,
         createdAt: r.created_at,
         departments: deptMap.get(r.id) ?? [],
       })),
@@ -386,6 +389,50 @@ teamRouter.delete(
     }
   },
 );
+
+// PATCH /members/:userId — admin edits a member (name / role / suspend).
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+teamRouter.patch('/members/:userId', validate(z.object({
+  displayName: z.string().min(1).max(100).optional(),
+  role: z.enum(['admin', 'agent']).optional(),
+  status: z.enum(['active', 'suspended']).optional(),
+})), async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+  const auth = req.auth!;
+  if (!isWorkspaceAdmin(auth)) { adminOnly(res); return; }
+  const pg: Pool = req.app.locals.pg;
+  const { displayName, role, status } = req.body as { displayName?: string; role?: string; status?: string };
+  const sets: string[] = [];
+  const values: unknown[] = [];
+  let i = 1;
+  if (displayName !== undefined) { sets.push(`display_name = $${i++}`); values.push(displayName); }
+  if (role !== undefined) { sets.push(`role = $${i++}`); values.push(role); }
+  if (status !== undefined) {
+    if (req.params.userId === auth.userId && status === 'suspended') {
+      res.status(400).json({ error: 'You cannot suspend yourself' });
+      return;
+    }
+    sets.push(`status = $${i++}`); values.push(status);
+  }
+  if (sets.length === 0) {
+    res.status(422).json({ error: 'Nothing to update' });
+    return;
+  }
+  values.push(req.params.userId, auth.accountId);
+  try {
+    const { rows } = await pg.query(
+      `UPDATE users SET ${sets.join(', ')}, updated_at = NOW() WHERE id = $${i} AND account_id = $${i + 1} RETURNING id, email, display_name, role, status`,
+      values,
+    );
+    if (!rows[0]) {
+      res.status(404).json({ error: 'Team member not found' });
+      return;
+    }
+    res.json({ member: rows[0] });
+  } catch (err) {
+    logger.error({ err }, 'Failed to update team member');
+    res.status(500).json({ error: 'Failed to update team member' });
+  }
+});
 
 teamRouter.delete(
   '/members/:userId',

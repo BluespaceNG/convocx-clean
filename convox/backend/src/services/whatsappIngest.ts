@@ -42,7 +42,7 @@ interface MessageRow {
 
 export async function listWhatsAppChannels(pg: Db): Promise<WhatsAppChannelRow[]> {
   const result = await pg.query<WhatsAppChannelRow>(
-    `SELECT id, name, credentials, account_id, workspace_id, created_by
+    `SELECT id, name, credentials, account_id, workspace_id, NULL::uuid AS created_by
      FROM channels
      WHERE platform = 'whatsapp' AND is_active = true
      ORDER BY created_at ASC`,

@@ -1,5 +1,7 @@
 import type { Pool } from 'pg';
 import { logger } from '../config/logger';
+import { evaluateAutomation } from './automation';
+import { maybeAutoReply } from './autoReply';
 import { decryptCredentials } from '../utils/crypto';
 
 export interface WhatsAppInboundEvent {
@@ -15,6 +17,15 @@ export interface WhatsAppInboundEvent {
   media?: { id: string; mimeType?: string; filename?: string; caption?: string };
   /** Emoji reaction to an earlier message ('' emoji = reaction removed). */
   reaction?: { mid: string; emoji: string };
+}
+
+export interface WhatsAppCallEvent {
+  phoneNumberId: string;
+  callId: string;
+  from: string;
+  status: string;
+  direction: string;
+  timestamp: number;
 }
 
 export interface WhatsAppStatusEvent {
@@ -49,6 +60,14 @@ interface WhatsAppChange {
       status?: string;
       timestamp?: string;
       recipient_id?: string;
+    }>;
+    calls?: Array<{
+      id?: string;
+      from?: string;
+      to?: string;
+      status?: string;
+      direction?: string;
+      timestamp?: string;
     }>;
   };
 }
@@ -94,6 +113,35 @@ export function parseWhatsAppWebhookEvents(payload: unknown): WhatsAppInboundEve
           messageType: m.type ?? 'text',
           ...(mediaObj?.id ? { media: { id: mediaObj.id, mimeType: mediaObj.mime_type, filename: (m.document as { filename?: string } | undefined)?.filename, caption: (mediaObj as { caption?: string }).caption } } : {}),
           ...(m.type === 'reaction' && m.reaction?.message_id ? { reaction: { mid: m.reaction.message_id, emoji: m.reaction.emoji ?? '' } } : {}),
+        });
+      }
+    }
+  }
+  return out;
+}
+
+/** Parse WhatsApp calling webhooks (field=calls): call state transitions
+ *  (ringing → ongoing → ended/rejected) for inbound + outbound calls. */
+export function parseWhatsAppCallEvents(payload: unknown): WhatsAppCallEvent[] {
+  if (!payload || typeof payload !== 'object') return [];
+  const body = payload as { object?: string; entry?: Array<{ changes?: WhatsAppChange[] }> };
+  if (body.object !== 'whatsapp' && body.object !== 'whatsapp_business_account') return [];
+  const out: WhatsAppCallEvent[] = [];
+  for (const entry of body.entry ?? []) {
+    for (const change of entry.changes ?? []) {
+      if (change.field && change.field !== 'calls') continue;
+      const value = change.value;
+      const phoneNumberId = value?.metadata?.phone_number_id;
+      if (!phoneNumberId || !Array.isArray(value?.calls)) continue;
+      for (const c of value.calls) {
+        if (!c.id || !c.from) continue;
+        out.push({
+          phoneNumberId,
+          callId: c.id,
+          from: c.from,
+          status: c.status ?? 'ringing',
+          direction: c.direction ?? 'user_initiated',
+          timestamp: c.timestamp ? Number(c.timestamp) * 1000 : Date.now(),
         });
       }
     }
@@ -282,6 +330,11 @@ export async function ingestWhatsAppEvent(
     ],
   );
   const messageId = inserted.rows[0].id;
+  void evaluateAutomation(pg as unknown as import('pg').Pool, {
+    conversationId, accountId: channel.account_id, workspaceId: channel.workspace_id,
+    channelId: channel.id, body: event.text,
+  }).catch(() => undefined);
+  void maybeAutoReply(pg as unknown as import('pg').Pool, undefined, { conversationId, accountId: channel.account_id, workspaceId: channel.workspace_id, channelId: channel.id }).catch(() => undefined);
 
   await pg.query(
     'UPDATE conversations SET last_message_at = $2, updated_at = NOW() WHERE id = $1',
@@ -308,3 +361,99 @@ export async function ingestWhatsAppEvent(
   }
   return { conversationId, messageId, created: true };
 }
+
+
+/** Ingest a WhatsApp call state event: ringing creates the call message,
+ *  later transitions update its metadata (single row per call). */
+export async function ingestWhatsAppCallEvent(
+  pg: Pool,
+  redis: { publish: (channel: string, message: string) => Promise<unknown> } | undefined,
+  channel: WhatsAppChannelRow,
+  event: WhatsAppCallEvent,
+): Promise<{ conversationId: string; messageId: string; created: boolean }> {
+  const convoExternalId = `whatsapp:${event.phoneNumberId}:${event.from}`;
+  const existingConvo = await pg.query<{ id: string }>(
+    'SELECT id FROM conversations WHERE channel_id = $1 AND external_id = $2 LIMIT 1',
+    [channel.id, convoExternalId],
+  );
+  let conversationId = existingConvo.rows[0]?.id;
+  if (!conversationId) {
+    const created = await pg.query<{ id: string }>(
+      `INSERT INTO conversations (
+         channel_id, external_id, subject, status, priority,
+         participant_data, last_message_at, account_id, workspace_id
+       ) VALUES ($1, $2, $3, 'open', 'normal', $4, to_timestamp($5), $6, $7)
+       RETURNING id`,
+      [
+        channel.id,
+        convoExternalId,
+        `WhatsApp — ${event.from}`.slice(0, 500),
+        JSON.stringify({ name: event.from, phone: event.from, providerId: event.from, whatsapp: true }),
+        Math.floor(event.timestamp / 1000),
+        channel.account_id,
+        channel.workspace_id,
+      ],
+    );
+    conversationId = created.rows[0].id;
+  }
+
+  const callExternalId = `call:${event.callId}`;
+  const labelFor = (status: string): string => {
+    if (status === 'ringing') return 'Incoming voice call';
+    if (status === 'ongoing' || status === 'connected') return 'Voice call in progress';
+    if (status === 'rejected') return 'Voice call rejected';
+    return 'Voice call ended';
+  };
+  const callMeta = { callId: event.callId, status: event.status, direction: event.direction, from: event.from };
+  const existingMsg = await pg.query<{ id: string; metadata: Record<string, unknown> }>(
+    'SELECT id, metadata FROM messages WHERE conversation_id = $1 AND external_id = $2 LIMIT 1',
+    [conversationId, callExternalId],
+  );
+  const createdAt = new Date(event.timestamp).toISOString();
+  let messageId: string;
+  let created: boolean;
+  if (existingMsg.rows[0]) {
+    messageId = existingMsg.rows[0].id;
+    created = false;
+    const meta = { ...(existingMsg.rows[0].metadata ?? {}), call: callMeta };
+    await pg.query('UPDATE messages SET metadata = $2, body = $3 WHERE id = $1', [
+      messageId,
+      meta,
+      `📞 ${labelFor(event.status)}`,
+    ]);
+  } else {
+    const inserted = await pg.query<{ id: string }>(
+      `INSERT INTO messages (
+         conversation_id, external_id, direction, body, metadata, sender_data, workspace_id, created_at, delivered_at
+       ) VALUES ($1, $2, 'inbound', $3, $4, $5, $6, $7, $7)
+       RETURNING id`,
+      [
+        conversationId,
+        callExternalId,
+        `📞 ${labelFor(event.status)}`,
+        JSON.stringify({ call: callMeta }),
+        JSON.stringify({ name: event.from, type: 'contact' }),
+        channel.workspace_id,
+        createdAt,
+      ],
+    );
+    messageId = inserted.rows[0].id;
+    created = true;
+    await pg.query(
+      'UPDATE conversations SET last_message_at = $2, updated_at = NOW() WHERE id = $1',
+      [conversationId, createdAt],
+    );
+  }
+
+  if (redis) {
+    const evt = created
+      ? JSON.stringify({ type: 'new_message', message: { id: messageId, conversation_id: conversationId, direction: 'inbound', body: `📞 ${labelFor(event.status)}`, metadata: { call: callMeta }, created_at: createdAt } })
+      : JSON.stringify({ type: 'message_updated', message: { id: messageId, conversation_id: conversationId, metadata: { call: callMeta } } });
+    await Promise.all([
+      redis.publish(`conversation:${conversationId}:messages`, evt).catch(() => undefined),
+      redis.publish(`account:${channel.account_id}:updates`, evt).catch(() => undefined),
+    ]);
+  }
+  return { conversationId, messageId, created };
+}
+

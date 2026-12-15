@@ -16,9 +16,11 @@ export interface InboxFilters {
   channels: string[];
   /** Selected statuses (incl. UI sentinels unassigned/assigned-me); empty array = all. */
   statuses: string[];
+  /** Selected label ids; empty array = all labels. */
+  labels: string[];
 }
 
-const EMPTY_FILTERS: InboxFilters = { search: '', channels: [], statuses: [] };
+const EMPTY_FILTERS: InboxFilters = { search: '', channels: [], statuses: [], labels: [] };
 
 /** Queue order mirrors the server: pinned first, then most recent activity. */
 function sortConversations(list: Conversation[]): Conversation[] {
@@ -40,11 +42,18 @@ export function useInbox(token: string | null) {
   const [messagesLoading, setMessagesLoading] = useState(false);
   const [filters, setFilters] = useState<InboxFilters>(EMPTY_FILTERS);
   const [labels, setLabels] = useState<Label[]>([]);
+  const [departments, setDepartments] = useState<Array<{ id: string; name: string }>>([]);
+  const [total, setTotal] = useState(0);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [team, setTeam] = useState<TeamMember[]>([]);
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [notifications, setNotifications] = useState<Message[]>([]);
   const filtersRef = useRef(filters);
   filtersRef.current = filters;
+  const conversationsRef = useRef(conversations);
+  conversationsRef.current = conversations;
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
 
   const fetchConversations = useCallback(async (overrides?: Partial<InboxFilters>) => {
     const f = { ...filtersRef.current, ...(overrides ?? {}) };
@@ -57,12 +66,14 @@ export function useInbox(token: string | null) {
         status: f.statuses.length ? f.statuses : undefined,
         // "assigned-me" is a UI sentinel resolved server-side to the current user.
         assigned_to: f.statuses.includes('assigned-me') && currentUserId ? currentUserId : undefined,
+        label: f.labels?.length ? f.labels : undefined,
         // Always query the native unified queue: archived=false is passed
         // explicitly so locally stored widget/email/WhatsApp conversations
         // are included alongside all other channels.
         archived: false,
       });
       setConversations(sortConversations(res.data));
+      setTotal(res.total ?? res.data.length);
       // After starting a new conversation from the compose dialog, auto-open it.
       const openHint = (() => {
         try {
@@ -87,17 +98,88 @@ export function useInbox(token: string | null) {
     }
   }, [currentUserId]);
 
+  const loadMoreConversations = useCallback(async () => {
+    if (loadingMore) return;
+    const f = filtersRef.current;
+    setLoadingMore(true);
+    try {
+      const res = await api.listConversations({
+        search: f.search || undefined,
+        channel_id: f.channels.length ? f.channels : undefined,
+        status: f.statuses.length ? f.statuses : undefined,
+        assigned_to: f.statuses.includes('assigned-me') && currentUserId ? currentUserId : undefined,
+        label: f.labels?.length ? f.labels : undefined,
+        archived: false,
+        limit: 50,
+        offset: conversationsRef.current.length,
+      });
+      setTotal(res.total ?? conversationsRef.current.length + res.data.length);
+      setConversations((prev) => {
+        const seen = new Set(prev.map((c) => c.id));
+        return sortConversations([...prev, ...res.data.filter((c) => !seen.has(c.id))]);
+      });
+    } catch { /* keep current page */ } finally {
+      setLoadingMore(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentUserId, loadingMore]);
+
+  /** Bulk-by-filter (Mixpost parity): apply to the whole filtered view. */
+  const bulkStatus = useCallback(async (action: 'read' | 'resolved') => {
+    const f = filtersRef.current;
+    const res = await api.bulkConversationStatus(action, {
+      search: f.search || undefined,
+      channel_id: f.channels.length ? f.channels : undefined,
+      status: f.statuses.length ? f.statuses : undefined,
+      assigned_to: f.statuses.includes('assigned-me') && currentUserId ? currentUserId : undefined,
+      label: f.labels?.length ? f.labels : undefined,
+    });
+    await fetchConversations();
+    return res.updated;
+  }, [currentUserId, fetchConversations]);
+
+  /** Load the previous page of messages (cursor = oldest loaded created_at). */
+  const loadEarlierMessages = useCallback(async (conversationId: string): Promise<number> => {
+    const oldest = messagesRef.current[0];
+    if (!oldest) return 0;
+    const res = await api.listMessages(conversationId, oldest.created_at);
+    const fresh = res.data.filter((m) => !messagesRef.current.some((x) => x.id === m.id));
+    if (fresh.length > 0) {
+      setMessages((prev) => [...fresh, ...prev]);
+    }
+    return fresh.length;
+  }, []);
+
+  const setMessageNeedsReply = useCallback(async (conversationId: string, messageId: string, needed: boolean) => {
+    await api.setMessageNeedsReply(conversationId, messageId, needed);
+    setMessages((prev) => prev.map((m) => (m.id === messageId
+      ? { ...m, metadata: { ...(m.metadata ?? {}), no_reply_needed: !needed } }
+      : m)));
+    void fetchConversations();
+  }, [fetchConversations]);
+
+  // Macro runs (and other cross-pane actions) ask for a queue refresh.
+  useEffect(() => {
+    const onRefetch = () => { void fetchConversations(); };
+    window.addEventListener('convox:refetch-conversations', onRefetch);
+    return () => window.removeEventListener('convox:refetch-conversations', onRefetch);
+  }, [fetchConversations]);
+
   // initial + refetch when filters change
   useEffect(() => {
     fetchConversations();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filters.search, filters.channels, filters.statuses, currentUserId]);
+  }, [filters.search, filters.channels, filters.statuses, filters.labels, currentUserId]);
 
   const loadMeta = useCallback(async () => {
     try {
       const [lbl, tm] = await Promise.all([api.listLabels(), api.listTeamMembers()]);
       setLabels(lbl.labels);
       setTeam(tm.members);
+      try {
+        const deps = await api.listDepartments();
+        setDepartments(deps.departments.map((d) => ({ id: d.id, name: d.name })));
+      } catch { /* departments optional */ }
     } catch {
       // meta load is non-fatal
     }
@@ -139,7 +221,7 @@ export function useInbox(token: string | null) {
       subject?: string;
       cc?: string;
       bcc?: string;
-      template?: { name: string; language?: string };
+      template?: { name: string; language?: string; components?: Array<Record<string, unknown>> };
     },
   ) => {
     if (!selectedId) return null;
@@ -185,7 +267,7 @@ export function useInbox(token: string | null) {
     try {
       const current = conversations.find((c) => c.id === id)?.is_pinned ?? false;
       const updated = await api.updateConversation(id, { is_pinned: !current });
-      setConversations((prev) => prev.map((c) => (c.id === id ? updated : c)));
+      setConversations((prev) => sortConversations(prev.map((c) => (c.id === id ? updated : c))));
     } catch (err: any) {
       setError(err?.message ?? 'Failed to toggle pin');
     }
@@ -333,6 +415,15 @@ export function useInbox(token: string | null) {
     assignLabel,
     removeLabel,
     fetchConversations,
+    refreshMessages: fetchMessages,
+    total,
+    hasMore: total > conversations.length,
+    loadMoreConversations,
+    loadingMore,
+    bulkStatus,
+    setMessageNeedsReply,
+    loadEarlierMessages,
+    departments,
     currentUserId,
     notifications,
     setNotifications,

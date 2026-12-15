@@ -23,7 +23,7 @@ import {
 } from '@astryxdesign/core';
 import { api, setToken } from '../../inbox/api';
 import type { Department, TeamMember } from '../../inbox/types';
-import { AddMemberDialog, DepartmentsPanel } from './DepartmentsPanel';
+import { AddMemberDialog, DepartmentsPanel, MemberRowActions } from './DepartmentsPanel';
 import './pages.css';
 
 const SECTIONS = [
@@ -149,7 +149,7 @@ function SettingsSection() {
     if (!ctx2d) throw new Error('Canvas unavailable');
     const side = Math.min(img.width, img.height);
     ctx2d.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, 256, 256);
-    setAvatar(canvas.toDataURL('image/png'));
+    setAvatar(canvas.toDataURL('image/jpeg', 0.82));
     setDirty(true);
     } catch (err: unknown) {
     toast({ body: err instanceof Error ? err.message : 'Avatar failed', type: 'error' });
@@ -309,7 +309,7 @@ function TeamSection() {
     ) : (
       <table className="ccx-webhooks__table" data-testid="ws-team-table">
         <thead>
-          <tr><th>Name</th><th>Email</th><th>Role</th><th>Departments</th><th>Can approve</th><th>Joined At</th></tr>
+          <tr><th>Name</th><th>Email</th><th>Role</th><th>Departments</th><th>Joined At</th><th>Actions</th></tr>
         </thead>
         <tbody>
           {members.map((m) => (
@@ -318,8 +318,8 @@ function TeamSection() {
               <td>{m.email}</td>
               <td><span className={`ccx-wssettings__role${m.role.includes('admin') ? ' ccx-wssettings__role--admin' : ''}`}>{m.role.includes('admin') ? 'Admin' : 'Agent'}</span></td>
               <td>{(m.departments ?? []).length > 0 ? m.departments!.map((d) => d.name).join(', ') : '—'}</td>
-              <td><span className={`ccx-wssettings__approve${m.role.includes('admin') ? '' : ' ccx-wssettings__approve--no'}`}>{m.role.includes('admin') ? 'Yes' : 'No'}</span></td>
               <td>{m.createdAt ? new Date(m.createdAt).toLocaleDateString() : '—'}</td>
+              <td><MemberRowActions member={m} isAdmin={isAdmin} isSelf={false} onChanged={() => void load()} /></td>
             </tr>
           ))}
         </tbody>
@@ -332,6 +332,7 @@ function TeamSection() {
         content={
           <LayoutContent>
             <div className="ccx-templates__editor">
+              <p className="ccx-channels__cred-desc">Invite: the person joins via email link and sets their own password. Use “Add user” (admins) to create the account instantly with a temporary password instead.</p>
               <TextInput label="Email" placeholder="Enter email address" value={inviteEmail} onChange={setInviteEmail} data-testid="ws-invite-email" />
               <label className="ccx-notifications__pref" data-testid="ws-invite-role-admin">
                 <input type="radio" name="invite-role" checked={inviteRole === 'admin'} onChange={() => setInviteRole('admin')} />
@@ -507,6 +508,7 @@ function UsageSection() {
     { label: 'Departments', used: limits.departments?.used ?? 0, limit: limits.departments?.limit ?? null, hint: 'Teams (shared inboxes) in this workspace.' },
     { label: 'Message templates', used: limits.templates?.used ?? 0, limit: limits.templates?.limit ?? null, hint: 'Saved message templates.' },
     { label: 'AI credits this month', used: limits.aiCredits?.used ?? 0, limit: limits.aiCredits?.limit ?? null, hint: 'AI assist calls used this calendar month.' },
+    { label: 'Attachment storage (MB)', used: limits.storageMb?.used ?? 0, limit: limits.storageMb?.limit ?? null, hint: 'Storage used by message attachments.' },
   ] : [];
 
   return (
@@ -527,7 +529,7 @@ function UsageSection() {
             <div className="ccx-usage__row" key={r.label} data-testid="ws-usage-row">
               <div className="ccx-usage__row-head">
                 <strong>{r.label}</strong>
-                <span>{r.used} / {r.limit == null ? '∞' : `${r.limit}${r.label.includes('hannels') ? ' channels' : r.label.includes('embers') ? ' members' : ' conversations'}`}</span>
+                <span>{r.used} / {r.limit == null ? '∞' : `${r.limit}${r.label.includes('hannels') ? ' channels' : r.label.includes('embers') ? ' members' : r.label.includes('torage') ? ' MB' : r.label.includes('epartments') ? ' teams' : r.label.includes('emplates') ? ' templates' : r.label.includes('AI credits') ? ' credits' : ' conversations'}`}</span>
               </div>
               <span className="ccx-channels__cred-desc">{r.hint}</span>
               <div className="ccx-usage__bar">

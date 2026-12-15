@@ -2,8 +2,8 @@
  * Notifications — workspace activity + per-channel notification preferences.
  *
  * The feed derives from real workspace data (latest conversations across
- * channels) so it shows actual activity, and the delivery preferences are
- * stored per browser until server-side persistence lands (honest UI note).
+ * channels) so it shows actual activity; preferences persist server-side
+ * per user (/api/auth/me/notification-prefs) with a browser seed fallback.
  */
 import { useCallback, useEffect, useState } from 'react';
 import { Button } from '@astryxdesign/core';
@@ -55,13 +55,25 @@ export function NotificationsPage(_props: NotificationsPageProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [prefs, setPrefs] = useState<Prefs>(readPrefs);
+  const [mentions, setMentions] = useState<Array<{ id: string; conversation_id: string; body: string | null; created_at: string; sender_name: string | null; conversation_subject: string | null; channel_platform: string | null }>>([]);
 
   const load = useCallback(async () => {
     setLoading(true);
+    // Server-persisted prefs win over the browser seed.
+    try {
+      const { prefs: serverPrefs } = await api.getNotificationPrefs();
+      if (serverPrefs && Object.keys(serverPrefs).length) {
+        setPrefs({ ...DEFAULT_PREFS, ...(serverPrefs as Partial<Prefs>) });
+      }
+    } catch { /* local seed remains */ }
     setError(null);
     try {
-      const page = await api.listConversations({ limit: 30 });
+      const [page, men] = await Promise.all([
+        api.listConversations({ limit: 30 }),
+        api.listMentions().catch(() => ({ mentions: [] })),
+      ]);
       setConversations(page.data ?? []);
+      setMentions(men.mentions ?? []);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to load activity');
     } finally {
@@ -82,6 +94,7 @@ export function NotificationsPage(_props: NotificationsPageProps) {
       } catch {
         // storage unavailable
       }
+      void api.saveNotificationPrefs(next as unknown as Record<string, boolean>).catch(() => {});
       return next;
     });
   };
@@ -105,6 +118,34 @@ export function NotificationsPage(_props: NotificationsPageProps) {
         </div>
       </div>
     <div className="ccx-notifications">
+      <section className="ccx-notifications__feed" data-testid="notifications-mentions">
+        <h2 className="ccx-templates__wa-title">Mentions ({mentions.length})</h2>
+        <p className="ccx-channels__cred-desc">Private notes where you or your team were @mentioned.</p>
+        {mentions.length === 0 ? (
+          <div className="ccx-channels__state" data-testid="notifications-mentions-empty">No mentions yet. Teammates can @mention you in private notes.</div>
+        ) : (
+          <div className="ccx-notifications__list">
+            {mentions.map((m) => (
+              <button
+                type="button"
+                key={m.id}
+                className="ccx-notifications__row ccx-notifications__row--button"
+                onClick={() => {
+                  try { sessionStorage.setItem('convox_open_conversation', m.conversation_id); } catch { /* ignore */ }
+                  window.location.hash = '#/inbox';
+                }}
+                data-testid={`notification-mention-${m.id}`}
+              >
+                <span className="ccx-status ccx-status--pending">@mention</span>
+                <span className="ccx-notifications__text">
+                  <strong>{m.sender_name || 'A teammate'}</strong> · {(m.body ?? '').slice(0, 120)}
+                </span>
+                <span className="ccx-notifications__time">{relTime(m.created_at)}</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </section>
       <section className="ccx-notifications__feed">
         <h2 className="ccx-templates__wa-title">Recent activity</h2>
         {loading ? (

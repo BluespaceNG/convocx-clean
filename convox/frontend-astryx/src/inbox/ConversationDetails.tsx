@@ -1,15 +1,17 @@
 // ConvoCX unified inbox — conversation details (CON-845).
 // Right pane: status, assignment, labels, and read-receipt info.
 
-import { Button, Divider, Selector } from '@astryxdesign/core';
+import { Button, Selector } from '@astryxdesign/core';
 import type { Conversation, Label, TeamMember } from './types';
 
 interface DetailsProps {
   conversation: Conversation | null;
   team: TeamMember[];
   labels: Label[];
+  departments?: Array<{ id: string; name: string }>;
   currentUserId: string | null;
   onAssign: (userId: string | null) => void;
+  onAssignTeam?: (teamId: string | null) => void;
   onPriorityChange?: (priority: 'low' | 'normal' | 'high' | 'urgent' | null) => void;
   onToggleLabel: (label: Label) => void;
 }
@@ -18,8 +20,10 @@ export function ConversationDetails({
   conversation,
   team,
   labels,
+  departments = [],
   currentUserId,
   onAssign,
+  onAssignTeam,
   onPriorityChange,
   onToggleLabel,
 }: DetailsProps) {
@@ -52,6 +56,23 @@ export function ConversationDetails({
           />
         </div>
         <div className="ccx-details__field">
+          <span className="k">Assigned Team</span>
+          <Selector
+            label="Assigned team"
+            isLabelHidden
+            placeholder="No team"
+            value={conversation.team_id ?? ''}
+            hasClear
+            onChange={(v) => onAssignTeam?.(v === '' ? null : v)}
+            options={[
+              { value: '', label: 'No team' },
+              ...departments.map((d) => ({ value: d.id, label: d.name })),
+            ]}
+            size="sm"
+            data-testid="details-team-select"
+          />
+        </div>
+        <div className="ccx-details__field">
           <span className="k">Priority</span>
           <Selector
             label="Priority"
@@ -70,19 +91,7 @@ export function ConversationDetails({
           />
         </div>
         <div className="ccx-details__field">
-          <span className="k">Unread</span>
-          <span className="v">{conversation.unread_count ?? 0}</span>
-        </div>
-        <div className="ccx-details__field">
-          <span className="k">Read</span>
-          <span className="v">{conversation.last_read_at ? 'Yes' : 'No'}</span>
-        </div>
-      </div>
-
-      <Divider />
-
-      <div className="ccx-details__section">
-        <h4>Conversation Labels</h4>
+          <span className="k">Labels</span>
         {labels.length === 0 ? (
           <div className="ccx-details__empty">No labels in this workspace yet.</div>
         ) : (
@@ -108,6 +117,17 @@ export function ConversationDetails({
           </div>
         )}
       </div>
+
+        <div className="ccx-details__field">
+          <span className="k">Unread</span>
+          <span className="v">{conversation.unread_count ?? 0}</span>
+        </div>
+        <div className="ccx-details__field">
+          <span className="k">Read</span>
+          <span className="v">{conversation.last_read_at ? 'Yes' : 'No'}</span>
+        </div>
+      </div>
+
     </div>
   );
 }

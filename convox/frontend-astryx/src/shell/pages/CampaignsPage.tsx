@@ -66,6 +66,7 @@ export function CampaignsPage(_props: CampaignsPageProps) {
   const [draftSegment, setDraftSegment] = useState('');
   const [draftTemplate, setDraftTemplate] = useState('');
   const [draftBody, setDraftBody] = useState('');
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [sendingId, setSendingId] = useState<string | null>(null);
 
@@ -96,6 +97,16 @@ export function CampaignsPage(_props: CampaignsPageProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const openEdit = (c: Campaign) => {
+    setEditingId(c.id);
+    setDraftName(c.name);
+    setDraftChannel(c.channel_id ?? '');
+    setDraftTemplate(c.template_id ?? '');
+    setDraftSegment(c.segment_label_id ?? '');
+    setDraftBody(c.body ?? '');
+    setCreateOpen(true);
+  };
+
   const create = async () => {
     if (!draftName.trim() || !draftChannel) {
       toast({ body: 'Campaign needs a name and a channel', type: 'error' });
@@ -103,22 +114,34 @@ export function CampaignsPage(_props: CampaignsPageProps) {
     }
     setSaving(true);
     try {
-      await api.createCampaign({
-        name: draftName.trim(),
-        channelId: draftChannel,
-        templateId: draftTemplate || undefined,
-        segmentLabelId: draftSegment || null,
-        body: draftTemplate ? undefined : draftBody.trim() || undefined,
-      });
-      toast({ body: 'Campaign created as a draft' });
+      if (editingId) {
+        await api.updateCampaign(editingId, {
+          name: draftName.trim(),
+          channelId: draftChannel,
+          templateId: draftTemplate || undefined,
+          segmentLabelId: draftSegment || null,
+          body: draftTemplate ? undefined : draftBody.trim() || undefined,
+        });
+        toast({ body: 'Draft campaign updated' });
+      } else {
+        await api.createCampaign({
+          name: draftName.trim(),
+          channelId: draftChannel,
+          templateId: draftTemplate || undefined,
+          segmentLabelId: draftSegment || null,
+          body: draftTemplate ? undefined : draftBody.trim() || undefined,
+        });
+        toast({ body: 'Campaign created as a draft' });
+      }
       setCreateOpen(false);
+      setEditingId(null);
       setDraftName('');
       setDraftTemplate('');
       setDraftSegment('');
       setDraftBody('');
       void load();
     } catch (err: unknown) {
-      toast({ body: err instanceof Error ? err.message : 'Create failed', type: 'error' });
+      toast({ body: err instanceof Error ? err.message : 'Save failed', type: 'error' });
     } finally {
       setSaving(false);
     }
@@ -156,7 +179,7 @@ export function CampaignsPage(_props: CampaignsPageProps) {
         label="New campaign"
         icon={<MegaphoneIcon />}
         variant="primary"
-        onClick={() => setCreateOpen(true)}
+        onClick={() => { setEditingId(null); setCreateOpen(true); }}
         data-testid="campaigns-new"
       />
     </div>
@@ -195,6 +218,15 @@ export function CampaignsPage(_props: CampaignsPageProps) {
                   {c.sent}/{c.total} sent{c.failed ? ` · ${c.failed} failed` : ''}
                 </span>
               )}
+              {c.status === 'draft' && (
+                <Button
+                  label="Edit draft"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => openEdit(c)}
+                  data-testid={`campaigns-edit-${c.id}`}
+                />
+              )}
               <Button
                 label={c.status === 'sent' ? 'Send again' : `Send campaign`}
                 variant={c.status === 'sent' ? 'ghost' : 'primary'}
@@ -211,7 +243,7 @@ export function CampaignsPage(_props: CampaignsPageProps) {
 
     <Dialog isOpen={createOpen} onOpenChange={setCreateOpen} width={560}>
       <Layout
-        header={<DialogHeader title="New campaign" onOpenChange={setCreateOpen} />}
+        header={<DialogHeader title={editingId ? 'Edit draft campaign' : 'New campaign'} onOpenChange={(o) => { setCreateOpen(o); if (!o) setEditingId(null); }} />}
         content={
           <LayoutContent>
             <div className="ccx-templates__editor">

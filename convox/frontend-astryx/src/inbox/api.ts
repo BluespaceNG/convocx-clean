@@ -95,7 +95,9 @@ async function request<T>(
       }
     }
     throw new ApiError(
-      typeof body === 'object' && body && 'error' in body ? String(body.error) : `API error ${res.status}`,
+      res.status === 413
+        ? 'That image is too large to upload — please choose a smaller image.'
+        : typeof body === 'object' && body && 'error' in body ? String(body.error) : `API error ${res.status}`,
       res.status,
       body,
     );
@@ -167,6 +169,7 @@ export const api = {
     status?: ConversationStatus | string[];
     channel_id?: string | string[];
     assigned_to?: string;
+    label?: string | string[];
     inbox_id?: number;
     starred?: boolean;
     archived?: boolean;
@@ -182,6 +185,7 @@ export const api = {
       qs.set('channel_id', (Array.isArray(params.channel_id) ? params.channel_id : [params.channel_id]).join(','));
     }
     if (params?.assigned_to) qs.set('assigned_to', params.assigned_to);
+    if (params?.label) qs.set('label', (Array.isArray(params.label) ? params.label : [params.label]).join(','));
     if (params?.inbox_id != null) qs.set('inbox_id', String(params.inbox_id));
     if (params?.starred !== undefined) qs.set('starred', String(params.starred));
     if (params?.archived !== undefined) qs.set('archived', String(params.archived));
@@ -195,8 +199,29 @@ export const api = {
     return request<{ conversation: Conversation }>(`/api/conversations/${encodeURIComponent(id)}`);
   },
 
-  listMessages(id: string): Promise<PaginatedResponse<Message>> {
-    return request<PaginatedResponse<Message>>(`/api/conversations/${encodeURIComponent(id)}/messages`);
+  listMessages(id: string, before?: string): Promise<PaginatedResponse<Message>> {
+    return request<PaginatedResponse<Message>>(`/api/conversations/${encodeURIComponent(id)}/messages${before ? `?before=${encodeURIComponent(before)}` : ''}`);
+  },
+
+  /** Needs-reply triage toggle on an inbound message (Mixpost Engagement parity). */
+  setMessageNeedsReply(conversationId: string, messageId: string, needed: boolean): Promise<{ ok: boolean; noReplyNeeded: boolean }> {
+    return request(`/api/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/needs-reply`, {
+      method: 'POST',
+      body: JSON.stringify({ needed }),
+    });
+  },
+
+  /** Bulk-by-filter: mark every conversation matching the inbox filters. */
+  bulkConversationStatus(action: 'read' | 'resolved', filters: { search?: string; channel_id?: string[]; status?: string[]; assigned_to?: string; label?: string[] }): Promise<{ updated: number }> {
+    return request('/api/conversations/bulk-status', {
+      method: 'POST',
+      body: JSON.stringify({ action, filters }),
+    });
+  },
+
+  /** Private notes mentioning the current user (directly or via their teams). */
+  listMentions(): Promise<{ mentions: { id: string; conversation_id: string; body: string | null; created_at: string; sender_name: string | null; conversation_subject: string | null; channel_platform: string | null }[] }> {
+    return request('/api/conversations/mentions');
   },
 
   // Agent emoji reaction (Chatwoot parity): reacts on the provider + stores
@@ -223,7 +248,7 @@ export const api = {
     cc?: string;
     bcc?: string;
     /** WhatsApp: send via an approved template instead of free text. */
-    template?: { name: string; language?: string };
+    template?: { name: string; language?: string; components?: Array<Record<string, unknown>> };
   }): Promise<Message> {
     return request<Message>(`/api/conversations/${encodeURIComponent(id)}/messages`, {
       method: 'POST',
@@ -245,6 +270,18 @@ export const api = {
     return request<{ contacts: UnifiedContact[] }>(`/api/contacts${suffix}`);
   },
 
+  createContact(payload: { name: string; email?: string; phone?: string }): Promise<{ contact: UnifiedContact }> {
+    return request('/api/contacts', { method: 'POST', body: JSON.stringify(payload) });
+  },
+
+  getContact(id: string): Promise<{ contact: UnifiedContact & Record<string, unknown>; identities: ContactIdentity[]; conversations: ContactConversationRef[]; notes: ContactNote[] }> {
+    return request(`/api/contacts/${encodeURIComponent(id)}`);
+  },
+
+  listContactDuplicates(): Promise<{ duplicates: Array<{ matchOn: string; value: string; contacts: Array<{ id: string; name: string; email: string | null; phone: string | null; conversations: number }> }> }> {
+    return request('/api/contacts/duplicates');
+  },
+
   contactForConversation(id: string): Promise<{
     contact: UnifiedContact;
     identities: ContactIdentity[];
@@ -264,7 +301,7 @@ export const api = {
   updateContact(id: string, patch: {
     name?: string; email?: string | null; phone?: string | null;
     title?: string | null; company?: string | null; location?: string | null; avatarUrl?: string | null;
-    socialLinks?: { facebook?: string; twitter?: string; linkedin?: string; github?: string };
+    socialLinks?: { facebook?: string; twitter?: string; linkedin?: string; github?: string; instagram?: string };
   }): Promise<{ contact: UnifiedContact }> {
     return request(`/api/contacts/${encodeURIComponent(id)}`, {
       method: 'PATCH',
@@ -285,6 +322,23 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ body }),
     });
+  },
+
+  // ── Automations (inbound routing rules) ────────────────────────────
+  listAutomations(): Promise<{ rules: Array<{ id: string; name: string; enabled: boolean; channel_id: string | null; channel_name?: string | null; conditions: { keywords?: string[]; tone?: string | null }; actions: Array<Record<string, unknown>>; hits: number; last_matched_at: string | null }> }> {
+    return request('/api/automations');
+  },
+
+  createAutomation(payload: { name: string; enabled?: boolean; channelId?: string | null; conditions?: { keywords?: string[]; tone?: string | null }; actions: Array<Record<string, unknown>> }): Promise<{ rule: { id: string } }> {
+    return request('/api/automations', { method: 'POST', body: JSON.stringify(payload) });
+  },
+
+  updateAutomation(id: string, patch: { enabled?: boolean }): Promise<{ rule: { id: string } }> {
+    return request(`/api/automations/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) });
+  },
+
+  deleteAutomation(id: string): Promise<{ deleted: boolean }> {
+    return request(`/api/automations/${encodeURIComponent(id)}`, { method: 'DELETE' });
   },
 
   // ── Macros (one-click reply + actions) ────────────────────────────
@@ -314,6 +368,7 @@ export const api = {
     is_archived?: boolean;
     is_starred?: boolean;
     is_pinned?: boolean;
+    team_id?: string | null;
   }): Promise<Conversation> {
     return request<Conversation>(`/api/conversations/${encodeURIComponent(id)}`, {
       method: 'PATCH',
@@ -420,7 +475,7 @@ export const api = {
     return request<{ platforms: ChannelPlatform[] }>('/api/channels/platforms/list');
   },
 
-  createChannel(payload: { name: string; platform: string; credentials?: Record<string, unknown> }): Promise<{
+  createChannel(payload: { name: string; platform: string; credentials?: Record<string, unknown>; widgetConfig?: Record<string, unknown> }): Promise<{
     channel: Channel;
   }> {
     return request<{ channel: Channel }>('/api/channels', {
@@ -437,6 +492,7 @@ export const api = {
     recipient?: { name?: string; email?: string; phone?: string; externalId?: string };
     subject?: string;
     body: string;
+    template?: { name: string; language?: string; components?: Array<Record<string, unknown>> };
   }): Promise<{ conversation: { id: string; channel_id: string; channel_name?: string; channel_platform?: string }; messageId: string }> {
     return request('/api/conversations', {
       method: 'POST',
@@ -451,7 +507,7 @@ export const api = {
 
   updateChannel(
     id: string,
-    payload: { name?: string; credentials?: Record<string, unknown>; group?: string | null },
+    payload: { name?: string; credentials?: Record<string, unknown>; group?: string | null; widgetConfig?: Record<string, unknown>; autoReply?: { enabled: boolean; message: string } },
   ): Promise<{ channel: Channel }> {
     return request<{ channel: Channel }>(`/api/channels/${encodeURIComponent(id)}`, {
       method: 'PATCH',
@@ -531,6 +587,18 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     });
+  },
+
+  /** Admin member management: edit name/role, suspend or reactivate. */
+  updateTeamMember(id: string, patch: { displayName?: string; role?: 'admin' | 'agent'; status?: 'active' | 'suspended' }): Promise<{ member: TeamMember }> {
+    return request(`/api/teams/members/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
+  },
+
+  removeTeamMember(id: string): Promise<{ removed: boolean }> {
+    return request(`/api/teams/members/${encodeURIComponent(id)}`, { method: 'DELETE' });
   },
 
   /** Direct add: admin creates the agent account now (returns one-time temp password). */
@@ -745,6 +813,13 @@ export const api = {
     return request('/api/campaigns', { method: 'POST', body: JSON.stringify(payload) });
   },
 
+  updateCampaign(id: string, patch: { name?: string; channelId?: string; templateId?: string; segmentLabelId?: string | null; body?: string }): Promise<{ campaign: Campaign }> {
+    return request(`/api/campaigns/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
+  },
+
   sendCampaign(id: string): Promise<{ campaign: Campaign; errors?: string[] }> {
     return request(`/api/campaigns/${encodeURIComponent(id)}/send`, { method: 'POST', body: '{}' });
   },
@@ -883,6 +958,7 @@ export const api = {
     workspacesChart: { day: string; count: number }[];
     disconnectedChannels: number;
     warnings: string[];
+    attention?: Array<{ key: string; label: string; count: number; section: string }>;
   }> {
     return request('/api/enterprise/overview');
   },
@@ -918,10 +994,11 @@ export const api = {
     return request('/api/enterprise/users', { method: 'POST', body: JSON.stringify(payload) });
   },
 
-  enterpriseWorkspaces(params?: { q?: string; plan?: string; page?: number; perPage?: number }): Promise<{ workspaces: { id: string; name: string; plan: string; planStatus?: string; owner?: string | null; channels: number; createdAt: string }[]; total?: number; page?: number; perPage?: number }> {
+  enterpriseWorkspaces(params?: { q?: string; plan?: string; statusTab?: string; page?: number; perPage?: number }): Promise<{ workspaces: { id: string; name: string; plan: string; planStatus?: string; owner?: string | null; channels: number; createdAt: string }[]; total?: number; page?: number; perPage?: number; statusCounts?: { all: number; paying: number; active: number; trialing: number; past_due: number; canceled: number } }> {
     const qs = new URLSearchParams();
     if (params?.q) qs.set('q', params.q);
     if (params?.plan) qs.set('plan', params.plan);
+    if (params?.statusTab) qs.set('statusTab', params.statusTab);
     if (params?.page) qs.set('page', String(params.page));
     if (params?.perPage) qs.set('perPage', String(params.perPage));
     const s = qs.toString();
@@ -1003,8 +1080,38 @@ export const api = {
     return request(`/api/enterprise/workspaces/${encodeURIComponent(id)}`);
   },
 
-  enterpriseReceipts(): Promise<{ receipts: { id: string; invoiceNumber: string; workspace?: string | null; amount: number; tax: number; currency: string; billingDate: string }[] }> {
-    return request('/api/enterprise/receipts');
+  enterpriseReceipts(q?: string): Promise<{ receipts: { id: string; invoiceNumber: string; workspace?: string | null; amount: number; tax: number; currency: string; billingDate: string }[] }> {
+    return request(`/api/enterprise/receipts${q ? `?q=${encodeURIComponent(q)}` : ''}`);
+  },
+
+  /** Download a receipt PDF (authed fetch -> blob -> anchor download). */
+  async enterpriseReceiptPdf(id: string, invoiceNumber: string): Promise<void> {
+    const token = getToken();
+    const res = await fetch(`/api/enterprise/receipts/${encodeURIComponent(id)}/pdf`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) throw new ApiError('Failed to download receipt PDF', res.status);
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `receipt-${invoiceNumber}.pdf`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
+
+  // ── RBAC matrix (Admin Console) ──────────────────────────────────────
+  listRbacRoles(): Promise<{ roles: Array<{ key: string; name: string; description: string | null; scope: string; isSystem: boolean; permissions: Array<{ key: string; name: string; category: string; enabled: boolean }> }> }> {
+    return request('/api/rbac/roles');
+  },
+
+  setRbacPermission(roleKey: string, permissionKey: string, enabled: boolean): Promise<{ updated: boolean }> {
+    return request(`/api/rbac/roles/${encodeURIComponent(roleKey)}/permissions/${encodeURIComponent(permissionKey)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ enabled }),
+    });
   },
 
   enterpriseCreateReceipt(payload: { invoiceNumber: string; accountId?: string; planLabel?: string; amount: number; tax?: number; currency?: string; billingDate?: string }): Promise<{ receipt: { id: string } }> {
@@ -1015,15 +1122,15 @@ export const api = {
     return request(`/api/enterprise/receipts/${encodeURIComponent(id)}`, { method: 'DELETE' });
   },
 
-  enterprisePlans(): Promise<{ plans: { tier: string; name: string; monthly: string; yearly: string; currency: string; active: boolean; recommended: boolean; sort_order: number; limits?: { channels?: number | null; users?: number | null; conversationsPerDay?: number | null; departments?: number | null; templates?: number | null; aiCredits?: number | null; features?: string[] } | null; builtin?: boolean }[] }> {
+  enterprisePlans(): Promise<{ plans: { tier: string; name: string; monthly: string; yearly: string; currency: string; active: boolean; recommended: boolean; sort_order: number; limits?: { channels?: number | null; users?: number | null; conversationsPerDay?: number | null; departments?: number | null; templates?: number | null; aiCredits?: number | null; storageMb?: number | null; features?: string[] } | null; builtin?: boolean; monthly_discount_percent?: number | null; monthly_discount_code?: string | null; yearly_discount_percent?: number | null; yearly_discount_code?: string | null }[] }> {
     return request('/api/enterprise/plans');
   },
 
-  enterpriseUpsertPlan(payload: { tier: string; name: string; monthly?: number; yearly?: number; active?: boolean; recommended?: boolean; sortOrder?: number; limits?: { channels?: number | null; users?: number | null; conversationsPerDay?: number | null; departments?: number | null; templates?: number | null; aiCredits?: number | null; features?: string[] } }): Promise<{ plan: { tier: string } }> {
+  enterpriseUpsertPlan(payload: { tier: string; name: string; monthly?: number; yearly?: number; active?: boolean; recommended?: boolean; sortOrder?: number; limits?: { channels?: number | null; users?: number | null; conversationsPerDay?: number | null; departments?: number | null; templates?: number | null; aiCredits?: number | null; storageMb?: number | null; features?: string[] }; monthlyDiscountPercent?: number | null; monthlyDiscountCode?: string | null; yearlyDiscountPercent?: number | null; yearlyDiscountCode?: string | null }): Promise<{ plan: { tier: string } }> {
     return request('/api/enterprise/plans', { method: 'POST', body: JSON.stringify(payload) });
   },
 
-  enterpriseUpdatePlan(tier: string, patch: { active?: boolean; recommended?: boolean; monthly?: number; yearly?: number; limits?: { channels?: number | null; users?: number | null; conversationsPerDay?: number | null; departments?: number | null; templates?: number | null; aiCredits?: number | null; features?: string[] } }): Promise<{ updated: boolean }> {
+  enterpriseUpdatePlan(tier: string, patch: { active?: boolean; recommended?: boolean; monthly?: number; yearly?: number; limits?: { channels?: number | null; users?: number | null; conversationsPerDay?: number | null; departments?: number | null; templates?: number | null; aiCredits?: number | null; storageMb?: number | null; features?: string[] }; monthlyDiscountPercent?: number | null; monthlyDiscountCode?: string | null; yearlyDiscountPercent?: number | null; yearlyDiscountCode?: string | null }): Promise<{ updated: boolean }> {
     return request(`/api/enterprise/plans/${encodeURIComponent(tier)}`, {
       method: 'PATCH',
       body: JSON.stringify(patch),
@@ -1035,12 +1142,27 @@ export const api = {
     return request('/api/auth/me', { method: 'PATCH', body: JSON.stringify(payload) });
   },
 
+  getNotificationPrefs(): Promise<{ prefs: Record<string, boolean> }> {
+    return request('/api/auth/me/notification-prefs');
+  },
+
+  saveNotificationPrefs(prefs: Record<string, boolean>): Promise<{ prefs: Record<string, boolean> }> {
+    return request('/api/auth/me/notification-prefs', { method: 'PUT', body: JSON.stringify({ prefs }) });
+  },
+
   changePassword(payload: { currentPassword: string; newPassword: string }): Promise<{ changed: boolean }> {
     return request('/api/auth/change-password', { method: 'POST', body: JSON.stringify(payload) });
   },
 
   // ── Workspace management (rename / delete / switcher) ──────────────────
-  listWorkspaces(): Promise<{ workspaces: { id: string; name: string; role: string; current: boolean }[] }> {
+  switchWorkspace(accountId: string): Promise<{ token: string; workspace: { id: string; workspaceId: string | null; name: string } }> {
+    return request('/api/auth/workspaces/switch', {
+      method: 'POST',
+      body: JSON.stringify({ accountId }),
+    });
+  },
+
+  listWorkspaces(): Promise<{ workspaces: { id: string; workspaceId?: string | null; name: string; role: string; current: boolean }[] }> {
     return request('/api/auth/workspaces-managed');
   },
 
@@ -1105,6 +1227,21 @@ export const api = {
     deliveries: { id: string; event: string; status: string; response_code: number | null; response_body: string | null; error: string | null; attempt: number; payload: string | null; created_at: string }[];
   }> {
     return request(`/api/webhooks-out/${encodeURIComponent(id)}/deliveries${status ? `?status=${status}` : ''}`);
+  },
+
+  /** WhatsApp voice: initiate an outbound call on a connected channel. */
+  initiateWhatsAppCall(channelId: string, payload: { to: string; conversationId?: string }): Promise<{ callId: string | null; messageId: string | null }> {
+    return request(`/api/channels/oauth/whatsapp/${encodeURIComponent(channelId)}/calls`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  whatsappCallAction(channelId: string, payload: { callId: string; action: 'answer' | 'reject' | 'mute' | 'unmute' | 'terminate' }): Promise<{ ok: boolean }> {
+    return request(`/api/channels/oauth/whatsapp/${encodeURIComponent(channelId)}/calls/action`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
   },
 
   resendWebhookDelivery(webhookId: string, deliveryId: string): Promise<{ delivery: { id: string; status: string; response_code: number | null; created_at: string } }> {

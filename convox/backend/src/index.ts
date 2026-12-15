@@ -26,6 +26,7 @@ import { xOAuthRouter } from './routes/xOAuth';
 import { tiktokOAuthRouter } from './routes/tiktokOAuth';
 import { contactsRouter } from './routes/contacts';
 import { macrosRouter } from './routes/macros';
+import { automationsRouter } from './routes/automations';
 import { labelsRouter } from './routes/labels';
 import { webhooksRouter } from './routes/webhooks';
 import { widgetRouter } from './routes/widget';
@@ -131,6 +132,7 @@ app.use('/api/channels/oauth', xOAuthRouter);
 app.use('/api/channels/oauth', tiktokOAuthRouter);
 app.use('/api/contacts', contactsRouter);
 app.use('/api/macros', macrosRouter);
+app.use('/api/automations', automationsRouter);
 app.use('/api/channels', channelsRouter);
 app.use('/api/labels', labelsRouter);
 app.use('/api/webhooks', webhooksRouter);
@@ -267,6 +269,25 @@ async function start(): Promise<void> {
     }, 120_000);
     xPollTimer.unref?.();
 
+    // ── Telegram poller (Bot API has no usable webhook per-channel here) ──
+    let tgPollBusy = false;
+    const tgPollTimer = setInterval(() => {
+      if (tgPollBusy) return;
+      tgPollBusy = true;
+      void (async () => {
+        try {
+          const { pollAllTelegramChannels } = await import('./services/telegramIngest.js');
+          const r = await pollAllTelegramChannels(pgPool, redis);
+          if (r.newMessages > 0) logger.info(r, 'Telegram poll delivered new messages');
+        } catch (err) {
+          logger.error({ err }, 'Telegram poll failed');
+        } finally {
+          tgPollBusy = false;
+        }
+      })();
+    }, 30_000);
+    tgPollTimer.unref?.();
+
     let bskyPollBusy = false;
     const bskyPollTimer = setInterval(() => {
       if (bskyPollBusy) return;
@@ -327,6 +348,7 @@ async function start(): Promise<void> {
       clearInterval(borrowedPollTimer);
       clearInterval(xPollTimer);
       clearInterval(bskyPollTimer);
+      clearInterval(tgPollTimer);
       server.close();
       await redis.quit();
       await pgPool.end();

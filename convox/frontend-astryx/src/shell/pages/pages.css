@@ -2376,6 +2376,8 @@
   border-radius: var(--radius-md);
   background: var(--color-background-muted);
   max-width: 460px;
+  width: fit-content;
+  align-self: flex-start;
 }
 
 .ccx-wssettings__api-row code {
@@ -3209,4 +3211,172 @@
   .ccx-deliveries__list {
     max-height: 220px;
   }
+}
+
+/* Attention bar links (Enterprise dashboard) */
+.ccx-adminconsole__banner-link {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  cursor: pointer;
+  padding: 0;
+}
+
+/* Knowledge base rich-text editor */
+.ccx-kb__toolbar {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 6px;
+  flex-wrap: wrap;
+}
+
+.ccx-kb__tool {
+  border: 1px solid var(--color-border);
+  background: var(--color-background-card);
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 10px;
+  cursor: pointer;
+  color: var(--color-text-primary);
+  text-transform: capitalize;
+}
+
+.ccx-kb__editor {
+  min-height: 160px;
+  max-height: 320px;
+  overflow-y: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  font-size: 14px;
+  line-height: 1.55;
+  background: var(--color-background-card);
+  color: var(--color-text-primary);
+}
+
+.ccx-kb__editor:focus {
+  outline: 2px solid var(--color-primary-500);
+  outline-offset: 1px;
+}
+
+/* ── Mobile overhaul: contacts/services stack, tabs scroll ───────────── */
+@media (max-width: 900px) {
+  .ccx-contacts {
+    flex-direction: column;
+    height: auto;
+    min-height: 0;
+    overflow: visible;
+  }
+  .ccx-contacts > .ccx-page__header {
+    flex: none;
+    width: 100%;
+    box-sizing: border-box;
+  }
+  .ccx-contacts__list {
+    width: 100%;
+    max-height: 42vh;
+    border-inline-end: none;
+    border-bottom: 1px solid var(--color-border);
+  }
+  .ccx-contacts__detail {
+    flex: none;
+    overflow: visible;
+    min-height: 0;
+  }
+  .ccx-contacts .ccx-inbox__collapse {
+    display: none !important;
+  }
+
+  .ccx-services {
+    flex-direction: column;
+    height: auto;
+    min-height: 0;
+    overflow: visible;
+  }
+  .ccx-services > .ccx-page__header {
+    flex: none;
+    width: 100%;
+    box-sizing: border-box;
+  }
+  .ccx-services__nav {
+    width: 100%;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: row;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    border-inline-end: none;
+    border-bottom: 1px solid var(--color-border);
+    padding: 10px;
+    gap: 14px;
+    scrollbar-width: none;
+  }
+  .ccx-services__nav::-webkit-scrollbar {
+    display: none;
+  }
+  .ccx-services__group {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  .ccx-services__group + .ccx-services__group {
+    margin-top: 0;
+  }
+  .ccx-services__item {
+    white-space: nowrap;
+  }
+  .ccx-services__panel {
+    min-width: 0;
+  }
+
+  .ccx-templates__tabs {
+    max-width: 100%;
+    width: 100%;
+    box-sizing: border-box;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    scrollbar-width: none;
+  }
+  .ccx-templates__tabs::-webkit-scrollbar {
+    display: none;
+  }
+  .ccx-templates__tabs button {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+}
+
+/* ── Mobile nav wrap + API key row (key on top, button below) ────────── */
+@media (max-width: 900px) {
+  .ccx-wssettings > .ccx-wssettings__nav,
+  .ccx-adminconsole__body > .ccx-wssettings__nav {
+    flex-wrap: wrap;
+    overflow-x: visible;
+    overflow-y: visible;
+  }
+  .ccx-wssettings__nav .ccx-wssettings__group {
+    flex-wrap: wrap;
+  }
+}
+
+.ccx-wssettings__api-row {
+  flex-direction: column;
+  align-items: stretch;
+  width: 100%;
+  max-width: 520px;
+  align-self: flex-start;
+}
+
+.ccx-wssettings__api-row code {
+  flex: none;
+  overflow-wrap: anywhere;
+}
+
+.ccx-wssettings__api-row button {
+  align-self: flex-start;
 }

@@ -363,6 +363,65 @@ export async function uploadWhatsAppMedia(
   return { mediaId: json.id };
 }
 
+/** Initiate an outbound WhatsApp voice call (Calling API). Requires the
+ *  whatsapp_business_calling permission on the app + an eligible WABA;
+ *  Meta errors surface verbatim so the UI can explain them honestly. */
+export async function initiateWhatsAppCall(
+  phoneNumberId: string,
+  accessToken: string,
+  to: string,
+): Promise<{ callId?: string; error?: string; code?: number }> {
+  const url = buildWhatsAppGraphUrl(config.meta.apiVersion, `/${phoneNumberId}/calls`, {
+    access_token: accessToken,
+  });
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      messaging_product: 'whatsapp',
+      to,
+      actions: [{ action: 'connect' }],
+    }),
+    signal: AbortSignal.timeout(30_000),
+  });
+  const json = (await res.json().catch(() => ({}))) as {
+    id?: string; call_id?: string; error?: { message?: string; code?: number };
+  };
+  if (!res.ok || json.error?.message) {
+    return { error: json.error?.message || `WhatsApp call initiation failed: ${res.status}`, code: json.error?.code };
+  }
+  return { callId: json.call_id ?? json.id };
+}
+
+export type WhatsAppCallActionType = 'answer' | 'reject' | 'mute' | 'unmute' | 'terminate';
+
+/** Answer / reject / mute / terminate an existing WhatsApp call. */
+export async function whatsappCallAction(
+  phoneNumberId: string,
+  accessToken: string,
+  callId: string,
+  action: WhatsAppCallActionType,
+): Promise<{ ok: boolean; error?: string; code?: number }> {
+  const url = buildWhatsAppGraphUrl(config.meta.apiVersion, `/${phoneNumberId}/calls`, {
+    access_token: accessToken,
+  });
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      messaging_product: 'whatsapp',
+      call_id: callId,
+      actions: [{ action }],
+    }),
+    signal: AbortSignal.timeout(30_000),
+  });
+  const json = (await res.json().catch(() => ({}))) as { error?: { message?: string; code?: number } };
+  if (!res.ok || json.error?.message) {
+    return { ok: false, error: json.error?.message || `WhatsApp call action failed: ${res.status}`, code: json.error?.code };
+  }
+  return { ok: true };
+}
+
 const WA_MEDIA_TYPE: Record<string, string> = {
   image: 'image',
   audio: 'audio',

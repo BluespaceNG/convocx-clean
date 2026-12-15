@@ -65,6 +65,7 @@ export async function initializeTransaction(params: {
   plan: PlanTier;
   interval: BillingInterval;
   callbackUrl: string;
+  coupon?: string;
 }): Promise<{ url: string; reference: string }> {
   const planCode = getPlanCode(params.plan, params.interval);
 
@@ -75,6 +76,7 @@ export async function initializeTransaction(params: {
   const data = await paystackRequest<any>('POST', '/transaction/initialize', {
     email: params.userEmail,
     plan: planCode,
+    ...(params.coupon ? { coupon: params.coupon } : {}),
     metadata: {
       account_id: params.accountId,
       plan: params.plan,

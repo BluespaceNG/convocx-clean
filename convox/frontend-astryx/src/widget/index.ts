@@ -46,7 +46,8 @@ interface RenderCtx {
   el: WidgetElements;
   messages: MessageView[];
   conversationId: string | null;
-  visitor: { name?: string; email?: string; externalId?: string };
+  visitor: { name?: string; email?: string; phone?: string; externalId?: string };
+  preChat?: { enabled: boolean; fields: Array<{ key: 'name' | 'email' | 'phone'; label: string; required: boolean }> };
   opened: boolean;
   started: boolean;
   destroyed: boolean;
@@ -146,7 +147,9 @@ async function applyBranding(ctx: RenderCtx): Promise<void> {
     if (cfg.config.primaryColor) {
       (ctx.root.host as HTMLElement).style.setProperty('--ccx-primary', cfg.config.primaryColor);
     }
-    ctx.el.title.textContent = cfg.config.name || 'ConvoCX';
+    ctx.cfg.title = ctx.cfg.title || cfg.config.title || cfg.config.name;
+    ctx.preChat = cfg.config.preChat;
+    ctx.el.title.textContent = cfg.config.title || cfg.config.name || 'ConvoCX';
     ctx.el.sub.textContent = ctx.cfg.title || cfg.config.greeting || 'We typically reply in minutes';
   } catch {
     // Branding is best-effort; the default theme still renders.
@@ -184,18 +187,34 @@ function render(ctx: RenderCtx): void {
 }
 
 function renderPreChat(ctx: RenderCtx): void {
+  const preChat = ctx.preChat;
+  if (preChat && preChat.enabled === false) {
+    ctx.started = true;
+    renderThread(ctx);
+    ctx.el.composer.classList.remove('ccx-hidden');
+    return;
+  }
+  const fields = preChat?.fields?.length
+    ? preChat.fields
+    : [
+        { key: 'name' as const, label: 'Your name', required: false },
+        { key: 'email' as const, label: 'Email address', required: true },
+      ];
+  const inputFor = (key: 'name' | 'email' | 'phone') =>
+    key === 'email'
+      ? `<input class="ccx-input" id="ccx-email" type="email" autocomplete="email" placeholder="jane@example.com" />`
+      : key === 'phone'
+        ? `<input class="ccx-input" id="ccx-phone" type="tel" autocomplete="tel" placeholder="+234 ..." />`
+        : `<input class="ccx-input" id="ccx-name" type="text" autocomplete="name" placeholder="Jane Doe" />`;
   ctx.el.body.innerHTML = `
     <div class="ccx-form-title">Start a conversation</div>
     <div class="ccx-form-sub">Leave your details and we'll get back to you shortly.</div>
     <form class="ccx-prechat">
+      ${fields.map((f) => `
       <div class="ccx-field">
-        <label for="ccx-name">Your name</label>
-        <input class="ccx-input" id="ccx-name" type="text" autocomplete="name" placeholder="Jane Doe" />
-      </div>
-      <div class="ccx-field">
-        <label for="ccx-email">Email address</label>
-        <input class="ccx-input" id="ccx-email" type="email" autocomplete="email" placeholder="jane@example.com" />
-      </div>
+        <label for="ccx-${f.key}">${f.label}${f.required ? ' *' : ''}</label>
+        ${inputFor(f.key)}
+      </div>`).join('')}
       <button class="ccx-send" type="submit" style="width:100%">Start chat</button>
     </form>
   `;
@@ -203,13 +222,18 @@ function renderPreChat(ctx: RenderCtx): void {
   const form = ctx.el.body.querySelector('.ccx-prechat') as HTMLFormElement;
   form.addEventListener('submit', (e) => {
     e.preventDefault();
-    const name = (form.querySelector('#ccx-name') as HTMLInputElement).value.trim();
-    const email = (form.querySelector('#ccx-email') as HTMLInputElement).value.trim();
-    if (!email) {
-      renderFormError(ctx, 'Please enter your email address so we can reply to you.');
-      return;
+    const val = (key: string) => (form.querySelector(`#ccx-${key}`) as HTMLInputElement | null)?.value.trim() ?? '';
+    for (const f of fields) {
+      if (f.required && !val(f.key)) {
+        renderFormError(ctx, `Please enter your ${f.label.toLowerCase()} so we can reply to you.`);
+        return;
+      }
     }
-    ctx.visitor = { name: name || undefined, email };
+    ctx.visitor = {
+      name: val('name') || undefined,
+      email: val('email') || undefined,
+      phone: val('phone') || undefined,
+    };
     ctx.started = true;
     renderThread(ctx);
     ctx.el.composer.classList.remove('ccx-hidden');

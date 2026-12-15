@@ -15,6 +15,7 @@ export interface Conversation {
   channel_id: string | null;
   channel_name?: string;
   channel_platform?: string;
+  wa_window?: { within24h: boolean; lastInboundAt: string | null; hoursElapsed: number | null } | null;
   external_id: string | null;
   subject: string | null;
   status: ConversationStatus;
@@ -31,6 +32,10 @@ export interface Conversation {
   is_starred: boolean;
   is_pinned: boolean;
   unread_count?: number;
+  needs_reply_count?: number;
+  mention_unread_count?: number;
+  team_id?: string | null;
+  team_name?: string;
   last_read_at?: string | null;
   labels?: ConversationLabel[];
   created_at: string;
@@ -123,6 +128,7 @@ export interface TeamMember {
   email: string;
   displayName: string;
   role: string;
+  status?: string;
   avatarUrl: string | null;
   createdAt: string;
   departments?: { id: string; name: string }[];
@@ -243,13 +249,14 @@ export interface UnifiedContact {
   title?: string | null;
   company?: string | null;
   location?: string | null;
-  social?: { facebook?: string; twitter?: string; linkedin?: string; github?: string };
+  social?: { facebook?: string; twitter?: string; linkedin?: string; github?: string; instagram?: string };
 }
 
 export interface ContactIdentity {
   channel_id: string | null;
   source_id: string;
   provider: string;
+  handle?: string | null;
   channel_name?: string | null;
   channel_platform?: string | null;
 }

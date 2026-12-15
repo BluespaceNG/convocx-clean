@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, TextInput, useToast } from '@astryxdesign/core';
 import { api } from '../../inbox/api';
 import type { Department, TeamMember } from '../../inbox/types';
-import { AddMemberDialog, DepartmentsPanel } from './DepartmentsPanel';
+import { AddMemberDialog, DepartmentsPanel, MemberRowActions } from './DepartmentsPanel';
 import './pages.css';
 
 const stroke = (children: React.ReactNode, size = 20) => (
@@ -61,6 +61,7 @@ export function TeamsPage(_props: TeamsPageProps) {
   const [inviting, setInviting] = useState(false);
   const [departments, setDepartments] = useState<Department[]>([]);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [myEmail, setMyEmail] = useState('');
   const [addOpen, setAddOpen] = useState(false);
 
   const load = useCallback(async () => {
@@ -77,6 +78,7 @@ export function TeamsPage(_props: TeamsPageProps) {
       try {
         const acc = await api.getAccount();
         setIsAdmin(/admin|super/i.test(String(acc.account.role ?? '')));
+        setMyEmail(String((acc.account as { userEmail?: string }).userEmail ?? ''));
       } catch { /* backend enforces regardless */ }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to load team');
@@ -167,6 +169,7 @@ export function TeamsPage(_props: TeamsPageProps) {
               {(m.departments ?? []).length > 0 && (
                 <span className="ccx-channels__cred-desc" data-testid="teams-member-departments">{m.departments!.map((d) => d.name).join(', ')}</span>
               )}
+              <MemberRowActions member={m} isAdmin={isAdmin} isSelf={!!myEmail && m.email === myEmail} onChanged={() => void load()} />
             </div>
           ))}
           {visible.length === 0 && (
@@ -200,6 +203,7 @@ export function TeamsPage(_props: TeamsPageProps) {
           <button type="button" className="ccx-teams__invite-backdrop" aria-label="Close" onClick={() => { setInviteOpen(false); setInviteLink(''); }} />
           <div className="ccx-teams__invite-panel">
             <h3 className="ccx-teams__invite-title">Invite member</h3>
+            <p className="ccx-channels__cred-desc">Invite: the person joins via email link and sets their own password. Use “Add user” (admins) to create the account instantly with a temporary password instead.</p>
             <TextInput
               label="Email address"
               placeholder="teammate@company.com"

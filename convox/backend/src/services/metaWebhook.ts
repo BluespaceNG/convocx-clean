@@ -7,6 +7,8 @@
 import type { Pool } from 'pg';
 import type { RedisClientType } from 'redis';
 import { logger } from '../config/logger';
+import { evaluateAutomation } from './automation';
+import { maybeAutoReply } from './autoReply';
 import { config } from '../config';
 import { verifyMetaWebhookSignature, metaGraphUrl } from './metaGraph';
 import { decryptCredentials } from '../utils/crypto';
@@ -357,11 +359,24 @@ export async function ingestMetaEvent(
     ].map((p) => Promise.resolve(p).catch((e) => logger.error({ err: e }, 'Meta webhook Redis publish failed'))));
   }
 
+  void evaluateAutomation(pg, {
+    conversationId, accountId: channel.account_id, workspaceId: channel.workspace_id,
+    channelId: channel.id, body: event.text,
+  }).catch(() => undefined);
+  void maybeAutoReply(pg, undefined, { conversationId, accountId: channel.account_id, workspaceId: channel.workspace_id, channelId: channel.id }).catch(() => undefined);
+
   // Facebook only: fetch the human name for the PSID (Chatwoot parity — no
   // raw IDs in the UI). Fire-and-forget; IG has no public sender profile.
   if (event.object === 'page') {
     void enrichSenderProfile(pg, redis, channel, event).catch((e) =>
       logger.warn({ err: e, psid: event.senderId }, 'Sender profile enrichment failed'),
+    );
+  }
+  // Instagram: numeric IGSIDs are not linkable — best-effort fetch the
+  // public @username so the contact card can link to the profile.
+  if (event.object === 'instagram') {
+    void enrichInstagramSender(pg, redis, channel, event).catch((e) =>
+      logger.warn({ err: e, igsid: event.senderId }, 'Instagram sender enrichment failed'),
     );
   }
 
@@ -490,6 +505,69 @@ export async function enrichSenderProfile(
        SELECT ci.contact_id FROM contact_identities ci WHERE ci.source_id = $1
      ) AND (name IS NULL OR name = '' OR name = $1)`,
     [event.senderId, name, profile.profile_pic ?? null],
+  );
+}
+
+/** Best-effort Instagram sender enrichment: fetch username/name/avatar for
+ *  an IGSID and stamp participant_data.username (+ contact name/avatar when
+ *  still the raw numeric placeholder). Silent on any Graph failure — many
+ *  IGSIDs legitimately have no public profile access. */
+export async function enrichInstagramSender(
+  pg: Pool,
+  redis: RedisClientType | undefined,
+  channel: MetaChannelRow,
+  event: MetaMessagingEvent,
+): Promise<void> {
+  let pageToken: string | undefined;
+  try {
+    const decrypted = decryptCredentials(channel.credentials ?? {}) as Record<string, unknown>;
+    pageToken = typeof decrypted.pageAccessToken === 'string' ? decrypted.pageAccessToken : undefined;
+  } catch {
+    return;
+  }
+  if (!pageToken) return;
+  const url = metaGraphUrl(config.meta.apiVersion, `/${event.senderId}`, {
+    fields: 'username,name,profile_picture_url',
+    access_token: pageToken,
+  });
+  const res = await fetch(url).catch(() => null);
+  if (!res || !res.ok) return;
+  const profile = (await res.json().catch(() => null)) as
+    | { username?: string; name?: string; profile_picture_url?: string }
+    | null;
+  if (!profile?.username) return;
+
+  const convoExternalId = `meta:${event.pageId}:${event.senderId}`;
+  const convo = await pg.query<{ id: string; participant_data: Record<string, unknown> }>(
+    'SELECT id, participant_data FROM conversations WHERE channel_id = $1 AND external_id = $2 LIMIT 1',
+    [channel.id, convoExternalId],
+  );
+  if (convo.rows[0]) {
+    const participant = {
+      ...(convo.rows[0].participant_data ?? {}),
+      username: profile.username,
+      name: profile.name || profile.username,
+      source: 'instagram',
+    };
+    await pg.query(
+      'UPDATE conversations SET participant_data = $2 WHERE id = $1',
+      [convo.rows[0].id, participant],
+    );
+    if (redis) {
+      await redis.publish(`conversation:${convo.rows[0].id}:updates`, JSON.stringify({
+        type: 'conversation_updated',
+        conversation: { id: convo.rows[0].id, participant_data: participant },
+      })).catch(() => undefined);
+    }
+  }
+  await pg.query(
+    `UPDATE contacts SET
+       name = CASE WHEN name IS NULL OR name = '' OR name = $1 THEN $2 ELSE name END,
+       avatar_url = COALESCE(avatar_url, $3), updated_at = NOW()
+     WHERE id IN (
+       SELECT ci.contact_id FROM contact_identities ci WHERE ci.source_id = $1
+     )`,
+    [event.senderId, profile.name || profile.username, profile.profile_picture_url ?? null],
   );
 }
 

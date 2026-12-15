@@ -89,11 +89,14 @@ contactsRouter.get('/for-conversation/:id', async (req: AuthenticatedRequest, re
       return;
     }
     const [identRows, convoRows, noteRows] = await Promise.all([
-      pg.query<{ channel_id: string | null; source_id: string; provider: string; channel_name: string | null; channel_platform: string | null }>(
-        `SELECT ci.channel_id, ci.source_id, ci.provider, ch.name AS channel_name, ch.platform AS channel_platform
+      pg.query<{ channel_id: string | null; source_id: string; provider: string; channel_name: string | null; channel_platform: string | null; handle: string | null }>(
+        `SELECT ci.channel_id, ci.source_id, ci.provider, ch.name AS channel_name, ch.platform AS channel_platform,
+                (SELECT c.participant_data->>'username' FROM conversations c
+                 WHERE c.account_id = $2 AND c.channel_id = ci.channel_id
+                 ORDER BY c.last_message_at DESC NULLS LAST LIMIT 1) AS handle
          FROM contact_identities ci LEFT JOIN channels ch ON ch.id = ci.channel_id
          WHERE ci.contact_id = $1 ORDER BY ch.name NULLS LAST`,
-        [contact.id],
+        [contact.id, auth.accountId],
       ),
       pg.query<{ id: string; subject: string | null; channel_name: string | null; channel_platform: string | null; last_message_at: string | null; status: string }>(
         `SELECT c.id, c.subject, ch.name AS channel_name, ch.platform AS channel_platform, c.last_message_at, c.status
@@ -118,6 +121,124 @@ contactsRouter.get('/for-conversation/:id', async (req: AuthenticatedRequest, re
   } catch (err) {
     logger.error({ err }, 'Failed to resolve contact');
     res.status(500).json({ error: 'Failed to resolve contact' });
+  }
+});
+
+// GET /api/contacts/duplicates — possible duplicate people (same email or
+// phone across separate contact rows) with one-click merge targets.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+contactsRouter.get('/duplicates', async (req: AuthenticatedRequest, res: Response) => {
+  const auth = req.auth!;
+  const pg: Pool = req.app.locals.pg as Pool;
+  try {
+    const { rows } = await pg.query<{
+      match_on: string; match_value: string; id: string; name: string;
+      email: string | null; phone: string | null; conversations: number;
+    }>(
+      `WITH dupes AS (
+         SELECT 'email' AS match_on, lower(email) AS match_value FROM contacts
+         WHERE email IS NOT NULL AND email <> '' AND (workspace_id IS NOT DISTINCT FROM $2::uuid OR account_id = $1)
+         GROUP BY lower(email) HAVING COUNT(*) > 1
+         UNION ALL
+         SELECT 'phone', regexp_replace(phone, '\\D', '', 'g') FROM contacts
+         WHERE phone IS NOT NULL AND regexp_replace(phone, '\\D', '', 'g') <> ''
+           AND (workspace_id IS NOT DISTINCT FROM $2::uuid OR account_id = $1)
+         GROUP BY regexp_replace(phone, '\\D', '', 'g') HAVING COUNT(*) > 1
+       )
+       SELECT d.match_on, d.match_value, c.id, c.name, c.email, c.phone,
+              (SELECT COUNT(*)::int FROM conversations c2
+               WHERE c2.account_id = $1 AND EXISTS (
+                 SELECT 1 FROM contact_identities ci WHERE ci.contact_id = c.id AND ci.channel_id = c2.channel_id
+               )) AS conversations
+       FROM dupes d
+       JOIN contacts c ON (
+         (d.match_on = 'email' AND lower(c.email) = d.match_value) OR
+         (d.match_on = 'phone' AND regexp_replace(c.phone, '\\D', '', 'g') = d.match_value)
+       )
+       WHERE c.account_id = $1
+       ORDER BY d.match_on, d.match_value, c.created_at ASC
+       LIMIT 200`,
+      [auth.accountId, auth.workspaceId ?? null],
+    );
+    const groups = new Map<string, { matchOn: string; value: string; contacts: Array<{ id: string; name: string; email: string | null; phone: string | null; conversations: number }> }>();
+    for (const r of rows) {
+      const key = `${r.match_on}:${r.match_value}`;
+      const g = groups.get(key) ?? { matchOn: r.match_on, value: r.match_value, contacts: [] };
+      g.contacts.push({ id: r.id, name: r.name, email: r.email, phone: r.phone, conversations: r.conversations });
+      groups.set(key, g);
+    }
+    res.json({ duplicates: [...groups.values()].filter((g) => g.contacts.length > 1).slice(0, 20) });
+  } catch (err) {
+    logger.error({ err }, 'Failed to list duplicate contacts');
+    res.status(500).json({ error: 'Failed to list duplicates' });
+  }
+});
+
+// POST /api/contacts — create a CRM contact manually.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+contactsRouter.post('/', validate(z.object({
+  name: z.string().min(1).max(255),
+  email: z.string().email().max(320).optional(),
+  phone: z.string().max(60).optional(),
+})), async (req: AuthenticatedRequest, res: Response) => {
+  const auth = req.auth!;
+  const pg: Pool = req.app.locals.pg as Pool;
+  const { name, email, phone } = req.body as { name: string; email?: string; phone?: string };
+  try {
+    const { rows } = await pg.query(
+      `INSERT INTO contacts (account_id, workspace_id, name, email, phone)
+       VALUES ($1, $2, $3, $4, $5) RETURNING *`,
+      [auth.accountId, auth.workspaceId ?? null, name.trim().slice(0, 255), email?.toLowerCase().trim() || null, phone?.trim() || null],
+    );
+    res.status(201).json({ contact: rows[0] });
+  } catch (err) {
+    logger.error({ err }, 'Failed to create contact');
+    res.status(500).json({ error: 'Failed to create contact' });
+  }
+});
+
+// GET /api/contacts/:id — full CRM record (identities, conversations, notes).
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+contactsRouter.get('/:id', async (req: AuthenticatedRequest, res: Response) => {
+  const auth = req.auth!;
+  const pg: Pool = req.app.locals.pg as Pool;
+  try {
+    const own = await pg.query(
+      'SELECT * FROM contacts WHERE id = $1::uuid AND (workspace_id IS NOT DISTINCT FROM $3::uuid OR account_id = $2)',
+      [req.params.id, auth.accountId, auth.workspaceId ?? null],
+    );
+    if (!own.rows[0]) {
+      res.status(404).json({ error: 'Contact not found' });
+      return;
+    }
+    const [identRows, convoRows, noteRows] = await Promise.all([
+      pg.query<{ channel_id: string | null; source_id: string; provider: string; channel_name: string | null; channel_platform: string | null; handle: string | null }>(
+        `SELECT ci.channel_id, ci.source_id, ci.provider, ch.name AS channel_name, ch.platform AS channel_platform,
+                (SELECT c.participant_data->>'username' FROM conversations c
+                 WHERE c.account_id = $2 AND c.channel_id = ci.channel_id
+                 ORDER BY c.last_message_at DESC NULLS LAST LIMIT 1) AS handle
+         FROM contact_identities ci LEFT JOIN channels ch ON ch.id = ci.channel_id
+         WHERE ci.contact_id = $1 ORDER BY ch.name NULLS LAST`,
+        [req.params.id, auth.accountId],
+      ),
+      pg.query<{ id: string; subject: string | null; channel_name: string | null; channel_platform: string | null; last_message_at: string | null; status: string }>(
+        `SELECT c.id, c.subject, ch.name AS channel_name, ch.platform AS channel_platform, c.last_message_at, c.status
+         FROM conversations c LEFT JOIN channels ch ON ch.id = c.channel_id
+         WHERE c.account_id = $1 AND EXISTS (
+           SELECT 1 FROM contact_identities ci WHERE ci.contact_id = $3 AND ci.channel_id = c.channel_id
+         )
+         ORDER BY c.last_message_at DESC NULLS LAST LIMIT 20`,
+        [auth.accountId, auth.workspaceId ?? null, req.params.id],
+      ),
+      pg.query<{ id: string; body: string; author_id: string | null; created_at: string }>(
+        'SELECT id, body, author_id, created_at FROM contact_notes WHERE contact_id = $1 ORDER BY created_at DESC LIMIT 50',
+        [req.params.id],
+      ),
+    ]);
+    res.json({ contact: own.rows[0], identities: identRows.rows, conversations: convoRows.rows, notes: noteRows.rows });
+  } catch (err) {
+    logger.error({ err }, 'Failed to load contact');
+    res.status(500).json({ error: 'Failed to load contact' });
   }
 });
 
@@ -213,7 +334,7 @@ contactsRouter.get('/:id/notes', async (req: AuthenticatedRequest, res: Response
   const auth = req.auth!;
   const pg: Pool = req.app.locals.pg as Pool;
   try {
-    const own = await pg.query('SELECT 1 FROM contacts WHERE id = $1 AND workspace_id IS NOT DISTINCT FROM $3::uuid', [req.params.id, auth.accountId]);
+    const own = await pg.query('SELECT 1 FROM contacts WHERE id = $1::uuid AND (workspace_id IS NOT DISTINCT FROM $3::uuid OR account_id = $2::uuid)', [req.params.id, auth.accountId, auth.workspaceId ?? null]);
     if (!own.rows[0]) {
       res.status(404).json({ error: 'Contact not found' });
       return;
@@ -234,13 +355,13 @@ contactsRouter.post('/:id/notes', validate(noteSchema), async (req: Authenticate
   const auth = req.auth!;
   const pg: Pool = req.app.locals.pg as Pool;
   try {
-    const own = await pg.query('SELECT 1 FROM contacts WHERE id = $1 AND workspace_id IS NOT DISTINCT FROM $3::uuid', [req.params.id, auth.accountId]);
+    const own = await pg.query('SELECT 1 FROM contacts WHERE id = $1::uuid AND (workspace_id IS NOT DISTINCT FROM $3::uuid OR account_id = $2::uuid)', [req.params.id, auth.accountId, auth.workspaceId ?? null]);
     if (!own.rows[0]) {
       res.status(404).json({ error: 'Contact not found' });
       return;
     }
     const { rows } = await pg.query(
-      'INSERT INTO contact_notes (contact_id, author_id, body) VALUES ($1, $2, $3) RETURNING id, body, author_id, created_at',
+      'INSERT INTO contact_notes (contact_id, author_id, body) VALUES ($1::uuid, $2::uuid, $3) RETURNING id, body, author_id, created_at',
       [req.params.id, auth.userId, (req.body as { body: string }).body],
     );
     res.status(201).json({ note: rows[0] });
