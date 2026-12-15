@@ -959,6 +959,29 @@ export const api = {
     });
   },
 
+  oneClickAuthorize(provider: string, extra?: Record<string, unknown>): Promise<{ url: string }> {
+    return request(`/api/integrations/${encodeURIComponent(provider)}/authorize`, {
+      method: 'POST',
+      body: JSON.stringify(extra ?? {}),
+    });
+  },
+
+  testSlackIntegration(): Promise<{ ok: boolean; channel?: string }> {
+    return request('/api/integrations/slack/test', { method: 'POST', body: '{}' });
+  },
+
+  testOpenAiIntegration(): Promise<{ ok: boolean; models?: number }> {
+    return request('/api/integrations/openai/test', { method: 'POST', body: '{}' });
+  },
+
+  translateText(payload: { text: string; target?: string; source?: string }): Promise<{ translatedText: string; target: string }> {
+    return request('/api/integrations/google-translate/translate', { method: 'POST', body: JSON.stringify(payload) });
+  },
+
+  dialogflowDetect(payload: { text: string; sessionId?: string; language?: string }): Promise<{ fulfillmentText: string; intentName: string | null; confidence: number | null }> {
+    return request('/api/integrations/dialogflow/detect', { method: 'POST', body: JSON.stringify(payload) });
+  },
+
   shopifyAuthorize(shop: string): Promise<{ url: string; shop: string }> {
     return request('/api/integrations/shopify/authorize', {
       method: 'POST',

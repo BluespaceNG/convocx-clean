@@ -21,7 +21,7 @@ import { hasPermission } from '../middleware/permissions';
 import { AuthenticatedRequest } from '../middleware/types';
 import { config } from '../config';
 import { logger } from '../config/logger';
-import { encryptCredentials } from '../utils/crypto';
+import { encryptCredentials, decryptCredentials } from '../utils/crypto';
 import { getPlanLimits, hasPlanFeature } from '../services/planLimits';
 import {
   PROVIDER_FIELDS,
@@ -29,11 +29,19 @@ import {
   validateCredentials,
   getPlatformIntegrationConfig,
   shopifyOauthConfigured,
+  platformOauthConfigured,
   normalizeStoreUrl,
   buildWooAuthorizeUrl,
+  buildSlackAuthorizeUrl,
+  buildWordpressAuthorizeUrl,
+  buildZohoAuthorizeUrl,
+  zohoAccountsUrl,
 } from '../services/integrations';
+import { parseServiceAccountJson, exchangeServiceAccountToken, detectDialogflowIntent } from '../services/dialogflow';
+import { translateText } from '../services/googleTranslate';
 
 export const integrationsRouter: Router = Router();
+const encCreds = encryptCredentials;
 
 const SHOP_RE = /^[a-z0-9][a-z0-9-]*\.myshopify\.com$/;
 const SHOPIFY_SCOPES = 'read_orders,read_customers,read_fulfillments';
@@ -96,7 +104,7 @@ function publicConnection(req: AuthenticatedRequest, row: ConnectionRow) {
 // redirects the browser there with no Authorization header, and the signed
 // state JWT (verified in the handler) carries the workspace authz instead.
 integrationsRouter.use(((req: AuthenticatedRequest, res: Response, next: () => void) => {
-  if (req.path === '/shopify/callback' || req.path === '/woocommerce/callback') return next();
+  if (req.path.endsWith('/callback')) return next();
   return (authMiddleware(true) as unknown as (r: AuthenticatedRequest, s: Response, n: () => void) => void)(req, res, next);
 }) as never);
 
@@ -104,18 +112,28 @@ integrationsRouter.use(((req: AuthenticatedRequest, res: Response, next: () => v
 integrationsRouter.get('/', async (req: AuthenticatedRequest, res: Response) => {
   const pg = req.app.locals.pg as Pool;
   try {
-    const [{ rows }, shopifyCfg] = await Promise.all([
+    const [{ rows }, shopifyCfg, slackCfg, wpCfg, zohoCfg, translateCfg] = await Promise.all([
       pg.query<ConnectionRow>(
         'SELECT * FROM workspace_integrations WHERE account_id = $1 ORDER BY provider',
         [req.auth!.accountId],
       ),
       getPlatformIntegrationConfig(pg, 'shopify'),
+      getPlatformIntegrationConfig(pg, 'slack'),
+      getPlatformIntegrationConfig(pg, 'wordpress'),
+      getPlatformIntegrationConfig(pg, 'zoho-crm'),
+      getPlatformIntegrationConfig(pg, 'google-translate'),
     ]);
     const limits = await getPlanLimits(pg, req.auth!.plan.tier, req.auth!.accountId);
     res.json({
       providers: PROVIDER_FIELDS,
       connections: rows.map((r) => publicConnection(req, r)),
-      platformOauth: { shopify: shopifyOauthConfigured(shopifyCfg) },
+      platformOauth: {
+        shopify: shopifyOauthConfigured(shopifyCfg),
+        slack: platformOauthConfigured(slackCfg),
+        wordpress: platformOauthConfigured(wpCfg),
+        zoho: platformOauthConfigured(zohoCfg),
+        googleTranslate: Boolean((translateCfg as { apiKey?: string }).apiKey),
+      },
       planHasIntegrations: hasPlanFeature(limits, 'integrations'),
     });
   } catch (err) {
@@ -246,6 +264,345 @@ integrationsRouter.get('/:provider/events', async (req: AuthenticatedRequest, re
   } catch (err) {
     logger.error({ err }, 'Failed to list integration events');
     res.status(500).json({ error: 'Failed to list events' });
+  }
+});
+
+// ── Shared OAuth helpers (Slack / WordPress / Zoho) ───────────────────────
+
+interface OAuthStatePayload {
+  accountId: string;
+  workspaceId: string | null;
+  userId: string;
+  provider: string;
+  dataCenter?: string;
+  exp?: number;
+}
+
+function signOAuthState(payload: OAuthStatePayload): string {
+  return jwt.sign(payload, config.jwt.secret, { expiresIn: '10m' });
+}
+
+function verifyOAuthState(state: string): OAuthStatePayload | null {
+  try {
+    const p = jwt.verify(state, config.jwt.secret) as OAuthStatePayload;
+    return p.accountId && p.provider ? p : null;
+  } catch {
+    return null;
+  }
+}
+
+async function upsertConnection(
+  pg: Pool,
+  args: { accountId: string; workspaceId: string | null; provider: string; credentials: Record<string, unknown>; config: Record<string, unknown>; userId: string },
+): Promise<ConnectionRow> {
+  const { rows } = await pg.query<ConnectionRow>(
+    `INSERT INTO workspace_integrations (account_id, workspace_id, provider, status, credentials, config, connected_by)
+     VALUES ($1, $2, $3, 'connected', $4::jsonb, $5::jsonb, $6)
+     ON CONFLICT (account_id, provider) DO UPDATE
+       SET status = 'connected', credentials = $4::jsonb, config = $5::jsonb,
+           workspace_id = $2, connected_by = $6, updated_at = NOW()
+     RETURNING *`,
+    [args.accountId, args.workspaceId, args.provider, JSON.stringify(encCreds(args.credentials)), JSON.stringify(args.config), args.userId],
+  );
+  return rows[0];
+}
+
+async function loadConnection(pg: Pool, accountId: string, provider: string): Promise<ConnectionRow | null> {
+  const { rows } = await pg.query<ConnectionRow>(
+    'SELECT * FROM workspace_integrations WHERE account_id = $1 AND provider = $2 LIMIT 1',
+    [accountId, provider],
+  );
+  return rows[0] ?? null;
+}
+
+async function oneClickAuthorize(
+  req: AuthenticatedRequest,
+  res: Response,
+  provider: string,
+  build: (cfg: { oauthClientId: string }, state: string) => string,
+): Promise<void> {
+  if (!adminGate(req, res)) return;
+  if (!(await planAllowsIntegrations(req, res))) return;
+  const pg = req.app.locals.pg as Pool;
+  const cfg = await getPlatformIntegrationConfig(pg, provider);
+  if (!platformOauthConfigured(cfg)) {
+    res.status(503).json({
+      error: `One-click connect is not set up on this platform yet — a super admin registers the ${provider} app under Integrations → Platform OAuth apps.`,
+      code: 'ONE_CLICK_NOT_CONFIGURED',
+    });
+    return;
+  }
+  const state = signOAuthState({
+    accountId: req.auth!.accountId,
+    workspaceId: req.auth!.workspaceId ?? null,
+    userId: req.auth!.userId,
+    provider,
+  });
+  res.json({ url: build({ oauthClientId: cfg.oauthClientId! }, state) });
+}
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+integrationsRouter.post('/slack/authorize', async (req: AuthenticatedRequest, res: Response) => {
+  const host = req.get('host') ?? 'app.convocx.com';
+  return oneClickAuthorize(req, res, 'slack', (cfg, state) =>
+    buildSlackAuthorizeUrl(cfg.oauthClientId, `https://${host}/api/integrations/slack/callback`, state));
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+integrationsRouter.post('/wordpress/authorize', async (req: AuthenticatedRequest, res: Response) => {
+  const host = req.get('host') ?? 'app.convocx.com';
+  return oneClickAuthorize(req, res, 'wordpress', (cfg, state) =>
+    buildWordpressAuthorizeUrl(cfg.oauthClientId, `https://${host}/api/integrations/wordpress/callback`, state));
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+integrationsRouter.post('/zoho-crm/authorize', async (req: AuthenticatedRequest, res: Response) => {
+  const host = req.get('host') ?? 'app.convocx.com';
+  const dc = String((req.body as { dataCenter?: string } | undefined)?.dataCenter ?? 'com').toLowerCase();
+  // Re-sign per-request with dataCenter baked into state (oneClickAuthorize
+  // signs generically, so do the Zoho variant inline).
+  if (!adminGate(req, res)) return;
+  if (!(await planAllowsIntegrations(req, res))) return;
+  const pg = req.app.locals.pg as Pool;
+  const cfg = await getPlatformIntegrationConfig(pg, 'zoho-crm');
+  if (!platformOauthConfigured(cfg)) {
+    res.status(503).json({ error: 'One-click connect is not set up on this platform yet — a super admin registers the zoho-crm app under Integrations → Platform OAuth apps.', code: 'ONE_CLICK_NOT_CONFIGURED' });
+    return;
+  }
+  const state = signOAuthState({
+    accountId: req.auth!.accountId, workspaceId: req.auth!.workspaceId ?? null, userId: req.auth!.userId, provider: 'zoho-crm', dataCenter: dc,
+  });
+  res.json({ url: buildZohoAuthorizeUrl(dc, cfg.oauthClientId!, `https://${host}/api/integrations/zoho-crm/callback`, state) });
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+integrationsRouter.get('/slack/callback', async (req: AuthenticatedRequest, res: Response) => {
+  const pg = req.app.locals.pg as Pool;
+  const host = req.get('host') ?? 'app.convocx.com';
+  const finish = (suffix: string) => res.redirect(`https://${host}/#/integrations?${suffix}`);
+  try {
+    const { code, state } = req.query as Record<string, string | undefined>;
+    const parsed = state ? verifyOAuthState(state) : null;
+    if (!code || !parsed || parsed.provider !== 'slack') { finish('slack=error'); return; }
+    const cfg = await getPlatformIntegrationConfig(pg, 'slack');
+    if (!platformOauthConfigured(cfg)) { finish('slack=error'); return; }
+    const form = new URLSearchParams({
+      client_id: cfg.oauthClientId!, client_secret: cfg.oauthClientSecret!, code,
+      redirect_uri: `https://${host}/api/integrations/slack/callback`,
+    });
+    const tokenRes = await fetch('https://slack.com/api/oauth.v2.access', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: form,
+      signal: AbortSignal.timeout(20_000),
+    });
+    const tokenJson = (await tokenRes.json().catch(() => ({}))) as {
+      ok?: boolean; access_token?: string;
+      incoming_webhook?: { url?: string; channel?: string; channel_id?: string };
+      team?: { id?: string; name?: string };
+    };
+    if (!tokenRes.ok || !tokenJson.ok || !tokenJson.access_token) { finish('slack=error'); return; }
+    await upsertConnection(pg, {
+      accountId: parsed.accountId, workspaceId: parsed.workspaceId, provider: 'slack',
+      credentials: { accessToken: tokenJson.access_token, webhookUrl: tokenJson.incoming_webhook?.url ?? '' },
+      config: { teamName: tokenJson.team?.name ?? '', teamId: tokenJson.team?.id ?? '', channel: tokenJson.incoming_webhook?.channel ?? '', channelId: tokenJson.incoming_webhook?.channel_id ?? '' },
+      userId: parsed.userId,
+    });
+    finish('slack=connected');
+  } catch (err) {
+    logger.error({ err }, 'Slack OAuth callback failed');
+    finish('slack=error');
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+integrationsRouter.post('/slack/test', async (req: AuthenticatedRequest, res: Response) => {
+  if (!adminGate(req, res)) return;
+  const pg = req.app.locals.pg as Pool;
+  const conn = await loadConnection(pg, req.auth!.accountId, 'slack');
+  const creds = conn ? (decryptCredentials(conn.credentials ?? {}) as { webhookUrl?: string }) : {};
+  if (!conn || !creds.webhookUrl) {
+    res.status(404).json({ error: 'Slack is not connected for this workspace, or no incoming webhook was granted during install.' });
+    return;
+  }
+  try {
+    const r = await fetch(creds.webhookUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'ConvoCX is connected to this Slack channel ✓ New conversation notifications will land here.' }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!r.ok) throw new Error(`Slack webhook returned ${r.status}`);
+    res.json({ ok: true, channel: (conn.config as { channel?: string })?.channel ?? '' });
+  } catch (err) {
+    res.status(502).json({ error: err instanceof Error ? err.message : 'Slack test message failed' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+integrationsRouter.get('/wordpress/callback', async (req: AuthenticatedRequest, res: Response) => {
+  const pg = req.app.locals.pg as Pool;
+  const host = req.get('host') ?? 'app.convocx.com';
+  const finish = (suffix: string) => res.redirect(`https://${host}/#/integrations?${suffix}`);
+  try {
+    const { code, state } = req.query as Record<string, string | undefined>;
+    const parsed = state ? verifyOAuthState(state) : null;
+    if (!code || !parsed || parsed.provider !== 'wordpress') { finish('wordpress=error'); return; }
+    const cfg = await getPlatformIntegrationConfig(pg, 'wordpress');
+    if (!platformOauthConfigured(cfg)) { finish('wordpress=error'); return; }
+    const form = new URLSearchParams({
+      client_id: cfg.oauthClientId!, client_secret: cfg.oauthClientSecret!, code,
+      grant_type: 'authorization_code', redirect_uri: `https://${host}/api/integrations/wordpress/callback`,
+    });
+    const tokenRes = await fetch('https://public-api.wordpress.com/oauth2/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: form,
+      signal: AbortSignal.timeout(20_000),
+    });
+    const tokenJson = (await tokenRes.json().catch(() => ({}))) as { access_token?: string; blog_id?: number };
+    if (!tokenRes.ok || !tokenJson.access_token) { finish('wordpress=error'); return; }
+    let siteDomain = '';
+    let siteId = tokenJson.blog_id ? String(tokenJson.blog_id) : '';
+    try {
+      const sitesRes = await fetch('https://public-api.wordpress.com/wpcom/v2/me/sites', {
+        headers: { Authorization: `Bearer ${tokenJson.access_token}` },
+        signal: AbortSignal.timeout(15_000),
+      });
+      const sitesJson = (await sitesRes.json().catch(() => ({}))) as { sites?: Array<{ ID?: number; URL?: string }> };
+      const first = sitesJson.sites?.[0];
+      if (first) { siteId = siteId || String(first.ID ?? ''); siteDomain = first.URL ?? ''; }
+    } catch { /* site details best-effort */ }
+    await upsertConnection(pg, {
+      accountId: parsed.accountId, workspaceId: parsed.workspaceId, provider: 'wordpress',
+      credentials: { accessToken: tokenJson.access_token },
+      config: { siteId, siteDomain },
+      userId: parsed.userId,
+    });
+    finish('wordpress=connected');
+  } catch (err) {
+    logger.error({ err }, 'WordPress OAuth callback failed');
+    finish('wordpress=error');
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+integrationsRouter.get('/zoho-crm/callback', async (req: AuthenticatedRequest, res: Response) => {
+  const pg = req.app.locals.pg as Pool;
+  const host = req.get('host') ?? 'app.convocx.com';
+  const finish = (suffix: string) => res.redirect(`https://${host}/#/integrations?${suffix}`);
+  try {
+    const { code, state, location } = req.query as Record<string, string | undefined>;
+    const parsed = state ? verifyOAuthState(state) : null;
+    if (!code || !parsed || parsed.provider !== 'zoho-crm') { finish('zoho=error'); return; }
+    const cfg = await getPlatformIntegrationConfig(pg, 'zoho-crm');
+    if (!platformOauthConfigured(cfg)) { finish('zoho=error'); return; }
+    const dc = (location && location in { com: 1, eu: 1, in: 1, au: 1, jp: 1, ca: 1, cn: 1, sa: 1 }) ? location : (parsed.dataCenter || 'com');
+    const form = new URLSearchParams({
+      grant_type: 'authorization_code',
+      client_id: cfg.oauthClientId!, client_secret: cfg.oauthClientSecret!,
+      redirect_uri: `https://${host}/api/integrations/zoho-crm/callback`,
+      code,
+    });
+    const tokenRes = await fetch(`${zohoAccountsUrl(dc)}/oauth/v2/token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: form,
+      signal: AbortSignal.timeout(20_000),
+    });
+    const tokenJson = (await tokenRes.json().catch(() => ({}))) as { access_token?: string; refresh_token?: string; api_domain?: string };
+    if (!tokenRes.ok || !tokenJson.access_token) { finish('zoho=error'); return; }
+    await upsertConnection(pg, {
+      accountId: parsed.accountId, workspaceId: parsed.workspaceId, provider: 'zoho-crm',
+      credentials: { accessToken: tokenJson.access_token, refreshToken: tokenJson.refresh_token ?? '', apiDomain: tokenJson.api_domain ?? '' },
+      config: { dataCenter: dc },
+      userId: parsed.userId,
+    });
+    finish('zoho=connected');
+  } catch (err) {
+    logger.error({ err }, 'Zoho OAuth callback failed');
+    finish('zoho=error');
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+integrationsRouter.post('/openai/test', async (req: AuthenticatedRequest, res: Response) => {
+  if (!adminGate(req, res)) return;
+  const pg = req.app.locals.pg as Pool;
+  const conn = await loadConnection(pg, req.auth!.accountId, 'openai');
+  const fromWorkspace = conn ? (decryptCredentials(conn.credentials ?? {}) as { apiKey?: string }).apiKey : undefined;
+  const platformCfg = await getPlatformIntegrationConfig(pg, 'openai').catch(() => ({} as { apiKey?: string }));
+  const apiKey = fromWorkspace || (platformCfg as { apiKey?: string }).apiKey || '';
+  if (!apiKey) {
+    res.status(404).json({ error: 'No OpenAI API key configured for this workspace yet.' });
+    return;
+  }
+  try {
+    const r = await fetch('https://api.openai.com/v1/models', {
+      headers: { Authorization: `Bearer ${apiKey}` },
+      signal: AbortSignal.timeout(15_000),
+    });
+    const j = (await r.json().catch(() => ({}))) as { data?: unknown[]; error?: { message?: string } };
+    if (!r.ok) throw new Error(j.error?.message || `OpenAI returned ${r.status}`);
+    res.json({ ok: true, models: Array.isArray(j.data) ? j.data.length : 0 });
+  } catch (err) {
+    res.status(502).json({ error: err instanceof Error ? err.message : 'OpenAI test failed' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+integrationsRouter.post('/google-translate/translate', async (req: AuthenticatedRequest, res: Response) => {
+  const pg = req.app.locals.pg as Pool;
+  const conn = await loadConnection(pg, req.auth!.accountId, 'google-translate');
+  if (!conn) {
+    res.status(404).json({ error: 'Google Translate is not enabled for this workspace — connect it in Integrations first.' });
+    return;
+  }
+  const cfg = await getPlatformIntegrationConfig(pg, 'google-translate');
+  const apiKey = (cfg as { apiKey?: string }).apiKey || '';
+  if (!apiKey) {
+    res.status(503).json({ error: 'Google Translate is not configured on this platform yet (super admin API key missing).', code: 'TRANSLATE_NOT_CONFIGURED' });
+    return;
+  }
+  const body = (req.body ?? {}) as { text?: string; target?: string; source?: string };
+  const text = String(body.text ?? '').slice(0, 5000);
+  if (!text) {
+    res.status(422).json({ error: 'text is required' });
+    return;
+  }
+  const target = String(body.target || (conn.config as { targetLanguage?: string })?.targetLanguage || 'en').slice(0, 10);
+  try {
+    const translated = await translateText(apiKey, text, target, body.source);
+    res.json({ translatedText: translated, target });
+  } catch (err) {
+    res.status(502).json({ error: err instanceof Error ? err.message : 'Translation failed' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+integrationsRouter.post('/dialogflow/detect', async (req: AuthenticatedRequest, res: Response) => {
+  const pg = req.app.locals.pg as Pool;
+  const conn = await loadConnection(pg, req.auth!.accountId, 'dialogflow');
+  if (!conn) {
+    res.status(404).json({ error: 'Dialogflow is not connected for this workspace.' });
+    return;
+  }
+  const creds = decryptCredentials(conn.credentials ?? {}) as { projectId?: string; serviceAccountJson?: string; language?: string };
+  const configLanguage = String((conn.config as { language?: string })?.language || creds.language || 'en');
+  const body = (req.body ?? {}) as { text?: string; sessionId?: string; language?: string };
+  const text = String(body.text ?? '').slice(0, 2000);
+  if (!text || !creds.projectId || !creds.serviceAccountJson) {
+    res.status(422).json({ error: 'text, projectId and service account are required' });
+    return;
+  }
+  try {
+    const sa = parseServiceAccountJson(creds.serviceAccountJson);
+    const accessToken = await exchangeServiceAccountToken(sa);
+    const sessionId = String(body.sessionId || `convocx-${req.auth!.userId}`).replace(/[^a-zA-Z0-9-_]/g, '-').slice(0, 100);
+    const result = await detectDialogflowIntent(creds.projectId, sessionId, text, accessToken, String(body.language || configLanguage));
+    res.json(result);
+  } catch (err) {
+    res.status(502).json({ error: err instanceof Error ? err.message : 'Dialogflow detect failed' });
   }
 });
 
