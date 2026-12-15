@@ -117,7 +117,7 @@ export const NAV_SECTIONS: ShellNavSection[] = [
       { name: 'automations', label: 'Automations', href: '#/automations', icon: NAV_ICONS.knowledge, adminOnly: true },
       { name: 'brandvoice', label: 'Brand Voice', href: '#/brandvoice', icon: NAV_ICONS.brandvoice, adminOnly: true },
       { name: 'webhooks', label: 'Webhooks', href: '#/webhooks', icon: NAV_ICONS.webhooks, adminOnly: true },
-      { name: 'integrations', label: 'Integrations', href: '#/integrations', icon: NAV_ICONS.integrations, superAdminOnly: true },
+      { name: 'integrations', label: 'Integrations', href: '#/integrations', icon: NAV_ICONS.integrations, adminOnly: true },
     ],
   },
   {

@@ -311,8 +311,8 @@ describe('ConvoCX app shell (CON-853)', () => {
     render(<AuthenticatedHarness />);
     await waitFor(() => expect(screen.getByTestId('shell-profile-menu')).toBeTruthy(), { timeout: 3000 });
     fireEvent.click(screen.getByTestId('shell-profile-menu'));
-    // Integrations is a super-admin surface (platform-level config) — hidden here.
-    expect(screen.queryByRole('menuitem', { name: 'Integrations' })).toBeNull();
+    // Integrations are per-workspace (workspace admins connect their own apps).
+    expect(await screen.findByRole('menuitem', { name: 'Integrations' })).toBeTruthy();
     expect(screen.getByRole('menuitem', { name: 'My Settings' })).toBeTruthy();
     expect(screen.getByRole('menuitem', { name: 'API' })).toBeTruthy();
     // Admin Console is gated to platform super admins (not workspace admins)

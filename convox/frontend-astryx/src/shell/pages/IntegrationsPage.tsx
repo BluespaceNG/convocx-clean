@@ -1,15 +1,20 @@
 /**
- * Integrations (distinct from Channels).
+ * Integrations — per-workspace connections to business tools.
  *
  * Channels = conversations in/out (WhatsApp, email, …). Integrations =
- * third-party business tools that push events INTO ConvoCX: e-commerce
- * stores (WooCommerce, Shopify), Nigerian/African payment providers
- * (Paystack, Flutterwave, Monnify) and custom webhooks.
+ * the workspace's OWN business apps (Shopify, WooCommerce, Paystack, …):
+ * each workspace connects its own store/account (workspace admins only,
+ * gated by the plan's `integrations` feature — Growth and above). Tokens
+ * are stored server-side per workspace, encrypted, and order/payment
+ * events land on the matching ConvoCX contact (matched by email/phone).
  *
- * Config persists server-side via admin platform settings under
- * `integration.<id>.*`. Each provider gets a real webhook endpoint on the
- * backend (/api/webhooks/integrations/<id>) whose deliveries are logged and
- * shown here, so connections can be verified against live traffic.
+ * One-click where the provider offers merchant OAuth: the PLATFORM Shopify
+ * app is registered ONCE by a super admin (section below, stored in
+ * platform_settings); each workspace then connects its store with one
+ * click and gets its own token. Providers without merchant OAuth
+ * (Paystack/Flutterwave keys, self-hosted WooCommerce key pairs) use the
+ * guided credential form — still per-workspace, and WooCommerce/Shopify
+ * webhooks are registered automatically where their APIs allow it.
  */
 import { useCallback, useEffect, useState } from 'react';
 import {
@@ -22,6 +27,8 @@ import {
   useToast,
 } from '@astryxdesign/core';
 import { api } from '../../inbox/api';
+import { useAuth } from '../../inbox/auth';
+import { isSuperAdminRole } from '../navigation';
 import './pages.css';
 
 interface IntegrationDef {
@@ -29,9 +36,9 @@ interface IntegrationDef {
   name: string;
   group: string;
   description: string;
-  webhook: boolean;
   fields: { key: string; label: string; type?: 'text' | 'password' }[];
   recommended?: boolean;
+  oneClickNote?: string;
 }
 
 const INTEGRATIONS: IntegrationDef[] = [
@@ -39,32 +46,31 @@ const INTEGRATIONS: IntegrationDef[] = [
     id: 'woocommerce',
     name: 'WooCommerce',
     group: 'E-commerce',
-    description: 'Orders, refunds and customer updates from your WooCommerce store — the most common store platform in Nigeria.',
-    webhook: true,
+    description: 'Orders, refunds and customer updates from your WooCommerce store — events land on the matching ConvoCX contact. We register the webhooks with your store automatically.',
     fields: [
       { key: 'storeUrl', label: 'Store URL', type: 'text' },
       { key: 'consumerKey', label: 'Consumer key', type: 'text' },
       { key: 'consumerSecret', label: 'Consumer secret', type: 'password' },
     ],
     recommended: true,
+    oneClickNote: 'Self-hosted WooCommerce issues API keys per site (WordPress admin → WooCommerce → Settings → Advanced → REST API) — paste them here once and we wire the webhooks up.',
   },
   {
     id: 'shopify',
     name: 'Shopify',
     group: 'E-commerce',
-    description: 'Order events and customer data from a Shopify store.',
-    webhook: true,
+    description: 'Order events and customer data from your Shopify store, matched to contacts by email/phone.',
     fields: [
-      { key: 'storeDomain', label: 'Store domain', type: 'text' },
-      { key: 'accessToken', label: 'Admin API access token', type: 'password' },
+      { key: 'storeDomain', label: 'Store domain (xxx.myshopify.com)', type: 'text' },
+      { key: 'accessToken', label: 'Admin API access token (manual fallback)', type: 'password' },
     ],
+    oneClickNote: 'With one-click connect, Shopify asks your store owner to approve ConvoCX — no tokens to copy. We register order webhooks automatically.',
   },
   {
     id: 'paystack',
     name: 'Paystack',
     group: 'Payments',
-    description: 'Payment success, failure and refund events from Paystack — point your Paystack webhook at the URL below.',
-    webhook: true,
+    description: 'Payment success, failure and refund events from your Paystack account — point your Paystack webhook at the URL below. Signatures are verified with your secret key.',
     fields: [{ key: 'secretKey', label: 'Secret key', type: 'password' }],
     recommended: true,
   },
@@ -73,7 +79,6 @@ const INTEGRATIONS: IntegrationDef[] = [
     name: 'Flutterwave',
     group: 'Payments',
     description: 'Transaction events from Flutterwave across cards, bank transfer and USSD.',
-    webhook: true,
     fields: [{ key: 'secretHash', label: 'Secret hash', type: 'password' }],
     recommended: true,
   },
@@ -82,7 +87,6 @@ const INTEGRATIONS: IntegrationDef[] = [
     name: 'Monnify',
     group: 'Payments',
     description: 'Bank transfer and reserve-account events from Monnify.',
-    webhook: true,
     fields: [
       { key: 'apiKey', label: 'API key', type: 'text' },
       { key: 'contractCode', label: 'Contract code', type: 'text' },
@@ -92,14 +96,22 @@ const INTEGRATIONS: IntegrationDef[] = [
     id: 'custom',
     name: 'Custom webhook',
     group: 'Custom',
-    description: 'Bring any tool: point its webhook at the URL below and the payloads land in the deliveries log.',
-    webhook: true,
+    description: 'Bring any tool: point its webhook at the URL below and the payloads land in this workspace’s deliveries log, matched to contacts when they carry an email/phone.',
     fields: [{ key: 'secret', label: 'Shared secret (optional)', type: 'password' }],
     recommended: true,
   },
 ];
 
 const GROUPS = ['E-commerce', 'Payments', 'Custom'];
+
+interface Connection {
+  id: string;
+  provider: string;
+  status: string;
+  config: Record<string, unknown>;
+  webhookUrl: string;
+  createdAt: string;
+}
 
 export interface IntegrationsPageProps {
   mode?: 'dark' | 'light';
@@ -108,22 +120,30 @@ export interface IntegrationsPageProps {
 
 export function IntegrationsPage(_props: IntegrationsPageProps) {
   const toast = useToast();
-  const [settings, setSettings] = useState<Record<string, unknown>>({});
+  const { user } = useAuth();
+  const isSuper = isSuperAdminRole(user?.role);
+  const [connections, setConnections] = useState<Connection[]>([]);
+  const [planHas, setPlanHas] = useState(true);
+  const [shopifyOneClick, setShopifyOneClick] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<IntegrationDef | null>(null);
   const [draft, setDraft] = useState<Record<string, string>>({});
-  const [events, setEvents] = useState<{ id: string; created_at: string; payload: string | null }[]>([]);
+  const [events, setEvents] = useState<Array<{ id: string; created_at: string; payload: string | null; event_type?: string | null; contact_id?: string | null }>>([]);
   const [saving, setSaving] = useState(false);
+  const [platformShopify, setPlatformShopify] = useState({ oauthClientId: '', oauthClientSecret: '' });
+  const [savingPlatform, setSavingPlatform] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const s = await api.adminSettings();
-      setSettings(s ?? {});
+      const data = await api.listIntegrations();
+      setConnections(data.connections ?? []);
+      setPlanHas(data.planHasIntegrations !== false);
+      setShopifyOneClick(data.platformOauth?.shopify === true);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Failed to load integration config');
+      setError(err instanceof Error ? err.message : 'Failed to load integrations');
     } finally {
       setLoading(false);
     }
@@ -131,20 +151,38 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
 
   useEffect(() => {
     void load();
+    // Shopify OAuth callback lands back here with ?shopify=connected.
+    if (/shopify=connected/.test(window.location.hash)) {
+      toast({ body: 'Shopify connected to this workspace' });
+      window.history.replaceState(null, '', '#/integrations');
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const configOf = (id: string): Record<string, unknown> | null =>
-    (settings[`integration.${id}`] as Record<string, unknown> | undefined) ?? null;
+  // Super admins also see the platform OAuth app fields (registered once).
+  useEffect(() => {
+    if (!isSuper) return;
+    void (async () => {
+      try {
+        const s = await api.adminSettings();
+        const cfg = (s['integration.shopify'] as { oauthClientId?: string; oauthClientSecret?: string } | undefined) ?? {};
+        setPlatformShopify({
+          oauthClientId: String(cfg.oauthClientId ?? ''),
+          oauthClientSecret: String(cfg.oauthClientSecret ?? ''),
+        });
+      } catch { /* platform section stays blank */ }
+    })();
+  }, [isSuper]);
 
-  const webhookUrl = (id: string): string =>
-    `${window.location.origin}/api/webhooks/integrations/${id}`;
+  const connectionOf = (id: string): Connection | undefined => connections.find((c) => c.provider === id);
 
   const open = async (def: IntegrationDef) => {
     setSelected(def);
-    const cfg = configOf(def.id) ?? {};
+    const conn = connectionOf(def.id);
     const next: Record<string, string> = {};
-    for (const f of def.fields) next[f.key] = String(cfg[f.key] ?? '');
+    for (const f of def.fields) {
+      next[f.key] = f.type === 'password' ? '' : String(conn?.config?.[f.key] ?? '');
+    }
     setDraft(next);
     setEvents([]);
     try {
@@ -159,8 +197,12 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
     if (!selected) return;
     setSaving(true);
     try {
-      await api.updateAdminSettings({ [`integration.${selected.id}`]: { ...configOf(selected.id), configured: true, ...draft } });
-      toast({ body: `${selected.name} connected` });
+      const res = await api.connectIntegration(selected.id, draft);
+      toast({
+        body: res.webhookRegistration
+          ? `${selected.name} connected — ${res.webhookRegistration.message ?? (res.webhookRegistration.ok ? 'webhooks registered' : 'webhook registration failed, use the URL below')}`
+          : `${selected.name} connected to this workspace`,
+      });
       setSelected(null);
       void load();
     } catch (err: unknown) {
@@ -170,15 +212,50 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
     }
   };
 
+  const connectShopifyOneClick = async () => {
+    const shop = (draft.storeDomain ?? '').trim().toLowerCase();
+    if (!shop) {
+      toast({ body: 'Enter your store domain first (xxx.myshopify.com)', type: 'error' });
+      return;
+    }
+    setSaving(true);
+    try {
+      const { url } = await api.shopifyAuthorize(shop);
+      window.location.href = url;
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not start Shopify connect', type: 'error' });
+      setSaving(false);
+    }
+  };
+
   const disconnect = async () => {
     if (!selected) return;
     try {
-      await api.updateAdminSettings({ [`integration.${selected.id}`]: { configured: false } });
-      toast({ body: `${selected.name} disconnected` });
+      await api.disconnectIntegration(selected.id);
+      toast({ body: `${selected.name} disconnected from this workspace` });
       setSelected(null);
       void load();
     } catch (err: unknown) {
       toast({ body: err instanceof Error ? err.message : 'Disconnect failed', type: 'error' });
+    }
+  };
+
+  const savePlatformShopify = async () => {
+    setSavingPlatform(true);
+    try {
+      await api.updateAdminSettings({
+        'integration.shopify': {
+          oauthClientId: platformShopify.oauthClientId.trim(),
+          oauthClientSecret: platformShopify.oauthClientSecret.trim(),
+          active: Boolean(platformShopify.oauthClientId.trim() && platformShopify.oauthClientSecret.trim()),
+        },
+      });
+      toast({ body: 'Platform Shopify app saved — workspaces can now one-click connect' });
+      void load();
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Save failed', type: 'error' });
+    } finally {
+      setSavingPlatform(false);
     }
   };
 
@@ -191,17 +268,30 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
     }
   };
 
+  const webhookDisplay = (def: IntegrationDef): string => {
+    const conn = connectionOf(def.id);
+    return conn?.webhookUrl ?? `${window.location.origin}/api/webhooks/integrations/${def.id}/<your-workspace-token after connecting>`;
+  };
+
   return (
     <div className="ccx-templates ccx-page">
       <div className="ccx-page__header" data-testid="ccx-templates-page-header">
         <div className="ccx-page__title-wrap">
           <h1 className="ccx-page__title">Integrations</h1>
-          <p className="ccx-page__desc">Business tools ConvoCX reacts to.</p>
+          <p className="ccx-page__desc">Your business apps, connected per workspace.</p>
         </div>
       </div>
     <p className="ccx-channels__cred-desc" style={{ maxWidth: 720 }}>
-      Integrations differ from Channels: channels move conversations (WhatsApp, email, …), integrations connect your business tools so ConvoCX can react to orders, payments and custom events.
+      Integrations differ from Channels: channels move conversations (WhatsApp, email, …), integrations connect
+      this workspace’s own tools — Shopify, WooCommerce, Paystack … — so orders and payments land in this inbox
+      matched to the same contact records. Each workspace connects its own accounts; tokens never leave the workspace.
     </p>
+
+    {!planHas && (
+      <div className="ccx-channels__state" data-testid="integrations-plan-gate">
+        Integrations are included on Growth plans and above. Upgrade to connect Shopify, WooCommerce, Paystack and other apps to this workspace.
+      </div>
+    )}
 
     {loading ? (
       <div className="ccx-channels__state" data-testid="integrations-loading">Loading integrations…</div>
@@ -218,7 +308,7 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
           </div>
           <div className="ccx-channels__grid" data-testid="integrations-grid">
             {INTEGRATIONS.filter((d) => d.group === group).map((def) => {
-              const cfg = configOf(def.id);
+              const conn = connectionOf(def.id);
               return (
                 <button
                   key={def.id}
@@ -235,8 +325,8 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
                   <span className="ccx-channels__name">{def.name}</span>
                   <span className="ccx-templates__body-preview">{def.description}</span>
                   <span className="ccx-integrations__status-row">
-                    <span className={`ccx-integrations__status${cfg?.configured ? ' ccx-integrations__status--on' : ''}`} data-testid={`integrations-status-${def.id}`}>
-                      {cfg?.configured ? 'Connected' : 'Not connected'}
+                    <span className={`ccx-integrations__status${conn ? ' ccx-integrations__status--on' : ''}`} data-testid={`integrations-status-${def.id}`}>
+                      {conn ? 'Connected' : 'Not connected'}
                     </span>
                     {def.recommended && <span className="ccx-integrations__rec">Recommended</span>}
                   </span>
@@ -248,6 +338,23 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
       ))
     )}
 
+    {isSuper && (
+      <section className="ccx-notifications__prefs" data-testid="integrations-platform-apps">
+        <h2 className="ccx-templates__wa-title">Platform OAuth apps (super admin)</h2>
+        <p className="ccx-channels__cred-desc">
+          Register the provider app ONCE here (Shopify Partner dashboard → your app → API credentials).
+          Workspace admins then get a one-click “Connect” for their own store — they never see these keys,
+          and each workspace keeps its own token. Redirect URI to register:
+          {' '}<code>{window.location.origin}/api/integrations/shopify/callback</code>
+        </p>
+        <TextInput label="Shopify Client ID (platform app)" value={platformShopify.oauthClientId} onChange={(v) => setPlatformShopify((p) => ({ ...p, oauthClientId: v }))} data-testid="integrations-platform-shopify-clientid" />
+        <TextInput label="Shopify Client secret (platform app)" type="password" value={platformShopify.oauthClientSecret} onChange={(v) => setPlatformShopify((p) => ({ ...p, oauthClientSecret: v }))} data-testid="integrations-platform-shopify-secret" />
+        <div className="ccx-channels__cred-actions">
+          <Button label="Save platform Shopify app" variant="primary" size="sm" isDisabled={savingPlatform} onClick={() => void savePlatformShopify()} data-testid="integrations-platform-save" />
+        </div>
+      </section>
+    )}
+
     <Dialog isOpen={selected != null} onOpenChange={(o) => !o && setSelected(null)} width={520}>
       <Layout
         header={<DialogHeader title={selected?.name ?? ''} onOpenChange={() => setSelected(null)} />}
@@ -255,13 +362,19 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
           <LayoutContent>
             <div className="ccx-templates__editor">
               {selected?.description && <p className="ccx-channels__cred-desc">{selected.description}</p>}
-              {selected?.webhook && (
+              {selected?.oneClickNote && <p className="ccx-channels__cred-desc">{selected.oneClickNote}</p>}
+              {selected && (
                 <div className="ccx-integrations__webhook" data-testid="integrations-webhook">
-                  <span className="ccx-templates__field-label">Webhook endpoint — point the provider here</span>
+                  <span className="ccx-templates__field-label">This workspace’s webhook endpoint — point the provider here</span>
                   <div className="ccx-integrations__webhook-row">
-                    <code>{selected ? webhookUrl(selected.id) : ''}</code>
-                    <Button label="Copy URL" variant="ghost" size="sm" onClick={() => void copy(selected ? webhookUrl(selected.id) : '')} />
+                    <code>{webhookDisplay(selected)}</code>
+                    <Button label="Copy URL" variant="ghost" size="sm" onClick={() => void copy(webhookDisplay(selected))} />
                   </div>
+                </div>
+              )}
+              {selected?.id === 'shopify' && shopifyOneClick && (
+                <div className="ccx-channels__cred-actions" data-testid="integrations-shopify-oneclick">
+                  <Button label="Connect with Shopify (one-click)" variant="primary" size="sm" isDisabled={saving || !planHas} onClick={() => void connectShopifyOneClick()} data-testid="integrations-shopify-connect" />
                 </div>
               )}
               {(selected?.fields ?? []).map((f) => (
@@ -276,21 +389,21 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
               ))}
               {events.length > 0 && (
                 <div className="ccx-integrations__events" data-testid="integrations-events">
-                  <span className="ccx-templates__field-label">Recent deliveries</span>
+                  <span className="ccx-templates__field-label">Recent deliveries (this workspace)</span>
                   {events.slice(0, 5).map((e) => (
                     <div className="ccx-integrations__event" key={e.id}>
                       <code>{(e.payload ?? '').slice(0, 60) || '(empty payload)'}</code>
-                      <span>{new Date(e.created_at).toLocaleString()}</span>
+                      <span>{e.event_type ?? ''}{e.contact_id ? ' · contact linked' : ''} · {new Date(e.created_at).toLocaleString()}</span>
                     </div>
                   ))}
                 </div>
               )}
                 <div className="ccx-channels__cred-actions">
-                  {configOf(selected?.id ?? '')?.configured ? (
+                  {connectionOf(selected?.id ?? '') ? (
                     <Button label="Disconnect" variant="ghost" onClick={() => void disconnect()} data-testid="integrations-disconnect" />
                   ) : null}
                   <Button label="Cancel" variant="ghost" onClick={() => setSelected(null)} />
-                  <Button label={configOf(selected?.id ?? '')?.configured ? 'Save' : 'Connect'} variant="primary" isDisabled={saving} onClick={() => void save()} data-testid="integrations-save" />
+                  <Button label={connectionOf(selected?.id ?? '') ? 'Save' : 'Connect'} variant="primary" isDisabled={saving || !planHas} onClick={() => void save()} data-testid="integrations-save" />
                 </div>
             </div>
           </LayoutContent>

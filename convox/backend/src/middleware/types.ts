@@ -66,7 +66,7 @@ export const PLAN_LIMITS: Record<PlanTier, {
     templates: 100,
     aiCredits: 300,
     storageMb: 2048,
-    features: ['unified_inbox', 'analytics', 'canned_responses', 'webhooks', 'csat', 'campaigns', 'ai_assist'],
+    features: ['unified_inbox', 'analytics', 'canned_responses', 'webhooks', 'csat', 'campaigns', 'ai_assist', 'integrations'],
   },
   business: {
     level: 2,
@@ -77,7 +77,7 @@ export const PLAN_LIMITS: Record<PlanTier, {
     templates: Infinity,
     aiCredits: Infinity,
     storageMb: Infinity,
-    features: ['unified_inbox', 'analytics', 'canned_responses', 'custom_branding', 'priority_support', 'api_access', 'webhooks', 'csat', 'campaigns', 'ai_assist'],
+    features: ['unified_inbox', 'analytics', 'canned_responses', 'custom_branding', 'priority_support', 'api_access', 'webhooks', 'csat', 'campaigns', 'ai_assist', 'integrations'],
   },
   unlimited: {
     level: 3,
@@ -88,7 +88,7 @@ export const PLAN_LIMITS: Record<PlanTier, {
     templates: Infinity,
     aiCredits: Infinity,
     storageMb: Infinity,
-    features: ['unified_inbox', 'analytics', 'canned_responses', 'custom_branding', 'priority_support', 'api_access', 'webhooks', 'csat', 'campaigns', 'ai_assist'],
+    features: ['unified_inbox', 'analytics', 'canned_responses', 'custom_branding', 'priority_support', 'api_access', 'webhooks', 'csat', 'campaigns', 'ai_assist', 'integrations'],
   },
 };
 

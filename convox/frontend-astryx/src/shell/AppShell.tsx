@@ -388,7 +388,7 @@ function ProfileMenu() {
       {/* My Settings = USER settings (profile + password), not workspace */}
       <DropdownMenuItem label="My Settings" icon={<CogIcon />} onClick={() => navigate('/my-settings')} data-testid="shell-menu-my-settings" />
       <DropdownMenuItem label="API" icon={<DocSearchIcon />} onClick={() => navigate('/api')} data-testid="shell-menu-api" />
-      {isSuperAdmin && (
+      {(isSuperAdmin || isAdminRole(user?.role)) && (
         <DropdownMenuItem label="Integrations" icon={<PuzzleIcon />} onClick={() => navigate('/integrations')} data-testid="shell-menu-integrations" />
       )}
       {impersonation.email && (
@@ -462,14 +462,14 @@ export function Shell({ mode, onToggleMode }: ShellProps) {
   let route: ShellRoute = routeByName(routeName);
   // Route-level role gating (least privilege): admin-only pages fall back to
   // the inbox for non-admin roles, matching the nav menu gating.
-  const adminOnly = ['teams', 'channels', 'templates', 'canned', 'labels', 'knowledge', 'automations', 'csat', 'settings', 'billing', 'services', 'super', 'workspace'].includes(route.name);
+  const adminOnly = ['teams', 'channels', 'templates', 'canned', 'labels', 'knowledge', 'automations', 'csat', 'settings', 'billing', 'services', 'super', 'workspace', 'integrations'].includes(route.name);
   const isAdmin = isAdminRole(user?.role);
   if (adminOnly && !isAdmin) {
     route = routeByName(DEFAULT_ROUTE);
   }
   // Super-admin-only pages bounce non-super-admins with a clear notice
   // instead of an API 403 (Services / Super Admin console).
-  if (['services', 'super', 'enterprise', 'integrations'].includes(route.name) && !isSuperAdminRole(user?.role)) {
+  if (['services', 'super', 'enterprise'].includes(route.name) && !isSuperAdminRole(user?.role)) {
     route = { ...routeByName(DEFAULT_ROUTE) };
   }
   usePageMeta(route.title, route.description);

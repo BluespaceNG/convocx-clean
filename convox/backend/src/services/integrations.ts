@@ -1,0 +1,251 @@
+/**
+ * Per-workspace integration connections (Shopify, WooCommerce, Paystack,
+ * Flutterwave, Monnify, custom webhooks).
+ *
+ * Model:
+ *  - ONE platform-level OAuth app per provider, owned by the super admin in
+ *    platform_settings (`integration.<provider>` oauthClientId/Secret) —
+ *    registered ONCE in the provider's developer portal.
+ *  - Each workspace then one-click connects its own store/account; the
+ *    resulting per-workspace token is stored encrypted against the workspace
+ *    (workspace_integrations), never shared across tenants.
+ *  - Where a provider has no merchant OAuth (Paystack/Flutterwave/Monnify
+ *    secret keys, self-hosted WooCommerce API keys), the workspace pastes its
+ *    own credentials — still per-workspace, still encrypted, and ConvoCX
+ *    registers the webhook for them where the provider API allows (Woo).
+ *  - Inbound events arrive at /api/webhooks/integrations/<provider>/<token>
+ *    (token = this connection's unguessable webhook_token), are signature-
+ *    verified where the provider signs, and the customer is matched/created
+ *    as a ConvoCX contact by email/phone — the same record the inbox uses.
+ */
+import type { Pool } from 'pg';
+import crypto from 'crypto';
+import { logger } from '../config/logger';
+
+export const INTEGRATION_PROVIDERS = ['woocommerce', 'shopify', 'paystack', 'flutterwave', 'monnify', 'custom'] as const;
+export type IntegrationProvider = (typeof INTEGRATION_PROVIDERS)[number];
+
+export interface ProviderFieldDef {
+  key: string;
+  label: string;
+  secret?: boolean;
+  required?: boolean;
+}
+
+export const PROVIDER_FIELDS: Record<IntegrationProvider, ProviderFieldDef[]> = {
+  woocommerce: [
+    { key: 'storeUrl', label: 'Store URL', required: true },
+    { key: 'consumerKey', label: 'Consumer key', required: true },
+    { key: 'consumerSecret', label: 'Consumer secret', secret: true, required: true },
+  ],
+  shopify: [
+    { key: 'storeDomain', label: 'Store domain (xxx.myshopify.com)', required: true },
+    { key: 'accessToken', label: 'Admin API access token', secret: true },
+  ],
+  paystack: [{ key: 'secretKey', label: 'Secret key', secret: true, required: true }],
+  flutterwave: [{ key: 'secretHash', label: 'Secret hash', secret: true, required: true }],
+  monnify: [
+    { key: 'apiKey', label: 'API key', required: true },
+    { key: 'contractCode', label: 'Contract code', required: true },
+  ],
+  custom: [{ key: 'secret', label: 'Shared secret (optional)', secret: true }],
+};
+
+/** Validate a connect payload; returns an error string or null. */
+export function validateCredentials(provider: string, credentials: Record<string, unknown>): string | null {
+  const defs = PROVIDER_FIELDS[provider as IntegrationProvider];
+  if (!defs) return `Unknown integration provider '${provider}'`;
+  for (const f of defs) {
+    if (f.required && !String(credentials[f.key] ?? '').trim()) {
+      return `${f.label} is required to connect ${provider}`;
+    }
+  }
+  return null;
+}
+
+export interface PlatformIntegrationConfig {
+  oauthClientId?: string;
+  oauthClientSecret?: string;
+  active?: boolean;
+}
+
+/** Super-admin-owned platform OAuth app config (integration.<provider>). */
+export async function getPlatformIntegrationConfig(
+  pg: Pool,
+  provider: string,
+): Promise<PlatformIntegrationConfig> {
+  try {
+    const { rows } = await pg.query<{ value: unknown }>(
+      'SELECT value FROM platform_settings WHERE key = $1 LIMIT 1',
+      [`integration.${provider}`],
+    );
+    let v: unknown = rows[0]?.value;
+    if (typeof v === 'string') {
+      try { v = JSON.parse(v); } catch { return {}; }
+    }
+    if (v && typeof v === 'object') return v as PlatformIntegrationConfig;
+    return {};
+  } catch {
+    return {};
+  }
+}
+
+export function shopifyOauthConfigured(cfg: PlatformIntegrationConfig): boolean {
+  return Boolean(cfg.oauthClientId && cfg.oauthClientSecret);
+}
+
+// ── Customer extraction (identity linking) ────────────────────────────────
+
+export interface ExtractedCustomer {
+  email?: string;
+  phone?: string;
+  name?: string;
+  /** Provider-side stable id/reference for this event (order/payment ref). */
+  externalRef?: string;
+}
+
+function str(v: unknown): string | undefined {
+  return typeof v === 'string' && v.trim() ? v.trim() : undefined;
+}
+
+function obj(v: unknown): Record<string, unknown> {
+  return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+}
+
+/**
+ * Pull the customer identity out of the common provider payload shapes so an
+ * integration event lands on the SAME ConvoCX contact record the inbox uses:
+ *  - Paystack:     {event, data:{customer:{email,phone}, reference}}
+ *  - Shopify:     order {email, customer:{email,phone,first_name,last_name}, billing_address:{phone}, id, name}
+ *  - WooCommerce: order {billing:{email,phone,first_name,last_name}, id}
+ *  - Flutterwave: {event, data:{customer:{email,phone_number}, flw_ref, tx_ref}}
+ *  - generic:     {customer|contact|visitor:{email,phone,name}, email, phone}
+ */
+export function extractCustomer(provider: string, payload: unknown): ExtractedCustomer {
+  const root = obj(payload);
+  const data = obj(root.data);
+  const customer = obj(root.customer);
+  const billing = obj(root.billing);
+  const shipping = obj(root.shipping);
+  const contactLike = { ...customer, ...obj(data.customer), ...obj(root.contact), ...obj(root.visitor) };
+
+  const email =
+    str(contactLike.email) ?? str(data.email) ?? str(root.email) ?? str(billing.email) ?? str(shipping.email) ?? str(obj(root.plan).email);
+  const phone =
+    str(contactLike.phone) ?? str(contactLike.phone_number) ?? str(data.phone) ?? str(root.phone) ??
+    str(billing.phone) ?? str(obj(billing_addressOf(root)).phone);
+  const first = str(contactLike.first_name) ?? str(billing.first_name);
+  const last = str(contactLike.last_name) ?? str(billing.last_name);
+  const name =
+    str(contactLike.name) ??
+    ([first, last].filter(Boolean).join(' ') || undefined) ??
+    str(root.name);
+  const idStr = (v: unknown): string | undefined =>
+    typeof v === 'number' && Number.isFinite(v) ? String(v) : str(v);
+  const externalRef =
+    str(data.reference) ?? str(data.flw_ref) ?? str(data.tx_ref) ?? idStr(root.id) ?? idStr(data.id);
+  void provider;
+  return {
+    ...(email ? { email: email.toLowerCase() } : {}),
+    ...(phone ? { phone } : {}),
+    ...(name ? { name } : {}),
+    ...(externalRef ? { externalRef } : {}),
+  };
+}
+
+function billing_addressOf(root: Record<string, unknown>): Record<string, unknown> {
+  return obj(root.billing_address);
+}
+
+function normalizePhone(phone: string): string {
+  return phone.replace(/[^\d+]/g, '');
+}
+
+/**
+ * Match an extracted customer to an existing contact in this workspace
+ * (by email, then phone) or create one. Also records a contact_identity for
+ * the provider reference. Returns contact id or null when no identity at all.
+ */
+export async function matchOrCreateContact(
+  pg: Pool,
+  ctx: { accountId: string; workspaceId: string | null; provider: string; customer: ExtractedCustomer },
+): Promise<string | null> {
+  const { accountId, workspaceId, provider, customer } = ctx;
+  const email = customer.email?.toLowerCase();
+  const phone = customer.phone ? normalizePhone(customer.phone) : undefined;
+  if (!email && !phone) return null;
+  try {
+    const found = email || phone
+      ? await pg.query<{ id: string; name: string | null }>(
+          `SELECT id, name FROM contacts
+           WHERE account_id = $1 AND (LOWER(email) = $2 OR REPLACE(REPLACE(REPLACE(phone,' ',''),'-',''),'','') = $3)
+           ORDER BY created_at ASC LIMIT 1`,
+          [accountId, email ?? '', phone ?? ''],
+        )
+      : { rows: [] as Array<{ id: string; name: string | null }> };
+    let contactId = found.rows[0]?.id;
+    if (!contactId) {
+      const ins = await pg.query<{ id: string }>(
+        `INSERT INTO contacts (account_id, workspace_id, name, email, phone)
+         VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+        [accountId, workspaceId, customer.name?.slice(0, 255) ?? null, email ?? null, phone ?? null],
+      );
+      contactId = ins.rows[0].id;
+    } else if (customer.name && !found.rows[0].name) {
+      await pg.query('UPDATE contacts SET name = $2, updated_at = NOW() WHERE id = $1', [contactId, customer.name.slice(0, 255)]);
+    }
+    if (contactId && customer.externalRef) {
+      await pg.query(
+        `INSERT INTO contact_identities (contact_id, channel_id, source_id, provider)
+         VALUES ($1, NULL, $2, $3) ON CONFLICT DO NOTHING`,
+        [contactId, `${provider}:${customer.externalRef}`.slice(0, 255), provider],
+      ).catch(() => undefined);
+    }
+    return contactId ?? null;
+  } catch (err) {
+    logger.warn({ err, provider }, 'Integration contact match failed');
+    return null;
+  }
+}
+
+// ── Signatures ────────────────────────────────────────────────────────────
+
+function safeEqual(a: string, b: string): boolean {
+  const ba = Buffer.from(a);
+  const bb = Buffer.from(b);
+  return ba.length === bb.length && crypto.timingSafeEqual(ba, bb);
+}
+
+/** Paystack: hex HMAC-SHA512 of the raw body with the secret key. */
+export function verifyPaystackSignature(rawBody: string, signature: string | undefined, secretKey: string): boolean {
+  if (!signature) return false;
+  const expected = crypto.createHmac('sha512', secretKey).update(rawBody).digest('hex');
+  return safeEqual(expected, signature);
+}
+
+/** Shopify: base64 HMAC-SHA256 of the raw body with the app shared secret. */
+export function verifyShopifySignature(rawBody: string, signature: string | undefined, secret: string): boolean {
+  if (!signature) return false;
+  const expected = crypto.createHmac('sha256', secret).update(rawBody, 'utf8').digest('base64');
+  return safeEqual(expected, signature);
+}
+
+/** WooCommerce: base64 HMAC-SHA256 of the raw body with the consumer secret. */
+export function verifyWooSignature(rawBody: string, signature: string | undefined, secret: string): boolean {
+  if (!signature) return false;
+  const expected = crypto.createHmac('sha256', secret).update(rawBody, 'utf8').digest('base64');
+  return safeEqual(expected, signature);
+}
+
+/** Shopify OAuth callback query HMAC (sorted query string, app secret). */
+export function verifyShopifyCallbackHmac(query: Record<string, string>, secret: string): boolean {
+  const hmac = query.hmac;
+  if (!hmac) return false;
+  const message = Object.entries(query)
+    .filter(([k]) => k !== 'hmac')
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([k, v]) => `${k}=${v}`)
+    .join('&');
+  const expected = crypto.createHmac('sha256', secret).update(message, 'utf8').digest('hex');
+  return safeEqual(expected, hmac);
+}

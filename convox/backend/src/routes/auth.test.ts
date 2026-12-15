@@ -358,7 +358,7 @@ describe('POST /api/auth/login', () => {
       templates: 100,
       aiCredits: 300,
       storageMb: 2048,
-      features: ['unified_inbox', 'analytics', 'canned_responses', 'webhooks', 'csat', 'campaigns', 'ai_assist'],
+      features: ['unified_inbox', 'analytics', 'canned_responses', 'webhooks', 'csat', 'campaigns', 'ai_assist', 'integrations'],
     });
   });
 });

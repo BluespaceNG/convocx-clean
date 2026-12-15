@@ -1131,6 +1131,7 @@ const FEATURE_CATALOG: { key: string; label: string; hint: string }[] = [
   { key: 'campaigns', label: 'Campaigns & broadcasts', hint: 'Bulk outbound campaigns' },
   { key: 'csat', label: 'CSAT surveys', hint: 'Configure satisfaction surveys on resolve' },
   { key: 'ai_assist', label: 'AI assist', hint: 'Reply suggestions, summaries, brand-voice AI (metered by AI credits)' },
+  { key: 'integrations', label: 'Integrations', hint: 'Connect Shopify, WooCommerce, Paystack and other business apps per workspace' },
   { key: 'analytics', label: 'Advanced analytics', hint: 'Reports & dashboards' },
   { key: 'canned_responses', label: 'Canned responses & macros', hint: 'Saved replies and macros' },
   { key: 'knowledge_base', label: 'Knowledge base', hint: 'Help articles for agents/customers' },
@@ -1139,9 +1140,9 @@ const FEATURE_CATALOG: { key: string; label: string; hint: string }[] = [
 
 const TIER_DEFAULT_FEATURES: Record<string, string[]> = {
   starter: ['unified_inbox'],
-  growth: ['unified_inbox', 'analytics', 'canned_responses', 'webhooks', 'csat', 'campaigns', 'ai_assist'],
-  business: ['unified_inbox', 'analytics', 'canned_responses', 'custom_branding', 'priority_support', 'api_access', 'webhooks', 'csat', 'campaigns', 'ai_assist'],
-  unlimited: ['unified_inbox', 'analytics', 'canned_responses', 'custom_branding', 'priority_support', 'api_access', 'webhooks', 'csat', 'campaigns', 'ai_assist'],
+  growth: ['unified_inbox', 'analytics', 'canned_responses', 'webhooks', 'csat', 'campaigns', 'ai_assist', 'integrations'],
+  business: ['unified_inbox', 'analytics', 'canned_responses', 'custom_branding', 'priority_support', 'api_access', 'webhooks', 'csat', 'campaigns', 'ai_assist', 'integrations'],
+  unlimited: ['unified_inbox', 'analytics', 'canned_responses', 'custom_branding', 'priority_support', 'api_access', 'webhooks', 'csat', 'campaigns', 'ai_assist', 'integrations'],
 };
 
 function PlansSection() {

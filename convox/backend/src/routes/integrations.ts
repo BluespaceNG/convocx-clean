@@ -1,0 +1,368 @@
+/**
+ * Per-workspace integration connections.
+ *
+ * GET    /api/integrations                 → catalogue + THIS workspace's connections
+ * POST   /api/integrations/:provider/connect (workspace admin, plan-gated)
+ * DELETE /api/integrations/:provider       (workspace admin)
+ * GET    /api/integrations/:provider/events→ this workspace's deliveries only
+ * POST   /api/integrations/shopify/authorize (workspace admin) → {url} one-click
+ * GET    /api/integrations/shopify/callback  (Shopify redirect; state-signed)
+ *
+ * The platform OAuth apps themselves (Shopify client id/secret etc.) are
+ * super-admin config in platform_settings `integration.<provider>` — set once
+ * in the Admin Console/Services. Workspace admins never see those secrets;
+ * they only connect their own store and get per-workspace tokens.
+ */
+import { Router, Response } from 'express';
+import type { Pool } from 'pg';
+import jwt from 'jsonwebtoken';
+import { authMiddleware } from '../middleware/auth';
+import { hasPermission } from '../middleware/permissions';
+import { AuthenticatedRequest } from '../middleware/types';
+import { config } from '../config';
+import { logger } from '../config/logger';
+import { encryptCredentials } from '../utils/crypto';
+import { getPlanLimits, hasPlanFeature } from '../services/planLimits';
+import {
+  PROVIDER_FIELDS,
+  INTEGRATION_PROVIDERS,
+  validateCredentials,
+  getPlatformIntegrationConfig,
+  shopifyOauthConfigured,
+} from '../services/integrations';
+
+export const integrationsRouter: Router = Router();
+
+const SHOP_RE = /^[a-z0-9][a-z0-9-]*\.myshopify\.com$/;
+const SHOPIFY_SCOPES = 'read_orders,read_customers,read_fulfillments';
+
+interface ShopifyState {
+  accountId: string;
+  workspaceId: string | null;
+  userId: string;
+  shop: string;
+  exp?: number;
+}
+
+function adminGate(req: AuthenticatedRequest, res: Response): boolean {
+  if (hasPermission(req.auth, 'settings.manage')) return true;
+  res.status(403).json({ error: 'Only workspace admins can connect integrations' });
+  return false;
+}
+
+async function planAllowsIntegrations(req: AuthenticatedRequest, res: Response): Promise<boolean> {
+  const pg = req.app.locals.pg as Pool;
+  const limits = await getPlanLimits(pg, req.auth!.plan.tier, req.auth!.accountId);
+  if (hasPlanFeature(limits, 'integrations')) return true;
+  res.status(403).json({
+    error: 'Integrations are included on Growth plans and above — upgrade your plan to connect apps like Shopify, WooCommerce or Paystack.',
+    code: 'FEATURE_NOT_INCLUDED',
+    feature: 'integrations',
+  });
+  return false;
+}
+
+function webhookUrlFor(req: AuthenticatedRequest, provider: string, token: string): string {
+  const host = req.get('host') ?? 'app.convocx.com';
+  return `https://${host}/api/webhooks/integrations/${provider}/${token}`;
+}
+
+interface ConnectionRow {
+  id: string;
+  provider: string;
+  status: string;
+  credentials: Record<string, unknown>;
+  config: Record<string, unknown>;
+  webhook_token: string;
+  created_at: string;
+  updated_at: string;
+}
+
+function publicConnection(req: AuthenticatedRequest, row: ConnectionRow) {
+  return {
+    id: row.id,
+    provider: row.provider,
+    status: row.status,
+    config: row.config ?? {},
+    webhookUrl: webhookUrlFor(req, row.provider, row.webhook_token),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+// All routes require a session EXCEPT the Shopify OAuth callback: Shopify
+// redirects the browser there with no Authorization header, and the signed
+// state JWT (verified in the handler) carries the workspace authz instead.
+integrationsRouter.use(((req: AuthenticatedRequest, res: Response, next: () => void) => {
+  if (req.path === '/shopify/callback') return next();
+  return (authMiddleware(true) as unknown as (r: AuthenticatedRequest, s: Response, n: () => void) => void)(req, res, next);
+}) as never);
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+integrationsRouter.get('/', async (req: AuthenticatedRequest, res: Response) => {
+  const pg = req.app.locals.pg as Pool;
+  try {
+    const [{ rows }, shopifyCfg] = await Promise.all([
+      pg.query<ConnectionRow>(
+        'SELECT * FROM workspace_integrations WHERE account_id = $1 ORDER BY provider',
+        [req.auth!.accountId],
+      ),
+      getPlatformIntegrationConfig(pg, 'shopify'),
+    ]);
+    const limits = await getPlanLimits(pg, req.auth!.plan.tier, req.auth!.accountId);
+    res.json({
+      providers: PROVIDER_FIELDS,
+      connections: rows.map((r) => publicConnection(req, r)),
+      platformOauth: { shopify: shopifyOauthConfigured(shopifyCfg) },
+      planHasIntegrations: hasPlanFeature(limits, 'integrations'),
+    });
+  } catch (err) {
+    logger.error({ err }, 'Failed to list integrations');
+    res.status(500).json({ error: 'Failed to load integrations' });
+  }
+});
+
+/** Best-effort WooCommerce webhook registration with the workspace's own keys. */
+async function registerWooWebhooks(
+  storeUrlRaw: string,
+  consumerKey: string,
+  consumerSecret: string,
+  callbackUrl: string,
+): Promise<{ ok: boolean; message?: string }> {
+  const base = storeUrlRaw.replace(/\/+$/, '');
+  const auth = Buffer.from(`${consumerKey}:${consumerSecret}`).toString('base64');
+  const topics = ['order.created', 'order.updated', 'refund.created'];
+  const results: string[] = [];
+  for (const topic of topics) {
+    try {
+      const r = await fetch(`${base}/wp-json/wc/v3/webhooks`, {
+        method: 'POST',
+        headers: { Authorization: `Basic ${auth}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: `ConvoCX ${topic}`, topic, delivery_url: callbackUrl, status: 'active' }),
+        signal: AbortSignal.timeout(20_000),
+      });
+      if (!r.ok) {
+        const t = (await r.text()).slice(0, 200);
+        return { ok: false, message: `WooCommerce rejected webhook for ${topic}: ${t || r.status}` };
+      }
+      results.push(topic);
+    } catch (err) {
+      return { ok: false, message: err instanceof Error ? err.message : 'WooCommerce webhook registration failed' };
+    }
+  }
+  return { ok: true, message: `Registered ${results.length} webhooks with your store` };
+}
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+integrationsRouter.post('/:provider/connect', async (req: AuthenticatedRequest, res: Response) => {
+  const provider = String(req.params.provider);
+  if (!(INTEGRATION_PROVIDERS as readonly string[]).includes(provider)) {
+    res.status(404).json({ error: `Unknown integration provider '${provider}'` });
+    return;
+  }
+  if (!adminGate(req, res)) return;
+  if (!(await planAllowsIntegrations(req, res))) return;
+  const pg = req.app.locals.pg as Pool;
+  const body = (req.body ?? {}) as { credentials?: Record<string, unknown>; config?: Record<string, unknown> };
+  const credentials = body.credentials ?? {};
+  const validationError = validateCredentials(provider, credentials);
+  if (validationError) {
+    res.status(422).json({ error: validationError });
+    return;
+  }
+  try {
+    const configObj: Record<string, unknown> = { ...(body.config ?? {}) };
+    for (const f of PROVIDER_FIELDS[provider as keyof typeof PROVIDER_FIELDS]) {
+      if (!f.secret && credentials[f.key]) configObj[f.key] = credentials[f.key];
+    }
+    const { rows } = await pg.query<ConnectionRow>(
+      `INSERT INTO workspace_integrations (account_id, workspace_id, provider, status, credentials, config, connected_by)
+       VALUES ($1, $2, $3, 'connected', $4::jsonb, $5::jsonb, $6)
+       ON CONFLICT (account_id, provider) DO UPDATE
+         SET status = 'connected', credentials = $4::jsonb, config = $5::jsonb,
+             workspace_id = $2, connected_by = $6, updated_at = NOW()
+       RETURNING *`,
+      [
+        req.auth!.accountId,
+        req.auth!.workspaceId ?? null,
+        provider,
+        JSON.stringify(encryptCredentials(credentials)),
+        JSON.stringify(configObj),
+        req.auth!.userId,
+      ],
+    );
+    const conn = rows[0];
+    const webhookUrl = webhookUrlFor(req, provider, conn.webhook_token);
+    let webhookRegistration: { ok: boolean; message?: string } | undefined;
+    if (provider === 'woocommerce') {
+      webhookRegistration = await registerWooWebhooks(
+        String(credentials.storeUrl ?? ''),
+        String(credentials.consumerKey ?? ''),
+        String(credentials.consumerSecret ?? ''),
+        webhookUrl,
+      );
+    }
+    res.status(201).json({
+      connection: publicConnection(req, conn),
+      webhookUrl,
+      ...(webhookRegistration ? { webhookRegistration } : {}),
+    });
+  } catch (err) {
+    logger.error({ err, provider }, 'Integration connect failed');
+    res.status(500).json({ error: 'Failed to connect integration' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+integrationsRouter.delete('/:provider', async (req: AuthenticatedRequest, res: Response) => {
+  if (!adminGate(req, res)) return;
+  const pg = req.app.locals.pg as Pool;
+  try {
+    await pg.query('DELETE FROM workspace_integrations WHERE account_id = $1 AND provider = $2', [
+      req.auth!.accountId,
+      String(req.params.provider),
+    ]);
+    res.json({ disconnected: true });
+  } catch (err) {
+    logger.error({ err }, 'Integration disconnect failed');
+    res.status(500).json({ error: 'Failed to disconnect integration' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+integrationsRouter.get('/:provider/events', async (req: AuthenticatedRequest, res: Response) => {
+  const pg = req.app.locals.pg as Pool;
+  try {
+    const { rows } = await pg.query(
+      `SELECT id, provider, payload, event_type, contact_id, created_at
+       FROM integration_events
+       WHERE account_id = $1 AND provider = $2
+       ORDER BY created_at DESC LIMIT 20`,
+      [req.auth!.accountId, String(req.params.provider).slice(0, 40)],
+    );
+    res.json({ events: rows });
+  } catch (err) {
+    logger.error({ err }, 'Failed to list integration events');
+    res.status(500).json({ error: 'Failed to list events' });
+  }
+});
+
+// ── Shopify one-click OAuth ───────────────────────────────────────────────
+// The platform app itself is registered ONCE by the super admin (Shopify
+// Partner dashboard → app → API credentials → platform_settings
+// integration.shopify {oauthClientId, oauthClientSecret}). Each workspace
+// then connects its own store; tokens stay per-workspace.
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+integrationsRouter.post('/shopify/authorize', async (req: AuthenticatedRequest, res: Response) => {
+  if (!adminGate(req, res)) return;
+  if (!(await planAllowsIntegrations(req, res))) return;
+  const pg = req.app.locals.pg as Pool;
+  const shop = String((req.body as { shop?: string } | undefined)?.shop ?? '').trim().toLowerCase();
+  if (!SHOP_RE.test(shop)) {
+    res.status(422).json({ error: 'Enter your store domain like my-shop.myshopify.com' });
+    return;
+  }
+  const cfg = await getPlatformIntegrationConfig(pg, 'shopify');
+  if (!shopifyOauthConfigured(cfg)) {
+    res.status(503).json({
+      error: 'One-click Shopify connect is not set up on this platform yet — connect with an Admin API access token instead (Shopify admin → Settings → Apps → Develop apps).',
+      code: 'ONE_CLICK_NOT_CONFIGURED',
+    });
+    return;
+  }
+  const state = jwt.sign(
+    { accountId: req.auth!.accountId, workspaceId: req.auth!.workspaceId ?? null, userId: req.auth!.userId, shop } satisfies Omit<ShopifyState, 'exp'>,
+    config.jwt.secret,
+    { expiresIn: '10m' },
+  );
+  const host = req.get('host') ?? 'app.convocx.com';
+  const redirectUri = `https://${host}/api/integrations/shopify/callback`;
+  const url = `https://${shop}/admin/oauth/authorize?client_id=${encodeURIComponent(cfg.oauthClientId!)}&scope=${encodeURIComponent(SHOPIFY_SCOPES)}&redirect_uri=${encodeURIComponent(redirectUri)}&state=${encodeURIComponent(state)}`;
+  res.json({ url, shop });
+});
+
+// Shopify redirects the browser here — no Bearer header survives that hop, so
+// the signed state JWT is the authz (same pattern as Meta OAuth callbacks).
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+integrationsRouter.get('/shopify/callback', async (req: AuthenticatedRequest, res: Response) => {
+  const pg = req.app.locals.pg as Pool;
+  const host = req.get('host') ?? 'app.convocx.com';
+  const finish = (suffix: string) => res.redirect(`https://${host}/#/integrations?${suffix}`);
+  try {
+    const { code, shop, state } = req.query as Record<string, string | undefined>;
+    if (!code || !shop || !state || !SHOP_RE.test(shop)) {
+      finish('shopify=error&reason=missing_params');
+      return;
+    }
+    const cfg = await getPlatformIntegrationConfig(pg, 'shopify');
+    if (!shopifyOauthConfigured(cfg)) {
+      finish('shopify=error&reason=not_configured');
+      return;
+    }
+    let parsed: ShopifyState;
+    try {
+      parsed = jwt.verify(state, config.jwt.secret) as ShopifyState;
+    } catch {
+      finish('shopify=error&reason=invalid_state');
+      return;
+    }
+    if (parsed.shop !== shop) {
+      finish('shopify=error&reason=shop_mismatch');
+      return;
+    }
+    const { verifyShopifyCallbackHmac } = await import('../services/integrations');
+    const queryFlat: Record<string, string> = {};
+    for (const [k, v] of Object.entries(req.query)) {
+      if (typeof v === 'string') queryFlat[k] = v;
+    }
+    if (!verifyShopifyCallbackHmac(queryFlat, cfg.oauthClientSecret!)) {
+      finish('shopify=error&reason=hmac');
+      return;
+    }
+    const tokenRes = await fetch(`https://${shop}/admin/oauth/access_token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ client_id: cfg.oauthClientId, client_secret: cfg.oauthClientSecret, code }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    const tokenJson = (await tokenRes.json().catch(() => ({}))) as { access_token?: string; error?: string };
+    if (!tokenRes.ok || !tokenJson.access_token) {
+      logger.warn({ shop }, 'Shopify token exchange failed');
+      finish('shopify=error&reason=token_exchange');
+      return;
+    }
+    const accessToken = tokenJson.access_token;
+    const { rows } = await pg.query<ConnectionRow>(
+      `INSERT INTO workspace_integrations (account_id, workspace_id, provider, status, credentials, config, connected_by)
+       VALUES ($1, $2, 'shopify', 'connected', $3::jsonb, $4::jsonb, $5)
+       ON CONFLICT (account_id, provider) DO UPDATE
+         SET status = 'connected', credentials = $3::jsonb, config = $4::jsonb,
+             workspace_id = $2, connected_by = $5, updated_at = NOW()
+       RETURNING *`,
+      [
+        parsed.accountId,
+        parsed.workspaceId,
+        JSON.stringify(encryptCredentials({ accessToken, storeDomain: shop })),
+        JSON.stringify({ storeDomain: shop, providerAccountId: shop }),
+        parsed.userId,
+      ],
+    );
+    // Best-effort: register order webhooks pointing at this workspace's URL.
+    const callbackUrl = webhookUrlFor(req, 'shopify', rows[0].webhook_token);
+    for (const topic of ['orders/create', 'orders/updated', 'refunds/create']) {
+      try {
+        await fetch(`https://${shop}/admin/api/2024-10/webhooks.json`, {
+          method: 'POST',
+          headers: { 'X-Shopify-Access-Token': accessToken, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ webhook: { topic, address: callbackUrl, format: 'json' } }),
+          signal: AbortSignal.timeout(15_000),
+        });
+      } catch { /* webhooks can be added later from the dialog URL */ }
+    }
+    finish('shopify=connected');
+  } catch (err) {
+    logger.error({ err }, 'Shopify OAuth callback failed');
+    finish('shopify=error&reason=callback');
+  }
+});
