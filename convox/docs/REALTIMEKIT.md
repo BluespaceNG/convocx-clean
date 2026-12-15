@@ -65,3 +65,29 @@ RealtimeKit bills per participant-minute (see Cloudflare Realtime pricing);
 meetings are reusable rooms (no hard start/end), participant tokens are
 valid up to 100 days by default. Recordings/livestreams are separate
 RealtimeKit features and are not wired up — calls are live-only.
+
+## How to test (staging)
+
+1. **Cloudflare setup (once):** dash.cloudflare.com → Realtime → Kit → Create
+   an app; note Account ID + App ID. API Tokens → create token with
+   **Realtime** permission. Presets: use dashboard defaults or create
+   `group_call_host` / `group_call_participant` with camera, mic,
+   **screen sharing** and chat enabled (preset names are env-configurable).
+2. **Server env** (staging `.env.staging`, then restart backend):
+   `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `REALTIMEKIT_APP_ID`.
+   Quick check: Apps page (integrations list) reports
+   `platformOauth.realtimekit: true`, and the agent Video button no longer
+   says “not configured”.
+3. **Agent side:** open a **website-chat** conversation in the inbox →
+   **Video call** (top-right cluster) → allow camera/mic in the setup
+   screen → you’re in the meeting. Click the screen-share button in the
+   meeting control bar to share your screen.
+4. **Customer side:** on the test site (new snippet), open the widget, send
+   any message, wait for the agent — **🎥 Join video call** appears in the
+   widget actions → join → allow camera/mic → both sides see/hear each
+   other; either side can start screen sharing from the control bar.
+5. **Troubleshooting:** preset-not-found errors name the preset (fix env
+   names to match your dashboard); black video usually = camera permission
+   denied or a preset with video disabled; no Join button = agent hasn’t
+   started a call yet (meeting must exist first). iOS Safari cannot share
+   the screen from the web — use desktop Chrome/Edge/Firefox to test sharing.

@@ -39,6 +39,7 @@ import {
 } from '../services/integrations';
 import { parseServiceAccountJson, exchangeServiceAccountToken, detectDialogflowIntent } from '../services/dialogflow';
 import { translateText } from '../services/googleTranslate';
+import { realtimeKitConfigured } from '../services/realtimeKit';
 
 export const integrationsRouter: Router = Router();
 const encCreds = encryptCredentials;
@@ -133,6 +134,7 @@ integrationsRouter.get('/', async (req: AuthenticatedRequest, res: Response) => 
         wordpress: platformOauthConfigured(wpCfg),
         zoho: platformOauthConfigured(zohoCfg),
         googleTranslate: Boolean((translateCfg as { apiKey?: string }).apiKey),
+        realtimekit: realtimeKitConfigured(),
       },
       planHasIntegrations: hasPlanFeature(limits, 'integrations'),
     });

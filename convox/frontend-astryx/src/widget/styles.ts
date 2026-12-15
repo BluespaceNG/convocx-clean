@@ -145,8 +145,8 @@ export const WIDGET_CSS = `
 /* ── Messages ────────────────────────────────────────────────── */
 .ccx-messages { display: flex; flex-direction: column; gap: 10px; }
 .ccx-msg { max-width: 82%; padding: 9px 12px; border-radius: ${B.radius.md}; font-size: 14px; white-space: pre-wrap; word-break: break-word; }
-.ccx-msg.ccx-in { background: var(--ccx-primary-soft); border: 1px solid var(--ccx-border); align-self: flex-start; }
-.ccx-msg.ccx-out { background: var(--ccx-primary); color: var(--ccx-surface); align-self: flex-end; }
+.ccx-msg.in { background: var(--ccx-primary-soft); border: 1px solid var(--ccx-border); align-self: flex-start; border-bottom-left-radius: 4px; }
+.ccx-msg.out { background: var(--ccx-primary); color: var(--ccx-surface); align-self: flex-end; border-bottom-right-radius: 4px; }
 .ccx-msg.ccx-queued { opacity: 0.6; }
 .ccx-msg-meta { font-size: 11px; margin-top: 4px; opacity: 0.7; }
 
@@ -176,11 +176,13 @@ export const WIDGET_CSS = `
   border-radius: var(--ccx-control-radius);
   background: var(--ccx-primary);
   color: var(--ccx-surface);
-  padding: 0 16px;
+  padding: 10px 16px;
+  min-height: 42px;
   font: inherit;
   font-weight: 600;
   cursor: pointer;
 }
+.ccx-prechat .ccx-send { width: 100%; padding: 11px 16px; font-size: 14px; }
 .ccx-send:hover { background: var(--ccx-primary-hover); }
 .ccx-send:disabled { opacity: 0.5; cursor: not-allowed; }
 
