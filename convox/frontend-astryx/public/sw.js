@@ -2,7 +2,7 @@
  * Network-first for navigations, stale-while-revalidate for static assets.
  * API traffic is NEVER cached (auth tokens + customer data must not leak into
  * the Cache Storage). Versioned cache; bumped on release to invalidate. */
-const VERSION = 'convocx-v0.3.0';
+const VERSION = 'convocx-v0.4.0';
 const CORE = 'convocx-core';
 const PAGES = 'convocx-pages';
 const OFFLINE = '/offline.html';
