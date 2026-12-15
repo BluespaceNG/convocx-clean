@@ -25,7 +25,7 @@ import { useAuth } from '../inbox/auth';
 import { api, tokenPayload, setToken } from '../inbox/api';
 import { useHashRoute, routeByName, DEFAULT_ROUTE, type ShellRoute } from './router';
 import { usePageMeta } from './usePageMeta';
-import { visibleNavSections, isAdminRole, isSuperAdminRole } from './navigation';
+import { visibleNavSections, isAdminRole, isSuperAdminRole, NAV_ICONS } from './navigation';
 import { pageFor } from './pages';
 import { ComposeConversationDialog } from './pages/ComposeConversation';
 import './shell.css';
@@ -540,6 +540,47 @@ export function Shell({ mode, onToggleMode }: ShellProps) {
     >
       <Page mode={mode} onToggleMode={onToggleMode} />
     </AppShell>
+    <nav className="ccx-mobile-tabs" aria-label="Primary" data-testid="mobile-tab-bar">
+      {([
+        { name: 'inbox', label: 'Inbox', href: '#/inbox', icon: NAV_ICONS.inbox },
+        { name: 'contacts', label: 'Contacts', href: '#/contacts', icon: NAV_ICONS.contacts },
+      ]).map((item) => (
+        <a
+          key={item.name}
+          href={item.href}
+          className={`ccx-mobile-tabs__item${route.name === item.name ? ' is-active' : ''}`}
+          data-testid={`mobile-tab-${item.name}`}
+          aria-current={route.name === item.name ? 'page' : undefined}
+        >
+          <span className="ccx-mobile-tabs__icon">{item.icon}</span>
+          <span>{item.label}</span>
+        </a>
+      ))}
+      <button
+        type="button"
+        className="ccx-mobile-tabs__create"
+        aria-label="New conversation"
+        onClick={() => setComposeOpen(true)}
+        data-testid="mobile-tab-new"
+      >
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M12 4.5v15m7.5-7.5h-15" /></svg>
+      </button>
+      {([
+        { name: 'reports', label: 'Reports', href: '#/reports', icon: NAV_ICONS.reports },
+        { name: 'notifications', label: 'Alerts', href: '#/notifications', icon: NAV_ICONS.notifications },
+      ]).map((item) => (
+        <a
+          key={item.name}
+          href={item.href}
+          className={`ccx-mobile-tabs__item${route.name === item.name ? ' is-active' : ''}`}
+          data-testid={`mobile-tab-${item.name}`}
+          aria-current={route.name === item.name ? 'page' : undefined}
+        >
+          <span className="ccx-mobile-tabs__icon">{item.icon}</span>
+          <span>{item.label}</span>
+        </a>
+      ))}
+    </nav>
     <ComposeConversationDialog open={composeOpen} onOpenChange={setComposeOpen} />
     </>
   );

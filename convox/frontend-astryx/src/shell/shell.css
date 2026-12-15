@@ -299,3 +299,63 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* ── Mobile bottom tab bar (Mixpost MobileTabBar parity) ─────────────── */
+.ccx-mobile-tabs {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .ccx-mobile-tabs {
+    display: flex;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 60;
+    align-items: flex-end;
+    justify-content: space-around;
+    background: var(--color-background-card);
+    border-top: 1px solid var(--color-border);
+    padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+  }
+  .ccx-mobile-tabs__item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    flex: 1;
+    min-width: 0;
+    padding: 6px 2px 2px;
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--color-text-secondary);
+    text-decoration: none;
+  }
+  .ccx-mobile-tabs__item.is-active {
+    color: var(--color-primary-600, var(--color-text-primary));
+  }
+  .ccx-mobile-tabs__icon svg {
+    width: 22px;
+    height: 22px;
+    display: block;
+  }
+  .ccx-mobile-tabs__create {
+    flex: 0 0 auto;
+    width: 48px;
+    height: 48px;
+    margin-top: -18px;
+    border: 0;
+    border-radius: 50%;
+    background: var(--color-primary-500);
+    color: var(--brand-white);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    box-shadow: 0 4px 12px rgb(0 0 0 / 18%);
+  }
+  .ccx-page {
+    padding-bottom: calc(76px + env(safe-area-inset-bottom));
+  }
+}
