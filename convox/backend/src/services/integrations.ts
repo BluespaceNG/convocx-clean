@@ -22,7 +22,10 @@ import type { Pool } from 'pg';
 import crypto from 'crypto';
 import { logger } from '../config/logger';
 
-export const INTEGRATION_PROVIDERS = ['woocommerce', 'shopify', 'paystack', 'flutterwave', 'monnify', 'custom'] as const;
+export const INTEGRATION_PROVIDERS = [
+  'woocommerce', 'shopify', 'paystack', 'flutterwave', 'monnify', 'custom',
+  'slack', 'wordpress', 'zoho-crm', 'stripe', 'openai', 'google-translate', 'dialogflow', 'realtimekit',
+] as const;
 export type IntegrationProvider = (typeof INTEGRATION_PROVIDERS)[number];
 
 export interface ProviderFieldDef {
@@ -52,6 +55,18 @@ export const PROVIDER_FIELDS: Record<IntegrationProvider, ProviderFieldDef[]> = 
     { key: 'contractCode', label: 'Contract code (optional)', },
   ],
   custom: [{ key: 'secret', label: 'Shared secret (optional)', secret: true }],
+  slack: [],
+  wordpress: [],
+  stripe: [{ key: 'signingSecret', label: 'Webhook signing secret (whsec_… — optional, for signature verification)', secret: true }],
+  'zoho-crm': [{ key: 'dataCenter', label: 'Zoho data centre (com = US, eu, in, au…)' }],
+  openai: [{ key: 'apiKey', label: 'OpenAI API key', secret: true, required: true }],
+  'google-translate': [{ key: 'targetLanguage', label: 'Default target language (e.g. en, yo, ig, ha)' }],
+  dialogflow: [
+    { key: 'projectId', label: 'Dialogflow project ID', required: true },
+    { key: 'serviceAccountJson', label: 'Service account JSON (one-line paste)', secret: true, required: true },
+    { key: 'language', label: 'Language code (default en)' },
+  ],
+  realtimekit: [],
 };
 
 /** Validate a connect payload; returns an error string or null. */
@@ -95,6 +110,94 @@ export async function getPlatformIntegrationConfig(
 
 export function shopifyOauthConfigured(cfg: PlatformIntegrationConfig): boolean {
   return Boolean(cfg.oauthClientId && cfg.oauthClientSecret);
+}
+
+/** Generic platform OAuth app presence (Slack/WordPress/Zoho share the fields). */
+export function platformOauthConfigured(cfg: PlatformIntegrationConfig): boolean {
+  return Boolean(cfg.oauthClientId && cfg.oauthClientSecret);
+}
+
+// ── One-click authorize URL builders ──────────────────────────────────────
+
+export function buildSlackAuthorizeUrl(clientId: string, redirectUri: string, state: string): string {
+  const params = new URLSearchParams({
+    scope: 'chat:write,incoming-webhook',
+    client_id: clientId,
+    redirect_uri: redirectUri,
+    state,
+  });
+  return `https://slack.com/oauth/v2/authorize?${params.toString()}`;
+}
+
+export function buildWordpressAuthorizeUrl(clientId: string, redirectUri: string, state: string): string {
+  const params = new URLSearchParams({
+    client_id: clientId,
+    response_type: 'code',
+    redirect_uri: redirectUri,
+    state,
+  });
+  return `https://public-api.wordpress.com/oauth2/authorize?${params.toString()}`;
+}
+
+export const ZOHO_ACCOUNTS_URLS: Record<string, string> = {
+  com: 'https://accounts.zoho.com',
+  eu: 'https://accounts.zoho.eu',
+  in: 'https://accounts.zoho.in',
+  au: 'https://accounts.zoho.com.au',
+  jp: 'https://accounts.zoho.jp',
+  ca: 'https://accounts.zohocloud.ca',
+  cn: 'https://accounts.zoho.com.cn',
+  sa: 'https://accounts.zoho.sa',
+};
+
+export function zohoAccountsUrl(dataCenter: string): string {
+  return ZOHO_ACCOUNTS_URLS[dataCenter] ?? ZOHO_ACCOUNTS_URLS.com;
+}
+
+export function buildZohoAuthorizeUrl(
+  dataCenter: string,
+  clientId: string,
+  redirectUri: string,
+  state: string,
+): string {
+  const params = new URLSearchParams({
+    scope: 'ZohoCRM.modules.READ,ZohoCRM.users.READ',
+    client_id: clientId,
+    response_type: 'code',
+    access_type: 'offline',
+    prompt: 'consent',
+    redirect_uri: redirectUri,
+    state,
+  });
+  return `${zohoAccountsUrl(dataCenter)}/oauth/v2/auth?${params.toString()}`;
+}
+
+/** Stripe webhook signature: `t=<unix>,v1=<hex>[,v1=…]`, HMAC-SHA256(secret, `${t}.${rawBody}`), 300s tolerance. */
+export function verifyStripeSignature(
+  rawBody: string,
+  header: string | undefined,
+  secret: string,
+  nowSeconds: number = Math.floor(Date.now() / 1000),
+): boolean {
+  if (!header || !secret) return false;
+  let t: number | null = null;
+  const sigs: string[] = [];
+  for (const part of header.split(',')) {
+    const i = part.indexOf('=');
+    if (i === -1) continue;
+    const key = part.slice(0, i).trim();
+    const value = part.slice(i + 1).trim();
+    if (key === 't') {
+      if (t !== null || !/^[0-9]+$/.test(value)) return false;
+      t = Number(value);
+    } else if (key === 'v1') {
+      sigs.push(value);
+    }
+  }
+  if (t === null || sigs.length === 0) return false;
+  if (Math.abs(nowSeconds - t) > 300) return false;
+  const expected = crypto.createHmac('sha256', secret).update(`${t}.`).update(rawBody).digest('hex');
+  return sigs.some((s) => safeEqual(expected, s));
 }
 
 // ── Customer extraction (identity linking) ────────────────────────────────

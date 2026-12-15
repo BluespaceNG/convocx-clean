@@ -107,3 +107,29 @@ Now there are two levels, like Mixpost's service model:
   Integrations dialog deliveries log and attach to contacts, but do not yet
   auto-create conversations or send proactive WhatsApp template messages.
   That is the next layer (event → automation rule actions).
+
+## Batch 2 (2026-12-15): Slack, WordPress, Stripe, OpenAI, Translate, Dialogflow, Zoho, RealtimeKit
+
+Modelled on Chatwoot's integration catalogue (learn-only). Same two-level
+pattern: super admin registers the platform app once (`integration.<p>` in
+platform_settings, Integrations → Platform OAuth apps); workspaces connect
+their own account one-click or webhook-only. Plan gate unchanged
+(`integrations` feature).
+
+| Provider | Connect flow | What ConvoCX does with it today |
+|---|---|---|
+| Slack | OAuth v2 one-click (scopes `chat:write,incoming-webhook`) | Stores bot token + incoming-webhook URL encrypted; **Send test message** proves the pipe. New-conversation notifications to the channel are the next wiring step. |
+| WordPress | WordPress.com OAuth one-click (Jetpack sites) | Verifies + stores the owned site (id/domain from `/wpcom/v2/me/sites`). Chat widget itself still embeds via snippet (same as Chatwoot's WP plugin outcome). |
+| Stripe | Webhook-only (no keys) + optional `whsec_` signing secret | Signature-verified ingest (`Stripe-Signature` t/v1, 300s tolerance); events land on matched contacts. Add destination in Stripe → Developers → Webhooks. |
+| OpenAI | Workspace API key (or platform fallback key) | **Test connection** validates the key (`/v1/models`). Reply-assist endpoints keep their own AI config today; a workspace key can drive them in a follow-up. |
+| Google Translate | Enable + target language (platform API key) | `POST /api/integrations/google-translate/translate` (Translation API v2) — the endpoint Chatwoot-style auto-translate UI will call. |
+| Dialogflow | Service-account JSON paste (encrypted) + project ID | `POST /api/integrations/dialogflow/detect` does SA JWT → token exchange → `sessions.detectIntent` (no Google SDK dependency). Agent-side auto-reply wiring is the follow-up. |
+| Zoho CRM | OAuth web-server flow (offline access, read scopes) | Stores access+refresh tokens per workspace (data-centre aware); CRM record sync is the follow-up step after connect. |
+| Cloudflare RealtimeKit | Enable (platform env, no workspace secret) | See [REALTIMEKIT.md](REALTIMEKIT.md) — video/screen-share broker. |
+
+Platform setup per provider: Slack app (api.slack.com → OAuth & Permissions →
+redirect URL + bot scopes), WordPress.com app (developer.wordpress.com →
+redirect URL), Zoho client (api-console.zoho.com → Server-based app,
+multi-DC, redirect URL), Google Translate API key (Google Cloud →
+Translation API enabled), Stripe nothing (webhook-only), Dialogflow nothing
+platform-side (workspace SA), OpenAI nothing platform-side (workspace key).

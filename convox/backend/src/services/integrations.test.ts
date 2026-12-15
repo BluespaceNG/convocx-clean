@@ -10,6 +10,10 @@ import {
   verifyShopifyCallbackHmac,
   normalizeStoreUrl,
   buildWooAuthorizeUrl,
+  buildSlackAuthorizeUrl,
+  buildWordpressAuthorizeUrl,
+  buildZohoAuthorizeUrl,
+  verifyStripeSignature,
 } from './integrations';
 
 describe('extractCustomer', () => {
@@ -151,5 +155,39 @@ describe('verifyPaystackSignedHeader (new whsec_ scheme)', () => {
     expect(verifyPaystackSignedHeader(body, header, secret, t0 + 301)).toBe(false);
     expect(verifyPaystackSignedHeader(body, header, secret, t0 - 301)).toBe(false);
     expect(verifyPaystackSignedHeader(body, undefined, secret, t0)).toBe(false);
+  });
+});
+
+describe('one-click authorize URL builders', () => {
+  it('builds Slack OAuth v2 URL with bot scopes', () => {
+    const u = new URL(buildSlackAuthorizeUrl('CID', 'https://h/api/integrations/slack/callback', 'STATE'));
+    expect(u.host).toBe('slack.com');
+    expect(u.pathname).toBe('/oauth/v2/authorize');
+    expect(u.searchParams.get('scope')).toContain('chat:write');
+    expect(u.searchParams.get('client_id')).toBe('CID');
+  });
+
+  it('builds WordPress.com OAuth URL', () => {
+    const u = new URL(buildWordpressAuthorizeUrl('CID', 'https://h/cb', 'S'));
+    expect(u.host).toBe('public-api.wordpress.com');
+    expect(u.searchParams.get('response_type')).toBe('code');
+  });
+
+  it('builds Zoho authorize URL on the right data centre', () => {
+    const u = new URL(buildZohoAuthorizeUrl('eu', 'CID', 'https://h/cb', 'S'));
+    expect(u.host).toBe('accounts.zoho.eu');
+    expect(u.searchParams.get('scope')).toContain('ZohoCRM.modules.READ');
+    expect(u.searchParams.get('access_type')).toBe('offline');
+  });
+});
+
+describe('verifyStripeSignature', () => {
+  it('accepts a valid t/v1 signature within tolerance', () => {
+    const body = '{"id":"evt_1"}';
+    const t0 = 1760270400;
+    const sig = crypto.createHmac('sha256', 'whsec_x').update(`${t0}.`).update(body).digest('hex');
+    expect(verifyStripeSignature(body, `t=${t0},v1=${sig}`, 'whsec_x', t0 + 60)).toBe(true);
+    expect(verifyStripeSignature(body, `t=${t0},v1=${sig}`, 'whsec_x', t0 + 3600)).toBe(false);
+    expect(verifyStripeSignature('tampered', `t=${t0},v1=${sig}`, 'whsec_x', t0)).toBe(false);
   });
 });

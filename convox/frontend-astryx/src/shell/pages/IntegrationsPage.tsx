@@ -96,6 +96,68 @@ const INTEGRATIONS: IntegrationDef[] = [
     ],
   },
   {
+    id: 'slack',
+    name: 'Slack',
+    group: 'Communication',
+    description: 'Post new-conversation notifications and alerts into your Slack channel. One-click connect — your team approves ConvoCX in Slack, no tokens to copy.',
+    fields: [],
+    recommended: true,
+  },
+  {
+    id: 'wordpress',
+    name: 'WordPress',
+    group: 'Communication',
+    description: 'Connect your WordPress site via WordPress.com (Jetpack sites): ConvoCX verifies the site you own and links it to this workspace. Add the chat widget with our embed snippet on any site.',
+    fields: [],
+  },
+  {
+    id: 'realtimekit',
+    name: 'Cloudflare RealtimeKit',
+    group: 'Communication',
+    description: 'Audio/video calls with screen sharing from the inbox (agent starts calls in website-chat threads). Enabled by platform configuration — connect here to switch it on for this workspace.',
+    fields: [],
+  },
+  {
+    id: 'stripe',
+    name: 'Stripe',
+    group: 'Payments',
+    description: 'Payment, subscription and invoice events from Stripe. No keys needed: click Connect, then add the webhook URL below in Stripe (Developers → Webhooks → Add destination). The whsec_ signing secret is optional, for signature verification.',
+    fields: [{ key: 'signingSecret', label: 'Webhook signing secret (whsec_…, optional)', type: 'password' }],
+    recommended: true,
+  },
+  {
+    id: 'openai',
+    name: 'OpenAI',
+    group: 'AI & Translation',
+    description: 'Use your own OpenAI key for AI reply assistance in this workspace. Stored encrypted, write-only; test the connection any time.',
+    fields: [{ key: 'apiKey', label: 'OpenAI API key', type: 'password' }],
+  },
+  {
+    id: 'google-translate',
+    name: 'Google Translate',
+    group: 'AI & Translation',
+    description: 'Translate messages between your language and your customers’ — agents and customers each write in their own language. Enabled by the platform translation key; pick your default target language.',
+    fields: [{ key: 'targetLanguage', label: 'Default target language (e.g. en, yo, ig, ha)', type: 'text' }],
+  },
+  {
+    id: 'dialogflow',
+    name: 'Dialogflow',
+    group: 'AI & Translation',
+    description: 'Google Dialogflow: route widget questions to your Dialogflow agent (detectIntent) so common queries are answered automatically before an agent picks up.',
+    fields: [
+      { key: 'projectId', label: 'Dialogflow project ID', type: 'text' },
+      { key: 'serviceAccountJson', label: 'Service account JSON (one-line paste)', type: 'password' },
+      { key: 'language', label: 'Language code (default en)', type: 'text' },
+    ],
+  },
+  {
+    id: 'zoho-crm',
+    name: 'Zoho CRM',
+    group: 'CRM',
+    description: 'Sync customer context with Zoho CRM (read access). One-click connect via Zoho OAuth — sign in to Zoho and approve; tokens refresh automatically.',
+    fields: [{ key: 'dataCenter', label: 'Zoho data centre (com = US, eu, in, au, jp, ca)', type: 'text' }],
+  },
+  {
     id: 'custom',
     name: 'Custom webhook',
     group: 'Custom',
@@ -105,7 +167,7 @@ const INTEGRATIONS: IntegrationDef[] = [
   },
 ];
 
-const GROUPS = ['E-commerce', 'Payments', 'Custom'];
+const GROUPS = ['E-commerce', 'Payments', 'Communication', 'AI & Translation', 'CRM', 'Custom'];
 
 interface Connection {
   id: string;
@@ -134,7 +196,10 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [events, setEvents] = useState<Array<{ id: string; created_at: string; payload: string | null; event_type?: string | null; contact_id?: string | null }>>([]);
   const [saving, setSaving] = useState(false);
-  const [platformShopify, setPlatformShopify] = useState({ oauthClientId: '', oauthClientSecret: '' });
+  const [platformApps, setPlatformApps] = useState<Record<string, { oauthClientId: string; oauthClientSecret: string; apiKey: string }>>({});
+  const platformApp = (id: string) => platformApps[id] ?? { oauthClientId: '', oauthClientSecret: '', apiKey: '' };
+  const setPlatformApp = (id: string, patch: Partial<{ oauthClientId: string; oauthClientSecret: string; apiKey: string }>) =>
+    setPlatformApps((prev) => ({ ...prev, [id]: { ...(prev[id] ?? { oauthClientId: '', oauthClientSecret: '', apiKey: '' }), ...patch } }));
   const [savingPlatform, setSavingPlatform] = useState(false);
 
   const load = useCallback(async () => {
@@ -161,6 +226,15 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
     } else if (/woocommerce=connected/.test(window.location.hash)) {
       toast({ body: 'WooCommerce connected to this workspace' });
       window.history.replaceState(null, '', '#/integrations');
+    } else if (/slack=connected/.test(window.location.hash)) {
+      toast({ body: 'Slack connected to this workspace' });
+      window.history.replaceState(null, '', '#/integrations');
+    } else if (/wordpress=connected/.test(window.location.hash)) {
+      toast({ body: 'WordPress site connected to this workspace' });
+      window.history.replaceState(null, '', '#/integrations');
+    } else if (/zoho=connected/.test(window.location.hash)) {
+      toast({ body: 'Zoho CRM connected to this workspace' });
+      window.history.replaceState(null, '', '#/integrations');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -171,11 +245,16 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
     void (async () => {
       try {
         const s = await api.adminSettings();
-        const cfg = (s['integration.shopify'] as { oauthClientId?: string; oauthClientSecret?: string } | undefined) ?? {};
-        setPlatformShopify({
-          oauthClientId: String(cfg.oauthClientId ?? ''),
-          oauthClientSecret: String(cfg.oauthClientSecret ?? ''),
-        });
+        const next: Record<string, { oauthClientId: string; oauthClientSecret: string; apiKey: string }> = {};
+        for (const id of ['shopify', 'slack', 'wordpress', 'zoho-crm', 'google-translate', 'openai']) {
+          const cfg = (s[`integration.${id}`] as { oauthClientId?: string; oauthClientSecret?: string; apiKey?: string } | undefined) ?? {};
+          next[id] = {
+            oauthClientId: String(cfg.oauthClientId ?? ''),
+            oauthClientSecret: String(cfg.oauthClientSecret ?? ''),
+            apiKey: String(cfg.apiKey ?? ''),
+          };
+        }
+        setPlatformApps(next);
       } catch { /* platform section stays blank */ }
     })();
   }, [isSuper]);
@@ -262,17 +341,47 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
     }
   };
 
-  const savePlatformShopify = async () => {
+  const oneClickConnect = async (provider: string, extra?: Record<string, unknown>) => {
+    setSaving(true);
+    try {
+      const { url } = await api.oneClickAuthorize(provider, extra);
+      window.location.href = url;
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not start connect', type: 'error' });
+      setSaving(false);
+    }
+  };
+
+  const testConnection = async (kind: 'slack' | 'openai') => {
+    setSaving(true);
+    try {
+      if (kind === 'slack') {
+        const res = await api.testSlackIntegration();
+        toast({ body: `Test message sent to ${res.channel || 'your Slack channel'}` });
+      } else {
+        const res = await api.testOpenAiIntegration();
+        toast({ body: `OpenAI connection works (${res.models ?? 0} models visible)` });
+      }
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Test failed', type: 'error' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const savePlatformApp = async (provider: string, label: string) => {
     setSavingPlatform(true);
     try {
+      const v = platformApp(provider);
       await api.updateAdminSettings({
-        'integration.shopify': {
-          oauthClientId: platformShopify.oauthClientId.trim(),
-          oauthClientSecret: platformShopify.oauthClientSecret.trim(),
-          active: Boolean(platformShopify.oauthClientId.trim() && platformShopify.oauthClientSecret.trim()),
+        [`integration.${provider}`]: {
+          oauthClientId: v.oauthClientId.trim(),
+          oauthClientSecret: v.oauthClientSecret.trim(),
+          apiKey: v.apiKey.trim(),
+          active: Boolean(v.oauthClientId.trim() || v.apiKey.trim()),
         },
       });
-      toast({ body: 'Platform Shopify app saved — workspaces can now one-click connect' });
+      toast({ body: `Platform ${label} app saved — workspaces can now one-click connect` });
       void load();
     } catch (err: unknown) {
       toast({ body: err instanceof Error ? err.message : 'Save failed', type: 'error' });
@@ -364,16 +473,34 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
       <section className="ccx-notifications__prefs" data-testid="integrations-platform-apps">
         <h2 className="ccx-templates__wa-title">Platform OAuth apps (super admin)</h2>
         <p className="ccx-channels__cred-desc">
-          Register the provider app ONCE here (Shopify Partner dashboard → your app → API credentials).
-          Workspace admins then get a one-click “Connect” for their own store — they never see these keys,
-          and each workspace keeps its own token. Redirect URI to register:
-          {' '}<code>{window.location.origin}/api/integrations/shopify/callback</code>
+          Register each provider app ONCE here (provider developer portal). Workspace admins then get a
+          one-click “Connect” for their own accounts — they never see these keys, and each workspace
+          keeps its own token. Redirect URLs to register per provider are shown under each app.
         </p>
-        <TextInput label="Shopify Client ID (platform app)" autoComplete="off" value={platformShopify.oauthClientId} onChange={(v) => setPlatformShopify((p) => ({ ...p, oauthClientId: v }))} data-testid="integrations-platform-shopify-clientid" />
-        <TextInput label="Shopify Client secret (platform app)" type="password" autoComplete="new-password" value={platformShopify.oauthClientSecret} onChange={(v) => setPlatformShopify((p) => ({ ...p, oauthClientSecret: v }))} data-testid="integrations-platform-shopify-secret" />
-        <div className="ccx-channels__cred-actions">
-          <Button label="Save platform Shopify app" variant="primary" size="sm" isDisabled={savingPlatform} onClick={() => void savePlatformShopify()} data-testid="integrations-platform-save" />
-        </div>
+        {([
+          { id: 'shopify', label: 'Shopify', kind: 'oauth' as const, redirect: '/api/integrations/shopify/callback' },
+          { id: 'slack', label: 'Slack', kind: 'oauth' as const, redirect: '/api/integrations/slack/callback' },
+          { id: 'wordpress', label: 'WordPress.com', kind: 'oauth' as const, redirect: '/api/integrations/wordpress/callback' },
+          { id: 'zoho-crm', label: 'Zoho CRM', kind: 'oauth' as const, redirect: '/api/integrations/zoho-crm/callback' },
+          { id: 'google-translate', label: 'Google Translate', kind: 'apiKey' as const, redirect: '' },
+          { id: 'openai', label: 'OpenAI (platform fallback key)', kind: 'apiKey' as const, redirect: '' },
+        ]).map((app) => (
+          <div key={app.id} data-testid={`integrations-platform-${app.id}`}>
+            <h3 className="ccx-templates__wa-title">{app.label}</h3>
+            {app.kind === 'oauth' ? (
+              <>
+                <TextInput label={`${app.label} Client ID (platform app)`} autoComplete="off" value={platformApp(app.id).oauthClientId} onChange={(v) => setPlatformApp(app.id, { oauthClientId: v })} data-testid={`integrations-platform-${app.id}-clientid`} />
+                <TextInput label={`${app.label} Client secret (platform app)`} type="password" autoComplete="new-password" value={platformApp(app.id).oauthClientSecret} onChange={(v) => setPlatformApp(app.id, { oauthClientSecret: v })} data-testid={`integrations-platform-${app.id}-secret`} />
+                <p className="ccx-channels__cred-desc">Redirect URI: <code>{window.location.origin}{app.redirect}</code></p>
+              </>
+            ) : (
+              <TextInput label={`${app.label} API key (platform)`} type="password" autoComplete="new-password" value={platformApp(app.id).apiKey} onChange={(v) => setPlatformApp(app.id, { apiKey: v })} data-testid={`integrations-platform-${app.id}-apikey`} />
+            )}
+            <div className="ccx-channels__cred-actions">
+              <Button label={`Save platform ${app.label} app`} variant="primary" size="sm" isDisabled={savingPlatform} onClick={() => void savePlatformApp(app.id, app.label)} data-testid={`integrations-platform-${app.id}-save`} />
+            </div>
+          </div>
+        ))}
       </section>
     )}
 
@@ -397,6 +524,29 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
               {selected?.id === 'woocommerce' && (
                 <div className="ccx-channels__cred-actions" data-testid="integrations-woo-oneclick">
                   <Button label="Connect with WooCommerce (one-click)" variant="primary" size="sm" isDisabled={saving || !planHas} onClick={() => void connectWooOneClick()} data-testid="integrations-woo-connect" />
+                </div>
+              )}
+              {selected?.id === 'slack' && (
+                <div className="ccx-channels__cred-actions" data-testid="integrations-slack-oneclick">
+                  <Button label="Connect with Slack (one-click)" variant="primary" size="sm" isDisabled={saving || !planHas} onClick={() => void oneClickConnect('slack')} data-testid="integrations-slack-connect" />
+                  {connectionOf('slack') && (
+                    <Button label="Send test message" variant="ghost" size="sm" isDisabled={saving} onClick={() => void testConnection('slack')} data-testid="integrations-slack-test" />
+                  )}
+                </div>
+              )}
+              {selected?.id === 'wordpress' && (
+                <div className="ccx-channels__cred-actions" data-testid="integrations-wordpress-oneclick">
+                  <Button label="Connect WordPress site (one-click)" variant="primary" size="sm" isDisabled={saving || !planHas} onClick={() => void oneClickConnect('wordpress')} data-testid="integrations-wordpress-connect" />
+                </div>
+              )}
+              {selected?.id === 'zoho-crm' && (
+                <div className="ccx-channels__cred-actions" data-testid="integrations-zoho-oneclick">
+                  <Button label="Connect with Zoho (one-click)" variant="primary" size="sm" isDisabled={saving || !planHas} onClick={() => void oneClickConnect('zoho-crm', { dataCenter: (draft.dataCenter || 'com').trim().toLowerCase() })} data-testid="integrations-zoho-connect" />
+                </div>
+              )}
+              {selected?.id === 'openai' && connectionOf('openai') && (
+                <div className="ccx-channels__cred-actions">
+                  <Button label="Test connection" variant="ghost" size="sm" isDisabled={saving} onClick={() => void testConnection('openai')} data-testid="integrations-openai-test" />
                 </div>
               )}
               {selected?.id === 'shopify' && shopifyOneClick && (

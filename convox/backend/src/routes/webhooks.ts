@@ -19,6 +19,7 @@ import {
   verifyPaystackSignedHeader,
   verifyShopifySignature,
   verifyWooSignature,
+  verifyStripeSignature,
   getPlatformIntegrationConfig,
 } from '../services/integrations';
 import {
@@ -250,6 +251,12 @@ webhooksRouter.post('/integrations/:provider/:token', async (req: Request, res: 
       const sig = req.headers['x-paystack-signature'] as string | undefined;
       if (!verifyPaystackSignature(rawBody, sig, String(creds.secretKey))) {
         res.status(401).json({ error: 'Invalid Paystack signature' });
+        return;
+      }
+    } else if (provider === 'stripe' && creds.signingSecret) {
+      const sig = req.headers['stripe-signature'] as string | undefined;
+      if (!verifyStripeSignature(rawBody, sig, String(creds.signingSecret))) {
+        res.status(401).json({ error: 'Invalid Stripe signature' });
         return;
       }
     } else if (provider === 'shopify') {
