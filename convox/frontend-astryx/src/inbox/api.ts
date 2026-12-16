@@ -270,6 +270,10 @@ export const api = {
     return request<{ contacts: UnifiedContact[] }>(`/api/contacts${suffix}`);
   },
 
+  importContacts(contacts: Array<{ name?: string; email?: string; phone?: string }>): Promise<{ imported: number; skipped: number; total: number }> {
+    return request('/api/contacts/import', { method: 'POST', body: JSON.stringify({ contacts }) });
+  },
+
   createContact(payload: { name: string; email?: string; phone?: string }): Promise<{ contact: UnifiedContact }> {
     return request('/api/contacts', { method: 'POST', body: JSON.stringify(payload) });
   },
@@ -830,8 +834,13 @@ export const api = {
     templateId?: string;
     segmentLabelId?: string | null;
     body?: string;
+    recipients?: Array<{ name?: string; email?: string; phone?: string }>;
   }): Promise<{ campaign: Campaign }> {
     return request('/api/campaigns', { method: 'POST', body: JSON.stringify(payload) });
+  },
+
+  resendCampaignFailed(id: string): Promise<{ retried: number; sent: number; failed: number }> {
+    return request(`/api/campaigns/${encodeURIComponent(id)}/resend-failed`, { method: 'POST', body: '{}' });
   },
 
   updateCampaign(id: string, patch: { name?: string; channelId?: string; templateId?: string; segmentLabelId?: string | null; body?: string }): Promise<{ campaign: Campaign }> {

@@ -337,7 +337,14 @@ export async function listConversations(
   // IS NOT DISTINCT FROM: a user whose auth workspace is NULL (account-level
 // session, e.g. pre-workspace OAuth accounts) must see workspace-NULL
 // (account-level) conversations — plain `= NULL` never matches.
-const conditions: string[] = ['c.account_id = $1', 'c.workspace_id IS NOT DISTINCT FROM $2::uuid'];
+const conditions: string[] = [
+    'c.account_id = $1',
+    'c.workspace_id IS NOT DISTINCT FROM $2::uuid',
+    // Campaign/outreach conversations stay out of the inbox until the
+    // recipient replies (first inbound message) — bulk sends never bury
+    // real conversations.
+    "(COALESCE(c.metadata->>'outreach', 'false') <> 'true' OR EXISTS (SELECT 1 FROM messages im WHERE im.conversation_id = c.id AND im.direction = 'inbound'))",
+  ];
   const values: unknown[] = [accountId, workspaceId];
   let paramIndex = 3;
 

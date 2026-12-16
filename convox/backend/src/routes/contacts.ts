@@ -77,6 +77,54 @@ contactsRouter.get('/', async (req: AuthenticatedRequest, res: Response) => {
   }
 });
 
+// POST /api/contacts/import — bulk CSV import (rows parsed client-side):
+// dedupes against existing contacts by email/phone and inserts the rest.
+// Only creates CRM records — no conversations are created, so the inbox
+// stays clean until someone actually messages.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+contactsRouter.post('/import', validate(z.object({
+  contacts: z.array(z.object({
+    name: z.string().max(255).optional(),
+    email: z.string().max(320).optional(),
+    phone: z.string().max(60).optional(),
+  })).min(1, 'No contacts in file').max(5000),
+})), async (req: AuthenticatedRequest, res: Response) => {
+  const pg: Pool = req.app.locals.pg as Pool;
+  const auth = req.auth!;
+  const rows = (req.body as { contacts: Array<{ name?: string; email?: string; phone?: string }> }).contacts;
+  try {
+    let imported = 0;
+    let skipped = 0;
+    const wsId = auth.workspaceId ?? null;
+    for (const row of rows) {
+      const email = row.email?.trim().toLowerCase().slice(0, 320) || null;
+      const phone = row.phone?.trim().slice(0, 60) || null;
+      const name = row.name?.trim().slice(0, 255) || email || phone || null;
+      if (!email && !phone) { skipped += 1; continue; }
+      if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { skipped += 1; continue; }
+      const exists = await pg.query<{ id: string }>(
+        `SELECT id FROM contacts
+         WHERE (workspace_id IS NOT DISTINCT FROM $3::uuid OR account_id = $1)
+           AND (($2::text IS NOT NULL AND LOWER(email) = $2::text)
+                OR ($4::text IS NOT NULL AND regexp_replace(COALESCE(phone,''), '\\D', '', 'g') = regexp_replace($4::text, '\\D', '', 'g')))
+         LIMIT 1`,
+        [auth.accountId, email, wsId, phone],
+      );
+      if (exists.rows.length > 0) { skipped += 1; continue; }
+      await pg.query(
+        `INSERT INTO contacts (account_id, workspace_id, name, email, phone) VALUES ($1, $2, $3, $4, $5)`,
+        [auth.accountId, wsId, name ?? 'Contact', email, phone],
+      );
+      imported += 1;
+    }
+    logger.info({ actor: auth.userId, imported, skipped }, 'Contacts CSV import completed');
+    res.status(201).json({ imported, skipped, total: rows.length });
+  } catch (err) {
+    logger.error({ err }, 'Contacts CSV import failed');
+    res.status(500).json({ error: 'Failed to import contacts' });
+  }
+});
+
 // GET /api/contacts/for-conversation/:id — resolve + return the unified person.
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 contactsRouter.get('/for-conversation/:id', async (req: AuthenticatedRequest, res: Response) => {
