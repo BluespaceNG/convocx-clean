@@ -49,6 +49,7 @@ export interface WidgetConfigResult {
   siteKey: string;
   title: string;
   position: 'left' | 'right';
+  logoVariant: 'default' | 'inverted';
   preChat: {
     enabled: boolean;
     fields: Array<{ key: string; label: string; required: boolean; type?: 'text' | 'email' | 'phone' | 'number' }>;
@@ -102,6 +103,7 @@ export async function getWidgetConfig(
     siteKey,
     title: String(meta.widgetTitle ?? '') || row.channel_name || 'ConvoCX',
     position: meta.widgetPosition === 'left' || meta.position === 'left' ? 'left' : 'right',
+    logoVariant: meta.widgetLogoVariant === 'inverted' ? 'inverted' : 'default',
     preChat: {
       enabled: preChatRaw.enabled !== false,
       fields: [...fields, ...customFields],

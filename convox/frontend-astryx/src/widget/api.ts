@@ -16,6 +16,8 @@ export interface WidgetInitConfig {
   primaryColor?: string;
   /** Where the bubble sits. */
   position?: 'right' | 'left';
+  /** Chat Bubble mark variant: inverted swaps logo colours (legible when widget colour equals logo colour). */
+  logoVariant?: 'default' | 'inverted';
 }
 
 export interface WidgetConfigResponse {
@@ -28,6 +30,7 @@ export interface WidgetConfigResponse {
     siteKey: string;
     title?: string;
     position?: 'left' | 'right';
+    logoVariant?: 'default' | 'inverted';
     preChat?: {
       enabled: boolean;
       fields: Array<{ key: string; label: string; required: boolean; type?: 'text' | 'email' | 'phone' | 'number' }>;
@@ -125,21 +128,38 @@ export async function postWidgetMessage(
 
   return (await res.json()) as WidgetMessageResponse;
 }
-/** Poll agent replies + widget options for this visitor's conversation. */
+/** Poll agent replies + widget options. 'invalid' = token rejected (reset session). */
 export async function fetchConversationState(
   cfg: WidgetInitConfig,
   visitorToken: string,
-): Promise<WidgetConversationState | null> {
+): Promise<WidgetConversationState | 'invalid' | null> {
   const base = normalizeApiBase(cfg.apiBase);
   try {
     const res = await fetch(`${base}/widget/conversation`, {
       headers: { Authorization: `Bearer ${visitorToken}` },
     });
+    if (res.status === 401 || res.status === 404) return 'invalid';
     if (!res.ok) return null;
     return (await res.json()) as WidgetConversationState;
   } catch {
     return null;
   }
+}
+
+/** Submit a CSAT rating for this visitor's (ended) conversation. */
+export async function rateWidgetChat(
+  cfg: WidgetInitConfig,
+  visitorToken: string,
+  rating: number,
+  feedback?: string,
+): Promise<boolean> {
+  const base = normalizeApiBase(cfg.apiBase);
+  const res = await fetch(`${base}/widget/csat`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${visitorToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ rating, ...(feedback ? { feedback } : {}) }),
+  });
+  return res.ok;
 }
 
 /** Public help-centre articles for this widget's workspace. */
@@ -155,7 +175,10 @@ export async function fetchWidgetArticles(cfg: WidgetInitConfig): Promise<Widget
   }
 }
 
-export async function endWidgetChat(cfg: WidgetInitConfig, visitorToken: string): Promise<boolean> {
+export async function endWidgetChat(
+  cfg: WidgetInitConfig,
+  visitorToken: string,
+): Promise<{ ended: boolean; csatAvailable?: boolean }> {
   const base = normalizeApiBase(cfg.apiBase);
   try {
     const res = await fetch(`${base}/widget/end`, {
@@ -163,9 +186,10 @@ export async function endWidgetChat(cfg: WidgetInitConfig, visitorToken: string)
       headers: { Authorization: `Bearer ${visitorToken}`, 'Content-Type': 'application/json' },
       body: '{}',
     });
-    return res.ok;
+    if (!res.ok) return { ended: false };
+    return (await res.json()) as { ended: boolean; csatAvailable?: boolean };
   } catch {
-    return false;
+    return { ended: false };
   }
 }
 

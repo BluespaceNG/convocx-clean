@@ -486,7 +486,10 @@ export function ConversationThread({ conversation, messages, loading, sending, o
   }
 
   const participant = (conversation.participant_data ?? {}) as { name?: string; email?: string; phone?: string };
-  const displayName = participant.name || participant.email || conversation.subject || 'Conversation';
+  const rawDisplayName = participant.name || participant.email || conversation.subject || 'Conversation';
+  const displayName = conversation.channel_platform === 'website' && rawDisplayName !== 'Website visitor'
+    ? `Website (${rawDisplayName})`
+    : rawDisplayName;
 
   return (
     <div className="ccx-inbox__thread" data-testid="inbox-thread">
