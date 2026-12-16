@@ -5,11 +5,12 @@
  * notes, and conversation history. Header follows the standard page pattern:
  * title/description in the left column, actions right, content below.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Dialog, DialogHeader, Layout, LayoutContent, TextArea, TextInput, useToast } from '@astryxdesign/core';
 import { api } from '../../inbox/api';
 import type { ContactDetail, UnifiedContact } from '../../inbox/types';
 import { platformIcon } from '../../brand/platformIcons';
+import { parseContactsCsv, CONTACTS_CSV_TEMPLATE } from '../../inbox/csv';
 import './pages.css';
 
 const stroke = (children: React.ReactNode, size = 20) => (
@@ -64,6 +65,39 @@ export function ContactsPage(_props: ContactsPageProps) {
   const [fLocation, setFLocation] = useState('');
   const [mergeQuery, setMergeQuery] = useState('');
   const [mergeResults, setMergeResults] = useState<UnifiedContact[]>([]);
+  const [importing, setImporting] = useState(false);
+  const importRef = useRef<HTMLInputElement | null>(null);
+
+  const downloadTemplate = () => {
+    try {
+      const blob = new Blob([CONTACTS_CSV_TEMPLATE], { type: 'text/csv' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'convocx-contacts-template.csv';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch { toast({ body: 'Could not create template', type: 'error' }); }
+  };
+
+  const importCsvFile = async (file: File) => {
+    setImporting(true);
+    try {
+      const text = await file.text();
+      const rows = parseContactsCsv(text);
+      if (rows.length === 0) {
+        toast({ body: 'No contacts with an email or phone found in that CSV', type: 'error' });
+        return;
+      }
+      const res = await api.importContacts(rows);
+      toast({ body: `Imported ${res.imported} contacts${res.skipped ? ` · ${res.skipped} duplicates/skipped` : ''}. No conversations created — people appear in the inbox only when they message you.` });
+      await load();
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'CSV import failed', type: 'error' });
+    } finally {
+      setImporting(false);
+    }
+  };
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -225,6 +259,16 @@ export function ContactsPage(_props: ContactsPageProps) {
           <p className="ccx-page__desc">People across every channel — unified by identity, with notes and full conversation history.</p>
         </div>
         <div className="ccx-page__actions">
+          <Button label="CSV template" variant="ghost" size="sm" onClick={downloadTemplate} data-testid="contacts-import-template" />
+          <Button label={importing ? 'Importing…' : 'Import CSV'} variant="ghost" isDisabled={importing} onClick={() => importRef.current?.click()} data-testid="contacts-import" />
+          <input
+            ref={importRef}
+            type="file"
+            accept=".csv,text/csv"
+            style={{ display: 'none' }}
+            data-testid="contacts-import-input"
+            onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void importCsvFile(f); }}
+          />
           <Button label="Add contact" variant="primary" onClick={() => { resetForm(); setCreateOpen(true); }} data-testid="contacts-add" />
         </div>
       </div>

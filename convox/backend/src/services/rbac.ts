@@ -34,14 +34,22 @@ export interface UserRbac {
   permissions: string[];
 }
 
-/** Load the effective role + permission set for a user. */
-export async function getUserRbac(pg: Pool, userId: string): Promise<UserRbac> {
-  const [roleRow, saRow] = await Promise.all([
+/** Load the effective role + permission set for a user. When a workspace is
+ *  given, an active workspace_members role_key (custom roles included) wins
+ *  over the legacy users.role home role. */
+export async function getUserRbac(pg: Pool, userId: string, workspaceId?: string | null): Promise<UserRbac> {
+  const [roleRow, saRow, memberRow] = await Promise.all([
     pg.query<{ role: string }>('SELECT role FROM users WHERE id = $1', [userId]),
     pg.query<{ stage: number }>('SELECT stage FROM super_admins WHERE user_id = $1', [userId]),
+    workspaceId
+      ? pg.query<{ role_key: string }>(
+          "SELECT role_key FROM workspace_members WHERE workspace_id = $1::uuid AND user_id = $2 AND status = 'active' LIMIT 1",
+          [workspaceId, userId],
+        ).catch(() => ({ rows: [] as Array<{ role_key: string }> }))
+      : Promise.resolve({ rows: [] as Array<{ role_key: string }> }),
   ]);
 
-  const workspaceRole = roleRow.rows[0]?.role ?? 'agent';
+  const workspaceRole = memberRow.rows[0]?.role_key || roleRow.rows[0]?.role || 'agent';
   const superAdminStage = saRow.rows.length > 0 ? saRow.rows[0].stage : null;
 
   // A super admin is identified by platform role membership (stages 1/2), which
@@ -58,14 +66,118 @@ export async function getUserRbac(pg: Pool, userId: string): Promise<UserRbac> {
 
   const permissions = permsResult.rows.map((r) => r.permission_key);
 
+  let roleLabel = ROLE_LABELS[effectiveRole] ?? effectiveRole;
+  if (!ROLE_LABELS[effectiveRole]) {
+    try {
+      const named = await pg.query<{ name: string }>('SELECT name FROM roles WHERE key = $1 LIMIT 1', [effectiveRole]);
+      if (named.rows[0]?.name) roleLabel = named.rows[0].name;
+    } catch { /* keep key */ }
+  }
   return {
     role: effectiveRole,
-    roleLabel: ROLE_LABELS[effectiveRole] ?? effectiveRole,
+    roleLabel,
     superAdminStage,
     isSuperAdmin: superAdminStage !== null,
     canImpersonate: permissions.includes('impersonate'),
     permissions,
   };
+}
+
+/** Validate that roleKey is a known role (system or custom). scope 'workspace' optional. */
+export async function roleExists(pg: Pool | { query: Pool['query'] }, roleKey: string, scope?: 'workspace'): Promise<boolean> {
+  const { rows } = await (pg as Pool).query<{ key: string }>(
+    `SELECT key FROM roles WHERE key = $1 ${scope ? 'AND scope = $2' : ''} LIMIT 1`,
+    scope ? [roleKey, scope] : [roleKey],
+  );
+  return rows.length > 0;
+}
+
+function slugKey(name: string): string {
+  const base = name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 32) || 'role';
+  return `custom_${base}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+export interface CustomRoleInput {
+  name: string;
+  description?: string | null;
+  permissions?: string[];
+  baseRole?: string;
+}
+
+/** Create a custom workspace role with selected permissions (defaults copy a base role). */
+export async function createCustomRole(pg: Pool, input: CustomRoleInput): Promise<RoleSummary> {
+  const key = slugKey(input.name);
+  const allPerms = await pg.query<{ key: string }>('SELECT key FROM permissions');
+  const allKeys = allPerms.rows.map((r) => r.key);
+  let enabledKeys: string[];
+  if (Array.isArray(input.permissions)) {
+    enabledKeys = input.permissions.filter((k) => allKeys.includes(k));
+  } else {
+    const base = input.baseRole && (await roleExists(pg, input.baseRole, 'workspace')) ? input.baseRole : 'agent';
+    const basePerms = await pg.query<{ permission_key: string }>(
+      'SELECT permission_key FROM role_permissions WHERE role_key = $1 AND enabled = TRUE',
+      [base],
+    );
+    enabledKeys = basePerms.rows.map((r) => r.permission_key);
+  }
+  // Custom workspace roles never get platform-level impersonation/permission.
+  enabledKeys = enabledKeys.filter((k) => k !== 'impersonate' && k !== 'platform.manage');
+  await pg.query(
+    `INSERT INTO roles (key, name, description, scope, is_system)
+     VALUES ($1, $2, $3, 'workspace', FALSE)`,
+    [key, input.name.trim().slice(0, 100), (input.description ?? '').trim().slice(0, 500) || null],
+  );
+  for (const permKey of allKeys) {
+    await pg.query(
+      `INSERT INTO role_permissions (role_key, permission_key, enabled)
+       VALUES ($1, $2, $3) ON CONFLICT (role_key, permission_key) DO UPDATE SET enabled = EXCLUDED.enabled, updated_at = NOW()`,
+      [key, permKey, enabledKeys.includes(permKey)],
+    );
+  }
+  const roles = await listRolesWithPermissions(pg);
+  return roles.find((r) => r.key === key)!;
+}
+
+/** Update a custom role (name/description/permissions or base-copy). */
+export async function updateCustomRole(pg: Pool, key: string, input: Partial<CustomRoleInput>): Promise<RoleSummary | null> {
+  const existing = await pg.query<{ is_system: boolean; scope: string }>('SELECT is_system, scope FROM roles WHERE key = $1', [key]);
+  const row = existing.rows[0];
+  if (!row || row.is_system || row.scope !== 'workspace') return null;
+  const sets: string[] = [];
+  const values: unknown[] = [];
+  let i = 1;
+  if (input.name !== undefined) { sets.push(`name = $${i++}`); values.push(input.name.trim().slice(0, 100)); }
+  if (input.description !== undefined) { sets.push(`description = $${i++}`); values.push((input.description ?? '').trim().slice(0, 500) || null); }
+  if (sets.length > 0) {
+    values.push(key);
+    await pg.query(`UPDATE roles SET ${sets.join(', ')} WHERE key = $${i}`, values);
+  }
+  if (Array.isArray(input.permissions)) {
+    const allPerms = await pg.query<{ key: string }>('SELECT key FROM permissions');
+    const allKeys = allPerms.rows.map((r) => r.key);
+    const enabledKeys = input.permissions.filter((k) => allKeys.includes(k) && k !== 'impersonate' && k !== 'platform.manage');
+    for (const permKey of allKeys) {
+      await pg.query(
+        `INSERT INTO role_permissions (role_key, permission_key, enabled)
+         VALUES ($1, $2, $3) ON CONFLICT (role_key, permission_key) DO UPDATE SET enabled = EXCLUDED.enabled, updated_at = NOW()`,
+        [key, permKey, enabledKeys.includes(permKey)],
+      );
+    }
+  }
+  const roles = await listRolesWithPermissions(pg);
+  return roles.find((r) => r.key === key) ?? null;
+}
+
+/** Delete a custom workspace role; members fall back to 'agent'. */
+export async function deleteCustomRole(pg: Pool, key: string): Promise<'deleted' | 'not_found' | 'system'> {
+  const existing = await pg.query<{ is_system: boolean }>('SELECT is_system FROM roles WHERE key = $1', [key]);
+  const row = existing.rows[0];
+  if (!row) return 'not_found';
+  if (row.is_system) return 'system';
+  await pg.query("UPDATE workspace_members SET role_key = 'agent', updated_at = NOW() WHERE role_key = $1", [key]);
+  await pg.query("UPDATE users SET role = 'agent' WHERE role = $1", [key]);
+  await pg.query('DELETE FROM roles WHERE key = $1', [key]);
+  return 'deleted';
 }
 
 /** True when the user holds any of the given permission keys. */

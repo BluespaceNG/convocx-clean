@@ -2,14 +2,14 @@ import { z } from 'zod';
 
 export const inviteSchema = z.object({
   email: z.string().email('Invalid email address').max(255),
-  role: z.enum(['admin', 'agent']).optional(),
+  role: z.string().min(1).max(50).optional(),
   departmentId: z.string().uuid('Invalid department').optional(),
 });
 
 export const createMemberSchema = z.object({
   email: z.string().email('Invalid email address').max(255),
   displayName: z.string().min(1).max(100),
-  role: z.enum(['admin', 'agent']).optional(),
+  role: z.string().min(1).max(50).optional(),
   departmentId: z.string().uuid('Invalid department').optional(),
 });
 

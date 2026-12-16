@@ -218,6 +218,8 @@ export interface Campaign {
   total: number;
   sent: number;
   failed: number;
+  failed_recipients?: number;
+  recipients?: Array<{ name?: string; email?: string; phone?: string }>;
   template_name?: string | null;
   segment_name?: string | null;
   channel_name?: string | null;

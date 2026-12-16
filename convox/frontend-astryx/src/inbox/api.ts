@@ -270,6 +270,10 @@ export const api = {
     return request<{ contacts: UnifiedContact[] }>(`/api/contacts${suffix}`);
   },
 
+  importContacts(contacts: Array<{ name?: string; email?: string; phone?: string }>): Promise<{ imported: number; skipped: number; total: number }> {
+    return request('/api/contacts/import', { method: 'POST', body: JSON.stringify({ contacts }) });
+  },
+
   createContact(payload: { name: string; email?: string; phone?: string }): Promise<{ contact: UnifiedContact }> {
     return request('/api/contacts', { method: 'POST', body: JSON.stringify(payload) });
   },
@@ -280,6 +284,13 @@ export const api = {
 
   listContactDuplicates(): Promise<{ duplicates: Array<{ matchOn: string; value: string; contacts: Array<{ id: string; name: string; email: string | null; phone: string | null; conversations: number }> }> }> {
     return request('/api/contacts/duplicates');
+  },
+
+  conversationIntegrationEvents(id: string): Promise<{
+    contact?: { id: string; name: string; email: string | null; phone: string | null };
+    events: Array<{ id: string; provider: string; event_type: string | null; payload: string | null; created_at: string }>;
+  }> {
+    return request(`/api/conversations/${encodeURIComponent(id)}/integration-events`);
   },
 
   contactForConversation(id: string): Promise<{
@@ -823,8 +834,13 @@ export const api = {
     templateId?: string;
     segmentLabelId?: string | null;
     body?: string;
+    recipients?: Array<{ name?: string; email?: string; phone?: string }>;
   }): Promise<{ campaign: Campaign }> {
     return request('/api/campaigns', { method: 'POST', body: JSON.stringify(payload) });
+  },
+
+  resendCampaignFailed(id: string): Promise<{ retried: number; sent: number; failed: number }> {
+    return request(`/api/campaigns/${encodeURIComponent(id)}/resend-failed`, { method: 'POST', body: '{}' });
   },
 
   updateCampaign(id: string, patch: { name?: string; channelId?: string; templateId?: string; segmentLabelId?: string | null; body?: string }): Promise<{ campaign: Campaign }> {
@@ -993,6 +1009,10 @@ export const api = {
     return request(`/api/integrations/${encodeURIComponent(provider)}/events`);
   },
 
+  integrationWebhookUrl(provider: string): Promise<{ webhookUrl: string }> {
+    return request(`/api/integrations/${encodeURIComponent(provider)}/webhook`);
+  },
+
   // ── Workspace settings (Brand Voice, AI behaviour) ──────────────────────
   workspaceSettings(): Promise<Record<string, unknown>> {
     return request('/api/settings/workspace');
@@ -1108,14 +1128,14 @@ export const api = {
     return request(`/api/enterprise/workspaces/${encodeURIComponent(id)}/end-trial`, { method: 'POST', body: '{}' });
   },
 
-  enterpriseAttachWorkspaceUser(id: string, userId: string, roleKey: 'agent' | 'workspace_admin'): Promise<{ membership: { userId: string; roleKey: string } }> {
+  enterpriseAttachWorkspaceUser(id: string, userId: string, roleKey: string): Promise<{ membership: { userId: string; roleKey: string } }> {
     return request(`/api/enterprise/workspaces/${encodeURIComponent(id)}/users`, {
       method: 'POST',
       body: JSON.stringify({ userId, roleKey }),
     });
   },
 
-  enterpriseUpdateWorkspaceUserRole(id: string, userId: string, roleKey: 'agent' | 'workspace_admin'): Promise<{ membership: { userId: string; roleKey: string } }> {
+  enterpriseUpdateWorkspaceUserRole(id: string, userId: string, roleKey: string): Promise<{ membership: { userId: string; roleKey: string } }> {
     return request(`/api/enterprise/workspaces/${encodeURIComponent(id)}/users`, {
       method: 'PUT',
       body: JSON.stringify({ userId, roleKey }),
@@ -1186,6 +1206,18 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ enabled }),
     });
+  },
+
+  createRbacRole(payload: { name: string; description?: string; permissions?: string[]; baseRole?: string }): Promise<{ role: { key: string; name: string } }> {
+    return request('/api/rbac/roles', { method: 'POST', body: JSON.stringify(payload) });
+  },
+
+  updateRbacRole(roleKey: string, payload: { name?: string; description?: string | null; permissions?: string[] }): Promise<{ role: { key: string; name: string } }> {
+    return request(`/api/rbac/roles/${encodeURIComponent(roleKey)}`, { method: 'PUT', body: JSON.stringify(payload) });
+  },
+
+  deleteRbacRole(roleKey: string): Promise<{ deleted: boolean }> {
+    return request(`/api/rbac/roles/${encodeURIComponent(roleKey)}`, { method: 'DELETE' });
   },
 
   enterpriseCreateReceipt(payload: { invoiceNumber: string; accountId?: string; planLabel?: string; amount: number; tax?: number; currency?: string; billingDate?: string }): Promise<{ receipt: { id: string } }> {
