@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { ingestWidgetMessage, getWidgetConfig } from './widget';
+import { ingestWidgetMessage, getWidgetConfig, getWidgetConversationState } from './widget';
 
 function mockPool(queryImpl: (...args: any[]) => any) {
   return { query: vi.fn().mockImplementation(queryImpl) } as any;
@@ -107,5 +107,32 @@ describe('getWidgetConfig widget AI + launcher icon config', () => {
     expect(config?.launcherIcon).toBe('sparkles');
     expect(config?.ai).toEqual({ enabled: true, knowledgeBase: false, customerRecords: true });
     expect(config?.preChat.fields.some((f) => f.key === 'order_no' && f.required)).toBe(true);
+  });
+});
+
+
+describe('getWidgetConversationState CSAT state', () => {
+  it('exposes CSAT availability/message and hides the raw survey link message', async () => {
+    const pg = mockPool((sql: string) => {
+      if (sql.includes('FROM conversations c')) {
+        return Promise.resolve({ rows: [{ id: 'conv-1', status: 'resolved', metadata: {}, workspace_id: 'ws-1' }] });
+      }
+      if (sql.includes('FROM messages')) {
+        return Promise.resolve({ rows: [
+          { id: 'm1', direction: 'outbound', body: 'Hello', created_at: '2026-12-17T00:00:00Z', metadata: {} },
+          { id: 'm2', direction: 'outbound', body: 'Rate this conversation: link', created_at: '2026-12-17T00:01:00Z', metadata: { csat: { survey: true } } },
+        ] });
+      }
+      if (sql.includes('workspace_settings')) {
+        return Promise.resolve({ rows: [{ value: JSON.stringify({ enabled: true, message: 'Rate us' }) }] });
+      }
+      if (sql.includes('csat_responses')) return Promise.resolve({ rows: [] });
+      return Promise.resolve({ rows: [] });
+    });
+    const state = await getWidgetConversationState(pg, { cid: 'conv-1', sk: 'sitekey-12345678', purpose: 'widget-visitor' } as never);
+    expect(state?.csatAvailable).toBe(true);
+    expect(state?.csatSubmitted).toBe(false);
+    expect(state?.csatMessage).toBe('Rate us');
+    expect(state?.messages.map((m) => m.id)).toEqual(['m1']);
   });
 });

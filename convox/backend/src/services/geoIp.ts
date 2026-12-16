@@ -59,7 +59,11 @@ export async function lookupIpGeo(ip: string | null | undefined): Promise<IpGeo 
       geoCache.set(clean, null);
       return null;
     }
-    const label = [data.city, data.regionName, data.country].map((s) => s?.trim()).filter(Boolean).join(', ');
+    const parts = [data.city, data.regionName, data.country]
+      .map((s) => s?.trim())
+      .filter((s): s is string => Boolean(s));
+    const deduped = parts.filter((part, idx) => !parts.slice(0, idx).some((prev) => prev.toLowerCase() === part.toLowerCase()));
+    const label = deduped.join(', ');
     const out: IpGeo | null = label
       ? {
           label,

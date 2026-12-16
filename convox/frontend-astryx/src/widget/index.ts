@@ -16,6 +16,7 @@
 // and optional JWT identity forwarding. All styles are isolated in a shadow
 // root so the widget never collides with the host page.
 import { WIDGET_CSS, CHAT_BUBBLE_SVG, CHAT_BUBBLE_SVG_INVERTED } from './styles';
+import { ALLPOST_LOGO_DATA_URI } from './brandAssets';
 
 import {
   fetchWidgetConfig,
@@ -97,6 +98,7 @@ interface RenderCtx {
   position: 'left' | 'right';
   logoVariant: 'default' | 'inverted';
   csatAvailable: boolean;
+  csatMessage?: string;
   pendingFiles: File[];
   articles: WidgetArticle[] | null;
   view: 'main' | 'articles' | 'article' | 'email' | 'ended';
@@ -151,11 +153,22 @@ export function init(cfg: WidgetInitConfig): void {
       </div>
       <div class="ccx-composer ccx-hidden">
         <label class="ccx-attach ccx-hidden" aria-label="Attach a file">📎<input type="file" multiple hidden /></label>
-        <textarea placeholder="Type your message…" rows="1" aria-label="Message"></textarea>
+        <textarea placeholder="Type your message…" rows="2" aria-label="Message"></textarea>
         <button class="ccx-send" type="button">Send</button>
       </div>
       <div class="ccx-attach-chips ccx-hidden"></div>
-      <div class="ccx-powered">Powered by <a href="https://allpost.co" target="_blank" rel="noopener noreferrer">AllPost × ConvoCX</a></div>
+      <div class="ccx-powered">
+        <span class="ccx-powered__label">Powered by</span>
+        <a class="ccx-powered__brand" href="https://allpost.co" target="_blank" rel="noopener noreferrer">
+          <img class="ccx-powered__logo ccx-powered__logo--img" src="${ALLPOST_LOGO_DATA_URI}" alt="" width="14" height="14" aria-hidden="true" />
+          <span>AllPost</span>
+        </a>
+        <span class="ccx-powered__sep" aria-hidden="true">×</span>
+        <a class="ccx-powered__brand" href="https://app.convocx.com" target="_blank" rel="noopener noreferrer">
+          <span class="ccx-powered__logo ccx-powered__logo--mark">${CHAT_BUBBLE_SVG}</span>
+          <span>ConvoCX</span>
+        </a>
+      </div>
     </div>
   `;
   shadow.appendChild(container);
@@ -345,8 +358,14 @@ function wire(ctx: RenderCtx): void {
     renderStatus(ctx);
   });
   document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') primeAudio(ctx);
     if (isActivelyViewing(ctx)) markWidgetSeen(ctx);
   });
+  // Prime/resume the audio context on the first user interaction anywhere on
+  // the page so an agent reply can chime even if the widget was restored.
+  const primeOnGesture = () => primeAudio(ctx);
+  document.addEventListener('pointerdown', primeOnGesture, { capture: true, passive: true });
+  document.addEventListener('keydown', primeOnGesture, { capture: true });
 }
 
 async function applyBranding(ctx: RenderCtx): Promise<void> {
@@ -748,29 +767,37 @@ function playWidgetTone(ctx: RenderCtx, kind: 'message' | 'reminder'): void {
     if (!ctx.audio) primeAudio(ctx);
     const ac = ctx.audio;
     if (!ac) return;
-    if (ac.state === 'suspended') void ac.resume().catch(() => undefined);
-    const now = ac.currentTime;
-    const notes = kind === 'reminder'
-      ? [
-          { freq: 523.25, at: 0, dur: 0.32, gain: 0.12 },
-          { freq: 392.0, at: 0.42, dur: 0.42, gain: 0.1 },
-        ]
-      : [
-          { freq: 880, at: 0, dur: 0.14, gain: 0.32 },
-          { freq: 1174.66, at: 0.13, dur: 0.18, gain: 0.28 },
-        ];
-    for (const note of notes) {
-      const osc = ac.createOscillator();
-      const gain = ac.createGain();
-      osc.type = 'sine';
-      osc.frequency.value = note.freq;
-      gain.gain.setValueAtTime(0, now + note.at);
-      gain.gain.linearRampToValueAtTime(note.gain, now + note.at + 0.015);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + note.at + note.dur);
-      osc.connect(gain);
-      gain.connect(ac.destination);
-      osc.start(now + note.at);
-      osc.stop(now + note.at + note.dur + 0.02);
+    const schedule = () => {
+      try {
+        const now = ac.currentTime;
+        const notes = kind === 'reminder'
+          ? [
+              { freq: 523.25, at: 0, dur: 0.32, gain: 0.12 },
+              { freq: 392.0, at: 0.42, dur: 0.42, gain: 0.1 },
+            ]
+          : [
+              { freq: 880, at: 0, dur: 0.14, gain: 0.32 },
+              { freq: 1174.66, at: 0.13, dur: 0.18, gain: 0.28 },
+            ];
+        for (const note of notes) {
+          const osc = ac.createOscillator();
+          const gain = ac.createGain();
+          osc.type = 'sine';
+          osc.frequency.value = note.freq;
+          gain.gain.setValueAtTime(0, now + note.at);
+          gain.gain.linearRampToValueAtTime(note.gain, now + note.at + 0.015);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + note.at + note.dur);
+          osc.connect(gain);
+          gain.connect(ac.destination);
+          osc.start(now + note.at);
+          osc.stop(now + note.at + note.dur + 0.02);
+        }
+      } catch { /* audio blocked */ }
+    };
+    if (ac.state === 'suspended') {
+      void ac.resume().then(schedule).catch(() => undefined);
+    } else {
+      schedule();
     }
   } catch { /* audio blocked before user gesture — silent */ }
 }
@@ -819,19 +846,30 @@ function startPolling(ctx: RenderCtx): void {
     ctx.options = polled.options ?? ctx.options;
     ctx.el.videoBtn.classList.toggle('ccx-hidden', !polled.videoMeetingId);
     const newAgentReplies = mergePolledMessages(ctx, polled.messages);
-    if (newAgentReplies > 0 && !isActivelyViewing(ctx)) {
+    if (newAgentReplies > 0) {
+      // Chime on every new agent reply (visible or background tab).
+      primeAudio(ctx);
       playWidgetTone(ctx, 'message');
-      if (!ctx.reminderAt) ctx.reminderAt = Date.now();
+      if (!isActivelyViewing(ctx) && !ctx.reminderAt) ctx.reminderAt = Date.now();
     }
     if (isActivelyViewing(ctx) && ctx.unread > 0) markWidgetSeen(ctx);
     if (ctx.view === 'main') {
-      // Agent resolved => show "resolved" state, but the visitor can type a
-      // message to reopen (the server flips status back to open); if the
-      // agent reopens, reflect that too.
+      // Agent resolved => show "resolved" state; if CSAT is enabled and not
+      // rated yet, replace the thread with the survey + Start new chat.
       const resolvedNow = polled.status === 'resolved';
-      if (resolvedNow !== ctx.ended) {
-        ctx.ended = resolvedNow;
-        ctx.el.input.placeholder = ctx.ended ? 'Conversation resolved — send a message to reopen' : 'Type your message…';
+      if (resolvedNow && !ctx.ended) {
+        ctx.ended = true;
+        ctx.csatAvailable = polled.csatAvailable === true && polled.csatSubmitted !== true;
+        ctx.csatMessage = polled.csatMessage;
+        if (ctx.csatAvailable) {
+          ctx.view = 'ended';
+          renderEndedView(ctx, 'This chat was resolved by our team. Thanks for chatting with us!');
+          return;
+        }
+        ctx.el.input.placeholder = 'Conversation resolved — send a message to reopen';
+      } else if (!resolvedNow && ctx.ended) {
+        ctx.ended = false;
+        ctx.el.input.placeholder = 'Type your message…';
       }
     }
     updateAttachVisibility(ctx);
@@ -872,9 +910,9 @@ function mergePolledMessages(ctx: RenderCtx, incoming: Array<{ id: string; direc
     } else {
       const body = m.body || (attachments ?? []).map((a) => `📎 ${a.name ?? 'attachment'}`).join('\n');
       ctx.messages.push({ id: m.id, direction: 'in', body, queued: false, at: m.at, ...(attachments?.length ? { attachments } : {}) });
+      newAgentReplies += 1;
       if (!viewing) {
         ctx.unread += 1;
-        newAgentReplies += 1;
         ctx.el.badge.textContent = String(ctx.unread);
         ctx.el.badge.classList.remove('ccx-hidden');
       }
@@ -964,34 +1002,68 @@ function renderEmailView(ctx: RenderCtx): void {
   const title = document.createElement('div');
   title.className = 'ccx-form-title';
   title.textContent = 'Continue by email';
+  const storedEmail = (ctx.visitor.email ?? '').trim();
+  const hasStoredEmail = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(storedEmail);
   const sub = document.createElement('div');
   sub.className = 'ccx-form-sub';
-  sub.textContent = 'If this can’t be solved right now, leave your email and we’ll continue there.';
+  sub.textContent = hasStoredEmail
+    ? 'Verify the email you shared and we’ll send the full conversation there so you can reply and continue.'
+    : 'If this can’t be solved right now, leave your email and we’ll continue there.';
   const form = document.createElement('form');
   form.className = 'ccx-prechat';
-  form.innerHTML = `
-    <div class="ccx-field"><label for="ccx-transfer-email">Email address *</label>
-      <input class="ccx-input" id="ccx-transfer-email" type="email" autocomplete="off" placeholder="jane@example.com" /></div>
-    <div class="ccx-field"><label for="ccx-transfer-name">Your name</label>
-      <input class="ccx-input" id="ccx-transfer-name" type="text" autocomplete="off" /></div>
-    <button class="ccx-send" type="submit" style="width:100%">Continue by email</button>`;
-  const emailInput = form.querySelector('#ccx-transfer-email') as HTMLInputElement;
-  const nameInput = form.querySelector('#ccx-transfer-name') as HTMLInputElement;
-  emailInput.value = ctx.visitor.email ?? '';
-  nameInput.value = ctx.visitor.name ?? '';
+  let manual = !hasStoredEmail;
+  let busy = false;
+
+  const paint = () => {
+    if (!manual && hasStoredEmail) {
+      form.innerHTML = `
+        <div class="ccx-email-verify" data-testid="transfer-email-verify">
+          <div class="ccx-email-verify__label">Email you shared</div>
+          <div class="ccx-email-verify__value">${escapeHtml(storedEmail)}</div>
+          <div class="ccx-email-verify__hint">We’ll send the full conversation here and open an email thread so you can reply to continue.</div>
+        </div>
+        <button class="ccx-send" type="submit" style="width:100%" data-act="transfer-submit">Verify &amp; continue by email</button>
+        <button class="ccx-help-link" type="button" data-act="change-email">Use a different email</button>
+      `;
+      form.querySelector('[data-act="change-email"]')?.addEventListener('click', () => { manual = true; paint(); });
+    } else {
+      form.innerHTML = `
+        <div class="ccx-field"><label for="ccx-transfer-email">Email address *</label>
+          <input class="ccx-input" id="ccx-transfer-email" type="email" autocomplete="off" placeholder="jane@example.com" value="${escapeAttr(storedEmail)}" /></div>
+        <div class="ccx-field"><label for="ccx-transfer-name">Your name</label>
+          <input class="ccx-input" id="ccx-transfer-name" type="text" autocomplete="off" value="${escapeAttr(ctx.visitor.name ?? '')}" /></div>
+        <button class="ccx-send" type="submit" style="width:100%" data-act="transfer-submit">Continue by email</button>
+        ${hasStoredEmail ? `<button class="ccx-help-link" type="button" data-act="verify-email">Use the email you shared (${escapeHtml(storedEmail)})</button>` : ''}
+      `;
+      form.querySelector('[data-act="verify-email"]')?.addEventListener('click', () => { manual = false; paint(); });
+    }
+  };
+  paint();
+
   form.addEventListener('submit', (e) => {
     e.preventDefault();
-    const email = emailInput.value.trim();
+    if (busy) return;
+    const email = manual
+      ? ((form.querySelector('#ccx-transfer-email') as HTMLInputElement | null)?.value ?? '').trim()
+      : storedEmail;
+    const enteredName = manual
+      ? ((form.querySelector('#ccx-transfer-name') as HTMLInputElement | null)?.value ?? '').trim()
+      : (ctx.visitor.name ?? '').trim();
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
       renderFormError(ctx, 'Please enter a valid email address.');
       return;
     }
+    const submitBtn = form.querySelector('[data-act="transfer-submit"]') as HTMLButtonElement | null;
+    busy = true;
+    if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = 'Sending transcript…'; }
     void (async () => {
       try {
         if (!ctx.visitorToken) throw new Error('No active chat to transfer — send a message first.');
-        const res = await transferWidgetEmail(ctx.cfg, ctx.visitorToken, email, nameInput.value.trim() || undefined);
+        const res = await transferWidgetEmail(ctx.cfg, ctx.visitorToken, email, enteredName || undefined);
         ctx.ended = true;
         ctx.view = 'ended';
+        ctx.csatAvailable = false;
+        ctx.csatMessage = undefined;
         persistSession(ctx);
         renderEndedView(
           ctx,
@@ -1002,6 +1074,8 @@ function renderEmailView(ctx: RenderCtx): void {
             : `We saved your email (${email}) for the team to continue the conversation by email.`,
         );
       } catch (err) {
+        busy = false;
+        if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = manual ? 'Continue by email' : 'Verify & continue by email'; }
         renderFormError(ctx, err instanceof Error ? err.message : 'Could not transfer to email');
       }
     })();
@@ -1014,6 +1088,7 @@ async function endChat(ctx: RenderCtx): Promise<void> {
   if (ctx.visitorToken) {
     const res = await endWidgetChat(ctx.cfg, ctx.visitorToken);
     ctx.csatAvailable = res.csatAvailable === true;
+    ctx.csatMessage = undefined;
   }
   ctx.ended = true;
   ctx.view = 'ended';
@@ -1022,12 +1097,13 @@ async function endChat(ctx: RenderCtx): Promise<void> {
 
 function renderEndedView(ctx: RenderCtx, message: string): void {
   const wrap = document.createElement('div');
+  wrap.className = 'ccx-ended';
   const text = document.createElement('div');
   text.className = 'ccx-form-sub';
   text.textContent = message;
   const again = document.createElement('button');
   again.type = 'button';
-  again.className = 'ccx-send';
+  again.className = 'ccx-send ccx-ended__again';
   again.style.width = '100%';
   again.textContent = 'Start a new chat';
   again.addEventListener('click', () => {
@@ -1037,6 +1113,8 @@ function renderEndedView(ctx: RenderCtx, message: string): void {
     ctx.unread = 0;
     ctx.reminderAt = 0;
     ctx.ended = false;
+    ctx.csatAvailable = false;
+    ctx.csatMessage = undefined;
     ctx.visitorToken = null;
     ctx.conversationId = null;
     ctx.started = false;
@@ -1049,11 +1127,16 @@ function renderEndedView(ctx: RenderCtx, message: string): void {
     renderAttachChips(ctx);
     render(ctx);
   });
+  wrap.appendChild(text);
   if (ctx.csatAvailable && ctx.visitorToken) {
     const csatWrap = document.createElement('div');
+    csatWrap.className = 'ccx-csat';
     const csatLabel = document.createElement('div');
     csatLabel.className = 'ccx-form-sub';
-    csatLabel.textContent = 'How did we do? Tap a star to rate this chat.';
+    const baseLabel = ctx.csatMessage
+      ? `${ctx.csatMessage.replace(/[.:\s]+$/, '')} — tap a star to rate this chat.`
+      : 'How did we do? Tap a star to rate this chat.';
+    csatLabel.textContent = baseLabel;
     const stars = document.createElement('div');
     stars.className = 'ccx-csat-stars';
     let chosen = 0;
@@ -1071,9 +1154,9 @@ function renderEndedView(ctx: RenderCtx, message: string): void {
       starBtns.push(b);
       stars.appendChild(b);
     }
-    const feedback = document.createElement('input');
-    feedback.className = 'ccx-input';
-    feedback.type = 'text';
+    const feedback = document.createElement('textarea');
+    feedback.className = 'ccx-input ccx-csat-feedback';
+    feedback.rows = 3;
     feedback.setAttribute('autocomplete', 'off');
     feedback.placeholder = 'Anything we should know? (optional)';
     const submit = document.createElement('button');
@@ -1092,10 +1175,11 @@ function renderEndedView(ctx: RenderCtx, message: string): void {
         csatWrap.appendChild(done);
       })();
     });
-    csatWrap.append(csatLabel, stars, feedback, document.createElement('br'), submit, document.createElement('br'));
+    csatWrap.append(csatLabel, stars, feedback, submit);
     wrap.appendChild(csatWrap);
   }
-  wrap.append(text, document.createElement('br'), again);
+  // Start-new-chat always sits at the bottom after the survey.
+  wrap.appendChild(again);
   ctx.el.body.replaceChildren(wrap);
   ctx.el.composer.classList.add('ccx-hidden');
   ctx.el.actions.classList.add('ccx-hidden');

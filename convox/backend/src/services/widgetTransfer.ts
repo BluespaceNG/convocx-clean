@@ -275,7 +275,8 @@ export async function transferWidgetToEmailTicket(
         await pg.query(
           `INSERT INTO contact_identities (contact_id, channel_id, source_id, provider)
            VALUES ($1, $2, $3, 'email')
-           ON CONFLICT (channel_id, source_id) DO NOTHING`,
+           ON CONFLICT (channel_id, source_id) DO UPDATE
+             SET contact_id = EXCLUDED.contact_id, provider = 'email'`,
           [input.contactId, channel.id, email],
         ).catch((err) => logger.warn({ err }, 'Email transfer contact identity link failed'));
       }

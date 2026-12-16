@@ -251,8 +251,39 @@ export interface UnifiedContact {
   /** Chatwoot ContactInfo parity (stored in additional_attributes). */
   title?: string | null;
   company?: string | null;
+  company_id?: string | null;
+  company_role?: 'staff' | 'customer' | string | null;
   location?: string | null;
   social?: { facebook?: string; twitter?: string; linkedin?: string; github?: string; instagram?: string; website?: string };
+}
+
+export interface Company {
+  id: string;
+  name: string;
+  domain?: string | null;
+  website?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  industry?: string | null;
+  address?: string | null;
+  notes?: string | null;
+  contacts: number;
+  staff_count: number;
+  customer_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CompanyContact {
+  id: string;
+  name: string;
+  email?: string | null;
+  phone?: string | null;
+  avatar_url?: string | null;
+  company_role: 'staff' | 'customer' | string;
+  title?: string | null;
+  location?: string | null;
+  conversations: number;
 }
 
 export interface ContactIdentity {

@@ -479,7 +479,7 @@ widgetRouter.post('/end', async (req: Request, res: Response) => {
 });
 
 const transferEmailSchema = z.object({
-  email: z.string().email().max(320),
+  email: z.string().email().max(320).optional(),
   name: z.string().max(200).optional(),
 });
 
@@ -491,14 +491,40 @@ widgetRouter.post('/transfer-email', validate(transferEmailSchema), async (req: 
     return;
   }
   const pg = req.app.locals.pg as Pool;
-  const { email, name } = req.body as { email: string; name?: string };
-  const normalizedEmail = email.trim().toLowerCase();
+  const { email, name } = req.body as { email?: string; name?: string };
   try {
     const state = await getWidgetConversationState(pg, payload);
     if (!state) {
       res.status(404).json({ error: 'Conversation not found' });
       return;
     }
+    const convRow = await pg.query<{
+      account_id: string;
+      workspace_id: string | null;
+      participant_data: Record<string, unknown> | null;
+      subject: string | null;
+    }>(
+      'SELECT account_id, workspace_id, participant_data, subject FROM conversations WHERE id = $1 LIMIT 1',
+      [payload.cid],
+    );
+    const originalPd = (convRow.rows[0]?.participant_data ?? {}) as Record<string, unknown>;
+    const prechatEmail = typeof originalPd.email === 'string'
+      && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(originalPd.email.trim())
+      ? originalPd.email.trim().toLowerCase()
+      : '';
+    const submittedEmail = typeof email === 'string' && email.trim()
+      ? email.trim().toLowerCase()
+      : '';
+    const normalizedEmail = submittedEmail || prechatEmail;
+    if (!normalizedEmail) {
+      res.status(422).json({
+        error: 'An email address is required to continue by email.',
+        code: 'EMAIL_REQUIRED',
+      });
+      return;
+    }
+    const prechatName = typeof originalPd.name === 'string' ? originalPd.name.trim() : '';
+    const chosenName = (typeof name === 'string' ? name.trim() : '') || prechatName;
     await pg.query(
       `UPDATE conversations
        SET participant_data = COALESCE(participant_data, '{}'::jsonb) ||
@@ -507,15 +533,12 @@ widgetRouter.post('/transfer-email', validate(transferEmailSchema), async (req: 
            metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('transferredToEmail', $2::text, 'transferredAt', to_jsonb(NOW())),
            updated_at = NOW()
        WHERE id = $1`,
-      [payload.cid, normalizedEmail, name?.trim() ?? null],
-    );
-    const convRow = await pg.query<{ account_id: string; workspace_id: string | null }>(
-      'SELECT account_id, workspace_id FROM conversations WHERE id = $1 LIMIT 1',
-      [payload.cid],
+      [payload.cid, normalizedEmail, chosenName || null],
     );
     const accountId = convRow.rows[0]?.account_id ?? '';
     const workspaceId = convRow.rows[0]?.workspace_id ?? null;
-    // Keep the CRM contact email in sync when the visitor supplies one at transfer.
+    // Keep the CRM contact email in sync with the address the customer
+    // verified for the email continuation (even when pre-chat had another).
     let contact: { id: string; name?: string | null } | null = null;
     try {
       const { resolveContactForConversation } = await import('../services/contacts');
@@ -523,15 +546,20 @@ widgetRouter.post('/transfer-email', validate(transferEmailSchema), async (req: 
       if (contact?.id) {
         await pg.query(
           `UPDATE contacts
-           SET email = COALESCE(NULLIF(email, ''), $2::text),
+           SET email = $2::text,
                name = CASE WHEN COALESCE(name, '') IN ('', 'Unknown contact', 'Website visitor') AND $3::text <> '' THEN $3::text ELSE name END,
                updated_at = NOW()
            WHERE id = $1`,
-          [contact.id, normalizedEmail, name?.trim() ?? ''],
+          [contact.id, normalizedEmail, chosenName],
         );
-        contact = { ...contact, name: contact.name || name?.trim() || normalizedEmail };
+        contact = {
+          ...contact,
+          name: chosenName || contact.name || normalizedEmail,
+        };
       }
-    } catch { /* CRM sync is best-effort */ }
+    } catch (err) {
+      logger.warn({ err }, 'Transfer contact email sync failed');
+    }
     // Email the full transcript and open a linked email ticket on the
     // workspace's connected email channel (platform SMTP fallback).
     const transfer = await transferWidgetToEmailTicket(pg, req.app.locals.redis as RedisClientType | undefined, {
@@ -539,7 +567,7 @@ widgetRouter.post('/transfer-email', validate(transferEmailSchema), async (req: 
       accountId,
       workspaceId,
       email: normalizedEmail,
-      name: name?.trim() || undefined,
+      name: chosenName || undefined,
       contactId: contact?.id ?? null,
       contactName: contact?.name ?? null,
     });
