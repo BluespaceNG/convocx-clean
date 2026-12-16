@@ -178,6 +178,62 @@ describe('widget mount (jsdom smoke)', () => {
     expect(CHAT_BUBBLE_SVG.match(/fill:var\(--ccx-primary\)/g) ?? []).toHaveLength(0);
   });
 
+  it('shows unread badge for agent replies while closed and renders polled attachments', async () => {
+    localStorage.setItem(`convocx-widget:${SITE_KEY}`, JSON.stringify({
+      conversationId: 'c-1', visitorToken: 'tok-1', visitor: { email: 'jane@example.com' },
+    }));
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/widget/config')) {
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            config: {
+              enabled: true, name: 'Acme', greeting: 'Hi', primaryColor: '#1db954', chatBubble: '',
+              siteKey: SITE_KEY, title: 'Acme',
+              preChat: { enabled: true, fields: [{ key: 'email', label: 'Email address', required: true }] },
+            },
+          }),
+        } as Response;
+      }
+      if (url.includes('/widget/conversation')) {
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            status: 'open',
+            options: { allowAttachments: true, allowScreenShare: false },
+            messages: [
+              { id: 'agent-m1', direction: 'in', body: 'Here is your invoice', at: new Date().toISOString(), attachments: [{ name: 'invoice.pdf', fileType: 'file', dataUrl: '/api/attachments/invoice.pdf' }] },
+            ],
+          }),
+        } as Response;
+      }
+      return { ok: false, status: 404, json: async () => ({}) } as Response;
+    }));
+    init({ siteKey: SITE_KEY, apiBase: '/api' });
+    await new Promise((r) => setTimeout(r, 80));
+    const shadow = document.getElementById('convocx-widget')?.shadowRoot;
+    const badge = shadow?.querySelector('.ccx-badge') as HTMLElement;
+    expect(badge.classList.contains('ccx-hidden')).toBe(false);
+    expect(badge.textContent).toBe('1');
+    (shadow?.querySelector('.ccx-launcher') as HTMLElement).click();
+    const file = shadow?.querySelector('.ccx-msg-file') as HTMLAnchorElement;
+    expect(file).not.toBeNull();
+    expect(file.textContent).toContain('invoice.pdf');
+    expect(file.getAttribute('href')).toBe('/api/attachments/invoice.pdf');
+  });
+
+  it('polls agent replies on a short 2s cadence (not 8s)', async () => {
+    const setIntervalSpy = vi.spyOn(window, 'setInterval');
+    localStorage.setItem(`convocx-widget:${SITE_KEY}`, JSON.stringify({
+      conversationId: 'c-2', visitorToken: 'tok-2', visitor: { email: 'jane@example.com' },
+    }));
+    init({ siteKey: SITE_KEY, apiBase: '/api' });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(setIntervalSpy.mock.calls.some(([, ms]) => ms === 2000)).toBe(true);
+    setIntervalSpy.mockRestore();
+  });
+
   it('throws when siteKey is missing', () => {
     expect(() => init({} as never)).toThrow(/siteKey/);
   });

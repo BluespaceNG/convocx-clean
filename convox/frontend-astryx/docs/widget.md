@@ -47,6 +47,14 @@ On first open the widget shows a pre-chat form (name + email). Email is
 required so the workspace can reply. After submit the visitor sees the chat
 thread and composer; follow-up messages reuse the same conversation.
 
+## Continue by email
+
+When a visitor chooses **Continue by email** in the widget:
+
+- The workspace mailbox (or platform SMTP when no mailbox is connected) sends the customer the complete public conversation transcript.
+- If the workspace has an active connected Email channel (Gmail OAuth or custom IMAP/SMTP), a new email ticket/conversation is opened on that channel, linked to the same CRM contact, and threaded so the customer's reply lands in the unified inbox.
+- Realtime sounds: the visitor hears a friendly chime when an agent replies while the widget is closed or the browser tab is in the background, plus a quiet reminder every 3 minutes while unread replies remain unseen.
+
 ## Offline capture
 
 When the visitor's browser is offline (or a send fails), outbound messages are

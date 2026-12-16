@@ -23,6 +23,28 @@ export interface InboxFilters {
 
 const EMPTY_FILTERS: InboxFilters = { search: '', channels: [], statuses: [], labels: [] };
 
+interface StoredNotificationPrefs {
+  newMessageTone?: string;
+  newConversation?: boolean;
+  unreadReminders?: boolean;
+  unreadReminderTone?: string;
+}
+
+function readNotificationPrefs(): StoredNotificationPrefs {
+  try {
+    return JSON.parse(localStorage.getItem('convox.notification-prefs') ?? '{}') as StoredNotificationPrefs;
+  } catch {
+    return {};
+  }
+}
+
+function optimisticFileType(contentType: string): 'image' | 'audio' | 'video' | 'file' {
+  if (contentType.startsWith('image/')) return 'image';
+  if (contentType.startsWith('audio/')) return 'audio';
+  if (contentType.startsWith('video/')) return 'video';
+  return 'file';
+}
+
 /** Queue order mirrors the server: pinned first, then most recent activity. */
 function sortConversations(list: Conversation[]): Conversation[] {
   return [...list].sort((a, b) => {
@@ -237,17 +259,49 @@ export function useInbox(token: string | null) {
     },
   ) => {
     if (!selectedId) return null;
+    const convoId = selectedId;
+    const localId = `local-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const nowIso = new Date().toISOString();
+    // Optimistic bubble: agent replies (including attached files/images) show
+    // instantly instead of waiting on upload/provider/scan latency.
+    const optimisticAttachments = (opts?.attachments ?? []).map((a) => ({
+      fileType: optimisticFileType(a.contentType),
+      dataUrl: `data:${a.contentType};base64,${a.dataBase64}`,
+      name: a.filename,
+      fileSize: Math.round(a.dataBase64.length * 0.75),
+    }));
+    const preview = (body || (opts?.attachments?.length ? `📎 ${opts.attachments[0].filename}` : '')).slice(0, 120);
+    const optimistic: Message = {
+      id: localId,
+      conversation_id: convoId,
+      external_id: null,
+      direction: 'outbound',
+      body,
+      html_body: null,
+      metadata: optimisticAttachments.length ? { attachments: optimisticAttachments } : {},
+      sender_data: { name: 'You', type: 'agent' },
+      is_private: opts?.isPrivate ?? false,
+      delivered_at: null,
+      created_at: nowIso,
+    };
+    setMessages((prev) => [...prev, optimistic]);
+    setConversations((prev) =>
+      prev.map((c) => (c.id === convoId ? { ...c, last_message_preview: preview, last_message_at: nowIso, last_message_direction: 'outbound' } : c)),
+    );
     try {
-      const msg = await api.sendMessage(selectedId, body, opts);
+      const msg = await api.sendMessage(convoId, body, opts);
       // The WS event (published before this response resolves) may already
-      // have appended it — dedupe by id so replies never render twice.
-      setMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
-      const preview = body.slice(0, 120);
+      // have replaced the optimistic bubble — dedupe by id either way.
+      setMessages((prev) => {
+        const cleaned = prev.filter((m) => !(m.id.startsWith('local-') && m.conversation_id === convoId && m.body === body));
+        return cleaned.some((m) => m.id === msg.id) ? cleaned : [...cleaned, msg];
+      });
       setConversations((prev) =>
-        prev.map((c) => (c.id === selectedId ? { ...c, last_message_preview: preview, last_message_at: msg.created_at, last_message_direction: 'outbound' } : c)),
+        prev.map((c) => (c.id === convoId ? { ...c, last_message_preview: preview, last_message_at: msg.created_at, last_message_direction: 'outbound' } : c)),
       );
       return msg;
     } catch (err: any) {
+      setMessages((prev) => prev.filter((m) => m.id !== localId));
       setError(err?.message ?? 'Failed to send message');
       return null;
     }
@@ -347,15 +401,19 @@ export function useInbox(token: string | null) {
     onMessage: (msg) => {
       const preview = (msg.body ?? '').slice(0, 120);
       if (msg.direction === 'inbound') {
-        try {
-          const prefs = JSON.parse(localStorage.getItem('convox.notification-prefs') ?? '{}') as { newMessageTone?: string; newConversation?: boolean };
-          if (prefs.newConversation !== false) playNotificationTone(prefs.newMessageTone ?? 'chime');
-        } catch {
-          playNotificationTone('chime');
-        }
+        const prefs = readNotificationPrefs();
+        if (prefs.newConversation !== false) playNotificationTone(prefs.newMessageTone ?? 'chime');
       }
       if (msg.conversation_id === selectedId) {
-        setMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
+        setMessages((prev) => {
+          if (prev.some((m) => m.id === msg.id)) return prev;
+          if (msg.direction === 'outbound') {
+            // Reconcile our optimistic bubble with the real persisted message.
+            const localIdx = prev.findIndex((m) => m.id.startsWith('local-') && m.conversation_id === msg.conversation_id && (m.body ?? '') === (msg.body ?? ''));
+            if (localIdx >= 0) return prev.map((m, i) => (i === localIdx ? msg : m));
+          }
+          return [...prev, msg];
+        });
       } else {
         setNotifications((prev) => (prev.some((n) => n.id === msg.id) ? prev : [...prev, msg]));
       }
@@ -410,6 +468,50 @@ export function useInbox(token: string | null) {
     () => conversations.find((c) => c.id === selectedId) ?? null,
     [conversations, selectedId],
   );
+
+  // Spaced unread reminder (agent side): a gentle tone every 3 minutes while
+  // unread messages are waiting and the tab/window is in the background.
+  const totalUnread = useMemo(
+    () => conversations.reduce((sum, c) => sum + Math.max(0, Number(c.unread_count ?? 0)), 0),
+    [conversations],
+  );
+  const totalUnreadRef = useRef(0);
+  totalUnreadRef.current = totalUnread;
+  const reminderAtRef = useRef(0);
+  useEffect(() => {
+    if (totalUnread > 0) {
+      if (!reminderAtRef.current) reminderAtRef.current = Date.now();
+    } else {
+      reminderAtRef.current = 0;
+    }
+  }, [totalUnread]);
+  useEffect(() => {
+    if (!token) return;
+    const tick = () => {
+      if (totalUnreadRef.current <= 0) return;
+      const prefs = readNotificationPrefs();
+      if (prefs.unreadReminders === false) return;
+      const away = typeof document !== 'undefined' && (document.visibilityState === 'hidden' || !document.hasFocus());
+      if (!away) {
+        reminderAtRef.current = Date.now();
+        return;
+      }
+      if (!reminderAtRef.current) reminderAtRef.current = Date.now();
+      if (Date.now() - reminderAtRef.current >= 3 * 60 * 1000) {
+        playNotificationTone(prefs.unreadReminderTone ?? 'soft');
+        reminderAtRef.current = Date.now();
+      }
+    };
+    const timer = window.setInterval(tick, 30_000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') reminderAtRef.current = Date.now();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [token]);
 
   return {
     conversations,

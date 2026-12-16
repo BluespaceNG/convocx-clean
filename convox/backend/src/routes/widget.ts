@@ -17,7 +17,6 @@ import { z } from 'zod';
 import { logger } from '../config/logger';
 import { getPlanLimits, hasPlanFeature } from '../services/planLimits';
 import { validate } from '../validation';
-import nodemailer from 'nodemailer';
 import {
   ingestWidgetMessage,
   getWidgetConfig,
@@ -36,6 +35,7 @@ import { evaluateAutomation } from '../services/automation';
 import { maybeAutoReply } from '../services/autoReply';
 import { notifyNewInboundMessage } from '../services/push';
 import { maybeWidgetAiReply } from '../services/widgetAi';
+import { transferWidgetToEmailTicket } from '../services/widgetTransfer';
 
 export const widgetRouter: Router = Router();
 
@@ -307,6 +307,7 @@ widgetRouter.post('/messages', validate(widgetMessageSchema), async (req: Reques
 
     // Notify the unified inbox the same way agent-side sends do, keyed by the
     // workspace's account so every connected agent session updates live.
+    const inboundCreatedAt = new Date().toISOString();
     const msgEvent = JSON.stringify({
       type: 'new_message',
       message: {
@@ -315,7 +316,7 @@ widgetRouter.post('/messages', validate(widgetMessageSchema), async (req: Reques
         direction: 'inbound',
         body,
         sender_data: { name: visitor?.name ?? '', source: 'widget' },
-        created_at: new Date().toISOString(),
+        created_at: inboundCreatedAt,
       },
     });
     // A visitor message on a resolved conversation reopens it so agents see
@@ -352,10 +353,30 @@ widgetRouter.post('/messages', validate(widgetMessageSchema), async (req: Reques
         const fallback = `data:${att.contentType};base64,${att.buffer.toString('base64')}`;
         stored.push(await storeAttachmentBestEffort(key, att.buffer, att.contentType, fallback, att.filename));
       }
-      await pg.query(
-        `UPDATE messages SET metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('attachments', $2::jsonb) WHERE id = $1`,
-        [ingest.message_id, JSON.stringify(stored)],
-      ).catch((err: unknown) => logger.warn({ err }, 'Widget attachment metadata update failed'));
+      try {
+        await pg.query(
+          `UPDATE messages SET metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('attachments', $2::jsonb) WHERE id = $1`,
+          [ingest.message_id, JSON.stringify(stored)],
+        );
+        // Push the stored attachment URLs to open inbox sessions immediately
+        // (don't wait for a manual refresh to show the paperclip/preview).
+        const updatedMessage = {
+          id: ingest.message_id,
+          conversation_id: ingest.conversation_id,
+          direction: 'inbound',
+          body,
+          sender_data: { name: visitor?.name ?? '', source: 'widget' },
+          metadata: { attachments: stored },
+          created_at: inboundCreatedAt,
+        };
+        const updatedEvent = JSON.stringify({ type: 'message_updated', message: updatedMessage });
+        await Promise.all([
+          redis.publish(`conversation:${ingest.conversation_id}:messages`, updatedEvent),
+          redis.publish(`account:${ingest.account_id}:updates`, updatedEvent),
+        ].map((p) => p.catch((e) => logger.warn({ err: e }, 'Widget attachment update publish failed'))));
+      } catch (err: unknown) {
+        logger.warn({ err }, 'Widget attachment metadata update failed');
+      }
     }
     // Custom pre-chat fields (business-specific) onto the conversation record.
     const customFields = Object.fromEntries(
@@ -471,6 +492,7 @@ widgetRouter.post('/transfer-email', validate(transferEmailSchema), async (req: 
   }
   const pg = req.app.locals.pg as Pool;
   const { email, name } = req.body as { email: string; name?: string };
+  const normalizedEmail = email.trim().toLowerCase();
   try {
     const state = await getWidgetConversationState(pg, payload);
     if (!state) {
@@ -485,29 +507,19 @@ widgetRouter.post('/transfer-email', validate(transferEmailSchema), async (req: 
            metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('transferredToEmail', $2::text, 'transferredAt', to_jsonb(NOW())),
            updated_at = NOW()
        WHERE id = $1`,
-      [payload.cid, email.toLowerCase(), name ?? null],
+      [payload.cid, normalizedEmail, name?.trim() ?? null],
     );
     const convRow = await pg.query<{ account_id: string; workspace_id: string | null }>(
       'SELECT account_id, workspace_id FROM conversations WHERE id = $1 LIMIT 1',
       [payload.cid],
     );
-    const redis = req.app.locals.redis as RedisClientType;
-    await insertWidgetSystemNote(pg, redis, {
-      conversationId: payload.cid,
-      accountId: convRow.rows[0]?.account_id ?? '',
-      workspaceId: convRow.rows[0]?.workspace_id ?? null,
-      body: `Customer ended the chat and asked to continue by email (${email}). Reply by email from the contact record, or reopen the chat here.`,
-      kind: 'email-transfer',
-    }).catch((err) => logger.warn({ err }, 'Transfer system note failed'));
+    const accountId = convRow.rows[0]?.account_id ?? '';
+    const workspaceId = convRow.rows[0]?.workspace_id ?? null;
     // Keep the CRM contact email in sync when the visitor supplies one at transfer.
+    let contact: { id: string; name?: string | null } | null = null;
     try {
       const { resolveContactForConversation } = await import('../services/contacts');
-      const contact = await resolveContactForConversation(
-        pg,
-        convRow.rows[0]?.account_id ?? '',
-        convRow.rows[0]?.workspace_id ?? null,
-        payload.cid,
-      );
+      contact = await resolveContactForConversation(pg, accountId, workspaceId, payload.cid);
       if (contact?.id) {
         await pg.query(
           `UPDATE contacts
@@ -515,35 +527,52 @@ widgetRouter.post('/transfer-email', validate(transferEmailSchema), async (req: 
                name = CASE WHEN COALESCE(name, '') IN ('', 'Unknown contact', 'Website visitor') AND $3::text <> '' THEN $3::text ELSE name END,
                updated_at = NOW()
            WHERE id = $1`,
-          [contact.id, email.toLowerCase(), name ?? ''],
+          [contact.id, normalizedEmail, name?.trim() ?? ''],
         );
+        contact = { ...contact, name: contact.name || name?.trim() || normalizedEmail };
       }
     } catch { /* CRM sync is best-effort */ }
-    // Best-effort confirmation email via platform SMTP (when configured).
-    let emailSent = false;
-    if (process.env.SMTP_HOST) {
-      try {
-        const port = Number(process.env.SMTP_PORT ?? 587);
-        const transporter = nodemailer.createTransport({
-          host: process.env.SMTP_HOST,
-          port,
-          secure: port === 465,
-          requireTLS: port !== 465,
-          auth: process.env.SMTP_USER ? { user: process.env.SMTP_USER, pass: process.env.SMTP_PASSWORD ?? '' } : undefined,
-          connectionTimeout: 10_000,
-        });
-        await transporter.sendMail({
-          from: process.env.MAIL_FROM || 'ConvoCX <no-reply@convocx.com>',
-          to: email,
-          subject: 'We’ll continue by email',
-          text: `Thanks${name ? ` ${name}` : ''} — you asked to move this chat to email.\n\nOur team will email you at ${email} to continue. If anything is urgent, reply to that email and we’ll pick it up from there.\n\n— ConvoCX`,
-        });
-        emailSent = true;
-      } catch (err) {
-        logger.warn({ err }, 'Transfer confirmation email failed');
-      }
+    // Email the full transcript and open a linked email ticket on the
+    // workspace's connected email channel (platform SMTP fallback).
+    const transfer = await transferWidgetToEmailTicket(pg, req.app.locals.redis as RedisClientType | undefined, {
+      conversationId: payload.cid,
+      accountId,
+      workspaceId,
+      email: normalizedEmail,
+      name: name?.trim() || undefined,
+      contactId: contact?.id ?? null,
+      contactName: contact?.name ?? null,
+    });
+    if (transfer.ticketId) {
+      await pg.query(
+        `UPDATE conversations
+         SET metadata = COALESCE(metadata, '{}'::jsonb) ||
+             jsonb_build_object('transferEmailTicketId', $2::text, 'transferEmailChannelId', $3::text)
+         WHERE id = $1`,
+        [payload.cid, transfer.ticketId, transfer.ticketChannelId],
+      ).catch(() => undefined);
     }
-    res.json({ transferred: true, emailSent });
+    const redis = req.app.locals.redis as RedisClientType;
+    const noteBody = transfer.emailTicketCreated
+      ? `Customer moved the chat to email (${normalizedEmail}). The full conversation transcript was emailed and a new email ticket was opened (${transfer.ticketSubject}) linked to this contact — continue the conversation from that email thread.`
+      : transfer.emailSent
+        ? `Customer moved the chat to email (${normalizedEmail}). The full conversation transcript was emailed — reply to that email to continue.`
+        : `Customer asked to continue by email (${normalizedEmail}), but no connected email channel or platform SMTP is configured, so the transcript could not be sent yet.`;
+    await insertWidgetSystemNote(pg, redis, {
+      conversationId: payload.cid,
+      accountId,
+      workspaceId,
+      body: noteBody,
+      kind: 'email-transfer',
+    }).catch((err) => logger.warn({ err }, 'Transfer system note failed'));
+    res.json({
+      transferred: true,
+      emailSent: transfer.emailSent,
+      emailTicketCreated: transfer.emailTicketCreated,
+      ticketId: transfer.ticketId,
+      ticketSubject: transfer.ticketSubject,
+      emailedTo: normalizedEmail,
+    });
   } catch (err) {
     logger.error({ err }, 'Widget transfer-to-email failed');
     res.status(500).json({ error: 'Failed to transfer to email' });

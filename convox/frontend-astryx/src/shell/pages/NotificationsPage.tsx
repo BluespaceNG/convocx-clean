@@ -21,10 +21,12 @@ interface Prefs {
   replies: boolean;
   campaignResults: boolean;
   emailDigest: boolean;
+  unreadReminders: boolean;
   newMessageTone: NotificationToneId;
   mentionTone: NotificationToneId;
   assignmentTone: NotificationToneId;
   campaignTone: NotificationToneId;
+  unreadReminderTone: NotificationToneId;
 }
 
 const DEFAULT_PREFS: Prefs = {
@@ -33,10 +35,12 @@ const DEFAULT_PREFS: Prefs = {
   replies: false,
   campaignResults: true,
   emailDigest: false,
+  unreadReminders: true,
   newMessageTone: 'chime',
   mentionTone: 'bell',
   assignmentTone: 'ding',
   campaignTone: 'soft',
+  unreadReminderTone: 'soft',
 };
 
 function readPrefs(): Prefs {
@@ -52,8 +56,8 @@ export interface NotificationsPageProps {
   onToggleMode?: () => void;
 }
 
-type BooleanPrefKey = 'newConversation' | 'assignedToMe' | 'replies' | 'campaignResults' | 'emailDigest';
-type TonePrefKey = 'newMessageTone' | 'mentionTone' | 'assignmentTone' | 'campaignTone';
+type BooleanPrefKey = 'newConversation' | 'assignedToMe' | 'replies' | 'campaignResults' | 'emailDigest' | 'unreadReminders';
+type TonePrefKey = 'newMessageTone' | 'mentionTone' | 'assignmentTone' | 'campaignTone' | 'unreadReminderTone';
 
 const PREF_ROWS: { key: BooleanPrefKey; label: string; desc: string }[] = [
   { key: 'newConversation', label: 'New conversations', desc: 'Notify when a new conversation starts on any channel.' },
@@ -61,6 +65,7 @@ const PREF_ROWS: { key: BooleanPrefKey; label: string; desc: string }[] = [
   { key: 'replies', label: 'Customer replies', desc: 'Notify on every inbound reply in conversations you follow.' },
   { key: 'campaignResults', label: 'Campaign results', desc: 'Notify when a broadcast finishes sending.' },
   { key: 'emailDigest', label: 'Daily email digest', desc: 'One email each morning with unread activity.' },
+  { key: 'unreadReminders', label: 'Unread reminder sound', desc: 'A quiet reminder every 3 minutes while unread messages are waiting and the tab is in the background.' },
 ];
 
 const TONE_ROWS: { key: TonePrefKey; label: string; desc: string }[] = [
@@ -68,6 +73,7 @@ const TONE_ROWS: { key: TonePrefKey; label: string; desc: string }[] = [
   { key: 'mentionTone', label: 'Mention', desc: 'Plays when a teammate @mentions you in a private note.' },
   { key: 'assignmentTone', label: 'Assignment', desc: 'Plays when a conversation is assigned to you.' },
   { key: 'campaignTone', label: 'Campaign finished', desc: 'Plays when a broadcast finishes sending.' },
+  { key: 'unreadReminderTone', label: 'Unread reminder', desc: 'Gentle spaced reminder every 3 minutes while unread messages are still waiting.' },
 ];
 
 export function NotificationsPage(_props: NotificationsPageProps) {
