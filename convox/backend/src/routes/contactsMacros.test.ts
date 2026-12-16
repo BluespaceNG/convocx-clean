@@ -68,6 +68,39 @@ describe('contactsRouter', () => {
     const res = await request(app).post('/api/contacts/ct-1/notes').send({ body: '' });
     expect(res.status).toBe(422);
   });
+
+  it('lists connected-app records linked to a contact', async () => {
+    const queryMock = vi.fn(async (sql: string) => {
+      if (String(sql).includes('FROM contacts')) {
+        return { rows: [{ id: 'ct-1', name: 'Ada', email: 'ada@example.com', phone: null }] };
+      }
+      if (String(sql).includes('FROM integration_events')) {
+        return {
+          rows: [{
+            id: 'ev-1', provider: 'paystack', event_type: 'charge.success', created_at: '2026-12-01T10:00:00Z',
+            payload: JSON.stringify({ event: 'charge.success', data: { reference: 'ref_1', status: 'success', amount: 50000, currency: 'NGN', customer: { email: 'ada@example.com' } } }),
+          }],
+        };
+      }
+      return { rows: [] };
+    });
+    const app = await contactsApp(queryMock);
+    injectAuth();
+    const res = await request(app).get('/api/contacts/ct-1/integration-events');
+    expect(res.status).toBe(200);
+    expect(res.body.contact.name).toBe('Ada');
+    expect(res.body.events).toHaveLength(1);
+    expect(res.body.events[0].record.title).toBe('Paystack payment — success');
+    expect(res.body.events[0].record.amount).toBe(500);
+  });
+
+  it('returns 404 for app records when contact is not owned', async () => {
+    const queryMock = vi.fn(async () => ({ rows: [] }));
+    const app = await contactsApp(queryMock);
+    injectAuth();
+    const res = await request(app).get('/api/contacts/ct-missing/integration-events');
+    expect(res.status).toBe(404);
+  });
 });
 
 describe('macrosRouter', () => {

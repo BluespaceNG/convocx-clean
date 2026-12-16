@@ -286,6 +286,13 @@ export const api = {
     return request('/api/contacts/duplicates');
   },
 
+  contactIntegrationEvents(id: string): Promise<{
+    contact?: { id: string; name: string; email: string | null; phone: string | null };
+    events: Array<{ id: string; provider: string; payload: string | null; event_type?: string | null; created_at: string; record?: Record<string, unknown> }>;
+  }> {
+    return request(`/api/contacts/${encodeURIComponent(id)}/integration-events`);
+  },
+
   conversationIntegrationEvents(id: string): Promise<{
     contact?: { id: string; name: string; email: string | null; phone: string | null };
     events: Array<{ id: string; provider: string; event_type: string | null; payload: string | null; created_at: string }>;
@@ -949,6 +956,7 @@ export const api = {
     providers: Record<string, { key: string; label: string; secret?: boolean; required?: boolean }[]>;
     connections: Array<{ id: string; provider: string; status: string; config: Record<string, unknown>; webhookUrl: string; createdAt: string }>;
     platformOauth: Record<string, boolean>;
+    platformDisabled?: Record<string, boolean>;
     planHasIntegrations: boolean;
   }> {
     return request('/api/integrations');

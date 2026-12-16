@@ -10,6 +10,8 @@ import { Button, Dialog, DialogHeader, Layout, LayoutContent, TextArea, TextInpu
 import { api } from '../../inbox/api';
 import type { ContactDetail, UnifiedContact } from '../../inbox/types';
 import { platformIcon } from '../../brand/platformIcons';
+import { AppLogo } from '../../brand/AppLogo';
+import { describeIntegrationRecord, formatRecordAmount } from '../../inbox/integrationRecords';
 import { parseContactsCsv, CONTACTS_CSV_TEMPLATE } from '../../inbox/csv';
 import './pages.css';
 
@@ -66,6 +68,8 @@ export function ContactsPage(_props: ContactsPageProps) {
   const [mergeQuery, setMergeQuery] = useState('');
   const [mergeResults, setMergeResults] = useState<UnifiedContact[]>([]);
   const [importing, setImporting] = useState(false);
+  const [appEvents, setAppEvents] = useState<Array<{ id: string; provider: string; event_type?: string | null; payload?: string | null; created_at: string; record?: Record<string, unknown> }>>([]);
+  const [appLoading, setAppLoading] = useState(false);
   const importRef = useRef<HTMLInputElement | null>(null);
 
   const downloadTemplate = () => {
@@ -122,9 +126,23 @@ export function ContactsPage(_props: ContactsPageProps) {
     return () => clearTimeout(tmr);
   }, [load]);
 
+  const loadContactApps = useCallback(async (id: string) => {
+    setAppLoading(true);
+    try {
+      const res = await api.contactIntegrationEvents(id);
+      setAppEvents(res.events ?? []);
+    } catch {
+      setAppEvents([]);
+    } finally {
+      setAppLoading(false);
+    }
+  }, []);
+
   const openDetail = useCallback(async (id: string) => {
     setSelectedId(id);
     setDetailLoading(true);
+    setAppEvents([]);
+    void loadContactApps(id);
     try {
       const res = await api.getContact(id);
       const row = res.contact as unknown as UnifiedContact & { additional_attributes?: Record<string, unknown> };
@@ -145,7 +163,7 @@ export function ContactsPage(_props: ContactsPageProps) {
     } finally {
       setDetailLoading(false);
     }
-  }, [toast]);
+  }, [toast, loadContactApps]);
 
   useEffect(() => {
     if (selectedId) void openDetail(selectedId);
@@ -299,6 +317,7 @@ export function ContactsPage(_props: ContactsPageProps) {
         </section>
       )}
 
+      <div className="ccx-contacts__body">
       <div className="ccx-contacts__list" data-testid="contacts-list">
         <div className="ccx-contacts__list-head">
           <div className="ccx-channels__search">
@@ -397,6 +416,56 @@ export function ContactsPage(_props: ContactsPageProps) {
               </div>
             </div>
 
+            <div className="ccx-contacts__history" data-testid="contacts-app-records">
+              <div className="ccx-contacts__app-head">
+                <h4 className="ccx-services__card-title">Connected app records</h4>
+                <Button label="Refresh" variant="ghost" size="sm" onClick={() => void loadContactApps(detail.id)} data-testid="contacts-app-refresh" />
+              </div>
+              <p className="ccx-channels__cred-desc">
+                Orders, line-item products and payments from connected apps (WooCommerce, Shopify, Paystack, Flutterwave,
+                Monnify, Bachs, Paddle, Stripe …) matched to this person by email or phone — the same records shown in
+                the conversation Business context panel.
+              </p>
+              {appLoading ? (
+                <div className="ccx-contacts__empty">Loading app records…</div>
+              ) : appEvents.length === 0 ? (
+                <div className="ccx-contacts__empty" data-testid="contacts-app-empty">No connected-app records linked to this contact yet.</div>
+              ) : (
+                appEvents.map((ev) => {
+                  const rec = describeIntegrationRecord(ev);
+                  const amount = formatRecordAmount(rec);
+                  return (
+                    <div key={ev.id} className="ccx-app-record" data-testid="contacts-app-record">
+                      <div className="ccx-app-record__head">
+                        <AppLogo id={rec.provider} size={26} label={rec.provider} />
+                        <div className="ccx-app-record__titles">
+                          <div className="ccx-app-record__title">{rec.title}</div>
+                          <div className="ccx-app-record__meta">
+                            {amount && <span className="ccx-app-record__amount">{amount}</span>}
+                            {rec.status && <span className={`ccx-app-record__status${/fail|cancel|expire|refund|declin/i.test(rec.status) ? ' is-bad' : /success|paid|complete|settle|deliver/i.test(rec.status) ? ' is-good' : ''}`}>{rec.status}</span>}
+                            {rec.reference && <span>#{rec.reference}</span>}
+                          </div>
+                        </div>
+                      </div>
+                      {rec.detail && <div className="ccx-app-record__detail">{rec.detail}</div>}
+                      {rec.items.length > 0 && (
+                        <ul className="ccx-app-record__items">
+                          {rec.items.map((item, i) => (
+                            <li key={i}>
+                              <span>{item.name}</span>
+                              {(item.quantity ?? 1) > 1 && <span className="ccx-app-record__qty">×{item.quantity}</span>}
+                              {item.price && <span className="ccx-app-record__qty">{item.price}</span>}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      <div className="ccx-channels__cred-desc">{new Date(ev.created_at).toLocaleString()}</div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
             <div className="ccx-contacts__history">
               <h4 className="ccx-services__card-title">Conversations</h4>
               {detail.conversations.length === 0 && <div className="ccx-contacts__empty">No conversations yet.</div>}
@@ -435,6 +504,7 @@ export function ContactsPage(_props: ContactsPageProps) {
             Select a contact from the list.
           </div>
         )}
+      </div>
       </div>
 
       <Dialog isOpen={createOpen} onOpenChange={setCreateOpen} width={480}>

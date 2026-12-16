@@ -19,6 +19,7 @@ import {
 import { encryptCredentials } from '../utils/crypto';
 import { upsertOAuthChannel } from '../services/channelUpsert';
 // LEGAL: native channels only - external inbox provider removed.
+import { isChannelOAuthEnabled } from '../services/oauthSettings';
 import { validate } from '../validation';
 import { oauthAuthorizeSchema } from '../validation/channels';
 
@@ -48,6 +49,16 @@ function verifyState(state: string): OAuthState | null {
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 metaOAuthRouter.post('/authorize', authMiddleware(true), validate(oauthAuthorizeSchema), async (req: AuthenticatedRequest, res: Response) => {
   try {
+    const auth = req.auth!;
+    const platform = req.body.platform as OAuthState['platform'];
+    const pg = (req as AuthenticatedRequest & { db?: Pool }).db ?? (req.app.locals.pg as Pool | undefined);
+    if (!(await isChannelOAuthEnabled(pg, platform === 'facebook' ? 'facebook' : 'instagram'))) {
+      res.status(403).json({
+        error: `${platform === 'instagram' ? 'Instagram' : 'Facebook'} OAuth has been disabled by the platform admin (Services → OAuth provider active toggle).`,
+        code: 'OAUTH_DISABLED',
+      });
+      return;
+    }
     if (!isMetaConfigured()) {
       res.status(503).json({
         error: 'Meta OAuth is not configured. FACEBOOK_APP_ID / FACEBOOK_APP_SECRET / META_REDIRECT_URI must be set.',
@@ -55,9 +66,6 @@ metaOAuthRouter.post('/authorize', authMiddleware(true), validate(oauthAuthorize
       });
       return;
     }
-
-    const auth = req.auth!;
-    const platform = req.body.platform as OAuthState['platform'];
     // Provisional name — the callback renames to the granted Page/profile
     // (Mixpost parity: card shows the connected profile, not the workspace).
     const channelName = `${platform === 'instagram' ? 'Instagram' : 'Messenger'} — connecting…`;
@@ -89,12 +97,16 @@ metaOAuthRouter.post('/authorize', authMiddleware(true), validate(oauthAuthorize
 });
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
-metaOAuthRouter.get('/status', authMiddleware(true), (_req: AuthenticatedRequest, res: Response) => {
+metaOAuthRouter.get('/status', authMiddleware(true), async (req: AuthenticatedRequest, res: Response) => {
+  const pg = (req as AuthenticatedRequest & { db?: Pool }).db ?? (req.app.locals.pg as Pool | undefined);
+  const active = await isChannelOAuthEnabled(pg, 'instagram');
   const status = getAppVerificationStatus();
   res.json({
     platform: 'instagram',
     ...status,
-    authorizeUrl: isMetaConfigured() ? buildInstagramAuthorizeUrl('__placeholder__') : null,
+    active,
+    configured: Boolean(status.configured) && active,
+    authorizeUrl: isMetaConfigured() && active ? buildInstagramAuthorizeUrl('__placeholder__') : null,
   });
 });
 

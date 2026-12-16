@@ -1,17 +1,22 @@
 /**
  * Third Party Services — the admin OAuth services page (AllPost "Admin
- * Console → Services" parity). Two panes: a grouped provider catalogue on
- * the left, the selected provider's OAuth app configuration on the right.
+ * Console → Services" parity). Page header (title + subheading) sits above
+ * a two-pane workspace: a grouped provider catalogue on the left, the
+ * selected provider's OAuth app configuration + activation on the right,
+ * followed by the platform OAuth apps used by workspace Apps.
  *
  * Config persists through the admin platform-settings API
  * (GET/PATCH /api/admin/settings → platform_settings) under
- * `oauth.<provider>.<field>` keys. Callback URLs are derived from the
- * running origin so operators can copy them straight into the provider
- * console.
+ * `oauth.<provider>` keys. Every provider / platform app has an explicit
+ * Active toggle so a super admin can switch off not-yet-configured providers
+ * or disable usage without deleting saved credentials. Callback URLs are
+ * derived from the running origin so operators can copy them straight into
+ * the provider console.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, useToast } from '@astryxdesign/core';
 import { api } from '../../inbox/api';
+import { AppLogo } from '../../brand/AppLogo';
 import './pages.css';
 
 const stroke = (children: React.ReactNode, size = 20) => (
@@ -59,9 +64,9 @@ const PROVIDERS: ProviderDef[] = [
   { id: 'facebook', name: 'Facebook', group: 'Social Platforms', messaging: true, comments: true, capabilityNote: 'Messenger + post comments', oauth: { kind: 'meta', callbackPath: '/api/channels/oauth/callback', callbackLabel: 'OAuth callback URL', apiVersions: ['v21.0', 'v20.0'], appIdLabel: 'App ID', appSecretLabel: 'App secret' }, docsUrl: 'https://developers.facebook.com/apps' },
   { id: 'facebook_group', name: 'Facebook Group', group: 'Social Platforms', messaging: false, comments: false, capabilityNote: 'Publishing only' },
   { id: 'instagram', name: 'Instagram', group: 'Social Platforms', messaging: true, comments: true, capabilityNote: 'DMs via Messenger Platform + comments', oauth: { kind: 'meta', callbackPath: '/api/channels/oauth/callback', callbackLabel: 'OAuth callback URL', apiVersions: ['v21.0', 'v20.0'], appIdLabel: 'App ID', appSecretLabel: 'App secret' }, docsUrl: 'https://developers.facebook.com/docs/instagram-platform' },
-  { id: 'threads', name: 'Threads', group: 'Social Platforms', messaging: false, comments: false, capabilityNote: 'Publishing only' },
+  { id: 'threads', name: 'Threads', group: 'Social Platforms', messaging: false, comments: true, capabilityNote: 'Replies via reply API (no DMs)' },
   { id: 'mastodon', name: 'Mastodon', group: 'Social Platforms', messaging: false, comments: false, capabilityNote: 'Publishing only' },
-  { id: 'bluesky', name: 'Bluesky', group: 'Social Platforms', messaging: false, comments: false, capabilityNote: 'Publishing only' },
+  { id: 'bluesky', name: 'Bluesky', group: 'Social Platforms', messaging: true, comments: false, capabilityNote: 'chat.bsky DMs via poller (roadmap)' },
   { id: 'email', name: 'Gmail', group: 'Email', messaging: true, comments: false, capabilityNote: 'IMAP/Gmail', oauth: { kind: 'gmail', callbackPath: '/api/channels/oauth/gmail/callback', callbackLabel: 'OAuth callback URL', appIdLabel: 'Google Client ID', appSecretLabel: 'Google Client secret' }, docsUrl: 'https://console.cloud.google.com/apis/credentials' },
   // Direct/per-channel: credentials live on each channel (Channels page),
   // not app-level — the panel links there instead of fake app fields.
@@ -76,9 +81,6 @@ const PROVIDERS: ProviderDef[] = [
   { id: 'youtube', name: 'YouTube', group: 'Publishing only', messaging: false, comments: true, capabilityNote: 'commentThreads list + reply (youtube.force-ssl)' },
   { id: 'pinterest', name: 'Pinterest', group: 'Publishing only', messaging: false, comments: false, capabilityNote: 'No comments/DM endpoints in v5' },
   { id: 'line', name: 'LINE', group: 'Direct / per-channel', messaging: true, comments: false, capabilityNote: 'Messaging API: reply/push + webhooks' },
-  { id: 'threads', name: 'Threads', group: 'Social Platforms', messaging: false, comments: true, capabilityNote: 'Replies via reply API (no DMs)' },
-  { id: 'mastodon', name: 'Mastodon', group: 'Social Platforms', messaging: false, comments: false, capabilityNote: 'Direct conversations exist; no integration yet' },
-  { id: 'bluesky', name: 'Bluesky', group: 'Social Platforms', messaging: true, comments: false, capabilityNote: 'chat.bsky DMs via poller (roadmap)' },
   { id: 'api', name: 'API', group: 'Direct / per-channel', messaging: true, comments: false, capabilityNote: 'REST + webhooks catch-all' },
 ];
 
@@ -95,9 +97,10 @@ interface ProviderDraft {
   inboxEnabled: boolean;
 }
 
-const emptyDraft = (): ProviderDraft => ({ appId: '', appSecret: '', apiVersion: '', tier: '', active: false, webhooks: false, inboxEnabled: true });
+const emptyDraft = (): ProviderDraft => ({ appId: '', appSecret: '', apiVersion: '', tier: '', active: true, webhooks: false, inboxEnabled: true });
 
 const SETTINGS_PREFIX = 'oauth.';
+const CHANNEL_PREFIX = 'channel.';
 
 /** Platform OAuth apps for workspace-facing Apps integrations. Registered
  *  ONCE by a super admin here (stored in platform_settings as
@@ -109,6 +112,7 @@ type PlatformAppDef = {
   label: string;
   kind: 'oauth' | 'apiKey' | 'realtimekit';
   redirectPath?: string;
+  description: string;
   fields?: Array<{ key: string; label: string; secret?: boolean }>;
 };
 
@@ -121,14 +125,14 @@ const REALTIMEKIT_FIELDS = [
 ];
 
 const PLATFORM_APPS: PlatformAppDef[] = [
-  { id: 'shopify', label: 'Shopify', kind: 'oauth', redirectPath: '/api/integrations/shopify/callback' },
-  { id: 'slack', label: 'Slack', kind: 'oauth', redirectPath: '/api/integrations/slack/callback' },
-  { id: 'wordpress', label: 'WordPress.com', kind: 'oauth', redirectPath: '/api/integrations/wordpress/callback' },
-  { id: 'zoho-crm', label: 'Zoho CRM', kind: 'oauth', redirectPath: '/api/integrations/zoho-crm/callback' },
-  { id: 'stripe', label: 'Stripe (Connect OAuth)', kind: 'oauth', redirectPath: '/api/integrations/stripe/callback' },
-  { id: 'google-translate', label: 'Google Translate', kind: 'apiKey' },
-  { id: 'openai', label: 'OpenAI (platform fallback key)', kind: 'apiKey' },
-  { id: 'realtimekit', label: 'Cloudflare RealtimeKit (video calls + screen sharing)', kind: 'realtimekit', fields: REALTIMEKIT_FIELDS },
+  { id: 'shopify', label: 'Shopify', kind: 'oauth', redirectPath: '/api/integrations/shopify/callback', description: 'One-click Shopify store connect — orders, customers and refunds sync to the workspace CRM.' },
+  { id: 'slack', label: 'Slack', kind: 'oauth', redirectPath: '/api/integrations/slack/callback', description: 'Let workspaces send new-conversation notifications into their own Slack channel.' },
+  { id: 'wordpress', label: 'WordPress.com', kind: 'oauth', redirectPath: '/api/integrations/wordpress/callback', description: 'Connect WordPress.com / Jetpack sites with one approve click.' },
+  { id: 'zoho-crm', label: 'Zoho CRM', kind: 'oauth', redirectPath: '/api/integrations/zoho-crm/callback', description: 'Read-only CRM sync — customer context with token refresh.' },
+  { id: 'stripe', label: 'Stripe (Connect OAuth)', kind: 'oauth', redirectPath: '/api/integrations/stripe/callback', description: 'Read-only Stripe Connect — payments, invoices and subscriptions; webhook auto-registered.' },
+  { id: 'google-translate', label: 'Google Translate', kind: 'apiKey', description: 'Platform translation key used by workspace translation.' },
+  { id: 'openai', label: 'OpenAI (platform fallback key)', kind: 'apiKey', description: 'AI reply assist / summaries fallback when a workspace has no own key.' },
+  { id: 'realtimekit', label: 'Cloudflare RealtimeKit (video calls + screen sharing)', kind: 'realtimekit', fields: REALTIMEKIT_FIELDS, description: 'Video calling broker used by inbox video calls and website-chat calls.' },
 ];
 
 function appFieldKeys(app: PlatformAppDef): string[] {
@@ -136,7 +140,6 @@ function appFieldKeys(app: PlatformAppDef): string[] {
   if (app.kind === 'apiKey') return ['apiKey'];
   return (app.fields ?? REALTIMEKIT_FIELDS).map((f) => f.key);
 }
-const CHANNEL_PREFIX = 'channel.';
 
 export interface ServicesPageProps {
   mode?: 'dark' | 'light';
@@ -152,6 +155,8 @@ export function ServicesPage(_props: ServicesPageProps) {
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [intApps, setIntApps] = useState<Record<string, Record<string, string>>>({});
+  const [intActive, setIntActive] = useState<Record<string, boolean>>({});
+  const [intSaved, setIntSaved] = useState<Record<string, boolean>>({});
   const [savingApp, setSavingApp] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -169,7 +174,9 @@ export function ServicesPage(_props: ServicesPageProps) {
           d.appSecret = String(rec.appSecret ?? '');
           d.apiVersion = String(rec.apiVersion ?? '');
           d.tier = String(rec.tier ?? '');
-          d.active = rec.active === true;
+          // Missing active on an older saved row stays enabled; explicit
+          // false is the super-admin off switch.
+          d.active = rec.active !== false;
           d.webhooks = rec.webhooks === true;
         }
         // Enterprise gate never defaults OFF: missing key or unparseable = enabled.
@@ -185,13 +192,19 @@ export function ServicesPage(_props: ServicesPageProps) {
       }
       setDrafts(next);
       const intNext: Record<string, Record<string, string>> = {};
+      const activeNext: Record<string, boolean> = {};
+      const savedNext: Record<string, boolean> = {};
       for (const app of PLATFORM_APPS) {
         const raw = settings[`integration.${app.id}`] as Record<string, unknown> | undefined;
         const entry: Record<string, string> = {};
         for (const key of appFieldKeys(app)) entry[key] = String(raw?.[key] ?? '');
         intNext[app.id] = entry;
+        activeNext[app.id] = raw ? raw.active !== false : true;
+        savedNext[app.id] = Boolean(raw);
       }
       setIntApps(intNext);
+      setIntActive(activeNext);
+      setIntSaved(savedNext);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to load settings');
     } finally {
@@ -205,6 +218,9 @@ export function ServicesPage(_props: ServicesPageProps) {
 
   const provider = useMemo(() => PROVIDERS.find((p) => p.id === selectedId) ?? PROVIDERS[0], [selectedId]);
   const draft = drafts[provider.id] ?? emptyDraft();
+
+  const configuredFor = (p: ProviderDef, d: ProviderDraft): boolean =>
+    Boolean(p.oauth && d.appId.trim() && d.appSecret.trim());
 
   const setField = (patch: Partial<ProviderDraft>) => {
     setDrafts((prev) => ({ ...prev, [provider.id]: { ...(prev[provider.id] ?? emptyDraft()), ...patch } }));
@@ -235,17 +251,21 @@ export function ServicesPage(_props: ServicesPageProps) {
   const setIntApp = (id: string, patch: Record<string, string>) =>
     setIntApps((prev) => ({ ...prev, [id]: { ...(prev[id] ?? {}), ...patch } }));
 
+  const intConfigured = (app: PlatformAppDef, v: Record<string, string>): boolean => {
+    if (app.kind === 'oauth') return Boolean((v.oauthClientId ?? '').trim() && (v.oauthClientSecret ?? '').trim());
+    if (app.kind === 'apiKey') return Boolean((v.apiKey ?? '').trim());
+    return Boolean((v.accountId ?? '').trim() && (v.apiToken ?? '').trim() && (v.appId ?? '').trim());
+  };
+
   const saveIntApp = async (app: PlatformAppDef) => {
     const v = intApps[app.id] ?? {};
     setSavingApp(app.id);
     try {
       const value: Record<string, unknown> = {};
       for (const key of appFieldKeys(app)) value[key] = String(v[key] ?? '').trim();
-      value.active = app.kind === 'realtimekit'
-        ? Boolean(value.accountId && value.apiToken && value.appId)
-        : Boolean(value.oauthClientId || value.apiKey);
+      value.active = intActive[app.id] !== false;
       await api.updateAdminSettings({ [`integration.${app.id}`]: value });
-      toast({ body: `${app.label} platform app saved — workspaces can now connect with one click` });
+      toast({ body: `${app.label} platform app saved${value.active ? ' — active' : ' — inactive'} for workspace Apps` });
       void load();
     } catch (err: unknown) {
       toast({ body: err instanceof Error ? err.message : 'Save failed', type: 'error' });
@@ -257,7 +277,7 @@ export function ServicesPage(_props: ServicesPageProps) {
   const copy = async (value: string) => {
     try {
       await navigator.clipboard.writeText(value);
-      toast({ body: 'Callback URL copied' });
+      toast({ body: 'Copied to clipboard' });
     } catch {
       toast({ body: 'Copy failed', type: 'error' });
     }
@@ -272,310 +292,404 @@ export function ServicesPage(_props: ServicesPageProps) {
     providers: PROVIDERS.filter((p) => p.group === group),
   }));
 
+  const providerConfigured = configuredFor(provider, draft);
+
   return (
     <div className="ccx-services ccx-page">
       <div className="ccx-page__header" data-testid="ccx-services-page-header">
         <div className="ccx-page__title-wrap">
           <h1 className="ccx-page__title">Services</h1>
-          <p className="ccx-page__desc">Provider OAuth configuration for admins.</p>
+          <p className="ccx-page__desc">
+            Provider OAuth configuration for admins — register each app once, then activate or disable usage per provider.
+          </p>
+        </div>
+        <div className="ccx-page__actions">
+          <Button label="Refresh" variant="ghost" size="sm" onClick={() => void load()} data-testid="services-refresh" />
         </div>
       </div>
-    <aside className="ccx-services__nav" data-testid="services-nav">
-      {grouped.map(({ group, providers }) => (
-        <div key={group} className="ccx-services__group">
-          <div className="ccx-services__group-label">{group}</div>
-          {providers.map((p) => (
-            <button
-              key={p.id}
-              type="button"
-              className={`ccx-services__item${p.id === selectedId ? ' is-active' : ''}`}
-              onClick={() => {
-                setSelectedId(p.id);
-                setShowSecret(false);
-              }}
-              data-testid={`services-item-${p.id}`}
-            >
-              <span
-                className="ccx-services__item-badge"
-                style={{ background: `var(--color-channel-${p.id}, var(--color-neutral-200))` }}
-                aria-hidden="true"
-              >
-                {p.name.charAt(0).toUpperCase()}
-              </span>
-              {p.name}
-            </button>
+
+      <div className="ccx-services__body">
+        <aside className="ccx-services__nav" data-testid="services-nav" aria-label="OAuth providers">
+          {grouped.map(({ group, providers }) => (
+            <div key={group} className="ccx-services__group">
+              <div className="ccx-services__group-label">{group}</div>
+              {providers.map((p) => {
+                const d = drafts[p.id];
+                const isOauth = Boolean(p.oauth);
+                const cfg = d && isOauth ? Boolean(d.appId.trim() && d.appSecret.trim()) : false;
+                const off = Boolean(d && d.active === false);
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className={`ccx-services__item${p.id === selectedId ? ' is-active' : ''}`}
+                    onClick={() => {
+                      setSelectedId(p.id);
+                      setShowSecret(false);
+                    }}
+                    data-testid={`services-item-${p.id}`}
+                  >
+                    <AppLogo id={p.id} size={24} label={p.name} />
+                    <span className="ccx-services__item-name">{p.name}</span>
+                    {isOauth && (
+                      <span
+                        className={`ccx-services__item-dot${off ? ' is-off' : cfg ? ' is-on' : ' is-idle'}`}
+                        title={off ? 'OAuth disabled' : cfg ? 'Configured & active' : 'Awaiting credentials'}
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
           ))}
-        </div>
-      ))}
-    </aside>
+        </aside>
 
-  <section className="ccx-services__panel" data-testid="services-panel">
-    {loading ? (
-      <div className="ccx-services__state">Loading services…</div>
-    ) : error ? (
-      <div className="ccx-services__state ccx-services__state--error">
-        {error}
-        <Button label="Retry" variant="ghost" onClick={() => void load()} />
-      </div>
-    ) : (
-      <>
-        <div className="ccx-services__provider-head">
-          <span
-            className="ccx-services__provider-badge"
-            style={{ background: `var(--color-channel-${provider.id}, var(--color-neutral-200))` }}
-            aria-hidden="true"
-          >
-            {provider.name.charAt(0).toUpperCase()}
-          </span>
-          <h3 className="ccx-services__provider-name">{provider.name}</h3>
-        </div>
-
-        <div className="ccx-services__card" data-testid={`services-capability-${provider.id}`}>
-          <p className="ccx-services__guide" data-testid={`services-capability-note-${provider.id}`}>
-            Inbox: {provider.messaging ? 'messages' : 'no DMs'}{provider.comments ? ' + comments' : ''} — {provider.capabilityNote}.
-          </p>
-          <div className="ccx-services__field-row">
-            <span className="ccx-services__label">Inbox support</span>
-            <div className="ccx-services__field">
-              <label className="ccx-services__check">
-                <input
-                  type="checkbox"
-                  checked={draft.inboxEnabled}
-                  onChange={(e) => setField({ inboxEnabled: e.target.checked })}
-                  data-testid={`services-${provider.id}-inbox`}
-                />
-                <span>Enabled in inbox</span>
-              </label>
-              <Button label="Save" variant="primary" size="sm" isDisabled={saving} onClick={() => void save()} data-testid={`services-${provider.id}-inbox-save`} />
+        <section className="ccx-services__panel" data-testid="services-panel">
+          {loading ? (
+            <div className="ccx-services__state">Loading services…</div>
+          ) : error ? (
+            <div className="ccx-services__state ccx-services__state--error">
+              {error}
+              <Button label="Retry" variant="ghost" onClick={() => void load()} />
             </div>
-          </div>
-        </div>
+          ) : (
+            <>
+              <div className="ccx-services__provider-head">
+                <AppLogo id={provider.id} size={44} label={provider.name} />
+                <div className="ccx-services__provider-titles">
+                  <div className="ccx-services__provider-title-row">
+                    <h2 className="ccx-services__provider-name">{provider.name}</h2>
+                    {provider.oauth && (
+                      <>
+                        <span className={`ccx-pill ${providerConfigured ? 'ccx-pill--ok' : 'ccx-pill--muted'}`}>
+                          {providerConfigured ? 'Configured' : 'Not configured'}
+                        </span>
+                        <span className={`ccx-pill ${draft.active ? (providerConfigured ? 'ccx-pill--ok' : 'ccx-pill--muted') : 'ccx-pill--off'}`} data-testid={`services-${provider.id}-active-status`}>
+                          {draft.active ? (providerConfigured ? 'Active' : 'Awaiting credentials') : 'Disabled'}
+                        </span>
+                      </>
+                    )}
+                  </div>
+                  <p className="ccx-services__provider-sub">
+                    {provider.oauth
+                      ? 'Provider OAuth configuration — app credentials, callback URL and activation.'
+                      : `${provider.capabilityNote} — connected per channel from Social Accounts.`}
+                  </p>
+                </div>
+              </div>
 
-        {provider.oauth ? (
-          <>
-            <div className="ccx-services__card">
-              <p className="ccx-services__guide">
-                Follow the{' '}
-                {provider.docsUrl ? (
-                  <a href={provider.docsUrl} target="_blank" rel="noreferrer">provider setup guide</a>
-                ) : (
-                  'provider setup guide'
-                )}{' '}
-                to create an app and get your App ID and secret.
-              </p>
-
-              <div className="ccx-services__fields">
-                <div className="ccx-services__field-row">
-                  <label className="ccx-services__label" htmlFor={`svc-${provider.id}-appid`}>
-                    {provider.oauth?.appIdLabel ?? 'App ID'} <span className="ccx-services__req">*</span>
-                  </label>
-                  <div className="ccx-services__field">
-                    <input
-                      id={`svc-${provider.id}-appid`}
-                      className="ccx-input"
-                      autoComplete="off"
-                      value={draft.appId}
-                      onChange={(e) => setField({ appId: e.target.value })}
-                      data-testid={`services-${provider.id}-appid`}
-                    />
+              <div className="ccx-services__card" data-testid={`services-capability-${provider.id}`}>
+                <div className="ccx-services__card-head">
+                  <div>
+                    <h3 className="ccx-services__card-title">Inbox support</h3>
+                    <p className="ccx-services__guide" data-testid={`services-capability-note-${provider.id}`}>
+                      Inbox: {provider.messaging ? 'messages' : 'no DMs'}{provider.comments ? ' + comments' : ''} — {provider.capabilityNote}.
+                    </p>
                   </div>
                 </div>
-
                 <div className="ccx-services__field-row">
-                  <label className="ccx-services__label" htmlFor={`svc-${provider.id}-secret`}>
-                    {provider.oauth?.appSecretLabel ?? 'App secret'} <span className="ccx-services__req">*</span>
-                  </label>
-                  <div className="ccx-services__field ccx-services__field--secret">
-                    <input
-                      id={`svc-${provider.id}-secret`}
-                      className="ccx-input"
-                      autoComplete="new-password"
-                      type={showSecret ? 'text' : 'password'}
-                      value={draft.appSecret}
-                      onChange={(e) => setField({ appSecret: e.target.value })}
-                      data-testid={`services-${provider.id}-secret`}
-                    />
-                    <button
-                      type="button"
-                      className="ccx-services__eye"
-                      onClick={() => setShowSecret((v) => !v)}
-                      aria-label={showSecret ? 'Hide app secret' : 'Show app secret'}
-                    >
-                      {showSecret ? <EyeSlashIcon /> : <EyeIcon />}
-                    </button>
-                  </div>
-                </div>
-
-                {provider.oauth.tierOptions && (
-                  <div className="ccx-services__field-row">
-                    <label className="ccx-services__label" htmlFor={`svc-${provider.id}-tier`}>
-                      Tier
-                    </label>
-                    <div className="ccx-services__field">
-                      <select
-                        id={`svc-${provider.id}-tier`}
-                        className="ccx-input"
-                        value={draft.tier}
-                        onChange={(e) => setField({ tier: e.target.value })}
-                        data-testid={`services-${provider.id}-tier`}
-                      >
-                        <option value="">Select tier</option>
-                        {provider.oauth.tierOptions.map((v) => (
-                          <option key={v} value={v}>{v}</option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-                )}
-
-                {provider.oauth.apiVersions && (
-                  <div className="ccx-services__field-row">
-                    <label className="ccx-services__label" htmlFor={`svc-${provider.id}-version`}>
-                      API Version
-                    </label>
-                    <div className="ccx-services__field">
-                      <select
-                        id={`svc-${provider.id}-version`}
-                        className="ccx-input"
-                        value={draft.apiVersion}
-                        onChange={(e) => setField({ apiVersion: e.target.value })}
-                        data-testid={`services-${provider.id}-version`}
-                      >
-                        <option value="">Select version</option>
-                        {provider.oauth.apiVersions.map((v) => (
-                          <option key={v} value={v}>{v}</option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-                )}
-
-                <div className="ccx-services__field-row">
-                  <span className="ccx-services__label">Status</span>
-                  <div className="ccx-services__field">
+                  <span className="ccx-services__label">Inbox availability</span>
+                  <div className="ccx-services__field ccx-services__field--wrap">
                     <label className="ccx-services__check">
                       <input
                         type="checkbox"
-                        checked={draft.active}
-                        onChange={(e) => setField({ active: e.target.checked })}
-                        data-testid={`services-${provider.id}-active`}
+                        checked={draft.inboxEnabled}
+                        onChange={(e) => setField({ inboxEnabled: e.target.checked })}
+                        data-testid={`services-${provider.id}-inbox`}
                       />
-                      <span>Active</span>
+                      <span>Enabled in inbox</span>
                     </label>
-                  </div>
-                </div>
-
-                <div className="ccx-services__field-row">
-                  <span className="ccx-services__label">Webhooks</span>
-                  <div className="ccx-services__field">
-                    <label className="ccx-services__check">
-                      <input
-                        type="checkbox"
-                        checked={draft.webhooks}
-                        onChange={(e) => setField({ webhooks: e.target.checked })}
-                        data-testid={`services-${provider.id}-webhooks`}
-                      />
-                      <span>Enable webhooks</span>
-                    </label>
+                    <Button label="Save" variant="primary" size="sm" isDisabled={saving} onClick={() => void save()} data-testid={`services-${provider.id}-inbox-save`} />
                   </div>
                 </div>
               </div>
 
-              <Button
-                label="Save"
-                variant="primary"
-                isDisabled={saving}
-                onClick={() => void save()}
-                data-testid={`services-${provider.id}-save`}
-              />
-            </div>
+              {provider.oauth ? (
+                <>
+                  <div className="ccx-services__card" data-testid={`services-oauth-${provider.id}`}>
+                    <h3 className="ccx-services__card-title">Provider OAuth configuration</h3>
+                    <p className="ccx-services__guide">
+                      Follow the{' '}
+                      {provider.docsUrl ? (
+                        <a href={provider.docsUrl} target="_blank" rel="noreferrer">provider setup guide</a>
+                      ) : (
+                        'provider setup guide'
+                      )}{' '}
+                      to create an app and get your {provider.oauth.appIdLabel ?? 'App ID'} and {provider.oauth.appSecretLabel ?? 'app secret'}.
+                    </p>
 
-            {callbackUrl && (
-              <div className="ccx-services__card" data-testid="services-callbacks">
-                <h4 className="ccx-services__card-title">Callback URLs</h4>
-                <div className="ccx-services__callback">
-                  <div className="ccx-services__callback-label">{provider.oauth.callbackLabel}</div>
-                  <div className="ccx-services__callback-row">
-                    <input className="ccx-input" readOnly value={callbackUrl} data-testid={`services-${provider.id}-callback`} />
-                    <Button label="Copy callback URL" isIconOnly variant="ghost" icon={<CopyIcon />} onClick={() => void copy(callbackUrl)} />
-                  </div>
-                </div>
-              </div>
-            )}
-          </>
-        ) : (
-          <div className="ccx-services__card" data-testid={`services-perchannel-${provider.id}`}>
-            <h4 className="ccx-services__card-title">Per-channel setup</h4>
-            <p className="ccx-services__guide">
-              {provider.name} connects per channel — set its credentials when you add the channel in{' '}
-              <a href="#/channels">Channels</a>. There is no app-level configuration.
-            </p>
-            <Button label="Go to Channels" variant="primary" onClick={() => { window.location.hash = '#/channels'; }} />
-          </div>
-        )}
-
-        <div className="ccx-services__card" data-testid="services-platform-apps">
-          <h4 className="ccx-services__card-title">Platform OAuth apps (Apps integrations)</h4>
-          <p className="ccx-services__guide">
-            Register each app ONCE here — stored in platform settings (DB wins over env vars such as
-            SHOPIFY_CLIENT_ID, SLACK_CLIENT_ID, STRIPE_CLIENT_ID or GOOGLE_TRANSLATE_API_KEY, so UI saves
-            need no server restart). Workspace admins then see just a one-click Connect in{' '}
-            <a href="#/integrations">Apps</a> and never enter keys or secrets. Redirect URIs to register in each
-            provider console are shown under its fields.
-          </p>
-          {PLATFORM_APPS.map((app) => {
-            const v = intApps[app.id] ?? {};
-            return (
-              <div key={app.id} data-testid={`services-platform-${app.id}`}>
-                <h5>{app.label}</h5>
-                {app.kind === 'oauth' && (
-                  <>
-                    <div className="ccx-services__field-row">
-                      <label className="ccx-services__label" htmlFor={`svc-int-${app.id}-appid`}>{app.label} Client ID</label>
-                      <div className="ccx-services__field">
-                        <input id={`svc-int-${app.id}-appid`} className="ccx-input" autoComplete="off" value={v.oauthClientId ?? ''} onChange={(e) => setIntApp(app.id, { oauthClientId: e.target.value })} data-testid={`services-platform-${app.id}-clientid`} />
-                      </div>
-                    </div>
-                    <div className="ccx-services__field-row">
-                      <label className="ccx-services__label" htmlFor={`svc-int-${app.id}-secret`}>{app.label} Client secret</label>
-                      <div className="ccx-services__field">
-                        <input id={`svc-int-${app.id}-secret`} className="ccx-input" type={showSecret ? 'text' : 'password'} autoComplete="new-password" value={v.oauthClientSecret ?? ''} onChange={(e) => setIntApp(app.id, { oauthClientSecret: e.target.value })} data-testid={`services-platform-${app.id}-secret`} />
-                      </div>
-                    </div>
-                    {app.redirectPath && (
+                    <div className="ccx-services__fields">
                       <div className="ccx-services__field-row">
-                        <span className="ccx-services__label">Redirect URI</span>
+                        <label className="ccx-services__label" htmlFor={`svc-${provider.id}-appid`}>
+                          {provider.oauth.appIdLabel ?? 'App ID'} <span className="ccx-services__req">*</span>
+                        </label>
                         <div className="ccx-services__field">
-                          <input className="ccx-input" readOnly autoComplete="off" value={`${window.location.origin}${app.redirectPath}`} data-testid={`services-platform-${app.id}-redirect`} />
+                          <input
+                            id={`svc-${provider.id}-appid`}
+                            className="ccx-input"
+                            autoComplete="off"
+                            value={draft.appId}
+                            onChange={(e) => setField({ appId: e.target.value })}
+                            data-testid={`services-${provider.id}-appid`}
+                          />
                         </div>
                       </div>
-                    )}
-                  </>
-                )}
-                {app.kind === 'apiKey' && (
-                  <div className="ccx-services__field-row">
-                    <label className="ccx-services__label" htmlFor={`svc-int-${app.id}-apikey`}>{app.label} API key</label>
-                    <div className="ccx-services__field">
-                      <input id={`svc-int-${app.id}-apikey`} className="ccx-input" type={showSecret ? 'text' : 'password'} autoComplete="new-password" value={v.apiKey ?? ''} onChange={(e) => setIntApp(app.id, { apiKey: e.target.value })} data-testid={`services-platform-${app.id}-apikey`} />
+
+                      <div className="ccx-services__field-row">
+                        <label className="ccx-services__label" htmlFor={`svc-${provider.id}-secret`}>
+                          {provider.oauth.appSecretLabel ?? 'App secret'} <span className="ccx-services__req">*</span>
+                        </label>
+                        <div className="ccx-services__field ccx-services__field--secret">
+                          <input
+                            id={`svc-${provider.id}-secret`}
+                            className="ccx-input"
+                            autoComplete="new-password"
+                            type={showSecret ? 'text' : 'password'}
+                            value={draft.appSecret}
+                            onChange={(e) => setField({ appSecret: e.target.value })}
+                            data-testid={`services-${provider.id}-secret`}
+                          />
+                          <button
+                            type="button"
+                            className="ccx-services__eye"
+                            onClick={() => setShowSecret((v) => !v)}
+                            aria-label={showSecret ? 'Hide app secret' : 'Show app secret'}
+                          >
+                            {showSecret ? <EyeSlashIcon /> : <EyeIcon />}
+                          </button>
+                        </div>
+                      </div>
+
+                      {provider.oauth.tierOptions && (
+                        <div className="ccx-services__field-row">
+                          <label className="ccx-services__label" htmlFor={`svc-${provider.id}-tier`}>
+                            Tier
+                          </label>
+                          <div className="ccx-services__field">
+                            <select
+                              id={`svc-${provider.id}-tier`}
+                              className="ccx-input"
+                              value={draft.tier}
+                              onChange={(e) => setField({ tier: e.target.value })}
+                              data-testid={`services-${provider.id}-tier`}
+                            >
+                              <option value="">Select tier</option>
+                              {provider.oauth.tierOptions.map((v) => (
+                                <option key={v} value={v}>{v}</option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+                      )}
+
+                      {provider.oauth.apiVersions && (
+                        <div className="ccx-services__field-row">
+                          <label className="ccx-services__label" htmlFor={`svc-${provider.id}-version`}>
+                            API Version
+                          </label>
+                          <div className="ccx-services__field">
+                            <select
+                              id={`svc-${provider.id}-version`}
+                              className="ccx-input"
+                              value={draft.apiVersion}
+                              onChange={(e) => setField({ apiVersion: e.target.value })}
+                              data-testid={`services-${provider.id}-version`}
+                            >
+                              <option value="">Select version</option>
+                              {provider.oauth.apiVersions.map((v) => (
+                                <option key={v} value={v}>{v}</option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="ccx-services__field-row">
+                        <span className="ccx-services__label">Activation</span>
+                        <div className="ccx-services__field ccx-services__field--wrap">
+                          <label className="ccx-services__toggle">
+                            <input
+                              type="checkbox"
+                              checked={draft.active}
+                              onChange={(e) => setField({ active: e.target.checked })}
+                              data-testid={`services-${provider.id}-active`}
+                            />
+                            <span>{draft.active ? 'OAuth active — workspaces can connect' : 'OAuth disabled — hidden from workspaces'}</span>
+                          </label>
+                        </div>
+                      </div>
+
+                      <div className="ccx-services__field-row">
+                        <span className="ccx-services__label">Webhooks</span>
+                        <div className="ccx-services__field">
+                          <label className="ccx-services__check">
+                            <input
+                              type="checkbox"
+                              checked={draft.webhooks}
+                              onChange={(e) => setField({ webhooks: e.target.checked })}
+                              data-testid={`services-${provider.id}-webhooks`}
+                            />
+                            <span>Enable webhooks</span>
+                          </label>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="ccx-services__card-actions">
+                      <span className="ccx-services__hint">
+                        Disabled providers reject new OAuth connects even with saved credentials.
+                      </span>
+                      <Button
+                        label="Save provider"
+                        variant="primary"
+                        isDisabled={saving}
+                        onClick={() => void save()}
+                        data-testid={`services-${provider.id}-save`}
+                      />
                     </div>
                   </div>
-                )}
-                {app.kind === 'realtimekit' && (app.fields ?? REALTIMEKIT_FIELDS).map((f) => (
-                  <div className="ccx-services__field-row" key={f.key}>
-                    <label className="ccx-services__label" htmlFor={`svc-int-${app.id}-${f.key}`}>{f.label}</label>
-                    <div className="ccx-services__field">
-                      <input id={`svc-int-${app.id}-${f.key}`} className="ccx-input" type={f.secret && !showSecret ? 'password' : 'text'} autoComplete={f.secret ? 'new-password' : 'off'} value={v[f.key] ?? ''} onChange={(e) => setIntApp(app.id, { [f.key]: e.target.value })} data-testid={`services-platform-${app.id}-${f.key}`} />
+
+                  {callbackUrl && (
+                    <div className="ccx-services__card" data-testid="services-callbacks">
+                      <h3 className="ccx-services__card-title">Callback URLs</h3>
+                      <p className="ccx-services__guide">Copy this URL into the provider's OAuth / redirect settings.</p>
+                      <div className="ccx-services__callback">
+                        <div className="ccx-services__callback-label">{provider.oauth.callbackLabel}</div>
+                        <div className="ccx-services__callback-row">
+                          <input className="ccx-input" readOnly value={callbackUrl} data-testid={`services-${provider.id}-callback`} />
+                          <Button label="Copy callback URL" isIconOnly variant="ghost" icon={<CopyIcon />} onClick={() => void copy(callbackUrl)} />
+                        </div>
+                      </div>
                     </div>
+                  )}
+                </>
+              ) : (
+                <div className="ccx-services__card" data-testid={`services-perchannel-${provider.id}`}>
+                  <h3 className="ccx-services__card-title">Per-channel setup</h3>
+                  <p className="ccx-services__guide">
+                    {provider.name} connects per channel — set its credentials when you add the channel in{' '}
+                    <a href="#/channels">Channels</a>. There is no app-level configuration.
+                  </p>
+                  <Button label="Go to Channels" variant="primary" onClick={() => { window.location.hash = '#/channels'; }} />
+                </div>
+              )}
+
+              <section className="ccx-services__card ccx-services__platform-apps" data-testid="services-platform-apps">
+                <div className="ccx-services__card-head">
+                  <div>
+                    <h3 className="ccx-services__card-title">Platform OAuth apps (Apps integrations)</h3>
+                    <p className="ccx-services__guide">
+                      Register each app ONCE here — stored in platform settings (DB wins over env vars such as
+                      SHOPIFY_CLIENT_ID, SLACK_CLIENT_ID, STRIPE_CLIENT_ID or GOOGLE_TRANSLATE_API_KEY, so UI saves
+                      need no server restart). Workspace admins then see a one-click Connect in <a href="#/integrations">Apps</a>.
+                      Use each Activation checkbox to turn an app on or off for every workspace; disabled apps are
+                      hidden from workspace connects. Payment apps (Paystack, Flutterwave, Monnify, Bachs, Paddle)
+                      connect per workspace by webhook URL in Apps and need no platform app here.
+                    </p>
                   </div>
-                ))}
-                <Button label={`Save ${app.label} platform app`} variant="primary" size="sm" isDisabled={savingApp === app.id} onClick={() => void saveIntApp(app)} data-testid={`services-platform-${app.id}-save`} />
-              </div>
-            );
-          })}
-        </div>
-      </>
-    )}
-  </section>
-  </div>
+                </div>
+
+                <div className="ccx-services__platform-grid">
+                  {PLATFORM_APPS.map((app) => {
+                    const v = intApps[app.id] ?? {};
+                    const active = intActive[app.id] !== false;
+                    const configured = intConfigured(app, v);
+                    return (
+                      <div className="ccx-services__platform-card" key={app.id} data-testid={`services-platform-${app.id}`}>
+                        <div className="ccx-services__platform-head">
+                          <AppLogo id={app.id} size={34} label={app.label} />
+                          <div className="ccx-services__platform-titles">
+                            <h4 className="ccx-services__platform-name">{app.label}</h4>
+                            <p className="ccx-services__platform-desc">{app.description}</p>
+                          </div>
+                          <div className="ccx-services__platform-status">
+                            <span className={`ccx-pill ${configured || intSaved[app.id] ? 'ccx-pill--ok' : 'ccx-pill--muted'}`}>
+                              {configured || intSaved[app.id] ? 'Configured' : 'Not configured'}
+                            </span>
+                            <span className={`ccx-pill ${active ? ((configured || intSaved[app.id]) ? 'ccx-pill--ok' : 'ccx-pill--muted') : 'ccx-pill--off'}`}>
+                              {active ? ((configured || intSaved[app.id]) ? 'Active' : 'Inactive') : 'Disabled'}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="ccx-services__fields">
+                          {app.kind === 'oauth' && (
+                            <>
+                              <div className="ccx-services__field-row">
+                                <label className="ccx-services__label" htmlFor={`svc-int-${app.id}-appid`}>{app.label} Client ID</label>
+                                <div className="ccx-services__field">
+                                  <input id={`svc-int-${app.id}-appid`} className="ccx-input" autoComplete="off" value={v.oauthClientId ?? ''} onChange={(e) => setIntApp(app.id, { oauthClientId: e.target.value })} data-testid={`services-platform-${app.id}-clientid`} />
+                                </div>
+                              </div>
+                              <div className="ccx-services__field-row">
+                                <label className="ccx-services__label" htmlFor={`svc-int-${app.id}-secret`}>{app.label} Client secret</label>
+                                <div className="ccx-services__field">
+                                  <input id={`svc-int-${app.id}-secret`} className="ccx-input" type={showSecret ? 'text' : 'password'} autoComplete="new-password" value={v.oauthClientSecret ?? ''} onChange={(e) => setIntApp(app.id, { oauthClientSecret: e.target.value })} data-testid={`services-platform-${app.id}-secret`} />
+                                </div>
+                              </div>
+                              {app.redirectPath && (
+                                <div className="ccx-services__field-row">
+                                  <span className="ccx-services__label">Redirect URI</span>
+                                  <div className="ccx-services__field ccx-services__field--callback">
+                                    <input className="ccx-input" readOnly autoComplete="off" value={`${window.location.origin}${app.redirectPath}`} data-testid={`services-platform-${app.id}-redirect`} />
+                                    <Button label="Copy redirect URI" isIconOnly variant="ghost" icon={<CopyIcon />} onClick={() => void copy(`${window.location.origin}${app.redirectPath}`)} data-testid={`services-platform-${app.id}-redirect-copy`} />
+                                  </div>
+                                </div>
+                              )}
+                            </>
+                          )}
+                          {app.kind === 'apiKey' && (
+                            <div className="ccx-services__field-row">
+                              <label className="ccx-services__label" htmlFor={`svc-int-${app.id}-apikey`}>{app.label} API key</label>
+                              <div className="ccx-services__field">
+                                <input id={`svc-int-${app.id}-apikey`} className="ccx-input" type={showSecret ? 'text' : 'password'} autoComplete="new-password" value={v.apiKey ?? ''} onChange={(e) => setIntApp(app.id, { apiKey: e.target.value })} data-testid={`services-platform-${app.id}-apikey`} />
+                              </div>
+                            </div>
+                          )}
+                          {app.kind === 'realtimekit' && (app.fields ?? REALTIMEKIT_FIELDS).map((f) => (
+                            <div className="ccx-services__field-row" key={f.key}>
+                              <label className="ccx-services__label" htmlFor={`svc-int-${app.id}-${f.key}`}>{f.label}</label>
+                              <div className="ccx-services__field">
+                                <input id={`svc-int-${app.id}-${f.key}`} className="ccx-input" type={f.secret && !showSecret ? 'password' : 'text'} autoComplete={f.secret ? 'new-password' : 'off'} value={v[f.key] ?? ''} onChange={(e) => setIntApp(app.id, { [f.key]: e.target.value })} data-testid={`services-platform-${app.id}-${f.key}`} />
+                              </div>
+                            </div>
+                          ))}
+                          <div className="ccx-services__field-row">
+                            <span className="ccx-services__label">Activation</span>
+                            <div className="ccx-services__field ccx-services__field--wrap">
+                              <label className="ccx-services__toggle">
+                                <input
+                                  type="checkbox"
+                                  checked={active}
+                                  onChange={(e) => setIntActive((prev) => ({ ...prev, [app.id]: e.target.checked }))}
+                                  data-testid={`services-platform-${app.id}-active`}
+                                />
+                                <span>{active ? 'Active — available to workspace Apps' : 'Disabled — hidden from all workspaces'}</span>
+                              </label>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="ccx-services__platform-actions">
+                          <span className="ccx-services__hint">Blank fields fall back to server env vars. Activation applies when saved.</span>
+                          <Button
+                            label={`Save ${app.label}`}
+                            variant="primary"
+                            size="sm"
+                            isDisabled={savingApp === app.id}
+                            onClick={() => void saveIntApp(app)}
+                            data-testid={`services-platform-${app.id}-save`}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            </>
+          )}
+        </section>
+      </div>
+    </div>
   );
 }

@@ -18,6 +18,7 @@ import { getStorageUsedBytes } from '../services/storageUsage';
 import { getPlanLimits, hasPlanFeature } from '../services/planLimits';
 import { sendInstagramMessage, sendMessengerMessage, sendMetaAttachment, sendMetaReaction } from '../services/metaGraph';
 import { decryptCredentials } from '../utils/crypto';
+import { describeIntegrationEvent } from '../services/integrationRecords';
 import type { Conversation } from '../models/conversations';
 import { validate } from '../validation';
 import { sendMessageSchema, updateConversationSchema } from '../validation/conversations';
@@ -248,7 +249,10 @@ conversationsRouter.get('/:id/integration-events', async (req: AuthenticatedRequ
     );
     res.json({
       contact: { id: contact.id, name: contact.name, email: contact.email, phone: contact.phone },
-      events: rows,
+      events: rows.map((row) => ({
+        ...row,
+        record: describeIntegrationEvent(row.provider, row.event_type, row.payload),
+      })),
     });
   } catch (err) {
     logger.error({ err }, 'Failed to load conversation integration events');

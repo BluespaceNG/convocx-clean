@@ -36,9 +36,41 @@ type ServiceSettings = Record<string, ServiceConfig | undefined>;
 
 let cache: { at: number; data: ServiceSettings } | null = null;
 
+/** Drop the memoized settings snapshot (admin save / tests). */
+export function invalidateOAuthSettingsCache(): void {
+  cache = null;
+}
+
 /** Test hook: drop the memoized settings snapshot. */
 export function resetOAuthSettingsCacheForTests(): void {
-  cache = null;
+  invalidateOAuthSettingsCache();
+}
+
+/**
+ * Is a channel OAuth provider allowed to start new connections?
+ *
+ * Super admins can deactivate any provider from Services (saved as
+ * `oauth.<provider>.active = false`) to hide a not-yet-configured provider
+ * or switch off a live one without deleting its credentials. Missing rows
+ * stay enabled so env-configured deployments keep working; only an explicit
+ * `active: false` disables the provider.
+ */
+export async function isChannelOAuthEnabled(pg: Pool | undefined, providerId: string): Promise<boolean> {
+  if (!pg) return true;
+  try {
+    const services = await loadServiceSettings(pg);
+    const row = services[providerId];
+    if (!row) return true;
+    return row.active !== false;
+  } catch {
+    return true;
+  }
+}
+
+/** Sync test/utility variant for an already-loaded settings snapshot. */
+export function isProviderActiveInSettings(services: ServiceSettings, providerId: string): boolean {
+  const row = services[providerId];
+  return !row || row.active !== false;
 }
 
 export async function loadServiceSettings(pg: Pool): Promise<ServiceSettings> {

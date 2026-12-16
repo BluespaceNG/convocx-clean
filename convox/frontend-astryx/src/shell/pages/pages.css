@@ -319,26 +319,41 @@
 /* ── Third Party Services (admin) ─────────────────────────────────────── */
 .ccx-services {
   display: flex;
-  min-height: 0;
+  flex-direction: column;
   height: 100%;
+  min-height: 0;
+  padding: 20px 24px;
+  box-sizing: border-box;
+}
+
+.ccx-services__body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: var(--color-background-card);
 }
 
 .ccx-services__nav {
-  width: 220px;
+  width: 240px;
   flex-shrink: 0;
   border-inline-end: 1px solid var(--color-border);
-  padding: 14px 10px;
+  padding: 12px 10px;
   overflow-y: auto;
   background: var(--color-background-card);
 }
 
 .ccx-services__group + .ccx-services__group {
-  margin-top: 18px;
+  margin-top: 16px;
 }
 
 .ccx-services__group-label {
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
   color: var(--color-text-secondary);
   margin: 0 0 6px 8px;
 }
@@ -346,14 +361,14 @@
 .ccx-services__item {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
   width: 100%;
-  padding: 7px 10px;
+  padding: 7px 8px;
   border: none;
   border-radius: var(--radius-md);
   background: transparent;
   color: var(--color-text-primary);
-  font-size: 14px;
+  font-size: 13.5px;
   cursor: pointer;
   text-align: left;
 }
@@ -367,50 +382,64 @@
   font-weight: 600;
 }
 
-.ccx-services__item-badge {
-  width: 22px;
-  height: 22px;
+.ccx-services__item-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ccx-services__item-dot {
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--brand-white);
 }
+
+.ccx-services__item-dot.is-on { background: #22c55e; }
+.ccx-services__item-dot.is-idle { background: var(--color-border); }
+.ccx-services__item-dot.is-off { background: #ef4444; }
 
 .ccx-services__panel {
   flex: 1;
   min-width: 0;
+  min-height: 0;
   padding: 20px 24px;
   overflow-y: auto;
+  background: var(--color-background-body);
 }
 
 .ccx-services__provider-head {
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin-bottom: 16px;
+  gap: 14px;
+  margin-bottom: 18px;
 }
 
-.ccx-services__provider-badge {
-  width: 30px;
-  height: 30px;
-  border-radius: 50%;
+.ccx-services__provider-titles {
+  min-width: 0;
+}
+
+.ccx-services__provider-title-row {
   display: flex;
   align-items: center;
-  justify-content: center;
-  font-size: 14px;
-  font-weight: 700;
-  color: var(--brand-white);
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .ccx-services__provider-name {
   margin: 0;
-  font-size: 16px;
+  font-size: 19px;
   font-weight: 600;
   color: var(--color-text-primary);
+}
+
+.ccx-services__provider-sub {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--color-text-secondary);
 }
 
 .ccx-services__card {
@@ -419,19 +448,36 @@
   border-radius: var(--radius-md);
   padding: 18px 20px;
   margin-bottom: 16px;
-  max-width: 720px;
+  max-width: 880px;
+}
+
+.ccx-services__platform-apps {
+  max-width: 100%;
+}
+
+.ccx-services__card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 8px;
 }
 
 .ccx-services__card-title {
-  margin: 0 0 12px;
-  font-size: 14px;
+  margin: 0 0 8px;
+  font-size: 14.5px;
   font-weight: 600;
   color: var(--color-text-primary);
 }
 
+.ccx-services__card-head .ccx-services__card-title {
+  margin-bottom: 4px;
+}
+
 .ccx-services__guide {
-  margin: 0 0 16px;
+  margin: 0 0 14px;
   font-size: 13px;
+  line-height: 1.5;
   color: var(--color-text-secondary);
 }
 
@@ -443,12 +489,12 @@
   display: flex;
   flex-direction: column;
   gap: 14px;
-  margin-bottom: 18px;
+  margin-bottom: 16px;
 }
 
 .ccx-services__field-row {
   display: grid;
-  grid-template-columns: 140px 1fr;
+  grid-template-columns: 160px minmax(0, 1fr);
   align-items: center;
   gap: 12px;
 }
@@ -467,6 +513,11 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+}
+
+.ccx-services__field--wrap {
+  flex-wrap: wrap;
 }
 
 .ccx-services__field--secret input {
@@ -475,6 +526,7 @@
 
 .ccx-services__field .ccx-input {
   width: 100%;
+  min-width: 0;
   min-height: var(--control-min-height);
   padding: 0 12px;
   border: 1px solid var(--color-border);
@@ -489,6 +541,11 @@
   outline-offset: 0;
 }
 
+select.ccx-services__field .ccx-input,
+.ccx-services__field select.ccx-input {
+  height: var(--control-min-height);
+}
+
 .ccx-services__eye {
   border: none;
   background: none;
@@ -499,13 +556,34 @@
   padding: 4px;
 }
 
-.ccx-services__check {
+.ccx-services__check,
+.ccx-services__toggle {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  font-size: 14px;
+  font-size: 13px;
   color: var(--color-text-primary);
   cursor: pointer;
+}
+
+.ccx-services__toggle input,
+.ccx-services__check input {
+  accent-color: var(--color-primary-500);
+}
+
+.ccx-services__card-actions,
+.ccx-services__platform-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.ccx-services__hint {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--color-text-secondary);
 }
 
 .ccx-services__callback {
@@ -525,7 +603,6 @@
   gap: 8px;
 }
 
-/* Full-line callback URL + copy icon (AllPost parity) */
 .ccx-services__callback-row .ccx-input,
 .ccx-services__callback-row input {
   flex: 1;
@@ -536,6 +613,72 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: clip;
+}
+
+.ccx-services__field--callback input {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono, monospace);
+  font-size: 12px;
+}
+
+.ccx-services__platform-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  gap: 14px;
+}
+
+.ccx-services__platform-card {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: 14px 16px;
+  background: var(--color-background-card);
+  min-width: 0;
+}
+
+.ccx-services__platform-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.ccx-services__platform-titles {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
+.ccx-services__platform-name {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+  line-height: 1.35;
+}
+
+.ccx-services__platform-desc {
+  margin: 3px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--color-text-secondary);
+}
+
+.ccx-services__platform-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.ccx-services__platform-card .ccx-services__field-row {
+  grid-template-columns: 130px minmax(0, 1fr);
+  gap: 10px;
+}
+
+.ccx-services__platform-card .ccx-services__fields {
+  gap: 10px;
+  margin-bottom: 12px;
 }
 
 .ccx-services__state {
@@ -553,11 +696,9 @@
 }
 
 @media (max-width: 768px) {
-  .ccx-services__field-row {
+  .ccx-services__field-row,
+  .ccx-services__platform-card .ccx-services__field-row {
     grid-template-columns: 1fr;
-  }
-  .ccx-services__nav {
-    width: 180px;
   }
 }
 
@@ -843,9 +984,27 @@
 /* ── Contacts & CRM (collapsible two-pane) ─────────────────────────────── */
 .ccx-contacts {
   display: flex;
+  flex-direction: column;
   height: 100%;
   min-height: 0;
+  padding: 20px 24px;
+  box-sizing: border-box;
   background: var(--color-background-body);
+}
+
+.ccx-contacts__body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: var(--color-background-card);
+}
+
+.ccx-contacts > .ccx-wssettings__card {
+  margin-bottom: 14px;
+  flex: none;
 }
 
 .ccx-contacts__list {
@@ -965,8 +1124,10 @@
 .ccx-contacts__detail {
   flex: 1;
   min-width: 0;
+  min-height: 0;
   padding: 20px 24px;
   overflow-y: auto;
+  background: var(--color-background-body);
 }
 
 .ccx-contacts.detail-collapsed .ccx-contacts__detail {
@@ -2789,25 +2950,37 @@
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 16px;
-  padding: 0 24px;
-  margin-bottom: 24px;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+  padding: 0;
+  margin-bottom: 20px;
+}
+
+.ccx-page__title-wrap {
+  min-width: 0;
+  flex: 1 1 260px;
 }
 
 .ccx-page__title {
-  font-size: 20px;
+  font-size: 21px;
   font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.25;
   margin: 0;
 }
 
 .ccx-page__desc {
-  margin: 4px 0 0;
-  font-size: 14px;
+  margin: 5px 0 0;
+  font-size: 13.5px;
+  line-height: 1.5;
   color: var(--color-text-secondary);
+  max-width: 760px;
 }
 
 .ccx-page__actions {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
   flex-shrink: 0;
 }
@@ -3266,15 +3439,14 @@
 /* ── Mobile overhaul: contacts/services stack, tabs scroll ───────────── */
 @media (max-width: 900px) {
   .ccx-contacts {
-    flex-direction: column;
     height: auto;
-    min-height: 0;
     overflow: visible;
+    padding: 16px;
   }
-  .ccx-contacts > .ccx-page__header {
+  .ccx-contacts__body {
+    flex-direction: column;
+    overflow: visible;
     flex: none;
-    width: 100%;
-    box-sizing: border-box;
   }
   .ccx-contacts__list {
     width: 100%;
@@ -3292,15 +3464,14 @@
   }
 
   .ccx-services {
-    flex-direction: column;
     height: auto;
-    min-height: 0;
     overflow: visible;
+    padding: 16px;
   }
-  .ccx-services > .ccx-page__header {
+  .ccx-services__body {
+    flex-direction: column;
+    overflow: visible;
     flex: none;
-    width: 100%;
-    box-sizing: border-box;
   }
   .ccx-services__nav {
     width: 100%;
@@ -3327,11 +3498,18 @@
   .ccx-services__group + .ccx-services__group {
     margin-top: 0;
   }
+  .ccx-services__group-label {
+    display: none;
+  }
   .ccx-services__item {
     white-space: nowrap;
   }
   .ccx-services__panel {
     min-width: 0;
+    padding: 16px;
+  }
+  .ccx-services__platform-grid {
+    grid-template-columns: 1fr;
   }
 
   .ccx-templates__tabs {
@@ -3390,4 +3568,212 @@
     flex: 1 1 30%;
     min-width: 0;
   }
+}
+
+
+/* ── Bundled app logos + status pills (Services / Apps / CRM / thread) ── */
+.ccx-applogo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border-radius: 9px;
+  overflow: hidden;
+  vertical-align: middle;
+  box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.08);
+}
+
+.ccx-applogo img {
+  width: 62%;
+  height: 62%;
+  object-fit: contain;
+  display: block;
+}
+
+.ccx-applogo--raster {
+  box-shadow: inset 0 0 0 1px var(--color-border);
+}
+
+.ccx-applogo--raster img {
+  width: 78%;
+  height: 78%;
+}
+
+.ccx-applogo--fallback {
+  background: var(--color-background-muted);
+  color: var(--color-text-secondary);
+  font-weight: 700;
+  box-shadow: none;
+}
+
+.ccx-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.ccx-pill--ok {
+  background: rgba(34, 197, 94, 0.14);
+  color: #15803d;
+}
+
+.ccx-pill--off {
+  background: rgba(239, 68, 68, 0.12);
+  color: #b91c1c;
+}
+
+.ccx-pill--muted {
+  background: var(--color-background-muted);
+  color: var(--color-text-secondary);
+}
+
+/* App record cards — shared by CRM contact detail and thread Business context */
+.ccx-app-record {
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-background-card);
+}
+
+.ccx-app-record__head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.ccx-app-record__titles {
+  flex: 1;
+  min-width: 0;
+}
+
+.ccx-app-record__title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+  overflow-wrap: anywhere;
+}
+
+.ccx-app-record__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+
+.ccx-app-record__amount {
+  font-weight: 700;
+  color: var(--color-text-primary);
+}
+
+.ccx-app-record__status {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--color-background-muted);
+  font-size: 11px;
+  text-transform: capitalize;
+}
+
+.ccx-app-record__status.is-good {
+  background: rgba(34, 197, 94, 0.14);
+  color: #15803d;
+}
+
+.ccx-app-record__status.is-bad {
+  background: rgba(239, 68, 68, 0.12);
+  color: #b91c1c;
+}
+
+.ccx-app-record__detail {
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.ccx-app-record__items {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ccx-app-record__items li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: var(--color-background-muted);
+  font-size: 12px;
+  color: var(--color-text-primary);
+}
+
+.ccx-app-record__qty {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--color-text-secondary);
+}
+
+.ccx-contacts__app-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ccx-integrations__logo {
+  background: transparent !important;
+}
+
+.ccx-integrations__lock {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(234, 179, 8, 0.18);
+  color: #92400e;
+}
+
+.ccx-integrations__gate {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 16px 18px;
+  margin-bottom: 18px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-background-card);
+  max-width: 760px;
+}
+
+.ccx-integrations__gate code {
+  font-family: var(--font-mono, monospace);
+  font-size: 12px;
+}
+
+.ccx-integrations__admin-off {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-background-muted);
+}
+
+/* Stub pages use the same page header rhythm */
+.ccx-stub-pad {
+  padding: 20px 24px;
+  max-width: 900px;
 }

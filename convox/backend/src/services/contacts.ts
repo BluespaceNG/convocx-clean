@@ -108,10 +108,16 @@ export async function resolveContactForConversation(
     }
   }
   if (person.phone) {
-    const byPhone = await pg.query<ContactRow>(
-      'SELECT * FROM contacts WHERE (account_id = $1 OR (account_id IS NULL AND workspace_id IS NOT DISTINCT FROM $3::uuid)) AND phone = $2 LIMIT 1',
-      [accountId, person.phone, workspaceId],
-    );
+    const digits = person.phone.replace(/\D/g, '');
+    const byPhone = digits
+      ? await pg.query<ContactRow>(
+          `SELECT * FROM contacts
+           WHERE (account_id = $1 OR (account_id IS NULL AND workspace_id IS NOT DISTINCT FROM $3::uuid))
+             AND regexp_replace(COALESCE(phone, ''), '\\D', '', 'g') = $2
+           LIMIT 1`,
+          [accountId, digits, workspaceId],
+        )
+      : { rows: [] as ContactRow[] };
     if (byPhone.rows[0]) {
       await linkIdentity(pg, byPhone.rows[0].id, identity);
       return byPhone.rows[0];

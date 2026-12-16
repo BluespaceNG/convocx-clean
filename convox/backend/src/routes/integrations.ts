@@ -30,6 +30,7 @@ import {
   getPlatformIntegrationConfig,
   shopifyOauthConfigured,
   platformOauthConfigured,
+  platformApiKeyConfigured,
   normalizeStoreUrl,
   buildWooAuthorizeUrl,
   buildSlackAuthorizeUrl,
@@ -134,7 +135,7 @@ integrationsRouter.use(((req: AuthenticatedRequest, res: Response, next: () => v
 integrationsRouter.get('/', async (req: AuthenticatedRequest, res: Response) => {
   const pg = req.app.locals.pg as Pool;
   try {
-    const [{ rows }, shopifyCfg, slackCfg, wpCfg, zohoCfg, translateCfg, stripeCfg, openaiCfg] = await Promise.all([
+    const [{ rows }, shopifyCfg, slackCfg, wpCfg, zohoCfg, translateCfg, stripeCfg, openaiCfg, rkCfg] = await Promise.all([
       pg.query<ConnectionRow>(
         "SELECT * FROM workspace_integrations WHERE account_id = $1 AND status = 'connected' ORDER BY provider",
         [req.auth!.accountId],
@@ -146,6 +147,7 @@ integrationsRouter.get('/', async (req: AuthenticatedRequest, res: Response) => 
       getPlatformIntegrationConfig(pg, 'google-translate'),
       getPlatformIntegrationConfig(pg, 'stripe'),
       getPlatformIntegrationConfig(pg, 'openai'),
+      getPlatformIntegrationConfig(pg, 'realtimekit'),
     ]);
     const limits = await getPlanLimits(pg, req.auth!.plan.tier, req.auth!.accountId);
     res.json({
@@ -156,10 +158,20 @@ integrationsRouter.get('/', async (req: AuthenticatedRequest, res: Response) => 
         slack: platformOauthConfigured(slackCfg),
         wordpress: platformOauthConfigured(wpCfg),
         zoho: platformOauthConfigured(zohoCfg),
-        googleTranslate: Boolean((translateCfg as { apiKey?: string }).apiKey),
-        openai: Boolean((openaiCfg as { apiKey?: string }).apiKey),
+        googleTranslate: platformApiKeyConfigured(translateCfg),
+        openai: platformApiKeyConfigured(openaiCfg),
         stripe: platformOauthConfigured(stripeCfg),
-        realtimekit: await realtimeKitConfiguredAsync(pg),
+        realtimekit: rkCfg.active !== false && await realtimeKitConfiguredAsync(pg),
+      },
+      platformDisabled: {
+        shopify: shopifyCfg.active === false,
+        slack: slackCfg.active === false,
+        wordpress: wpCfg.active === false,
+        zoho: zohoCfg.active === false,
+        googleTranslate: translateCfg.active === false,
+        openai: openaiCfg.active === false,
+        stripe: stripeCfg.active === false,
+        realtimekit: rkCfg.active === false,
       },
       planHasIntegrations: hasPlanFeature(limits, 'integrations'),
     });
@@ -216,14 +228,24 @@ integrationsRouter.post('/:provider/connect', async (req: AuthenticatedRequest, 
     });
     return;
   }
-  if (provider === 'realtimekit' && !(await realtimeKitConfiguredAsync(req.app.locals.pg as Pool))) {
-    res.status(503).json({
-      error: 'Video calls are not configured on this server yet (Cloudflare RealtimeKit platform credentials missing).',
-      code: 'REALTIMEKIT_NOT_CONFIGURED',
-    });
-    return;
-  }
   const pg = req.app.locals.pg as Pool;
+  if (provider === 'realtimekit') {
+    const rkCfg = await getPlatformIntegrationConfig(pg, 'realtimekit');
+    if (rkCfg.active === false) {
+      res.status(403).json({
+        error: 'Cloudflare RealtimeKit has been disabled by the platform admin in Services.',
+        code: 'OAUTH_DISABLED',
+      });
+      return;
+    }
+    if (!(await realtimeKitConfiguredAsync(pg))) {
+      res.status(503).json({
+        error: 'Video calls are not configured on this server yet (Cloudflare RealtimeKit platform credentials missing).',
+        code: 'REALTIMEKIT_NOT_CONFIGURED',
+      });
+      return;
+    }
+  }
   const body = (req.body ?? {}) as { credentials?: Record<string, unknown>; config?: Record<string, unknown> };
   const credentials = body.credentials ?? {};
   // OpenAI accepts no workspace key when the super admin configured the
@@ -231,7 +253,7 @@ integrationsRouter.post('/:provider/connect', async (req: AuthenticatedRequest, 
   let validationError: string | null = null;
   if (provider === 'openai' && !String(credentials.apiKey ?? '').trim()) {
     const plat = await getPlatformIntegrationConfig(pg, 'openai');
-    if (!plat.apiKey) validationError = 'OpenAI API key is required (no platform key configured by admin)';
+    if (!platformApiKeyConfigured(plat)) validationError = 'OpenAI API key is required (no platform key configured by admin)';
   } else {
     validationError = validateCredentials(provider, credentials);
   }
@@ -336,6 +358,8 @@ integrationsRouter.get('/:provider/webhook', async (req: AuthenticatedRequest, r
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 integrationsRouter.get('/:provider/events', async (req: AuthenticatedRequest, res: Response) => {
+  if (!adminGate(req, res)) return;
+  if (!(await planAllowsIntegrations(req, res))) return;
   const pg = req.app.locals.pg as Pool;
   try {
     const { rows } = await pg.query(
@@ -410,6 +434,13 @@ async function oneClickAuthorize(
   if (!(await planAllowsIntegrations(req, res))) return;
   const pg = req.app.locals.pg as Pool;
   const cfg = await getPlatformIntegrationConfig(pg, provider);
+  if (cfg.active === false) {
+    res.status(403).json({
+      error: `${provider} one-click OAuth has been disabled by the platform admin in Services.`,
+      code: 'OAUTH_DISABLED',
+    });
+    return;
+  }
   if (!platformOauthConfigured(cfg)) {
     res.status(503).json({
       error: `One-click connect is not set up on this platform yet — a super admin registers the ${provider} app under Services → Platform OAuth apps.`,
@@ -450,8 +481,12 @@ integrationsRouter.post('/zoho-crm/authorize', async (req: AuthenticatedRequest,
   if (!(await planAllowsIntegrations(req, res))) return;
   const pg = req.app.locals.pg as Pool;
   const cfg = await getPlatformIntegrationConfig(pg, 'zoho-crm');
+  if (cfg.active === false) {
+    res.status(403).json({ error: 'Zoho CRM one-click OAuth has been disabled by the platform admin in Services.', code: 'OAUTH_DISABLED' });
+    return;
+  }
   if (!platformOauthConfigured(cfg)) {
-    res.status(503).json({ error: 'One-click connect is not set up on this platform yet — a super admin registers the zoho-crm app under Integrations → Platform OAuth apps.', code: 'ONE_CLICK_NOT_CONFIGURED' });
+    res.status(503).json({ error: 'One-click connect is not set up on this platform yet — a super admin registers the zoho-crm app under Services → Platform OAuth apps.', code: 'ONE_CLICK_NOT_CONFIGURED' });
     return;
   }
   const state = signOAuthState({
@@ -503,6 +538,7 @@ integrationsRouter.get('/slack/callback', async (req: AuthenticatedRequest, res:
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 integrationsRouter.post('/slack/test', async (req: AuthenticatedRequest, res: Response) => {
   if (!adminGate(req, res)) return;
+  if (!(await planAllowsIntegrations(req, res))) return;
   const pg = req.app.locals.pg as Pool;
   const conn = await loadConnection(pg, req.auth!.accountId, 'slack');
   const creds = conn ? (decryptCredentials(conn.credentials ?? {}) as { webhookUrl?: string }) : {};
@@ -613,11 +649,12 @@ integrationsRouter.get('/zoho-crm/callback', async (req: AuthenticatedRequest, r
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 integrationsRouter.post('/openai/test', async (req: AuthenticatedRequest, res: Response) => {
   if (!adminGate(req, res)) return;
+  if (!(await planAllowsIntegrations(req, res))) return;
   const pg = req.app.locals.pg as Pool;
   const conn = await loadConnection(pg, req.auth!.accountId, 'openai');
   const fromWorkspace = conn ? (decryptCredentials(conn.credentials ?? {}) as { apiKey?: string }).apiKey : undefined;
-  const platformCfg = await getPlatformIntegrationConfig(pg, 'openai').catch(() => ({} as { apiKey?: string }));
-  const apiKey = fromWorkspace || (platformCfg as { apiKey?: string }).apiKey || '';
+  const platformCfg = await getPlatformIntegrationConfig(pg, 'openai').catch(() => ({} as { apiKey?: string; active?: boolean }));
+  const apiKey = fromWorkspace || (platformApiKeyConfigured(platformCfg as { apiKey?: string; active?: boolean }) ? (platformCfg as { apiKey?: string }).apiKey : '') || '';
   if (!apiKey) {
     res.status(404).json({ error: 'No OpenAI API key configured for this workspace yet.' });
     return;
@@ -637,6 +674,7 @@ integrationsRouter.post('/openai/test', async (req: AuthenticatedRequest, res: R
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 integrationsRouter.post('/google-translate/translate', async (req: AuthenticatedRequest, res: Response) => {
+  if (!(await planAllowsIntegrations(req, res))) return;
   const pg = req.app.locals.pg as Pool;
   const conn = await loadConnection(pg, req.auth!.accountId, 'google-translate');
   if (!conn) {
@@ -644,7 +682,11 @@ integrationsRouter.post('/google-translate/translate', async (req: Authenticated
     return;
   }
   const cfg = await getPlatformIntegrationConfig(pg, 'google-translate');
-  const apiKey = (cfg as { apiKey?: string }).apiKey || '';
+  if (cfg.active === false) {
+    res.status(403).json({ error: 'Google Translate has been disabled by the platform admin in Services.', code: 'OAUTH_DISABLED' });
+    return;
+  }
+  const apiKey = platformApiKeyConfigured(cfg) ? cfg.apiKey || '' : '';
   if (!apiKey) {
     res.status(503).json({ error: 'Google Translate is not configured on this platform yet (super admin API key missing).', code: 'TRANSLATE_NOT_CONFIGURED' });
     return;
@@ -666,6 +708,7 @@ integrationsRouter.post('/google-translate/translate', async (req: Authenticated
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 integrationsRouter.post('/dialogflow/detect', async (req: AuthenticatedRequest, res: Response) => {
+  if (!(await planAllowsIntegrations(req, res))) return;
   const pg = req.app.locals.pg as Pool;
   const conn = await loadConnection(pg, req.auth!.accountId, 'dialogflow');
   if (!conn) {
@@ -814,6 +857,13 @@ integrationsRouter.post('/shopify/authorize', async (req: AuthenticatedRequest, 
     return;
   }
   const cfg = await getPlatformIntegrationConfig(pg, 'shopify');
+  if (cfg.active === false) {
+    res.status(403).json({
+      error: 'Shopify one-click OAuth has been disabled by the platform admin in Services.',
+      code: 'OAUTH_DISABLED',
+    });
+    return;
+  }
   if (!shopifyOauthConfigured(cfg)) {
     res.status(503).json({
       error: 'One-click Shopify connect is not set up on this platform yet — connect with an Admin API access token instead (Shopify admin → Settings → Apps → Develop apps).',

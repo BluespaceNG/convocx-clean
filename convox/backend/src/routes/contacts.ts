@@ -7,6 +7,7 @@ import { getPlanLimits, hasPlanFeature } from '../services/planLimits';
 import { validate } from '../validation';
 import { z } from 'zod';
 import { resolveContactForConversation, mergeContacts } from '../services/contacts';
+import { describeIntegrationEvent } from '../services/integrationRecords';
 
 export const contactsRouter: Router = Router();
 
@@ -250,6 +251,48 @@ contactsRouter.get('/duplicates', async (req: AuthenticatedRequest, res: Respons
   } catch (err) {
     logger.error({ err }, 'Failed to list duplicate contacts');
     res.status(500).json({ error: 'Failed to list duplicates' });
+  }
+});
+
+// GET /api/contacts/:id/integration-events — connected app records linked
+// to this person (orders, line-item products, payments, refunds …). Uses
+// the integration_events.contact_id link written by the webhook sink, so
+// the CRM card and the in-thread Business context panel show the same data.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+contactsRouter.get('/:id/integration-events', async (req: AuthenticatedRequest, res: Response) => {
+  const auth = req.auth!;
+  const pg: Pool = req.app.locals.pg as Pool;
+  try {
+    const own = await pg.query<{ id: string; name: string; email: string | null; phone: string | null }>(
+      `SELECT id, name, email, phone FROM contacts
+       WHERE id = $1::uuid AND (workspace_id IS NOT DISTINCT FROM $3::uuid OR account_id = $2::uuid)
+       LIMIT 1`,
+      [req.params.id, auth.accountId, auth.workspaceId ?? null],
+    );
+    const contact = own.rows[0];
+    if (!contact) {
+      res.status(404).json({ error: 'Contact not found' });
+      return;
+    }
+    const { rows } = await pg.query<{
+      id: string; provider: string; event_type: string | null; payload: string | null; created_at: string;
+    }>(
+      `SELECT e.id, e.provider, e.event_type, e.payload, e.created_at
+       FROM integration_events e
+       WHERE e.account_id = $1 AND e.contact_id = $2::uuid
+       ORDER BY e.created_at DESC LIMIT 40`,
+      [auth.accountId, contact.id],
+    );
+    res.json({
+      contact,
+      events: rows.map((row) => ({
+        ...row,
+        record: describeIntegrationEvent(row.provider, row.event_type, row.payload),
+      })),
+    });
+  } catch (err) {
+    logger.error({ err }, 'Failed to load contact integration events');
+    res.status(500).json({ error: 'Failed to load app records' });
   }
 });
 

@@ -12,11 +12,13 @@ interface StubPageProps {
 
 export function StubPage({ title, description, note }: StubPageProps) {
   return (
-    <main className="ccx-page">
-      <h1 className="ccx-page__title">{title}</h1>
-      <Text type="supporting" color="secondary">
-        {description}
-      </Text>
+    <main className="ccx-page ccx-stub-pad">
+      <div className="ccx-page__header">
+        <div className="ccx-page__title-wrap">
+          <h1 className="ccx-page__title">{title}</h1>
+          <p className="ccx-page__desc">{description}</p>
+        </div>
+      </div>
       <Card style={{ marginTop: 'var(--space-6)', width: '100%' }}>
         <EmptyState
           title={note ?? `${title} is coming soon`}

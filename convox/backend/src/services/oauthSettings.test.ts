@@ -33,7 +33,7 @@ const { configMock } = vi.hoisted(() => ({
 
 vi.mock('../config', () => ({ config: configMock }));
 
-import { hydrateOAuthConfig, resetOAuthSettingsCacheForTests } from './oauthSettings';
+import { hydrateOAuthConfig, isChannelOAuthEnabled, resetOAuthSettingsCacheForTests } from './oauthSettings';
 
 function pg(rows: { key: string; value: unknown }[]) {
   return { query: vi.fn().mockResolvedValue({ rows }) } as never;
@@ -100,5 +100,26 @@ describe('hydrateOAuthConfig', () => {
       { key: 'oauth.facebook', value: '{"appId":"fb2","appSecret":"s2"}' },
     ]));
     expect(configMock.meta.appId).toBe('fb2');
+  });
+});
+
+
+describe('isChannelOAuthEnabled', () => {
+  beforeEach(() => resetOAuthSettingsCacheForTests());
+
+  it('missing row (env fallback) is enabled', async () => {
+    expect(await isChannelOAuthEnabled(pg([]), 'facebook')).toBe(true);
+  });
+
+  it('explicit active:false disables the provider', async () => {
+    expect(await isChannelOAuthEnabled(pg([
+      { key: 'oauth.facebook', value: JSON.stringify({ appId: 'id', appSecret: 's', active: false }) },
+    ]), 'facebook')).toBe(false);
+  });
+
+  it('active:true / missing active stays enabled', async () => {
+    expect(await isChannelOAuthEnabled(pg([
+      { key: 'oauth.twitter', value: JSON.stringify({ appId: 'id', appSecret: 's' }) },
+    ]), 'twitter')).toBe(true);
   });
 });

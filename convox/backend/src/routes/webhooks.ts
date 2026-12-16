@@ -20,8 +20,11 @@ import {
   verifyShopifySignature,
   verifyWooSignature,
   verifyStripeSignature,
+  verifyBachsSignature,
+  verifyPaddleSignature,
   getPlatformIntegrationConfig,
 } from '../services/integrations';
+import { eventTypeOf } from '../services/integrationRecords';
 import {
   parseWhatsAppWebhookEvents,
   parseWhatsAppStatusEvents,
@@ -273,6 +276,33 @@ webhooksRouter.post('/integrations/:provider/:token', async (req: Request, res: 
         res.status(401).json({ error: 'Invalid WooCommerce signature' });
         return;
       }
+    } else if (provider === 'bachs' && creds.signingSecret) {
+      const ok = verifyBachsSignature(rawBody, {
+        timestamp: req.headers['x-bachs-timestamp'] as string | undefined,
+        signature: req.headers['x-bachs-signature'] as string | undefined,
+        signatureV2: req.headers['x-bachs-signature-v2'] as string | undefined,
+      }, String(creds.signingSecret));
+      if (!ok) {
+        res.status(401).json({ error: 'Invalid Bachs signature' });
+        return;
+      }
+    } else if (provider === 'paddle' && creds.signingSecret) {
+      const ok = verifyPaddleSignature(
+        rawBody,
+        req.headers['paddle-signature'] as string | undefined,
+        String(creds.signingSecret),
+      );
+      if (!ok) {
+        res.status(401).json({ error: 'Invalid Paddle signature' });
+        return;
+      }
+    } else if (provider === 'flutterwave' && creds.secretHash) {
+      // Flutterwave signs with the dashboard secret hash (`verif-hash`).
+      const sig = req.headers['verif-hash'] as string | undefined;
+      if (!sig || sig !== String(creds.secretHash)) {
+        res.status(401).json({ error: 'Invalid Flutterwave signature' });
+        return;
+      }
     }
     const payloadObj = (req.body && typeof req.body === 'object') ? req.body : {};
     const customer = extractCustomer(provider, payloadObj);
@@ -284,8 +314,8 @@ webhooksRouter.post('/integrations/:provider/:token', async (req: Request, res: 
     });
     const eventType =
       (req.headers['x-shopify-topic'] as string | undefined) ??
-      (typeof payloadObj.event === 'string' ? payloadObj.event : undefined) ??
-      (typeof (payloadObj as { action?: unknown }).action === 'string' ? String((payloadObj as { action?: unknown }).action) : undefined);
+      eventTypeOf(payloadObj) ??
+      undefined;
     const { rows: ins } = await pg.query<{ id: string }>(
       `INSERT INTO integration_events (provider, payload, account_id, connection_id, contact_id, event_type, created_at)
        VALUES ($1, $2, $3, $4, $5, $6, NOW()) RETURNING id`,

@@ -21,6 +21,7 @@ import { ApiPage } from './ApiPage';
 import { AdminConsolePage } from './AdminConsolePage';
 import { IntegrationsPage } from './IntegrationsPage';
 import { ComposeConversationDialog } from './ComposeConversation';
+import { ContactsPage } from './ContactsPage';
 
 let fetchMock: ReturnType<typeof vi.fn>;
 let patchedSettings: Record<string, unknown> | null = null;
@@ -413,6 +414,41 @@ describe('ServicesPage (admin OAuth services)', () => {
     await waitFor(() => expect(screen.getByTestId('services-callbacks')).toBeTruthy(), { timeout: 3000 });
     const cb = screen.getByTestId('services-whatsapp-callback') as HTMLInputElement;
     expect(cb.value).toContain('/api/channels/oauth/whatsapp/embedded/connect');
+  });
+
+  it('renders page header as heading + subheading, with bundled official logos', async () => {
+    render(<Harness><ServicesPage /></Harness>);
+    const header = await screen.findByTestId('ccx-services-page-header', {}, { timeout: 3000 });
+    expect(header.querySelector('h1')?.textContent).toBe('Services');
+    expect(header.querySelector('.ccx-page__desc')?.textContent).toContain('Provider OAuth configuration for admins');
+    // Header is outside the two-pane body so it never becomes a sidebar column.
+    expect(header.parentElement?.querySelector('.ccx-services__body')?.contains(header)).toBe(false);
+    const item = screen.getByTestId('services-item-whatsapp');
+    const img = item.querySelector('img');
+    expect(img?.getAttribute('src')).toContain('/logos/whatsapp.svg');
+    await waitFor(() => expect(screen.getByTestId('services-platform-shopify')).toBeTruthy(), { timeout: 3000 });
+    expect(screen.getByTestId('services-platform-shopify').querySelector('img')?.getAttribute('src')).toContain('/logos/shopify.svg');
+    expect(screen.getByTestId('services-platform-stripe').querySelector('img')?.getAttribute('src')).toContain('/logos/stripe.svg');
+  });
+
+  it('saves the per-provider OAuth activation switch', async () => {
+    render(<Harness><ServicesPage /></Harness>);
+    await waitFor(() => expect((screen.getByTestId('services-whatsapp-appid') as HTMLInputElement).value).toBe('123'), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('services-whatsapp-active'));
+    fireEvent.click(screen.getByTestId('services-whatsapp-save'));
+    await waitFor(() => expect(patchedSettings).not.toBeNull());
+    expect(patchedSettings?.['oauth.whatsapp']).toMatchObject({ appId: '123', active: false });
+  });
+
+  it('lets a super admin activate/deactivate each platform OAuth app', async () => {
+    render(<Harness><ServicesPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('services-platform-shopify')).toBeTruthy(), { timeout: 3000 });
+    const toggle = screen.getByTestId('services-platform-shopify-active') as HTMLInputElement;
+    expect(toggle.checked).toBe(true);
+    fireEvent.click(toggle);
+    fireEvent.click(screen.getByTestId('services-platform-shopify-save'));
+    await waitFor(() => expect(patchedSettings).not.toBeNull());
+    expect(patchedSettings?.['integration.shopify']).toMatchObject({ active: false });
   });
 });
 
@@ -949,6 +985,87 @@ describe('IntegrationsPage (per-workspace e-commerce / payments / custom webhook
     expect(await screen.findByTestId('integrations-needs-admin-shopify')).toBeTruthy();
     expect(screen.queryByTestId('integrations-field-accessToken')).toBeNull();
     expect(screen.queryByTestId('integrations-save')).toBeNull();
+  });
+
+  it('renders Bachs + Paddle payment apps with official logos', async () => {
+    render(<Harness><IntegrationsPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('integrations-card-bachs')).toBeTruthy(), { timeout: 3000 });
+    expect(screen.getByTestId('integrations-card-paddle')).toBeTruthy();
+    expect(screen.getByTestId('integrations-card-bachs').querySelector('img')?.getAttribute('src')).toContain('/logos/bachs.png');
+    expect(screen.getByTestId('integrations-card-paddle').querySelector('img')?.getAttribute('src')).toContain('/logos/paddle.svg');
+    expect(screen.getByTestId('integrations-card-paystack').querySelector('img')?.getAttribute('src')).toContain('/logos/paystack.png');
+  });
+
+  it('shows plan gating and admin-disabled state from the integration API', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/integrations') {
+        return new Response(JSON.stringify({
+          providers: {},
+          connections: [],
+          platformOauth: { shopify: false },
+          platformDisabled: { shopify: true },
+          planHasIntegrations: false,
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({ error: 'nf' }), { status: 404, headers: { 'Content-Type': 'application/json' } });
+    }));
+    render(<Harness><IntegrationsPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('integrations-plan-gate')).toBeTruthy(), { timeout: 3000 });
+    expect(screen.getByTestId('integrations-plan-gate').textContent).toContain('integrations');
+    expect(screen.getByTestId('integrations-locked-bachs')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('integrations-card-shopify'));
+    expect(await screen.findByTestId('integrations-admin-disabled-shopify')).toBeTruthy();
+    expect(screen.queryByTestId('integrations-save')).toBeNull();
+  });
+});
+
+describe('ContactsPage app records linking (CRM ↔ apps)', () => {
+  beforeEach(() => {
+    fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+      if (url.startsWith('/api/contacts/duplicates')) return json({ duplicates: [] });
+      if (url.startsWith('/api/contacts/ct-1/integration-events')) {
+        return json({
+          contact: { id: 'ct-1', name: 'Ada Lovelace', email: 'ada@example.com', phone: null },
+          events: [
+            {
+              id: 'ev-1', provider: 'woocommerce', event_type: 'order.created', created_at: '2026-12-08T10:00:00Z',
+              payload: JSON.stringify({ id: 1042, number: '1042', status: 'processing', total: '125.50', currency: 'USD', billing: { email: 'ada@example.com', first_name: 'Ada', last_name: 'Lovelace' }, line_items: [{ name: 'ConvoCX Pro Plan', quantity: 2, price: '50.00' }] }),
+            },
+            {
+              id: 'ev-2', provider: 'paystack', event_type: 'charge.success', created_at: '2026-12-08T09:00:00Z',
+              payload: JSON.stringify({ event: 'charge.success', data: { reference: 'ref_abc', status: 'success', amount: 150000, currency: 'NGN', customer: { email: 'ada@example.com' } } }),
+            },
+          ],
+        });
+      }
+      if (url.startsWith('/api/contacts/ct-1')) {
+        return json({
+          contact: { id: 'ct-1', name: 'Ada Lovelace', email: 'ada@example.com', phone: null, additional_attributes: {} },
+          identities: [], conversations: [], notes: [],
+        });
+      }
+      if (url.startsWith('/api/contacts')) {
+        return json({ contacts: [{ id: 'ct-1', name: 'Ada Lovelace', email: 'ada@example.com', phone: null, channels: ['email'], identities: 1, conversations: 1 }] });
+      }
+      return json({ error: 'nf' }, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('shows WooCommerce line-item products and Paystack payments on the contact CRM card', async () => {
+    render(<Harness><ContactsPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('contacts-row-ct-1')).toBeTruthy(), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('contacts-row-ct-1'));
+    await waitFor(() => expect(screen.getAllByTestId('contacts-app-record').length).toBe(2), { timeout: 3000 });
+    const text = screen.getByTestId('contacts-app-records').textContent ?? '';
+    expect(text).toContain('WooCommerce order #1042');
+    expect(text).toContain('ConvoCX Pro Plan');
+    expect(text).toContain('Paystack payment — success');
+    expect(text).toContain('#ref_abc');
   });
 });
 
