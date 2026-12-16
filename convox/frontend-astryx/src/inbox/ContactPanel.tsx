@@ -9,6 +9,7 @@ import { Button, TextArea, TextInput, useToast } from '@astryxdesign/core';
 import { AvatarCircle } from '../brand/AvatarCircle';
 import { api } from './api';
 import { platformIcon } from '../brand/platformIcons';
+import { platformLabel } from './platformLabels';
 import { uiIcon } from '../brand/uiIcons';
 import type { ContactDetail, Macro } from './types';
 
@@ -587,7 +588,7 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
                 data-testid={`contact-convo-${c.id}`}
               >
                 <span className="ccx-contact__convo-subject">{c.subject || c.channel_name || c.channel_platform || 'Conversation'}</span>
-                <span className="ccx-contact__convo-meta">{c.channel_platform} · {c.status}</span>
+                <span className="ccx-contact__convo-meta">{platformLabel(c.channel_platform)} · {c.status}</span>
               </button>
             ))}
             </>)}

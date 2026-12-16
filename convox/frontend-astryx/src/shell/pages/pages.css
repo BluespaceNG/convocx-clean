@@ -3777,3 +3777,40 @@ select.ccx-services__field .ccx-input,
   padding: 20px 24px;
   max-width: 900px;
 }
+
+/* ── Notification tone settings ───────────────────────────────────────── */
+.ccx-notifications__tones {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ccx-notifications__tone-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.ccx-notifications__tone-row .ccx-notifications__pref-text {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.ccx-notifications__tone-row select {
+  min-width: 150px;
+  max-width: 100%;
+}
+
+
+.ccx-channels__widget-btn {
+  margin-top: 4px;
+}
+
+.ccx-channels__card .ccx-channels__widget-btn {
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-size: 10.5px;
+}

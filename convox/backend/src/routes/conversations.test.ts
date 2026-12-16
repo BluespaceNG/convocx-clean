@@ -839,3 +839,32 @@ describe('POST /:id/messages — native Meta channels (Send API)', () => {
     expect(sendInstagram).toHaveBeenCalledWith('17841411701239246', 'ig-long-token', '25109162622060465', 'Hello IG', { standalone: true });
   });
 });
+
+
+describe('POST /bulk-status selected conversations', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('applies archive to explicitly selected conversation ids only', async () => {
+    const app = await createApp();
+    const query = vi.fn(async (sql: string) => {
+      if (String(sql).includes('SELECT id FROM conversations')) return { rows: [{ id: '11111111-1111-4111-8111-111111111111' }] };
+      return { rows: [], rowCount: 1 };
+    });
+    app.locals.pg = { query };
+    const res = await request(app)
+      .post('/api/conversations/bulk-status')
+      .send({ action: 'archive', conversationIds: ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222'] });
+    expect(res.status).toBe(200);
+    expect(res.body.updated).toBe(1);
+    expect(mockListLocalConversations).not.toHaveBeenCalled();
+    const update = query.mock.calls.find(([s]) => String(s).includes('is_archived = true'));
+    expect(update).toBeTruthy();
+    expect(update?.[1]).toEqual([['11111111-1111-4111-8111-111111111111']]);
+  });
+
+  it('rejects unknown bulk actions', async () => {
+    const app = await createApp();
+    const res = await request(app).post('/api/conversations/bulk-status').send({ action: 'destroy', conversationIds: [] });
+    expect(res.status).toBe(422);
+  });
+});

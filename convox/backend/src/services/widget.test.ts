@@ -80,11 +80,32 @@ describe('getWidgetConfig', () => {
       name: 'Acme Support',
       greeting: 'Hi!',
       primaryColor: '#7c5cfc',
+      launcherIcon: 'chat',
+      ai: { enabled: false, knowledgeBase: true, customerRecords: true },
     });
   });
 
   it('returns null when no channel matches', async () => {
     const pg = mockPool(() => Promise.resolve({ rows: [] }));
     expect(await getWidgetConfig(pg, 'nope')).toBeNull();
+  });
+});
+
+describe('getWidgetConfig widget AI + launcher icon config', () => {
+  it('exposes opted-in AI flags and configured launcher icon', async () => {
+    const pg = mockPool(() => Promise.resolve({
+      rows: [{
+        channel_id: 'ch-1', channel_name: 'Acme', greeting: 'Hi', primary_color: '#111', is_active: true,
+        platform_metadata: {
+          launcherIcon: 'sparkles',
+          ai: { enabled: true, knowledgeBase: false, customerRecords: true },
+          preChat: { enabled: true, fields: [{ key: 'email', label: 'Work email', required: true }], customFields: [{ key: 'order_no', label: 'Order number', type: 'text', required: true }] },
+        },
+      }],
+    }));
+    const config = await getWidgetConfig(pg, 'sitekey-12345678');
+    expect(config?.launcherIcon).toBe('sparkles');
+    expect(config?.ai).toEqual({ enabled: true, knowledgeBase: false, customerRecords: true });
+    expect(config?.preChat.fields.some((f) => f.key === 'order_no' && f.required)).toBe(true);
   });
 });

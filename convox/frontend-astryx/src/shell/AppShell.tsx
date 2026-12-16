@@ -37,8 +37,8 @@ export interface ShellProps {
 }
 
 // Icons — the exact Heroicons (v2, 24 outline, stroke 1.5) AllPost ships.
-// Mixpost renders these at 20px (size-5) in nav items and menus with
-// text-fg-neutral-secondary; the separator slash is Mixpost's own mark.
+// AllPost renders these at 20px (size-5) in nav items and menus with
+// text-fg-neutral-secondary; the separator slash is AllPost's own mark.
 const strokeIcon = (children: React.ReactNode, size = 20) => (
   <svg
     width={size}
@@ -369,7 +369,7 @@ function ProfileMenu() {
           <span>{email}</span>
         </span>
       </div>
-      {/* Mixpost parity: impersonating badge right under the identity (their
+      {/* AllPost parity: impersonating badge right under the identity (their
           warning Badge), plus stop-impersonating as the LAST item so Sign Out
           stays logout-only. */}
       {impersonation.email && (

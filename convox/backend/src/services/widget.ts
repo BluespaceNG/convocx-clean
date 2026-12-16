@@ -50,6 +50,8 @@ export interface WidgetConfigResult {
   title: string;
   position: 'left' | 'right';
   logoVariant: 'default' | 'inverted';
+  launcherIcon: 'chat' | 'message' | 'help' | 'sparkles';
+  ai: { enabled: boolean; knowledgeBase: boolean; customerRecords: boolean };
   preChat: {
     enabled: boolean;
     fields: Array<{ key: string; label: string; required: boolean; type?: 'text' | 'email' | 'phone' | 'number' }>;
@@ -94,6 +96,9 @@ export async function getWidgetConfig(
   // Business-custom pre-chat fields (unique customer ID, order number, …):
   // sanitized — slug keys only, whitelisted types, capped count/length.
   const customFields = sanitizeCustomFields(preChatRaw.customFields);
+  const aiRaw = (meta.ai ?? {}) as { enabled?: unknown; knowledgeBase?: unknown; customerRecords?: unknown };
+  const iconRaw = String(meta.launcherIcon ?? 'chat');
+  const launcherIcon = (['chat', 'message', 'help', 'sparkles'].includes(iconRaw) ? iconRaw : 'chat') as WidgetConfigResult['launcherIcon'];
   return {
     enabled: row.is_active,
     name: row.channel_name || 'ConvoCX',
@@ -104,6 +109,12 @@ export async function getWidgetConfig(
     title: String(meta.widgetTitle ?? '') || row.channel_name || 'ConvoCX',
     position: meta.widgetPosition === 'left' || meta.position === 'left' ? 'left' : 'right',
     logoVariant: meta.widgetLogoVariant === 'inverted' ? 'inverted' : 'default',
+    launcherIcon,
+    ai: {
+      enabled: aiRaw.enabled === true,
+      knowledgeBase: aiRaw.knowledgeBase !== false,
+      customerRecords: aiRaw.customerRecords !== false,
+    },
     preChat: {
       enabled: preChatRaw.enabled !== false,
       fields: [...fields, ...customFields],

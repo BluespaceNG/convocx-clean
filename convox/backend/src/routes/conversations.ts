@@ -172,35 +172,52 @@ conversationsRouter.post('/bulk-status', async (req: AuthenticatedRequest, res: 
     const pg = req.db ?? (req.app.locals.pg as Pool);
     const accountId = req.auth!.accountId;
     const workspaceId = req.auth!.workspaceId ?? null;
-    const { action, filters } = req.body as {
+    const { action, filters, conversationIds } = req.body as {
       action?: string;
       filters?: { search?: string; channel_id?: string | string[]; status?: string | string[]; assigned_to?: string; label?: string | string[] };
+      conversationIds?: string[];
     };
-    if (action !== 'read' && action !== 'resolved') {
-      res.status(422).json({ error: "action must be 'read' or 'resolved'" });
+    const ACTIONS = ['read', 'resolved', 'open', 'archive', 'unarchive'];
+    if (!action || !ACTIONS.includes(action)) {
+      res.status(422).json({ error: `action must be one of: ${ACTIONS.join(', ')}` });
       return;
     }
-    const channelId = filters?.channel_id
-      ? (Array.isArray(filters.channel_id) ? filters.channel_id : [filters.channel_id])
-      : undefined;
-    const status = filters?.status
-      ? (Array.isArray(filters.status) ? filters.status : [filters.status]) as Conversation['status'][]
-      : undefined;
-    // Page through the filtered view in chunks (cap 1000 conversations).
-    const ids: string[] = [];
-    for (let offset = 0; offset < 1000; offset += 100) {
-      const page = await localListConversations(pg, accountId, workspaceId, {
-        search: filters?.search || undefined,
-        channel_id: channelId,
-        status,
-        assigned_to: filters?.assigned_to || undefined,
-        label: filters?.label ? (Array.isArray(filters.label) ? filters.label : [filters.label]) : undefined,
-        archived: false,
-        limit: 100,
-        offset,
-      });
-      ids.push(...page.data.map((c) => c.id));
-      if (page.data.length < 100) break;
+    let ids: string[] = [];
+    if (Array.isArray(conversationIds) && conversationIds.length > 0) {
+      // Explicit per-conversation selection from the queue (multi-select).
+      const cleaned = conversationIds.filter((id) => typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id)).slice(0, 500);
+      if (cleaned.length > 0) {
+        const owned = await pg.query<{ id: string }>(
+          `SELECT id FROM conversations
+           WHERE id = ANY($1::uuid[]) AND account_id = $2
+             AND workspace_id IS NOT DISTINCT FROM $3::uuid
+           LIMIT 500`,
+          [cleaned, accountId, workspaceId],
+        );
+        ids = owned.rows.map((r) => r.id);
+      }
+    } else {
+      const channelId = filters?.channel_id
+        ? (Array.isArray(filters.channel_id) ? filters.channel_id : [filters.channel_id])
+        : undefined;
+      const status = filters?.status
+        ? (Array.isArray(filters.status) ? filters.status : [filters.status]) as Conversation['status'][]
+        : undefined;
+      // Page through the filtered view in chunks (cap 1000 conversations).
+      for (let offset = 0; offset < 1000; offset += 100) {
+        const page = await localListConversations(pg, accountId, workspaceId, {
+          search: filters?.search || undefined,
+          channel_id: channelId,
+          status,
+          assigned_to: filters?.assigned_to || undefined,
+          label: filters?.label ? (Array.isArray(filters.label) ? filters.label : [filters.label]) : undefined,
+          archived: false,
+          limit: 100,
+          offset,
+        });
+        ids.push(...page.data.map((c) => c.id));
+        if (page.data.length < 100) break;
+      }
     }
     if (ids.length === 0) {
       res.json({ updated: 0 });
@@ -212,8 +229,14 @@ conversationsRouter.post('/bulk-status', async (req: AuthenticatedRequest, res: 
         "UPDATE messages SET read_at = NOW() WHERE conversation_id = ANY($1::uuid[]) AND direction = 'inbound' AND read_at IS NULL",
         [ids],
       );
-    } else {
+    } else if (action === 'resolved') {
       await pg.query("UPDATE conversations SET status = 'resolved', updated_at = NOW() WHERE id = ANY($1::uuid[])", [ids]);
+    } else if (action === 'open') {
+      await pg.query("UPDATE conversations SET status = 'open', updated_at = NOW() WHERE id = ANY($1::uuid[])", [ids]);
+    } else if (action === 'archive') {
+      await pg.query('UPDATE conversations SET is_archived = true, updated_at = NOW() WHERE id = ANY($1::uuid[])', [ids]);
+    } else if (action === 'unarchive') {
+      await pg.query('UPDATE conversations SET is_archived = false, updated_at = NOW() WHERE id = ANY($1::uuid[])', [ids]);
     }
     logger.info({ actor: req.auth!.userId, action, count: ids.length }, 'Bulk conversation status applied');
     res.json({ updated: ids.length });

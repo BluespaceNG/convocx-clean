@@ -22,7 +22,7 @@ interface BrandVoice {
   topicsToAvoid: string[];
   wordsToAvoid: string[];
   preferredCtas: string[];
-  examplePosts: string[];
+  exampleResponses: string[];
   toneFormality: number;
   tonePlayfulness: number;
   toneDepth: number;
@@ -40,7 +40,7 @@ const DEFAULTS: BrandVoice = {
   topicsToAvoid: [],
   wordsToAvoid: [],
   preferredCtas: [],
-  examplePosts: [''],
+  exampleResponses: [''],
   toneFormality: 5,
   tonePlayfulness: 5,
   toneDepth: 5,
@@ -124,7 +124,8 @@ export function BrandVoicePage(_props: BrandVoicePageProps) {
     setLoading(true);
     try {
       const settings = await api.workspaceSettings();
-      const bv = (settings.brandvoice ?? {}) as Partial<BrandVoice>;
+      const bv = (settings.brandvoice ?? {}) as Partial<BrandVoice> & { examplePosts?: string[] };
+      const examples = bv.exampleResponses ?? bv.examplePosts;
       setVoice({
         ...DEFAULTS, ...bv,
         targetAudience: bv.targetAudience ?? [],
@@ -132,7 +133,7 @@ export function BrandVoicePage(_props: BrandVoicePageProps) {
         topicsToAvoid: bv.topicsToAvoid ?? [],
         wordsToAvoid: bv.wordsToAvoid ?? [],
         preferredCtas: bv.preferredCtas ?? [],
-        examplePosts: bv.examplePosts?.length ? bv.examplePosts : [''],
+        exampleResponses: examples?.length ? examples : [''],
       });
       setDirty(false);
     } catch (err: unknown) {
@@ -155,7 +156,7 @@ export function BrandVoicePage(_props: BrandVoicePageProps) {
   const save = async () => {
     setSaving(true);
     try {
-      await api.updateWorkspaceSettings({ brandvoice: voice });
+      await api.updateWorkspaceSettings({ brandvoice: { ...voice, examplePosts: voice.exampleResponses } });
       toast({ body: 'Brand voice saved — AI replies now use it' });
       setDirty(false);
     } catch (err: unknown) {
@@ -206,7 +207,7 @@ export function BrandVoicePage(_props: BrandVoicePageProps) {
       <div className="ccx-page__header" data-testid="ccx-templates-page-header">
         <div className="ccx-page__title-wrap">
           <h1 className="ccx-page__title">Brand Voice</h1>
-          <p className="ccx-page__desc">Tone examples the AI follows when drafting.</p>
+          <p className="ccx-page__desc">Example responses and tone the AI follows when drafting replies.</p>
         </div>
       </div>
     {loading ? (
@@ -278,16 +279,16 @@ export function BrandVoicePage(_props: BrandVoicePageProps) {
         </section>
 
         <section className="ccx-brandvoice__section" data-testid="brandvoice-examples">
-          <h2 className="ccx-templates__wa-title">Example Posts</h2>
-          <p className="ccx-channels__cred-desc">Paste real posts that represent your ideal voice.</p>
-          {voice.examplePosts.map((post, i) => (
+          <h2 className="ccx-templates__wa-title">Example Responses</h2>
+          <p className="ccx-channels__cred-desc">Paste real customer responses that represent your ideal reply voice.</p>
+          {voice.exampleResponses.map((post, i) => (
             <div className="ccx-brandvoice__example" key={i} data-testid={`brandvoice-example-${i}`}>
               <div className="ccx-brandvoice__example-head">
-                <span className="ccx-templates__field-label">Example Post {i + 1}</span>
+                <span className="ccx-templates__field-label">Example Response {i + 1}</span>
                 <button
                   type="button"
                   aria-label={`Delete example ${i + 1}`}
-                  onClick={() => patch({ examplePosts: voice.examplePosts.filter((_, j) => j !== i) })}
+                  onClick={() => patch({ exampleResponses: voice.exampleResponses.filter((_, j) => j !== i) })}
                   data-testid={`brandvoice-example-delete-${i}`}
                 >
                   🗑
@@ -296,14 +297,14 @@ export function BrandVoicePage(_props: BrandVoicePageProps) {
               <TextArea
                 label=""
                 value={post}
-                onChange={(v) => patch({ examplePosts: voice.examplePosts.map((p, j) => (j === i ? v : p)) })}
+                onChange={(v) => patch({ exampleResponses: voice.exampleResponses.map((p, j) => (j === i ? v : p)) })}
               />
             </div>
           ))}
           <Button
-            label="Add Example Post"
+            label="Add Example Response"
             variant="ghost"
-            onClick={() => patch({ examplePosts: [...voice.examplePosts, ''] })}
+            onClick={() => patch({ exampleResponses: [...voice.exampleResponses, ''] })}
             data-testid="brandvoice-example-add"
           />
         </section>

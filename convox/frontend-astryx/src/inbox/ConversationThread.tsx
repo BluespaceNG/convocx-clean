@@ -23,6 +23,7 @@ import { approvedTemplates, buildTemplateComponents, substituteTemplateTokens, t
 import type { Conversation, ConversationStatus, Message, TeamMember } from './types';
 import { AppLogo } from '../brand/AppLogo';
 import { describeIntegrationRecord, formatRecordAmount } from './integrationRecords';
+import { platformLabel } from './platformLabels';
 
 function summarizeAppEvent(provider: string, eventType: string | null, payload: string | null): string {
   const rec = describeIntegrationRecord({ provider, event_type: eventType, payload });
@@ -563,7 +564,9 @@ export function ConversationThread({ conversation, messages, loading, sending, o
             ) : (
               <span className={`ccx-status ccx-status--${conversation.status}`}>{conversation.status}</span>
             )}
-            {conversation.channel_name && <span>{conversation.channel_name}</span>}
+            {conversation.channel_platform && (
+              <span title={conversation.channel_name || undefined}>{platformLabel(conversation.channel_platform)}</span>
+            )}
             {(conversation.unread_count ?? 0) > 0 && <span>{conversation.unread_count} unread</span>}
           </div>
         </div>
@@ -824,7 +827,7 @@ export function ConversationThread({ conversation, messages, loading, sending, o
                       src={(senderInfo as { avatarUrl?: string; avatar_url?: string }).avatarUrl ?? (senderInfo as { avatar_url?: string }).avatar_url}
                     />}
                   >
-                    {/* Mixpost MessageCard treatment (verified 2026-12-07):
+                    {/* AllPost MessageCard treatment (verified 2026-12-07):
                         inbound = ghost row (avatar + name + text, no panel);
                         outbound = square primary-50 wash panel, full column
                         width. Keeps core components; styling via ccx classes

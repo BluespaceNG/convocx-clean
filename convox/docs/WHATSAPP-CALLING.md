@@ -61,6 +61,19 @@ on the prod app). ConvoCX already parses `field=calls` state transitions
    should ring; answering/rejecting from the banner drives the same
    `…/calls/action` endpoints.
 
+## Plan gate — WhatsApp calling is a separate billed add-on
+
+WhatsApp voice calling is gated by its own plan feature **`whatsapp_calls`**
+(separate from inbox video calls which use `voice_calls`). It is **off by
+default on every plan** so it can be sold/enabled as a separate add-on:
+
+- Super admin → **Enterprise Console → Plans → Plan features**: select the
+  plan, tick **WhatsApp calling (separate billing)**, save. Or apply a
+  per-workspace feature override (`accounts.limits_override.features`).
+- Until enabled, `POST /api/channels/oauth/whatsapp/:channelId/calls` and
+  `/calls/action` return `402 FEATURE_NOT_INCLUDED` with `feature:
+  "whatsapp_calls"`; the inbox composer shows that upgrade message.
+
 ## Blockers that are NOT code
 
 - The Meta Tester WABA (`1744323107250401` as supplied) still doesn't resolve

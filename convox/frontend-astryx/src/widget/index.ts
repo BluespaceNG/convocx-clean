@@ -16,6 +16,11 @@
 // and optional JWT identity forwarding. All styles are isolated in a shadow
 // root so the widget never collides with the host page.
 import { WIDGET_CSS, CHAT_BUBBLE_SVG, CHAT_BUBBLE_SVG_INVERTED } from './styles';
+
+const ICON_MESSAGE_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>`;
+const ICON_HELP_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 2.5-3 4.5"/><path d="M12 17h.01"/></svg>`;
+const ICON_SPARKLES_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 16l.7 1.8L21.5 18.5l-1.8.7L19 21l-.7-1.8L16.5 18.5l1.8-.7z"/></svg>`;
+type LauncherIcon = 'chat' | 'message' | 'help' | 'sparkles';
 import {
   fetchWidgetConfig,
   postWidgetMessage,
@@ -88,6 +93,7 @@ interface RenderCtx {
   greeting: string;
   position: 'left' | 'right';
   logoVariant: 'default' | 'inverted';
+  launcherIcon: LauncherIcon;
   csatAvailable: boolean;
   pendingFiles: File[];
   articles: WidgetArticle[] | null;
@@ -190,6 +196,7 @@ export function init(cfg: WidgetInitConfig): void {
     greeting: cfg.greeting || 'Hi there! How can we help?',
     position: cfg.position === 'left' ? 'left' : 'right',
     logoVariant: cfg.logoVariant === 'inverted' ? 'inverted' : 'default',
+    launcherIcon: cfg.launcherIcon && ['chat', 'message', 'help', 'sparkles'].includes(cfg.launcherIcon) ? cfg.launcherIcon : 'chat',
     csatAvailable: false,
     pendingFiles: [],
     articles: null,
@@ -205,7 +212,7 @@ export function init(cfg: WidgetInitConfig): void {
     ctx.el.title.textContent = ctx.cfg.title;
   }
   applyPosition(ctx);
-  applyLogoVariant(ctx);
+  applyLauncherIcon(ctx);
 
   document.body.appendChild(host);
   wire(ctx);
@@ -247,8 +254,14 @@ function clearSession(ctx: RenderCtx): void {
   try { sessionStorage.removeItem(storageKey(ctx.cfg)); } catch { /* ignore */ }
 }
 
-function applyLogoVariant(ctx: RenderCtx): void {
-  const svg = ctx.logoVariant === 'inverted' ? CHAT_BUBBLE_SVG_INVERTED : CHAT_BUBBLE_SVG;
+function applyLauncherIcon(ctx: RenderCtx): void {
+  const svg = ctx.launcherIcon === 'message'
+    ? ICON_MESSAGE_SVG
+    : ctx.launcherIcon === 'help'
+      ? ICON_HELP_SVG
+      : ctx.launcherIcon === 'sparkles'
+        ? ICON_SPARKLES_SVG
+        : (ctx.logoVariant === 'inverted' ? CHAT_BUBBLE_SVG_INVERTED : CHAT_BUBBLE_SVG);
   ctx.el.logoSpan.innerHTML = svg;
   ctx.el.headerMark.innerHTML = svg;
 }
@@ -307,8 +320,11 @@ async function applyBranding(ctx: RenderCtx): Promise<void> {
     if (cfg.config.greeting) ctx.greeting = cfg.config.greeting;
     if (cfg.config.logoVariant) {
       ctx.logoVariant = cfg.config.logoVariant;
-      applyLogoVariant(ctx);
     }
+    if (cfg.config.launcherIcon && ['chat', 'message', 'help', 'sparkles'].includes(cfg.config.launcherIcon)) {
+      ctx.launcherIcon = cfg.config.launcherIcon;
+    }
+    applyLauncherIcon(ctx);
     ctx.el.title.textContent = cfg.config.title || cfg.config.name || 'ConvoCX';
     ctx.el.sub.textContent = ctx.greeting || 'We typically reply in minutes';
   } catch {
