@@ -81,8 +81,9 @@ export const updateChannelSchema = z.object({
   credentials: z.record(z.string(), z.unknown()).optional(),
   widgetConfig: widgetConfigSchema.optional(),
   autoReply: z.object({
-    enabled: z.boolean(),
-    message: z.string().max(2000),
+    mode: z.enum(['default', 'custom', 'disabled']).optional(),
+    enabled: z.boolean().optional(),
+    message: z.string().max(2000).optional(),
   }).optional(),
 });
 

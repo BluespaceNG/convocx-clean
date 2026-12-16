@@ -15,6 +15,7 @@ import type { Pool } from 'pg';
 import type { RedisClientType } from 'redis';
 import { z } from 'zod';
 import { logger } from '../config/logger';
+import { getPlanLimits, hasPlanFeature } from '../services/planLimits';
 import { validate } from '../validation';
 import nodemailer from 'nodemailer';
 import {
@@ -560,6 +561,20 @@ widgetRouter.post('/join-video', async (req: Request, res: Response) => {
     return;
   }
   const pg = req.app.locals.pg as Pool;
+  // Voice/video calls are a plan feature; check the conversation's workspace plan.
+  try {
+    const planRow = await pg.query<{ plan: string; account_id: string }>(
+      `SELECT a.plan, c.account_id FROM conversations c JOIN accounts a ON a.id = c.account_id WHERE c.id = $1 LIMIT 1`,
+      [payload.cid],
+    );
+    if (planRow.rows[0]) {
+      const limits = await getPlanLimits(pg, planRow.rows[0].plan, planRow.rows[0].account_id);
+      if (!hasPlanFeature(limits, 'voice_calls')) {
+        res.status(402).json({ error: 'Voice and video calls are not included in this workspace’s plan.', code: 'FEATURE_NOT_INCLUDED', feature: 'voice_calls' });
+        return;
+      }
+    }
+  } catch { /* fall through to config check */ }
   const rkCfg = await loadRealtimeKitConfig(pg);
   if (!realtimeKitConfigured(rkCfg)) {
     res.status(503).json({ error: 'Video calls are not configured on this server yet.', code: 'REALTIMEKIT_NOT_CONFIGURED' });

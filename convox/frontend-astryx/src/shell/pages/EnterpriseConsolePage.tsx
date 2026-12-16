@@ -650,6 +650,8 @@ const LIMIT_KEYS_UI: { key: string; label: string }[] = [
   { key: 'departments', label: 'Departments' },
   { key: 'templates', label: 'Templates' },
   { key: 'aiCredits', label: 'AI credits / month' },
+  { key: 'storageMb', label: 'Storage MB' },
+  { key: 'csvImportRows', label: 'CSV import rows / month' },
 ];
 
 /** Per-workspace limit overrides (Mixpost WorkspaceLimits parity): plan
@@ -1146,6 +1148,8 @@ const FEATURE_CATALOG: { key: string; label: string; hint: string }[] = [
   { key: 'csat', label: 'CSAT surveys', hint: 'Configure satisfaction surveys on resolve' },
   { key: 'ai_assist', label: 'AI assist', hint: 'Reply suggestions, summaries, brand-voice AI (metered by AI credits)' },
   { key: 'integrations', label: 'Integrations', hint: 'Connect Shopify, WooCommerce, Paystack and other business apps per workspace' },
+  { key: 'csv_import', label: 'CSV contact import', hint: 'Bulk CSV contact imports (also bounded by CSV import rows / month per workspace)' },
+  { key: 'voice_calls', label: 'Voice & video calling', hint: 'WhatsApp voice calling and inbox video calls (RealtimeKit)' },
   { key: 'analytics', label: 'Advanced analytics', hint: 'Reports & dashboards' },
   { key: 'canned_responses', label: 'Canned responses & macros', hint: 'Saved replies and macros' },
   { key: 'knowledge_base', label: 'Knowledge base', hint: 'Help articles for agents/customers' },
@@ -1154,9 +1158,9 @@ const FEATURE_CATALOG: { key: string; label: string; hint: string }[] = [
 
 const TIER_DEFAULT_FEATURES: Record<string, string[]> = {
   starter: ['unified_inbox'],
-  growth: ['unified_inbox', 'analytics', 'canned_responses', 'webhooks', 'csat', 'campaigns', 'ai_assist', 'integrations'],
-  business: ['unified_inbox', 'analytics', 'canned_responses', 'custom_branding', 'priority_support', 'api_access', 'webhooks', 'csat', 'campaigns', 'ai_assist', 'integrations'],
-  unlimited: ['unified_inbox', 'analytics', 'canned_responses', 'custom_branding', 'priority_support', 'api_access', 'webhooks', 'csat', 'campaigns', 'ai_assist', 'integrations'],
+  growth: ['unified_inbox', 'analytics', 'canned_responses', 'webhooks', 'csat', 'campaigns', 'ai_assist', 'integrations', 'csv_import', 'voice_calls'],
+  business: ['unified_inbox', 'analytics', 'canned_responses', 'custom_branding', 'priority_support', 'api_access', 'webhooks', 'csat', 'campaigns', 'ai_assist', 'integrations', 'csv_import', 'voice_calls'],
+  unlimited: ['unified_inbox', 'analytics', 'canned_responses', 'custom_branding', 'priority_support', 'api_access', 'webhooks', 'csat', 'campaigns', 'ai_assist', 'integrations', 'csv_import', 'voice_calls'],
 };
 
 function PlansSection() {
@@ -1176,13 +1180,14 @@ function PlansSection() {
   const [cTemplates, setCTemplates] = useState('');
   const [cAiCredits, setCAiCredits] = useState('');
   const [cStorage, setCStorage] = useState('');
+  const [cCsvImportRows, setCCsvImportRows] = useState('');
   const [cDiscMPercent, setCDiscMPercent] = useState('');
   const [cDiscMCode, setCDiscMCode] = useState('');
   const [cDiscYPercent, setCDiscYPercent] = useState('');
   const [cDiscYCode, setCDiscYCode] = useState('');
   const [saving, setSaving] = useState(false);
   // Per-row limit drafts: tier -> {channels, users, conversationsPerDay} strings ('' = unlimited)
-  const [drafts, setDrafts] = useState<Record<string, { channels: string; users: string; conversationsPerDay: string; departments: string; templates: string; aiCredits: string; storageMb: string }>>({});
+  const [drafts, setDrafts] = useState<Record<string, { channels: string; users: string; conversationsPerDay: string; departments: string; templates: string; aiCredits: string; storageMb: string; csvImportRows: string }>>({});
   const [savingTier, setSavingTier] = useState<string | null>(null);
   const [featTier, setFeatTier] = useState<string>('growth');
   const [discMPct, setDiscMPct] = useState('');
@@ -1208,8 +1213,9 @@ function PlansSection() {
     templates: fmtLimit(plan.limits?.templates),
     aiCredits: fmtLimit(plan.limits?.aiCredits),
     storageMb: fmtLimit(plan.limits?.storageMb),
+    csvImportRows: fmtLimit(plan.limits?.csvImportRows),
   };
-  const setDraft = (plan: PlanRow, field: 'channels' | 'users' | 'conversationsPerDay' | 'departments' | 'templates' | 'aiCredits' | 'storageMb', value: string) => {
+  const setDraft = (plan: PlanRow, field: 'channels' | 'users' | 'conversationsPerDay' | 'departments' | 'templates' | 'aiCredits' | 'storageMb' | 'csvImportRows', value: string) => {
     setDrafts((prev) => ({ ...prev, [plan.tier]: { ...draftFor(plan), [field]: value } }));
   };
 
@@ -1232,7 +1238,7 @@ function PlansSection() {
       await api.enterpriseUpsertPlan({
         tier: tier.trim(), name: name.trim(),
         monthly: Number(monthly) || 0, yearly: Number(yearly) || 0, active: true,
-        limits: { channels: parseLimit(cChannels), users: parseLimit(cUsers), conversationsPerDay: parseLimit(cCpd), departments: parseLimit(cDepartments), templates: parseLimit(cTemplates), aiCredits: parseLimit(cAiCredits), storageMb: parseLimit(cStorage) },
+        limits: { channels: parseLimit(cChannels), users: parseLimit(cUsers), conversationsPerDay: parseLimit(cCpd), departments: parseLimit(cDepartments), templates: parseLimit(cTemplates), aiCredits: parseLimit(cAiCredits), storageMb: parseLimit(cStorage), csvImportRows: parseLimit(cCsvImportRows) },
         monthlyDiscountPercent: cDiscMPercent.trim() === '' ? null : Number(cDiscMPercent) || null,
         monthlyDiscountCode: cDiscMCode.trim() || null,
         yearlyDiscountPercent: cDiscYPercent.trim() === '' ? null : Number(cDiscYPercent) || null,
@@ -1240,7 +1246,7 @@ function PlansSection() {
       });
       toast({ body: 'Plan saved — live on the pricing API, limits enforced immediately' });
       setCreateOpen(false);
-      setTier(''); setName(''); setCChannels(''); setCUsers(''); setCCpd(''); setCDepartments(''); setCTemplates(''); setCAiCredits(''); setCStorage('');
+      setTier(''); setName(''); setCChannels(''); setCUsers(''); setCCpd(''); setCDepartments(''); setCTemplates(''); setCAiCredits(''); setCStorage(''); setCCsvImportRows('');
       setCDiscMPercent(''); setCDiscMCode(''); setCDiscYPercent(''); setCDiscYCode('');
       void load();
     } catch (err: unknown) {
@@ -1270,6 +1276,7 @@ function PlansSection() {
       templates: parseLimit(d.templates),
       aiCredits: parseLimit(d.aiCredits),
       storageMb: parseLimit(d.storageMb),
+      csvImportRows: parseLimit(d.csvImportRows),
       features: plan.limits?.features ?? TIER_DEFAULT_FEATURES[plan.tier] ?? [],
     };
     setSavingTier(plan.tier);
@@ -1321,7 +1328,7 @@ function PlansSection() {
             channels: parseLimit(d.channels), users: parseLimit(d.users),
             conversationsPerDay: parseLimit(d.conversationsPerDay),
             departments: parseLimit(d.departments), templates: parseLimit(d.templates),
-            aiCredits: parseLimit(d.aiCredits), storageMb: parseLimit(d.storageMb),
+            aiCredits: parseLimit(d.aiCredits), storageMb: parseLimit(d.storageMb), csvImportRows: parseLimit(d.csvImportRows),
             features: featPlan.limits?.features ?? TIER_DEFAULT_FEATURES[featPlan.tier] ?? [],
           },
           ...patch,
@@ -1359,7 +1366,7 @@ function PlansSection() {
             channels: parseLimit(d.channels), users: parseLimit(d.users),
             conversationsPerDay: parseLimit(d.conversationsPerDay),
             departments: parseLimit(d.departments), templates: parseLimit(d.templates),
-            aiCredits: parseLimit(d.aiCredits), features,
+            aiCredits: parseLimit(d.aiCredits), csvImportRows: parseLimit(d.csvImportRows), features,
           },
         });
       } else {
@@ -1389,7 +1396,7 @@ function PlansSection() {
       ) : (
         <div className="ccx-table-scroll">
           <table className="ccx-webhooks__table" data-testid="enterprise-plans-table">
-            <thead><tr><th>Name</th><th>Tier</th><th>Monthly</th><th>Yearly</th><th>Channels</th><th>Users</th><th>Conv./day</th><th>Departments</th><th>Templates</th><th>AI credits/mo</th><th>Storage (MB)</th><th>Status</th><th /></tr></thead>
+            <thead><tr><th>Name</th><th>Tier</th><th>Monthly</th><th>Yearly</th><th>Channels</th><th>Users</th><th>Conv./day</th><th>Departments</th><th>Templates</th><th>AI credits/mo</th><th>Storage (MB)</th><th>CSV rows/mo</th><th>Status</th><th /></tr></thead>
             <tbody>
               {plans.map((plan) => {
                 const d = draftFor(plan);
@@ -1414,6 +1421,7 @@ function PlansSection() {
                     <td><input className="ccx-plans__limit-input" value={d.templates} onChange={(e) => setDraft(plan, 'templates', e.target.value)} aria-label={`Templates limit for ${plan.name}`} placeholder="∞" data-testid={`enterprise-plan-limit-templates-${plan.tier}`} /></td>
                     <td><input className="ccx-plans__limit-input" value={d.aiCredits} onChange={(e) => setDraft(plan, 'aiCredits', e.target.value)} aria-label={`AI credits per month limit for ${plan.name}`} placeholder="∞" data-testid={`enterprise-plan-limit-aicredits-${plan.tier}`} /></td>
                     <td><input className="ccx-plans__limit-input" value={d.storageMb} onChange={(e) => setDraft(plan, 'storageMb', e.target.value)} aria-label={`Storage MB limit for ${plan.name}`} placeholder="∞" data-testid={`enterprise-plan-limit-storage-${plan.tier}`} /></td>
+                    <td><input className="ccx-plans__limit-input" value={d.csvImportRows} onChange={(e) => setDraft(plan, 'csvImportRows', e.target.value)} aria-label={`CSV import rows per month limit for ${plan.name}`} placeholder="∞" data-testid={`enterprise-plan-limit-csv-${plan.tier}`} /></td>
                     <td>
                       <button type="button" className={`ccx-webhooks__status${plan.active ? ' ccx-webhooks__status--on' : ''}`} onClick={() => void toggle(plan)} data-testid={`enterprise-plans-status-${plan.tier}`}>
                         {plan.active ? 'Enabled' : 'Disabled'}
@@ -1515,7 +1523,21 @@ function EnterpriseSettingsSection() {
   useEffect(() => {
     void (async () => {
       try {
-        setSettings(await api.adminSettings());
+        const s = await api.adminSettings();
+        const sys = (s['enterprise.system'] as Record<string, unknown> | undefined) ?? {};
+        const onb = (s['enterprise.onboarding'] as Record<string, unknown> | undefined) ?? {};
+        // Persisted nested objects are the source of truth — mirror them onto
+        // the flat keys the radios bind to (previously only flat keys were
+        // read, so saved Yes/No toggles always appeared to reset to No).
+        setSettings({
+          ...s,
+          'enterprise.allowMultiWorkspace': sys.allowMultiWorkspace ?? s['enterprise.allowMultiWorkspace'] ?? false,
+          'enterprise.allowThemeChoice': sys.allowThemeChoice ?? s['enterprise.allowThemeChoice'] ?? false,
+          'enterprise.allowRegister': onb.allowRegister ?? s['enterprise.allowRegister'] ?? false,
+          'enterprise.emailVerification': onb.emailVerification ?? s['enterprise.emailVerification'] ?? false,
+          'enterprise.deleteUnverified': onb.deleteUnverified ?? s['enterprise.deleteUnverified'] ?? false,
+          'enterprise.formTitle': onb.formTitle ?? s['enterprise.formTitle'] ?? 'Create an account',
+        });
       } catch { /* defaults */ }
     })();
   }, []);

@@ -51,7 +51,7 @@ function paging(req: AuthenticatedRequest): { page: number; perPage: number; off
   return { page, perPage, offset: (page - 1) * perPage };
 }
 
-const LIMIT_KEYS = ['channels', 'users', 'conversationsPerDay', 'departments', 'templates', 'aiCredits'] as const;
+const LIMIT_KEYS = ['channels', 'users', 'conversationsPerDay', 'departments', 'templates', 'aiCredits', 'storageMb', 'csvImportRows'] as const;
 
 
 // ── Dashboard ───────────────────────────────────────────────────────────
@@ -1141,10 +1141,10 @@ enterpriseRouter.get('/plans', async (req: AuthenticatedRequest, res: Response) 
     // even before an admin creates a DB override row (builtin:true rows are
     // saved via POST upsert; limits default to PLAN_LIMITS, null = unlimited).
     const BUILTINS: Record<string, { name: string; monthly: number; yearly: number; limits: Record<string, number | null> }> = {
-      starter: { name: 'Starter', monthly: 0, yearly: 0, limits: { channels: 1, users: 1, conversationsPerDay: 50, departments: 1, templates: 10, aiCredits: 0, storageMb: 500 } },
-      growth: { name: 'Growth', monthly: 7900, yearly: 79000, limits: { channels: 5, users: 5, conversationsPerDay: 500, departments: 10, templates: 100, aiCredits: 300, storageMb: 2048 } },
-      business: { name: 'Business', monthly: 19500, yearly: 195000, limits: { channels: null, users: null, conversationsPerDay: null, departments: null, templates: null, aiCredits: null, storageMb: null } },
-      unlimited: { name: 'Unlimited', monthly: 0, yearly: 0, limits: { channels: null, users: null, conversationsPerDay: null, departments: null, templates: null, aiCredits: null, storageMb: null } },
+      starter: { name: 'Starter', monthly: 0, yearly: 0, limits: { channels: 1, users: 1, conversationsPerDay: 50, departments: 1, templates: 10, aiCredits: 0, storageMb: 500, csvImportRows: 0 } },
+      growth: { name: 'Growth', monthly: 7900, yearly: 79000, limits: { channels: 5, users: 5, conversationsPerDay: 500, departments: 10, templates: 100, aiCredits: 300, storageMb: 2048, csvImportRows: 1000 } },
+      business: { name: 'Business', monthly: 19500, yearly: 195000, limits: { channels: null, users: null, conversationsPerDay: null, departments: null, templates: null, aiCredits: null, storageMb: null, csvImportRows: null } },
+      unlimited: { name: 'Unlimited', monthly: 0, yearly: 0, limits: { channels: null, users: null, conversationsPerDay: null, departments: null, templates: null, aiCredits: null, storageMb: null, csvImportRows: null } },
     };
     const seen = new Set(rows.map((r: { tier: string }) => r.tier));
     const plans = [...rows];

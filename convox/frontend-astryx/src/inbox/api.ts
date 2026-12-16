@@ -340,7 +340,7 @@ export const api = {
     return request('/api/automations');
   },
 
-  createAutomation(payload: { name: string; enabled?: boolean; channelId?: string | null; conditions?: { keywords?: string[]; tone?: string | null }; actions: Array<Record<string, unknown>> }): Promise<{ rule: { id: string } }> {
+  createAutomation(payload: { name: string; enabled?: boolean; channelId?: string | null; conditions?: { keywords?: string[]; tone?: string | null; match?: 'all' | 'any'; clauses?: Array<{ type: 'keyword' | 'tone' | 'channel'; operator?: string; value?: string }> }; actions: Array<Record<string, unknown>> }): Promise<{ rule: { id: string } }> {
     return request('/api/automations', { method: 'POST', body: JSON.stringify(payload) });
   },
 
@@ -532,7 +532,7 @@ export const api = {
 
   updateChannel(
     id: string,
-    payload: { name?: string; credentials?: Record<string, unknown>; group?: string | null; widgetConfig?: Record<string, unknown>; autoReply?: { enabled: boolean; message: string } },
+    payload: { name?: string; credentials?: Record<string, unknown>; group?: string | null; widgetConfig?: Record<string, unknown>; autoReply?: { enabled?: boolean; message?: string; mode?: 'default' | 'custom' | 'disabled' } },
   ): Promise<{ channel: Channel }> {
     return request<{ channel: Channel }>(`/api/channels/${encodeURIComponent(id)}`, {
       method: 'PATCH',
@@ -1228,15 +1228,15 @@ export const api = {
     return request(`/api/enterprise/receipts/${encodeURIComponent(id)}`, { method: 'DELETE' });
   },
 
-  enterprisePlans(): Promise<{ plans: { tier: string; name: string; monthly: string; yearly: string; currency: string; active: boolean; recommended: boolean; sort_order: number; limits?: { channels?: number | null; users?: number | null; conversationsPerDay?: number | null; departments?: number | null; templates?: number | null; aiCredits?: number | null; storageMb?: number | null; features?: string[] } | null; builtin?: boolean; monthly_discount_percent?: number | null; monthly_discount_code?: string | null; yearly_discount_percent?: number | null; yearly_discount_code?: string | null }[] }> {
+  enterprisePlans(): Promise<{ plans: { tier: string; name: string; monthly: string; yearly: string; currency: string; active: boolean; recommended: boolean; sort_order: number; limits?: { channels?: number | null; users?: number | null; conversationsPerDay?: number | null; departments?: number | null; templates?: number | null; aiCredits?: number | null; storageMb?: number | null; csvImportRows?: number | null; features?: string[] } | null; builtin?: boolean; monthly_discount_percent?: number | null; monthly_discount_code?: string | null; yearly_discount_percent?: number | null; yearly_discount_code?: string | null }[] }> {
     return request('/api/enterprise/plans');
   },
 
-  enterpriseUpsertPlan(payload: { tier: string; name: string; monthly?: number; yearly?: number; active?: boolean; recommended?: boolean; sortOrder?: number; limits?: { channels?: number | null; users?: number | null; conversationsPerDay?: number | null; departments?: number | null; templates?: number | null; aiCredits?: number | null; storageMb?: number | null; features?: string[] }; monthlyDiscountPercent?: number | null; monthlyDiscountCode?: string | null; yearlyDiscountPercent?: number | null; yearlyDiscountCode?: string | null }): Promise<{ plan: { tier: string } }> {
+  enterpriseUpsertPlan(payload: { tier: string; name: string; monthly?: number; yearly?: number; active?: boolean; recommended?: boolean; sortOrder?: number; limits?: { channels?: number | null; users?: number | null; conversationsPerDay?: number | null; departments?: number | null; templates?: number | null; aiCredits?: number | null; storageMb?: number | null; csvImportRows?: number | null; features?: string[] }; monthlyDiscountPercent?: number | null; monthlyDiscountCode?: string | null; yearlyDiscountPercent?: number | null; yearlyDiscountCode?: string | null }): Promise<{ plan: { tier: string } }> {
     return request('/api/enterprise/plans', { method: 'POST', body: JSON.stringify(payload) });
   },
 
-  enterpriseUpdatePlan(tier: string, patch: { active?: boolean; recommended?: boolean; monthly?: number; yearly?: number; limits?: { channels?: number | null; users?: number | null; conversationsPerDay?: number | null; departments?: number | null; templates?: number | null; aiCredits?: number | null; storageMb?: number | null; features?: string[] }; monthlyDiscountPercent?: number | null; monthlyDiscountCode?: string | null; yearlyDiscountPercent?: number | null; yearlyDiscountCode?: string | null }): Promise<{ updated: boolean }> {
+  enterpriseUpdatePlan(tier: string, patch: { active?: boolean; recommended?: boolean; monthly?: number; yearly?: number; limits?: { channels?: number | null; users?: number | null; conversationsPerDay?: number | null; departments?: number | null; templates?: number | null; aiCredits?: number | null; storageMb?: number | null; csvImportRows?: number | null; features?: string[] }; monthlyDiscountPercent?: number | null; monthlyDiscountCode?: string | null; yearlyDiscountPercent?: number | null; yearlyDiscountCode?: string | null }): Promise<{ updated: boolean }> {
     return request(`/api/enterprise/plans/${encodeURIComponent(tier)}`, {
       method: 'PATCH',
       body: JSON.stringify(patch),
