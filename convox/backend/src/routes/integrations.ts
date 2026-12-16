@@ -376,7 +376,7 @@ async function oneClickAuthorize(
   const cfg = await getPlatformIntegrationConfig(pg, provider);
   if (!platformOauthConfigured(cfg)) {
     res.status(503).json({
-      error: `One-click connect is not set up on this platform yet — a super admin registers the ${provider} app under Integrations → Platform OAuth apps.`,
+      error: `One-click connect is not set up on this platform yet — a super admin registers the ${provider} app under Services → Platform OAuth apps.`,
       code: 'ONE_CLICK_NOT_CONFIGURED',
     });
     return;
