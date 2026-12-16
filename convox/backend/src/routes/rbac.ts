@@ -18,8 +18,6 @@ import {
   createCustomRole,
   updateCustomRole,
   deleteCustomRole,
-  roleExists,
-  WORKSPACE_ROLES,
   SUPER_ADMIN_ROLES,
 } from '../services/rbac';
 
