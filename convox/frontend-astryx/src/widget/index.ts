@@ -17,10 +17,6 @@
 // root so the widget never collides with the host page.
 import { WIDGET_CSS, CHAT_BUBBLE_SVG, CHAT_BUBBLE_SVG_INVERTED } from './styles';
 
-const ICON_MESSAGE_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>`;
-const ICON_HELP_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 2.5-3 4.5"/><path d="M12 17h.01"/></svg>`;
-const ICON_SPARKLES_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 16l.7 1.8L21.5 18.5l-1.8.7L19 21l-.7-1.8L16.5 18.5l1.8-.7z"/></svg>`;
-type LauncherIcon = 'chat' | 'message' | 'help' | 'sparkles';
 import {
   fetchWidgetConfig,
   postWidgetMessage,
@@ -93,7 +89,6 @@ interface RenderCtx {
   greeting: string;
   position: 'left' | 'right';
   logoVariant: 'default' | 'inverted';
-  launcherIcon: LauncherIcon;
   csatAvailable: boolean;
   pendingFiles: File[];
   articles: WidgetArticle[] | null;
@@ -196,7 +191,7 @@ export function init(cfg: WidgetInitConfig): void {
     greeting: cfg.greeting || 'Hi there! How can we help?',
     position: cfg.position === 'left' ? 'left' : 'right',
     logoVariant: cfg.logoVariant === 'inverted' ? 'inverted' : 'default',
-    launcherIcon: cfg.launcherIcon && ['chat', 'message', 'help', 'sparkles'].includes(cfg.launcherIcon) ? cfg.launcherIcon : 'chat',
+    preChat: cfg.preChat,
     csatAvailable: false,
     pendingFiles: [],
     articles: null,
@@ -233,10 +228,48 @@ function restoreSession(ctx: RenderCtx): void {
     if (saved.conversationId) ctx.conversationId = saved.conversationId;
     if (saved.visitorToken) ctx.visitorToken = saved.visitorToken;
     if (saved.visitor) ctx.visitor = saved.visitor;
-    ctx.started = Boolean(saved.visitorToken);
+    // Start in the thread only when the restored session still carries the
+    // visitor identity; otherwise the pre-chat form gates the composer.
+    ctx.started = Boolean(saved.visitorToken && saved.visitor && Object.keys(saved.visitor).length > 0);
   } catch {
     /* storage unavailable — fresh session */
   }
+}
+
+const DEFAULT_PRE_CHAT_FIELDS = [
+  { key: 'name', label: 'Your name', required: false, type: 'text' as const },
+  { key: 'email', label: 'Email address', required: true, type: 'email' as const },
+];
+
+function preChatFields(ctx: RenderCtx) {
+  return (ctx.preChat?.fields?.length ? ctx.preChat.fields : DEFAULT_PRE_CHAT_FIELDS)
+    .map((f) => ({ ...f, key: String(f.key).replace(/[^a-zA-Z0-9_]/g, '_') || 'field' }));
+}
+
+/** True when the widget may show the chat composer: either pre-chat is off,
+ *  or every required pre-chat field has a valid value in the session. */
+function hasCompletedPreChat(ctx: RenderCtx): boolean {
+  if (ctx.preChat && ctx.preChat.enabled === false) return true;
+  return preChatFields(ctx).every((f) => {
+    if (!f.required) return true;
+    const v = String(ctx.visitor[f.key] ?? '').trim();
+    if (!v) return false;
+    if (f.key === 'email' && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) return false;
+    return true;
+  });
+}
+
+function resetToPreChat(ctx: RenderCtx): void {
+  clearSession(ctx);
+  ctx.visitorToken = null;
+  ctx.conversationId = null;
+  ctx.started = false;
+  ctx.messages = [];
+  ctx.seenIds.clear();
+  ctx.ended = false;
+  ctx.pendingFiles = [];
+  ctx.el.composer.classList.add('ccx-hidden');
+  ctx.el.actions.classList.add('ccx-hidden');
 }
 
 function persistSession(ctx: RenderCtx): void {
@@ -255,13 +288,9 @@ function clearSession(ctx: RenderCtx): void {
 }
 
 function applyLauncherIcon(ctx: RenderCtx): void {
-  const svg = ctx.launcherIcon === 'message'
-    ? ICON_MESSAGE_SVG
-    : ctx.launcherIcon === 'help'
-      ? ICON_HELP_SVG
-      : ctx.launcherIcon === 'sparkles'
-        ? ICON_SPARKLES_SVG
-        : (ctx.logoVariant === 'inverted' ? CHAT_BUBBLE_SVG_INVERTED : CHAT_BUBBLE_SVG);
+  // The launcher always uses the approved ConvoCX Chat Bubble mark; only the
+  // colour style (default / inverted) is configurable.
+  const svg = ctx.logoVariant === 'inverted' ? CHAT_BUBBLE_SVG_INVERTED : CHAT_BUBBLE_SVG;
   ctx.el.logoSpan.innerHTML = svg;
   ctx.el.headerMark.innerHTML = svg;
 }
@@ -307,28 +336,36 @@ function wire(ctx: RenderCtx): void {
 async function applyBranding(ctx: RenderCtx): Promise<void> {
   try {
     const cfg = await fetchWidgetConfig(ctx.cfg);
-    if (!cfg || ctx.destroyed) return;
-    if (cfg.config.primaryColor) {
-      (ctx.root.host as HTMLElement).style.setProperty('--ccx-primary', cfg.config.primaryColor);
+    if (ctx.destroyed) return;
+    if (cfg) {
+      if (cfg.config.primaryColor) {
+        (ctx.root.host as HTMLElement).style.setProperty('--ccx-primary', cfg.config.primaryColor);
+      }
+      ctx.cfg.title = ctx.cfg.title || cfg.config.title || cfg.config.name;
+      if (cfg.config.preChat) ctx.preChat = cfg.config.preChat;
+      if (cfg.config.position) {
+        ctx.position = cfg.config.position;
+        applyPosition(ctx);
+      }
+      if (cfg.config.greeting) ctx.greeting = cfg.config.greeting;
+      if (cfg.config.logoVariant) {
+        ctx.logoVariant = cfg.config.logoVariant;
+      }
+      applyLauncherIcon(ctx);
+      ctx.el.title.textContent = cfg.config.title || cfg.config.name || 'ConvoCX';
+      ctx.el.sub.textContent = ctx.greeting || 'We typically reply in minutes';
     }
-    ctx.cfg.title = ctx.cfg.title || cfg.config.title || cfg.config.name;
-    ctx.preChat = cfg.config.preChat;
-    if (cfg.config.position) {
-      ctx.position = cfg.config.position;
-      applyPosition(ctx);
-    }
-    if (cfg.config.greeting) ctx.greeting = cfg.config.greeting;
-    if (cfg.config.logoVariant) {
-      ctx.logoVariant = cfg.config.logoVariant;
-    }
-    if (cfg.config.launcherIcon && ['chat', 'message', 'help', 'sparkles'].includes(cfg.config.launcherIcon)) {
-      ctx.launcherIcon = cfg.config.launcherIcon;
-    }
-    applyLauncherIcon(ctx);
-    ctx.el.title.textContent = cfg.config.title || cfg.config.name || 'ConvoCX';
-    ctx.el.sub.textContent = ctx.greeting || 'We typically reply in minutes';
   } catch {
     // Branding is best-effort; the default theme still renders.
+  }
+  // A pre-chat form is required before the composer: never leave an old or
+  // partial session in the thread without the required visitor fields.
+  if (!hasCompletedPreChat(ctx) && (ctx.started || ctx.visitorToken)) {
+    resetToPreChat(ctx);
+  }
+  if (ctx.opened && ctx.view === 'main') {
+    render(ctx);
+    if (!ctx.started) (ctx.el.body.querySelector('.ccx-input') as HTMLInputElement | null)?.focus();
   }
 }
 
@@ -345,7 +382,8 @@ function open(ctx: RenderCtx): void {
   ctx.el.launcher.classList.add('ccx-open');
   ctx.el.launcher.setAttribute('aria-label', 'Close chat');
   render(ctx);
-  ctx.el.input.focus();
+  if (ctx.started) ctx.el.input.focus();
+  else (ctx.el.body.querySelector('.ccx-input') as HTMLInputElement | null)?.focus();
 }
 
 function close(ctx: RenderCtx): void {
@@ -358,6 +396,7 @@ function close(ctx: RenderCtx): void {
 function render(ctx: RenderCtx): void {
   if (ctx.view !== 'main') return;
   if (!ctx.started) {
+    ctx.el.composer.classList.add('ccx-hidden');
     ctx.el.actions.classList.add('ccx-hidden');
     renderPreChat(ctx);
     return;
@@ -385,13 +424,7 @@ function renderPreChat(ctx: RenderCtx): void {
     updateAttachVisibility(ctx);
     return;
   }
-  const fields = (preChat?.fields?.length
-    ? preChat.fields
-    : [
-        { key: 'name', label: 'Your name', required: false, type: 'text' as const },
-        { key: 'email', label: 'Email address', required: true, type: 'email' as const },
-      ]
-  ).map((f) => ({ ...f, key: String(f.key).replace(/[^a-zA-Z0-9_]/g, '_') || 'field' }));
+  const fields = preChatFields(ctx);
   const inputType = (tp?: string): string => (tp === 'email' ? 'email' : tp === 'phone' ? 'tel' : tp === 'number' ? 'number' : 'text');
   const inputFor = (f: { key: string; type?: string }) =>
     `<input class="ccx-input" id="ccx-${f.key}" type="${inputType(f.type)}" autocomplete="off" placeholder="${f.key === 'email' ? 'jane@example.com' : f.key === 'phone' ? '+234 ...' : ''}" value="${escapeAttr(ctx.visitor[f.key] ?? '')}" />`;
@@ -414,8 +447,13 @@ function renderPreChat(ctx: RenderCtx): void {
     e.preventDefault();
     const val = (key: string) => (form.querySelector(`#ccx-${key}`) as HTMLInputElement | null)?.value.trim() ?? '';
     for (const f of fields) {
-      if (f.required && !val(f.key)) {
+      const v = val(f.key);
+      if (f.required && !v) {
         renderFormError(ctx, `Please enter your ${f.label.toLowerCase()} so we can reply to you.`);
+        return;
+      }
+      if ((f.key === 'email' || f.type === 'email') && v && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) {
+        renderFormError(ctx, 'Please enter a valid email address.');
         return;
       }
     }
@@ -543,6 +581,14 @@ async function sendCurrent(ctx: RenderCtx): Promise<void> {
   const body = ctx.el.input.value.trim();
   if (!body && ctx.pendingFiles.length === 0) return;
   if (ctx.ended && ctx.view === 'ended') return;
+  // Pre-chat gate: a new visitor without the required pre-chat details must
+  // never be able to type a chat message — return to the form instead.
+  if (!ctx.visitorToken && !hasCompletedPreChat(ctx)) {
+    ctx.started = false;
+    ctx.el.composer.classList.add('ccx-hidden');
+    if (ctx.opened) render(ctx);
+    return;
+  }
   ctx.el.input.value = '';
   ctx.el.send.disabled = true;
 
@@ -576,7 +622,15 @@ async function sendCurrent(ctx: RenderCtx): Promise<void> {
       throw new WidgetApiError('offline', 0);
     }
   } catch (err) {
-    if (err instanceof WidgetApiError && (err.status === 403 || err.status === 422)) {
+    if (err instanceof WidgetApiError && err.code === 'PRECHAT_REQUIRED') {
+      // The server still needs pre-chat details (e.g. an old session): drop the
+      // optimistic bubble and show the pre-chat form instead of an error.
+      const idx = ctx.messages.indexOf(view);
+      if (idx >= 0) ctx.messages.splice(idx, 1);
+      resetToPreChat(ctx);
+      if (ctx.opened) render(ctx);
+      else renderPreChat(ctx);
+    } else if (err instanceof WidgetApiError && (err.status === 403 || err.status === 422)) {
       ctx.el.status.textContent = err.message;
       renderThread(ctx);
     } else {
@@ -621,14 +675,17 @@ function startPolling(ctx: RenderCtx): void {
       return;
     }
     if (!state || ctx.destroyed) return;
-    ctx.options = state.options;
-    ctx.el.videoBtn.classList.toggle('ccx-hidden', !state.videoMeetingId);
-    mergePolledMessages(ctx, state.messages);
+    // Defensive: a malformed poll payload must never throw inside the timer.
+    const polled = state as Partial<typeof state>;
+    if (!Array.isArray(polled.messages)) return;
+    ctx.options = polled.options ?? ctx.options;
+    ctx.el.videoBtn.classList.toggle('ccx-hidden', !polled.videoMeetingId);
+    mergePolledMessages(ctx, polled.messages);
     if (ctx.view === 'main') {
       // Agent resolved => show "resolved" state, but the visitor can type a
       // message to reopen (the server flips status back to open); if the
       // agent reopens, reflect that too.
-      const resolvedNow = state.status === 'resolved';
+      const resolvedNow = polled.status === 'resolved';
       if (resolvedNow !== ctx.ended) {
         ctx.ended = resolvedNow;
         ctx.el.input.placeholder = ctx.ended ? 'Conversation resolved — send a message to reopen' : 'Type your message…';
@@ -642,6 +699,7 @@ function startPolling(ctx: RenderCtx): void {
 }
 
 function mergePolledMessages(ctx: RenderCtx, incoming: Array<{ id: string; direction: 'in' | 'out'; body: string; at: string; system?: boolean; attachments?: Array<{ name?: string }> }>): void {
+  if (!Array.isArray(incoming)) return;
   for (const m of incoming) {
     if (ctx.seenIds.has(m.id) || m.system) continue;
     ctx.seenIds.add(m.id);

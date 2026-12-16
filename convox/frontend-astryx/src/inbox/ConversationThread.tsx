@@ -24,6 +24,7 @@ import type { Conversation, ConversationStatus, Message, TeamMember } from './ty
 import { AppLogo } from '../brand/AppLogo';
 import { describeIntegrationRecord, formatRecordAmount } from './integrationRecords';
 import { platformLabel } from './platformLabels';
+import { participantAvatar } from './participant';
 
 function summarizeAppEvent(provider: string, eventType: string | null, payload: string | null): string {
   const rec = describeIntegrationRecord({ provider, event_type: eventType, payload });
@@ -538,7 +539,7 @@ export function ConversationThread({ conversation, messages, loading, sending, o
             <Button label="Back to inbox" variant="ghost" size="sm" onClick={onBack} />
           </span>
         )}
-        <AvatarCircle name={displayName} size={36} tone="customer" />
+        <AvatarCircle name={displayName} size={36} tone="customer" src={participantAvatar(conversation)} />
         <div style={{ minWidth: 0 }}>
           <div className="ccx-thread__name">{displayName}</div>
           <div className="ccx-thread__meta">

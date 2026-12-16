@@ -18,7 +18,11 @@ export interface WidgetInitConfig {
   position?: 'right' | 'left';
   /** Chat Bubble mark variant: inverted swaps logo colours (legible when widget colour equals logo colour). */
   logoVariant?: 'default' | 'inverted';
-  launcherIcon?: 'chat' | 'message' | 'help' | 'sparkles';
+  /** Optional inline pre-chat config (used by the widget settings preview). */
+  preChat?: {
+    enabled: boolean;
+    fields: Array<{ key: string; label: string; required: boolean; type?: 'text' | 'email' | 'phone' | 'number' }>;
+  };
 }
 
 export interface WidgetConfigResponse {
@@ -32,7 +36,6 @@ export interface WidgetConfigResponse {
     title?: string;
     position?: 'left' | 'right';
     logoVariant?: 'default' | 'inverted';
-    launcherIcon?: 'chat' | 'message' | 'help' | 'sparkles';
     ai?: { enabled: boolean; knowledgeBase: boolean; customerRecords: boolean };
     preChat?: {
       enabled: boolean;
@@ -83,6 +86,7 @@ export class WidgetApiError extends Error {
   constructor(
     message: string,
     public status: number,
+    public code?: string,
   ) {
     super(message);
     this.name = 'WidgetApiError';
@@ -126,7 +130,7 @@ export async function postWidgetMessage(
 
   if (!res.ok) {
     const detail = await res.json().catch(() => null);
-    throw new WidgetApiError(detail?.error || 'Failed to send message', res.status);
+    throw new WidgetApiError(detail?.error || 'Failed to send message', res.status, detail?.code);
   }
 
   return (await res.json()) as WidgetMessageResponse;

@@ -249,7 +249,7 @@ describe('ChannelsPage (AllPost Social Accounts parity)', () => {
     expect(await screen.findByTestId('widget-create-name')).toBeTruthy();
     expect(screen.getByTestId('widget-create-save')).toBeTruthy();
     fireEvent.change(screen.getByTestId('widget-create-name'), { target: { value: 'Support site' } });
-    fireEvent.change(screen.getByTestId('widget-create-icon'), { target: { value: 'sparkles' } });
+    fireEvent.change(screen.getByTestId('widget-create-icon'), { target: { value: 'inverted' } });
     fireEvent.click(screen.getByTestId('widget-create-ai'));
     expect(screen.getByTestId('widget-create-ai-kb')).toBeTruthy();
     expect(screen.getByTestId('widget-create-ai-records')).toBeTruthy();
@@ -260,10 +260,31 @@ describe('ChannelsPage (AllPost Social Accounts parity)', () => {
       const body = JSON.parse(String(posts[0][1]?.body ?? '{}')) as Record<string, unknown>;
       expect(body.platform).toBe('website');
       expect(body.widgetConfig).toMatchObject({
-        launcherIcon: 'sparkles',
+        widgetLogoVariant: 'inverted',
         ai: { enabled: true, knowledgeBase: true, customerRecords: true },
       });
+      expect(body.widgetConfig).not.toHaveProperty('launcherIcon');
     });
+  });
+
+  it('website widget settings shows the live preview column, position switch and copyable embed script', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    render(<Harness><ChannelsPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('channels-grid')).toBeTruthy(), { timeout: 3000 });
+    fireEvent.click(await screen.findByTestId('channels-widget-settings-ch-2'));
+    expect(await screen.findByTestId('widget-preview')).toBeTruthy();
+    expect(screen.getByTestId('widget-embed-copy')).toBeTruthy();
+    expect(screen.getByTestId('widget-position-right').getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(screen.getByTestId('widget-position-left'));
+    expect(screen.getByTestId('widget-position-left').getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByTestId('widget-position-right').getAttribute('aria-pressed')).toBe('false');
+    fireEvent.change(screen.getByTestId('widget-logo-select'), { target: { value: 'inverted' } });
+    expect((screen.getByTestId('widget-logo-select') as HTMLSelectElement).value).toBe('inverted');
+    fireEvent.click(screen.getByTestId('widget-embed-copy'));
+    await waitFor(() => expect(writeText).toHaveBeenCalled());
+    expect(String(writeText.mock.calls[0][0])).toContain('/widget/widget.js?v=7');
+    delete (navigator as unknown as { clipboard?: unknown }).clipboard;
   });
 
   it('borrow section surfaces AllPost accounts with one-click link', async () => {

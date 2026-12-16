@@ -2711,17 +2711,35 @@
 .ccx-queue__title-row {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 6px;
-  row-gap: 6px;
   min-width: 0;
 }
 
+/* Title, count, Select all and the bulk menu stay on ONE row at every
+   width; the title shrinks with an ellipsis before any control disappears. */
+.ccx-queue__title-row > * {
+  flex: 0 0 auto;
+  min-width: 0;
+}
+
+.ccx-queue__title-row > .ccx-queue__title {
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ccx-queue__title-row > .ccx-queue__title-spacer {
+  flex: 1 1 auto;
+}
+
+/* Status / Labels / Channel share ONE compact row (no wrapping/overflow). */
 .ccx-queue__filters-row {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
 }
 
@@ -2730,10 +2748,30 @@
   max-width: 100%;
 }
 
-.ccx-queue__filters-row button,
-.ccx-queue__filters-row .astryx-btn {
-  max-width: 100%;
+.ccx-queue__filters-row > button,
+.ccx-queue__filters-row > .astryx-button,
+.ccx-queue__filters-row > .astryx-btn {
+  flex: 1 1 0;
   min-width: 0;
+  max-width: 100%;
+  width: auto;
+  min-height: 28px;
+  height: 28px;
+  padding: 0 6px;
+  font-size: 11.5px;
+  line-height: 1;
+  gap: 2px;
+  justify-content: center;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.ccx-queue__filters-row > button > span,
+.ccx-queue__filters-row > .astryx-button > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ccx-queue__tabs {
