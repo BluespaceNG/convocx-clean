@@ -493,7 +493,12 @@ export async function enrichSenderProfile(
     [channel.id, convoExternalId],
   );
   if (convo.rows[0]) {
-    const participant = { ...(convo.rows[0].participant_data ?? {}), name, source: 'page' };
+    const participant = {
+      ...(convo.rows[0].participant_data ?? {}),
+      name,
+      source: 'page',
+      ...(profile.profile_pic ? { avatarUrl: profile.profile_pic, avatar: profile.profile_pic } : {}),
+    };
     await pg.query(
       'UPDATE conversations SET participant_data = $2 WHERE id = $1',
       [convo.rows[0].id, participant],
@@ -507,13 +512,21 @@ export async function enrichSenderProfile(
   }
   // Contact card: name + avatar (matched by the identity's source_id).
   await pg.query(
-    `UPDATE contacts SET name = $2,
-       avatar_url = COALESCE(avatar_url, $3), updated_at = NOW()
+    `UPDATE contacts SET name = $2, updated_at = NOW()
      WHERE id IN (
        SELECT ci.contact_id FROM contact_identities ci WHERE ci.source_id = $1
      ) AND (name IS NULL OR name = '' OR name = $1)`,
-    [event.senderId, name, profile.profile_pic ?? null],
+    [event.senderId, name],
   );
+  if (profile.profile_pic) {
+    await pg.query(
+      `UPDATE contacts SET avatar_url = COALESCE(avatar_url, $2), updated_at = NOW()
+       WHERE id IN (
+         SELECT ci.contact_id FROM contact_identities ci WHERE ci.source_id = $1
+       )`,
+      [event.senderId, profile.profile_pic],
+    );
+  }
 }
 
 /** Best-effort Instagram sender enrichment: fetch username/name/avatar for
@@ -562,6 +575,7 @@ export async function enrichInstagramSender(
       username: profile.username,
       name: profile.name || profile.username,
       source: 'instagram',
+      ...(profile.profile_picture_url ? { avatarUrl: profile.profile_picture_url, avatar: profile.profile_picture_url } : {}),
     };
     await pg.query(
       'UPDATE conversations SET participant_data = $2 WHERE id = $1',
@@ -577,12 +591,21 @@ export async function enrichInstagramSender(
   await pg.query(
     `UPDATE contacts SET
        name = CASE WHEN name IS NULL OR name = '' OR name = $1 THEN $2 ELSE name END,
-       avatar_url = COALESCE(avatar_url, $3), updated_at = NOW()
+       updated_at = NOW()
      WHERE id IN (
        SELECT ci.contact_id FROM contact_identities ci WHERE ci.source_id = $1
      )`,
-    [event.senderId, profile.name || profile.username, profile.profile_picture_url ?? null],
+    [event.senderId, profile.name || profile.username],
   );
+  if (profile.profile_picture_url) {
+    await pg.query(
+      `UPDATE contacts SET avatar_url = COALESCE(avatar_url, $2), updated_at = NOW()
+       WHERE id IN (
+         SELECT ci.contact_id FROM contact_identities ci WHERE ci.source_id = $1
+       )`,
+      [event.senderId, profile.profile_picture_url],
+    );
+  }
 }
 
 function guessContentType(metaType: string): string {

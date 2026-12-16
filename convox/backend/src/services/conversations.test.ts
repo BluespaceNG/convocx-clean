@@ -221,6 +221,41 @@ describe('listConversations', () => {
     });
   });
 
+  describe('participant avatars', () => {
+    it('stamps the linked contact avatar onto participant_data for queue/thread avatars', async () => {
+      const now = new Date().toISOString();
+      const pg = mockPool((sql: string) => {
+        if (sql.includes('COUNT')) return Promise.resolve({ rows: [{ total: '1' }], rowCount: 1 });
+        if (sql.includes('FROM contact_identities')) {
+          return Promise.resolve({
+            rows: [{ channel_id: 'ch-1', source_id: 'psid-42', name: 'Ada Lovelace', avatar_url: 'https://cdn.example/ada.jpg' }],
+            rowCount: 1,
+          });
+        }
+        if (sql.includes('FROM conversations c') && sql.includes('ORDER BY')) {
+          return Promise.resolve({
+            rows: [{
+              id: 'conv-1', channel_id: 'ch-1', channel_name: 'Meta', channel_platform: 'facebook',
+              external_id: 'meta:page-1:psid-42', subject: 'Hi', status: 'open', priority: 'normal',
+              assigned_to: null, assigned_to_name: null,
+              participant_data: { name: 'psid-42', providerId: 'psid-42' },
+              last_message_at: now, last_message_preview: 'Hello', last_message_direction: 'inbound',
+              account_id: accountId, created_at: now, updated_at: now,
+            }],
+            rowCount: 1,
+          });
+        }
+        return Promise.resolve({ rows: [], rowCount: 0 });
+      });
+
+      const result = await listConversations(pg, accountId, 'ws-1', { limit: 10, offset: 0 });
+      expect(result.data[0].participant_data).toMatchObject({
+        contactName: 'Ada Lovelace',
+        contactAvatar: 'https://cdn.example/ada.jpg',
+      });
+    });
+  });
+
   describe('archived filter', () => {
     it('includes is_archived condition when archived is true', async () => {
       const queries: string[] = [];

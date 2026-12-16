@@ -58,8 +58,12 @@ connectivity returns. The status bar shows the queue state.
 Opening a Website channel from the Channels page (or creating one via **Add
 account → Web chat**) opens the widget setup dialog with:
 
-- **Branding**: header title, greeting, launcher color, position, launcher
-  logo style and **chat icon** (`chat` bubble, `message`, `help`, `sparkles`).
+- **Branding**: header title, greeting, launcher color, a two-button
+  launcher-position switch (bottom right / bottom left), and the launcher
+  **chat icon** which always uses the approved ConvoCX Chat Bubble mark with
+  a default or **inverted** colour style. The settings dialog shows a live
+  preview in a right-hand column; the preview is clickable to open the chat.
+- The **embed script** has a dedicated **Copy embed script** button.
 - **Pre-chat form**: enable/disable, required toggles for name/email/phone and
   arbitrary custom fields (e.g. Customer ID, Order number) — required fields
   are enforced server-side on first message.
@@ -79,8 +83,7 @@ account → Web chat**) opens the widget setup dialog with:
     surface through the normal widget poll. Saved Brand Voice shapes the tone.
 
 Config lives in `channels.platform_metadata` (`widgetTitle`, `greeting`,
-`primaryColor`, `widgetPosition`, `widgetLogoVariant`, `launcherIcon`,
-`preChat`, `ai`) and is returned by `GET /api/widget/config`.
+`primaryColor`, `widgetPosition`, `widgetLogoVariant`, `preChat`, `ai`) and is returned by `GET /api/widget/config`.
 
 ## Backend API
 

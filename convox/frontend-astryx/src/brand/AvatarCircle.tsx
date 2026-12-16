@@ -1,3 +1,5 @@
+import { useState } from 'react';
+
 /**
  * AvatarCircle — initials/photo avatar that always renders.
  * (Astryx Avatar showed blank in this app when src was empty/undefined —
@@ -15,7 +17,8 @@ export function AvatarCircle({
   tone?: 'agent' | 'customer';
 }) {
   const label = (name || '').trim();
-  if (src) {
+  const [imgFailed, setImgFailed] = useState(false);
+  if (src && !imgFailed) {
     return (
       <img
         className="ccx-avatar-circle ccx-avatar-circle--img"
@@ -24,6 +27,7 @@ export function AvatarCircle({
         width={size}
         height={size}
         style={{ width: size, height: size }}
+        onError={() => setImgFailed(true)}
       />
     );
   }

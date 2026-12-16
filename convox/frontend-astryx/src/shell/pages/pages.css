@@ -3814,3 +3814,113 @@ select.ccx-services__field .ccx-input,
   letter-spacing: 0.06em;
   font-size: 10.5px;
 }
+
+
+/* ── Website widget settings: two-column editor + preview ────────────── */
+.ccx-widget-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 380px);
+  gap: 22px;
+  align-items: start;
+}
+
+.ccx-widget-editor__fields {
+  min-width: 0;
+}
+
+.ccx-widget-editor__preview {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  position: sticky;
+  top: 0;
+}
+
+.ccx-widget-preview-frame {
+  width: 100%;
+  height: 560px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-background-muted);
+  display: block;
+}
+
+.ccx-widget-editor__hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--color-text-secondary);
+}
+
+.ccx-widget-switch {
+  display: inline-flex;
+  width: 100%;
+  padding: 2px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--control-radius, var(--radius-md));
+  background: var(--color-background-muted);
+  gap: 2px;
+}
+
+.ccx-widget-switch__btn {
+  flex: 1 1 0;
+  min-width: 0;
+  border: 0;
+  border-radius: calc(var(--control-radius, var(--radius-md)) - 2px);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 7px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ccx-widget-switch__btn:hover {
+  color: var(--color-text-primary);
+}
+
+.ccx-widget-switch__btn.is-active {
+  background: var(--color-background-card);
+  color: var(--color-text-primary);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 12%);
+}
+
+.ccx-widget-embed {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ccx-widget-embed__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ccx-widget-embed textarea {
+  width: 100%;
+  min-height: 118px;
+  height: auto;
+  padding: 8px 10px;
+  resize: vertical;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+@media (max-width: 860px) {
+  .ccx-widget-editor {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ccx-widget-editor__preview {
+    position: static;
+  }
+  .ccx-widget-preview-frame {
+    height: 500px;
+  }
+}

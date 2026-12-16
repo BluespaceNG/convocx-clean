@@ -13,6 +13,7 @@ import type { Conversation } from './types';
 import type { InboxFilters } from './useInbox';
 import { platformIcon } from '../brand/platformIcons';
 import { AvatarCircle } from '../brand/AvatarCircle';
+import { participantAvatar } from './participant';
 
 const CHANNELS: Array<{ id: string; label: string }> = [
   { id: 'whatsapp', label: 'WhatsApp' },
@@ -354,7 +355,7 @@ export function ConversationQueue({
             >
               <div className={`ccx-queue__row-avatar${onToggleSelect ? ' ccx-queue__row-avatar--selectable' : ''}`}>
                 <span className="ccx-queue__avatar-view">
-                  <AvatarCircle name={participantName(c)} size={36} tone="customer" />
+                  <AvatarCircle name={participantName(c)} size={36} tone="customer" src={participantAvatar(c)} />
                 </span>
                 {onToggleSelect && (
                   <button

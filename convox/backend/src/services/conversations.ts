@@ -239,19 +239,26 @@ async function attachContactNames(pg: Db, conversations: Conversation[]): Promis
   try {
     const pairs = candidates.map((c) => c.sourceId);
     const channels = [...new Set(candidates.map((c) => c.channelId))];
-    const result = await pg.query<{ channel_id: string; source_id: string; name: string }>(
-      `SELECT ci.channel_id, ci.source_id, ct.name
+    const result = await pg.query<{ channel_id: string; source_id: string; name: string; avatar_url: string | null }>(
+      `SELECT ci.channel_id, ci.source_id, ct.name, ct.avatar_url
        FROM contact_identities ci JOIN contacts ct ON ct.id = ci.contact_id
        WHERE ci.channel_id = ANY($1) AND ci.source_id = ANY($2)`,
       [channels, pairs],
     );
-    const byKey = new Map(result.rows.map((r) => [`${r.channel_id}:${r.source_id}`, r.name]));
+    const byKey = new Map(result.rows.map((r) => [`${r.channel_id}:${r.source_id}`, r]));
     for (const cand of candidates) {
-      const name = byKey.get(`${cand.channelId}:${cand.sourceId}`);
-      if (!name) continue;
+      const row = byKey.get(`${cand.channelId}:${cand.sourceId}`);
+      if (!row) continue;
       const convo = conversations.find((c) => c.id === cand.convoId);
       if (convo) {
-        convo.participant_data = { ...(convo.participant_data ?? {}), contactName: name };
+        const pd = (convo.participant_data ?? {}) as Record<string, unknown>;
+        convo.participant_data = {
+          ...pd,
+          ...(row.name ? { contactName: row.name } : {}),
+          // Customer photo from the platform / CRM contact card (queue + thread
+          // avatar falls back to initials when absent).
+          ...(row.avatar_url ? { contactAvatar: row.avatar_url } : {}),
+        };
       }
     }
   } catch { /* advisory names */ }
