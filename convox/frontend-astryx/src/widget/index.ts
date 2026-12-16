@@ -675,14 +675,17 @@ function startPolling(ctx: RenderCtx): void {
       return;
     }
     if (!state || ctx.destroyed) return;
-    ctx.options = state.options;
-    ctx.el.videoBtn.classList.toggle('ccx-hidden', !state.videoMeetingId);
-    mergePolledMessages(ctx, state.messages);
+    // Defensive: a malformed poll payload must never throw inside the timer.
+    const polled = state as Partial<typeof state>;
+    if (!Array.isArray(polled.messages)) return;
+    ctx.options = polled.options ?? ctx.options;
+    ctx.el.videoBtn.classList.toggle('ccx-hidden', !polled.videoMeetingId);
+    mergePolledMessages(ctx, polled.messages);
     if (ctx.view === 'main') {
       // Agent resolved => show "resolved" state, but the visitor can type a
       // message to reopen (the server flips status back to open); if the
       // agent reopens, reflect that too.
-      const resolvedNow = state.status === 'resolved';
+      const resolvedNow = polled.status === 'resolved';
       if (resolvedNow !== ctx.ended) {
         ctx.ended = resolvedNow;
         ctx.el.input.placeholder = ctx.ended ? 'Conversation resolved — send a message to reopen' : 'Type your message…';
@@ -696,6 +699,7 @@ function startPolling(ctx: RenderCtx): void {
 }
 
 function mergePolledMessages(ctx: RenderCtx, incoming: Array<{ id: string; direction: 'in' | 'out'; body: string; at: string; system?: boolean; attachments?: Array<{ name?: string }> }>): void {
+  if (!Array.isArray(incoming)) return;
   for (const m of incoming) {
     if (ctx.seenIds.has(m.id) || m.system) continue;
     ctx.seenIds.add(m.id);
