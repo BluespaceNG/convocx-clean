@@ -3924,3 +3924,140 @@ select.ccx-services__field .ccx-input,
     height: 500px;
   }
 }
+
+/* ── CRM companies + tabs ─────────────────────────────────────────────── */
+.ccx-contacts__tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--color-border);
+  margin-bottom: 12px;
+}
+
+.ccx-contacts__tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 8px 12px;
+  cursor: pointer;
+  margin-bottom: -1px;
+}
+
+.ccx-contacts__tab:hover { color: var(--color-text-primary); }
+.ccx-contacts__tab.is-active {
+  color: var(--color-text-primary);
+  border-bottom-color: var(--color-primary-500);
+}
+.ccx-contacts__tab .ccx-contacts__count { margin-left: 2px; }
+
+.ccx-companies__counts {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.ccx-companies__count-pill {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  background: var(--color-background-muted);
+  border-radius: var(--radius-pill);
+  padding: 1px 6px;
+  white-space: nowrap;
+}
+
+.ccx-companies__meta-line {
+  margin: 0 0 10px;
+  font-size: 13px;
+  color: var(--color-text-secondary);
+}
+
+.ccx-companies__people {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.ccx-companies__person {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-background-card);
+}
+
+.ccx-companies__person-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.ccx-companies__person-name {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.ccx-companies__role {
+  display: inline-flex;
+  align-items: center;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  border-radius: var(--radius-pill);
+  padding: 1px 6px;
+  white-space: nowrap;
+}
+
+.ccx-companies__role--staff {
+  background: var(--color-primary-100);
+  color: var(--color-primary-700);
+}
+
+.ccx-companies__role--customer {
+  background: var(--color-background-muted);
+  color: var(--color-text-secondary);
+}
+
+.ccx-companies__role-switch {
+  display: inline-flex;
+  padding: 2px;
+  gap: 2px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-background-muted);
+  align-self: flex-start;
+}
+
+.ccx-companies__role-btn {
+  border: 0;
+  background: transparent;
+  color: var(--color-text-secondary);
+  border-radius: calc(var(--radius-md) - 2px);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 14px;
+  cursor: pointer;
+}
+
+.ccx-companies__role-btn.is-active {
+  background: var(--color-background-card);
+  color: var(--color-text-primary);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 10%);
+}

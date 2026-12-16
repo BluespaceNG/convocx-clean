@@ -8,12 +8,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Dialog, DialogHeader, Layout, LayoutContent, TextArea, TextInput, useToast } from '@astryxdesign/core';
 import { api } from '../../inbox/api';
-import type { ContactDetail, UnifiedContact } from '../../inbox/types';
+import type { Company, CompanyContact, ContactDetail, UnifiedContact } from '../../inbox/types';
 import { platformIcon } from '../../brand/platformIcons';
 import { AppLogo } from '../../brand/AppLogo';
 import { platformLabel } from '../../inbox/platformLabels';
 import { describeIntegrationRecord, formatRecordAmount } from '../../inbox/integrationRecords';
 import { parseContactsCsv, CONTACTS_CSV_TEMPLATE } from '../../inbox/csv';
+import { formatLocation } from '../../inbox/location';
 import './pages.css';
 
 const stroke = (children: React.ReactNode, size = 20) => (
@@ -66,6 +67,23 @@ export function ContactsPage(_props: ContactsPageProps) {
   const [fTitle, setFTitle] = useState('');
   const [fCompany, setFCompany] = useState('');
   const [fLocation, setFLocation] = useState('');
+  const [fCompanyRole, setFCompanyRole] = useState<'staff' | 'customer'>('customer');
+  const [tab, setTab] = useState<'contacts' | 'companies'>('contacts');
+  const [companies, setCompanies] = useState<Company[]>([]);
+  const [companiesLoading, setCompaniesLoading] = useState(false);
+  const [companySearch, setCompanySearch] = useState('');
+  const [selectedCompanyId, setSelectedCompanyId] = useState<string | null>(null);
+  const [companyDetail, setCompanyDetail] = useState<Company | null>(null);
+  const [companyContacts, setCompanyContacts] = useState<CompanyContact[]>([]);
+  const [companyDetailLoading, setCompanyDetailLoading] = useState(false);
+  const [companyFormOpen, setCompanyFormOpen] = useState(false);
+  const [companyEditingId, setCompanyEditingId] = useState<string | null>(null);
+  const [companyForm, setCompanyForm] = useState({ name: '', domain: '', website: '', email: '', phone: '', industry: '', address: '', notes: '' });
+  const [companyLinkOpen, setCompanyLinkOpen] = useState(false);
+  const [companyLinkQuery, setCompanyLinkQuery] = useState('');
+  const [companyLinkResults, setCompanyLinkResults] = useState<UnifiedContact[]>([]);
+  const [companyLinkRole, setCompanyLinkRole] = useState<'staff' | 'customer'>('customer');
+  const [companyDeleteOpen, setCompanyDeleteOpen] = useState(false);
   const [mergeQuery, setMergeQuery] = useState('');
   const [mergeResults, setMergeResults] = useState<UnifiedContact[]>([]);
   const [importing, setImporting] = useState(false);
@@ -152,7 +170,9 @@ export function ContactsPage(_props: ContactsPageProps) {
         ...row,
         title: (attrs.title as string | undefined) ?? null,
         company: (attrs.company as string | undefined) ?? null,
-        location: (row.location as string | undefined) ?? ((attrs.location as string | undefined) ?? null),
+        company_id: (row.company_id as string | null | undefined) ?? null,
+        company_role: (row.company_role as string | undefined) ?? 'customer',
+        location: formatLocation((row.location as string | undefined) ?? (attrs.location as string | undefined)) || null,
         social: (attrs.social as UnifiedContact['social']) ?? {},
         identities: res.identities,
         conversations: res.conversations,
@@ -178,13 +198,20 @@ export function ContactsPage(_props: ContactsPageProps) {
 
   const resetForm = () => {
     setFName(''); setFEmail(''); setFPhone(''); setFTitle(''); setFCompany(''); setFLocation('');
+    setFCompanyRole('customer');
   };
 
   const createContact = async () => {
     if (!fName.trim()) return;
     setSaving(true);
     try {
-      const { contact } = await api.createContact({ name: fName.trim(), email: fEmail.trim() || undefined, phone: fPhone.trim() || undefined });
+      const { contact } = await api.createContact({
+        name: fName.trim(),
+        email: fEmail.trim() || undefined,
+        phone: fPhone.trim() || undefined,
+        company: fCompany.trim() || undefined,
+        companyRole: fCompany.trim() ? fCompanyRole : undefined,
+      });
       toast({ body: 'Contact created' });
       setCreateOpen(false);
       resetForm();
@@ -207,7 +234,8 @@ export function ContactsPage(_props: ContactsPageProps) {
         phone: fPhone.trim() || null,
         title: fTitle.trim() || null,
         company: fCompany.trim() || null,
-        location: fLocation.trim() || null,
+        companyRole: fCompanyRole,
+        location: formatLocation(fLocation) || null,
       });
       toast({ body: 'Contact updated' });
       setEditOpen(false);
@@ -261,6 +289,146 @@ export function ContactsPage(_props: ContactsPageProps) {
     }
   };
 
+  // ── CRM companies ───────────────────────────────────────────────────
+  useEffect(() => {
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      setCompaniesLoading(true);
+      api.listCompanies(tab === 'companies' ? (companySearch.trim() || undefined) : undefined)
+        .then((r) => { if (!cancelled) setCompanies(r.companies ?? []); })
+        .catch(() => { /* company list is non-fatal */ })
+        .finally(() => { if (!cancelled) setCompaniesLoading(false); });
+    }, tab === 'companies' ? 200 : 0);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [tab, companySearch]);
+
+  useEffect(() => {
+    if (!companyLinkOpen) return;
+    const q = companyLinkQuery.trim();
+    const timer = setTimeout(() => {
+      api.listContacts(q || undefined)
+        .then((r) => setCompanyLinkResults((r.contacts ?? []).filter((c) => !companyContacts.some((x) => x.id === c.id))))
+        .catch(() => setCompanyLinkResults([]));
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [companyLinkOpen, companyLinkQuery, companyContacts]);
+
+  const reloadCompanies = async () => {
+    try {
+      const r = await api.listCompanies(companySearch.trim() || undefined);
+      setCompanies(r.companies ?? []);
+    } catch { /* keep current list */ }
+  };
+
+  const openCompanyDetail = async (id: string) => {
+    setSelectedCompanyId(id);
+    setCompanyDetailLoading(true);
+    try {
+      const res = await api.getCompany(id);
+      setCompanyDetail(res.company);
+      setCompanyContacts(res.contacts ?? []);
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not load company', type: 'error' });
+      setCompanyDetail(null);
+      setCompanyContacts([]);
+    } finally {
+      setCompanyDetailLoading(false);
+    }
+  };
+
+  const openCompanyCreate = () => {
+    setCompanyEditingId(null);
+    setCompanyForm({ name: '', domain: '', website: '', email: '', phone: '', industry: '', address: '', notes: '' });
+    setCompanyFormOpen(true);
+  };
+
+  const openCompanyEdit = (co: Company) => {
+    setCompanyEditingId(co.id);
+    setCompanyForm({
+      name: co.name ?? '', domain: co.domain ?? '', website: co.website ?? '', email: co.email ?? '',
+      phone: co.phone ?? '', industry: co.industry ?? '', address: co.address ?? '', notes: co.notes ?? '',
+    });
+    setCompanyFormOpen(true);
+  };
+
+  const saveCompany = async () => {
+    if (!companyForm.name.trim()) return;
+    setSaving(true);
+    try {
+      const payload = {
+        name: companyForm.name.trim(),
+        domain: companyForm.domain.trim() || null,
+        website: companyForm.website.trim() || null,
+        email: companyForm.email.trim() || null,
+        phone: companyForm.phone.trim() || null,
+        industry: companyForm.industry.trim() || null,
+        address: companyForm.address.trim() || null,
+        notes: companyForm.notes.trim() || null,
+      };
+      let savedId = companyEditingId;
+      if (companyEditingId) {
+        await api.updateCompany(companyEditingId, payload);
+        toast({ body: 'Company updated' });
+      } else {
+        const res = await api.createCompany(payload);
+        savedId = res.company.id;
+        toast({ body: 'Company created' });
+      }
+      setCompanyFormOpen(false);
+      await reloadCompanies();
+      if (savedId) await openCompanyDetail(savedId);
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not save company', type: 'error' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const deleteCompany = async () => {
+    if (!companyDetail) return;
+    setSaving(true);
+    try {
+      await api.deleteCompany(companyDetail.id);
+      toast({ body: 'Company deleted — linked contacts kept' });
+      setCompanyDeleteOpen(false);
+      setCompanyDetail(null);
+      setSelectedCompanyId(null);
+      setCompanyContacts([]);
+      await reloadCompanies();
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not delete company', type: 'error' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const linkCompanyContact = async (contactId: string) => {
+    if (!companyDetail) return;
+    try {
+      await api.linkCompanyContact(companyDetail.id, contactId, companyLinkRole);
+      toast({ body: `Contact linked as ${companyLinkRole}` });
+      setCompanyLinkOpen(false);
+      await openCompanyDetail(companyDetail.id);
+      await reloadCompanies();
+      void load();
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not link contact', type: 'error' });
+    }
+  };
+
+  const unlinkCompanyContact = async (contactId: string) => {
+    if (!companyDetail) return;
+    try {
+      await api.unlinkCompanyContact(companyDetail.id, contactId);
+      toast({ body: 'Contact unlinked from company' });
+      await openCompanyDetail(companyDetail.id);
+      await reloadCompanies();
+      void load();
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not unlink contact', type: 'error' });
+    }
+  };
+
   const searchMergeTargets = async (q: string) => {
     setMergeQuery(q);
     if (q.trim().length < 2) { setMergeResults([]); return; }
@@ -278,21 +446,50 @@ export function ContactsPage(_props: ContactsPageProps) {
           <p className="ccx-page__desc">People across every channel — unified by identity, with notes and full conversation history.</p>
         </div>
         <div className="ccx-page__actions">
-          <Button label="CSV template" variant="ghost" size="sm" onClick={downloadTemplate} data-testid="contacts-import-template" />
-          <Button label={importing ? 'Importing…' : 'Import CSV'} variant="ghost" isDisabled={importing} onClick={() => importRef.current?.click()} data-testid="contacts-import" />
-          <input
-            ref={importRef}
-            type="file"
-            accept=".csv,text/csv"
-            style={{ display: 'none' }}
-            data-testid="contacts-import-input"
-            onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void importCsvFile(f); }}
-          />
-          <Button label="Add contact" variant="primary" onClick={() => { resetForm(); setCreateOpen(true); }} data-testid="contacts-add" />
+          {tab === 'contacts' ? (
+            <>
+              <Button label="CSV template" variant="ghost" size="sm" onClick={downloadTemplate} data-testid="contacts-import-template" />
+              <Button label={importing ? 'Importing…' : 'Import CSV'} variant="ghost" isDisabled={importing} onClick={() => importRef.current?.click()} data-testid="contacts-import" />
+              <input
+                ref={importRef}
+                type="file"
+                accept=".csv,text/csv"
+                style={{ display: 'none' }}
+                data-testid="contacts-import-input"
+                onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void importCsvFile(f); }}
+              />
+              <Button label="Add contact" variant="primary" onClick={() => { resetForm(); setCreateOpen(true); }} data-testid="contacts-add" />
+            </>
+          ) : (
+            <Button label="Add company" variant="primary" onClick={openCompanyCreate} data-testid="companies-add" />
+          )}
         </div>
       </div>
 
-      {duplicates.length > 0 && (
+      <div className="ccx-contacts__tabs" role="tablist" aria-label="CRM views">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'contacts'}
+          className={`ccx-contacts__tab${tab === 'contacts' ? ' is-active' : ''}`}
+          onClick={() => setTab('contacts')}
+          data-testid="contacts-tab-contacts"
+        >
+          People <span className="ccx-contacts__count">{contacts.length}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'companies'}
+          className={`ccx-contacts__tab${tab === 'companies' ? ' is-active' : ''}`}
+          onClick={() => setTab('companies')}
+          data-testid="contacts-tab-companies"
+        >
+          Companies <span className="ccx-contacts__count">{companies.length}</span>
+        </button>
+      </div>
+
+      {tab === 'contacts' && duplicates.length > 0 && (
         <section className="ccx-wssettings__card" data-testid="contacts-duplicates">
           <h2 className="ccx-templates__wa-title">Possible duplicates ({duplicates.length})</h2>
           <p className="ccx-channels__cred-desc">These records share an email or phone. Merge to keep one person with the combined history and channels.</p>
@@ -318,6 +515,7 @@ export function ContactsPage(_props: ContactsPageProps) {
         </section>
       )}
 
+      {tab === 'contacts' ? (
       <div className="ccx-contacts__body">
       <div className="ccx-contacts__list" data-testid="contacts-list">
         <div className="ccx-contacts__list-head">
@@ -385,9 +583,10 @@ export function ContactsPage(_props: ContactsPageProps) {
                 <h3 className="ccx-contacts__detail-name">{detail.name}</h3>
                 <div className="ccx-contacts__detail-sub">
                   {(detail.title || detail.company) && <span>{[detail.title, detail.company].filter(Boolean).join(' · ')}</span>}
+                  {detail.company && <span className={`ccx-companies__role ccx-companies__role--${detail.company_role === 'staff' ? 'staff' : 'customer'}`}>{detail.company_role === 'staff' ? 'Staff' : 'Customer'}</span>}
                   {detail.email && <span>{detail.email}</span>}
                   {detail.phone && <span>{detail.phone}</span>}
-                  {detail.location && <span>{detail.location}</span>}
+                  {detail.location && <span>{formatLocation(detail.location)}</span>}
                 </div>
               </div>
             </div>
@@ -396,6 +595,7 @@ export function ContactsPage(_props: ContactsPageProps) {
               <Button label="Edit" variant="ghost" size="sm" onClick={() => {
                 setFName(detail.name ?? ''); setFEmail(detail.email ?? ''); setFPhone(detail.phone ?? '');
                 setFTitle(detail.title ?? ''); setFCompany(detail.company ?? ''); setFLocation(detail.location ?? '');
+                setFCompanyRole(detail.company_role === 'staff' ? 'staff' : 'customer');
                 setEditOpen(true);
               }} data-testid="contacts-edit" />
               <Button label="Merge into…" variant="ghost" size="sm" onClick={() => { setMergeQuery(''); setMergeResults([]); setMergeOpen(true); }} data-testid="contacts-merge" />
@@ -507,6 +707,147 @@ export function ContactsPage(_props: ContactsPageProps) {
         )}
       </div>
       </div>
+      ) : (
+        <div className="ccx-contacts__body" data-testid="companies-body">
+          <div className="ccx-contacts__list" data-testid="companies-list">
+            <div className="ccx-contacts__list-head">
+              <div className="ccx-channels__search">
+                <SearchIcon />
+                <input
+                  placeholder="Search companies"
+                  value={companySearch}
+                  onChange={(e) => setCompanySearch(e.target.value)}
+                  data-testid="companies-search"
+                />
+              </div>
+              <span className="ccx-contacts__count" data-testid="companies-count">{companies.length}</span>
+            </div>
+            {companiesLoading && companies.length === 0 ? (
+              <div className="ccx-channels__state" data-testid="companies-loading">Loading companies…</div>
+            ) : companies.length === 0 ? (
+              <div className="ccx-channels__state" data-testid="companies-empty">No companies yet — add one or set a company on a contact.</div>
+            ) : (
+              <div className="ccx-contacts__rows">
+                {companies.map((co) => (
+                  <button
+                    key={co.id}
+                    type="button"
+                    className={`ccx-contacts__row${co.id === selectedCompanyId ? ' is-active' : ''}`}
+                    onClick={() => void openCompanyDetail(co.id)}
+                    data-testid={`companies-row-${co.id}`}
+                  >
+                    <span className="ccx-contacts__avatar" aria-hidden="true">{(co.name || '?').charAt(0).toUpperCase()}</span>
+                    <span className="ccx-contacts__row-body">
+                      <span className="ccx-contacts__row-name">{co.name}</span>
+                      <span className="ccx-contacts__row-sub">
+                        {[co.domain, co.email, co.phone].filter(Boolean).join(' · ') || `${co.contacts} linked contact${co.contacts === 1 ? '' : 's'}`}
+                      </span>
+                    </span>
+                    <span className="ccx-companies__counts">
+                      <span className="ccx-companies__count-pill">{co.staff_count} staff</span>
+                      <span className="ccx-companies__count-pill">{co.customer_count} customer</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+          <div className="ccx-contacts__detail" data-testid="companies-detail">
+            {companyDetailLoading ? (
+              <div className="ccx-channels__state">Loading company…</div>
+            ) : companyDetail ? (
+              <>
+                <div className="ccx-contacts__detail-head">
+                  <span className="ccx-contacts__avatar ccx-contacts__avatar--lg" aria-hidden="true">
+                    {(companyDetail.name || '?').charAt(0).toUpperCase()}
+                  </span>
+                  <div>
+                    <h3 className="ccx-contacts__detail-name">{companyDetail.name}</h3>
+                    <div className="ccx-contacts__detail-sub">
+                      {companyDetail.domain && <span>{companyDetail.domain}</span>}
+                      {companyDetail.website && (
+                        <a href={/^https?:\/\//i.test(companyDetail.website) ? companyDetail.website : `https://${companyDetail.website}`} target="_blank" rel="noreferrer">
+                          {companyDetail.website}
+                        </a>
+                      )}
+                      {companyDetail.email && <span>{companyDetail.email}</span>}
+                      {companyDetail.phone && <span>{companyDetail.phone}</span>}
+                      {companyDetail.industry && <span>{companyDetail.industry}</span>}
+                    </div>
+                  </div>
+                </div>
+
+                {companyDetail.address && <p className="ccx-companies__meta-line">{companyDetail.address}</p>}
+                {companyDetail.notes && <p className="ccx-companies__meta-line">{companyDetail.notes}</p>}
+
+                <div className="ccx-contacts__detail-actions">
+                  <Button
+                    label="Link contact"
+                    variant="primary"
+                    size="sm"
+                    onClick={() => { setCompanyLinkQuery(''); setCompanyLinkRole('customer'); setCompanyLinkOpen(true); }}
+                    data-testid="company-link-contact"
+                  />
+                  <Button label="Edit" variant="ghost" size="sm" onClick={() => openCompanyEdit(companyDetail)} data-testid="companies-edit" />
+                  <Button label="Delete" variant="ghost" size="sm" onClick={() => setCompanyDeleteOpen(true)} data-testid="companies-delete" />
+                </div>
+
+                <div className="ccx-services__card">
+                  <div className="ccx-contacts__app-head">
+                    <h4 className="ccx-services__card-title">Linked staff &amp; customers ({companyContacts.length})</h4>
+                    <span className="ccx-contacts__count" data-testid="company-role-counts">
+                      {companyDetail.staff_count} staff · {companyDetail.customer_count} customers
+                    </span>
+                  </div>
+                  {companyContacts.length === 0 ? (
+                    <div className="ccx-contacts__empty" data-testid="company-contacts-empty">
+                      No people linked yet — link contacts as staff or customers to keep records together.
+                    </div>
+                  ) : (
+                    <div className="ccx-companies__people">
+                      {companyContacts.map((ct) => (
+                        <div key={ct.id} className="ccx-companies__person" data-testid={`company-contact-${ct.id}`}>
+                          <span className="ccx-contacts__avatar" aria-hidden="true">{(ct.name || '?').charAt(0).toUpperCase()}</span>
+                          <div className="ccx-companies__person-body">
+                            <div className="ccx-companies__person-name">
+                              {ct.name}{' '}
+                              <span className={`ccx-companies__role ccx-companies__role--${ct.company_role === 'staff' ? 'staff' : 'customer'}`}>
+                                {ct.company_role === 'staff' ? 'Staff' : 'Customer'}
+                              </span>
+                            </div>
+                            <div className="ccx-contacts__row-sub">
+                              {[ct.title, ct.email, ct.phone].filter(Boolean).join(' · ') || 'No contact details'}
+                              {' · '}{ct.conversations} conversation{ct.conversations === 1 ? '' : 's'}
+                            </div>
+                          </div>
+                          <Button
+                            label="Open"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => { setTab('contacts'); setSearch(''); setSelectedId(ct.id); }}
+                            data-testid={`company-contact-open-${ct.id}`}
+                          />
+                          <Button
+                            label="Unlink"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => void unlinkCompanyContact(ct.id)}
+                            data-testid={`company-contact-unlink-${ct.id}`}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </>
+            ) : (
+              <div className="ccx-contacts__detail-empty" data-testid="companies-detail-empty">
+                Select a company from the list.
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       <Dialog isOpen={createOpen} onOpenChange={setCreateOpen} width={480}>
         <Layout
@@ -517,6 +858,14 @@ export function ContactsPage(_props: ContactsPageProps) {
                 <TextInput autoComplete="off" label="Full name *" value={fName} onChange={setFName} data-testid="contacts-create-name" />
                 <TextInput autoComplete="off" label="Email" value={fEmail} onChange={setFEmail} data-testid="contacts-create-email" />
                 <TextInput autoComplete="off" label="Phone" value={fPhone} onChange={setFPhone} data-testid="contacts-create-phone" />
+                <TextInput autoComplete="off" label="Company" value={fCompany} onChange={setFCompany} placeholder="Company name (creates/links a company record)" data-testid="contacts-create-company" />
+                <label className="ccx-templates__field">
+                  <span className="ccx-templates__field-label">Record type</span>
+                  <select className="ccx-templates__wa-select" value={fCompanyRole} onChange={(e) => setFCompanyRole(e.target.value === 'staff' ? 'staff' : 'customer')} data-testid="contacts-create-role">
+                    <option value="customer">Customer</option>
+                    <option value="staff">Staff</option>
+                  </select>
+                </label>
                 <div className="ccx-channels__cred-actions">
                   <Button label="Cancel" variant="ghost" onClick={() => setCreateOpen(false)} />
                   <Button label="Create contact" variant="primary" isDisabled={saving || !fName.trim()} onClick={() => void createContact()} data-testid="contacts-create-save" />
@@ -537,7 +886,14 @@ export function ContactsPage(_props: ContactsPageProps) {
                 <TextInput autoComplete="off" label="Email" value={fEmail} onChange={setFEmail} data-testid="contacts-edit-email" />
                 <TextInput autoComplete="off" label="Phone" value={fPhone} onChange={setFPhone} data-testid="contacts-edit-phone" />
                 <TextInput autoComplete="off" label="Job title" value={fTitle} onChange={setFTitle} />
-                <TextInput autoComplete="off" label="Company" value={fCompany} onChange={setFCompany} />
+                <TextInput autoComplete="off" label="Company" value={fCompany} onChange={setFCompany} placeholder="Company name (creates/links a company record)" />
+                <label className="ccx-templates__field">
+                  <span className="ccx-templates__field-label">Company record type</span>
+                  <select className="ccx-templates__wa-select" value={fCompanyRole} onChange={(e) => setFCompanyRole(e.target.value === 'staff' ? 'staff' : 'customer')} data-testid="contacts-edit-role">
+                    <option value="customer">Customer</option>
+                    <option value="staff">Staff</option>
+                  </select>
+                </label>
                 <TextInput autoComplete="off" label="Location" value={fLocation} onChange={setFLocation} placeholder="City, Country (or discovered from visitor IP)" />
                 <div className="ccx-channels__cred-actions">
                   <Button label="Cancel" variant="ghost" onClick={() => setEditOpen(false)} />
@@ -596,6 +952,86 @@ export function ContactsPage(_props: ContactsPageProps) {
                 <div className="ccx-channels__cred-actions">
                   <Button label="Cancel" variant="ghost" onClick={() => setDeleteOpen(false)} />
                   <Button label="Delete contact" variant="destructive" isDisabled={saving} onClick={() => void destroy()} data-testid="contacts-delete-confirm" />
+                </div>
+              </div>
+            </LayoutContent>
+          }
+        />
+      </Dialog>
+
+      <Dialog isOpen={companyFormOpen} onOpenChange={setCompanyFormOpen} width={520}>
+        <Layout
+          header={<DialogHeader title={companyEditingId ? 'Edit company' : 'Add company'} onOpenChange={() => setCompanyFormOpen(false)} />}
+          content={
+            <LayoutContent>
+              <div className="ccx-templates__editor">
+                <TextInput autoComplete="off" label="Company name *" value={companyForm.name} onChange={(v) => setCompanyForm((f) => ({ ...f, name: v }))} data-testid="company-form-name" />
+                <div className="ccx-channels__cred-row">
+                  <TextInput autoComplete="off" label="Domain" value={companyForm.domain} onChange={(v) => setCompanyForm((f) => ({ ...f, domain: v }))} placeholder="acme.com" data-testid="company-form-domain" />
+                  <TextInput autoComplete="off" label="Website" value={companyForm.website} onChange={(v) => setCompanyForm((f) => ({ ...f, website: v }))} placeholder="https://acme.com" data-testid="company-form-website" />
+                </div>
+                <div className="ccx-channels__cred-row">
+                  <TextInput autoComplete="off" label="Email" value={companyForm.email} onChange={(v) => setCompanyForm((f) => ({ ...f, email: v }))} data-testid="company-form-email" />
+                  <TextInput autoComplete="off" label="Phone" value={companyForm.phone} onChange={(v) => setCompanyForm((f) => ({ ...f, phone: v }))} data-testid="company-form-phone" />
+                </div>
+                <div className="ccx-channels__cred-row">
+                  <TextInput autoComplete="off" label="Industry" value={companyForm.industry} onChange={(v) => setCompanyForm((f) => ({ ...f, industry: v }))} data-testid="company-form-industry" />
+                  <TextInput autoComplete="off" label="Address" value={companyForm.address} onChange={(v) => setCompanyForm((f) => ({ ...f, address: v }))} data-testid="company-form-address" />
+                </div>
+                <TextArea label="Notes" value={companyForm.notes} onChange={(v) => setCompanyForm((f) => ({ ...f, notes: v }))} rows={3} data-testid="company-form-notes" />
+                <div className="ccx-channels__cred-actions">
+                  <Button label="Cancel" variant="ghost" onClick={() => setCompanyFormOpen(false)} />
+                  <Button label={companyEditingId ? 'Save changes' : 'Create company'} variant="primary" isDisabled={saving || !companyForm.name.trim()} onClick={() => void saveCompany()} data-testid="company-form-save" />
+                </div>
+              </div>
+            </LayoutContent>
+          }
+        />
+      </Dialog>
+
+      <Dialog isOpen={companyLinkOpen} onOpenChange={setCompanyLinkOpen} width={520}>
+        <Layout
+          header={<DialogHeader title="Link a contact to company" onOpenChange={() => setCompanyLinkOpen(false)} />}
+          content={
+            <LayoutContent>
+              <div className="ccx-templates__editor">
+                <p className="ccx-channels__cred-desc">Choose whether this person is staff or a customer at {companyDetail?.name}.</p>
+                <div className="ccx-companies__role-switch" role="group" aria-label="Record type">
+                  <button type="button" className={`ccx-companies__role-btn${companyLinkRole === 'staff' ? ' is-active' : ''}`} aria-pressed={companyLinkRole === 'staff'} onClick={() => setCompanyLinkRole('staff')} data-testid="company-link-role-staff">Staff</button>
+                  <button type="button" className={`ccx-companies__role-btn${companyLinkRole === 'customer' ? ' is-active' : ''}`} aria-pressed={companyLinkRole === 'customer'} onClick={() => setCompanyLinkRole('customer')} data-testid="company-link-role-customer">Customer</button>
+                </div>
+                <TextInput autoComplete="off" label="Search contacts" value={companyLinkQuery} onChange={setCompanyLinkQuery} placeholder="Name, email or phone…" data-testid="company-link-search" />
+                <div className="ccx-contacts__merge-results">
+                  {companyLinkResults.length === 0 && <div className="ccx-contacts__empty">No matching unlinked contacts.</div>}
+                  {companyLinkResults.map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      className="ccx-contacts__merge-row"
+                      onClick={() => void linkCompanyContact(c.id)}
+                      data-testid={`company-link-option-${c.id}`}
+                    >
+                      <span className="ccx-contacts__merge-name">{c.name}</span>
+                      {c.email && <span className="ccx-contacts__merge-email">{c.email}</span>}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </LayoutContent>
+          }
+        />
+      </Dialog>
+
+      <Dialog isOpen={companyDeleteOpen} onOpenChange={setCompanyDeleteOpen}>
+        <Layout
+          header={<DialogHeader title={`Delete ${companyDetail?.name ?? 'company'}?`} onOpenChange={() => setCompanyDeleteOpen(false)} />}
+          content={
+            <LayoutContent>
+              <div className="ccx-channels__dialog-body">
+                <p className="ccx-channels__cred-desc">Contacts stay in the CRM and are simply unlinked from this company.</p>
+                <div className="ccx-channels__cred-actions">
+                  <Button label="Cancel" variant="ghost" onClick={() => setCompanyDeleteOpen(false)} />
+                  <Button label="Delete company" variant="destructive" isDisabled={saving} onClick={() => void deleteCompany()} data-testid="companies-delete-confirm" />
                 </div>
               </div>
             </LayoutContent>

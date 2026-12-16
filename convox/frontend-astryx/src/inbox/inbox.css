@@ -247,19 +247,41 @@
    with 8px gaps. Inbox-native extras kept: status pill, channel, unread. */
 .ccx-thread__head {
   display: flex;
-  align-items: center;
-  gap: 12px;
-  min-height: 52px;
-  padding: 0 24px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  padding: 0;
   border-bottom: 1px solid var(--color-border);
   background: var(--color-background-card);
   flex-shrink: 0;
+  min-width: 0;
+}
+
+.ccx-thread__identity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 52px;
+  padding: 8px 16px;
+}
+
+.ccx-thread__who {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
 .ccx-thread__name {
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 600;
   color: var(--color-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
 }
 
 .ccx-thread__meta {
@@ -267,14 +289,50 @@
   color: var(--color-text-secondary);
   display: flex;
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.ccx-thread__chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--color-background-muted);
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.ccx-thread__chip--unread {
+  background: var(--color-accent-muted);
+  color: var(--color-text-primary);
+  font-weight: 600;
 }
 
 .ccx-thread__actions {
   margin-left: auto;
   display: flex;
-  gap: 8px;
+  gap: 2px;
   align-items: center;
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+}
+
+.ccx-thread__toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 16px 8px;
+  border-top: 1px solid var(--border-subtle, var(--color-border));
+  background: var(--color-background-card);
+}
+
+.ccx-thread__toolbar:empty {
+  display: none;
 }
 
 .ccx-thread__actions .astryx-button[data-variant="ghost"]:hover {
@@ -1178,9 +1236,9 @@
     padding: 12px;
     font-size: 14px;
   }
-  .ccx-thread__head {
+  .ccx-thread__identity {
     flex-wrap: wrap;
-    row-gap: 8px;
+    row-gap: 6px;
   }
 }
 

@@ -9,6 +9,7 @@ import type { Pool } from 'pg';
 import jwt from 'jsonwebtoken';
 import { logger } from '../config/logger';
 import { config } from '../config';
+import { getCsatConfig } from './csat';
 
 export interface WidgetVisitor {
   name?: string;
@@ -207,6 +208,9 @@ export interface WidgetConversationState {
   status: string;
   options: { allowAttachments: boolean; allowScreenShare: boolean };
   videoMeetingId: string | null;
+  csatAvailable?: boolean;
+  csatSubmitted?: boolean;
+  csatMessage?: string;
   messages: WidgetPollMessage[];
 }
 
@@ -215,8 +219,8 @@ export async function getWidgetConversationState(
   pg: Pool,
   payload: VisitorTokenPayload,
 ): Promise<WidgetConversationState | null> {
-  const conv = await pg.query<{ id: string; status: string; metadata: Record<string, unknown> | null }>(
-    `SELECT c.id, c.status, c.metadata
+  const conv = await pg.query<{ id: string; status: string; metadata: Record<string, unknown> | null; workspace_id: string | null }>(
+    `SELECT c.id, c.status, c.metadata, c.workspace_id
      FROM conversations c JOIN channels ch ON ch.id = c.channel_id
      WHERE c.id = $1 AND ch.platform = 'website' AND ch.platform_metadata->>'widgetKey' = $2
      LIMIT 1`,
@@ -232,25 +236,46 @@ export async function getWidgetConversationState(
   );
   const metaAll = (row.metadata ?? {}) as { widgetOptions?: Record<string, unknown>; videoMeeting?: { meetingId?: unknown } };
   const widgetOptions = metaAll.widgetOptions ?? {};
+  let csatAvailable = false;
+  let csatSubmitted = false;
+  let csatMessage: string | undefined;
+  try {
+    const cfg = await getCsatConfig(pg, row.workspace_id ?? null);
+    csatAvailable = cfg.enabled;
+    csatMessage = cfg.message;
+    const resp = await pg.query<{ id: string }>(
+      'SELECT id FROM csat_responses WHERE conversation_id = $1 LIMIT 1',
+      [payload.cid],
+    );
+    csatSubmitted = Boolean(resp.rows[0]);
+  } catch { /* CSAT state is advisory */ }
   return {
     status: row.status,
     videoMeetingId: typeof metaAll.videoMeeting?.meetingId === 'string' ? metaAll.videoMeeting.meetingId : null,
+    csatAvailable,
+    csatSubmitted,
+    ...(csatMessage ? { csatMessage } : {}),
     options: {
       allowAttachments: widgetOptions.allowAttachments === true,
       allowScreenShare: widgetOptions.allowScreenShare === true,
     },
-    messages: rows.map((m) => {
-      const meta = (m.metadata ?? {}) as { attachments?: Array<{ name?: string; fileType?: string; dataUrl?: string }>; widgetSystem?: unknown };
-      return {
-        id: m.id,
-        // DB outbound = agent = "in" for the visitor; DB inbound = visitor = "out".
-        direction: (m.direction === 'outbound' ? 'in' : 'out') as 'in' | 'out',
-        body: m.body ?? '',
-        at: m.created_at,
-        ...(Array.isArray(meta.attachments) && meta.attachments.length ? { attachments: meta.attachments } : {}),
-        ...(meta.widgetSystem === true ? { system: true } : {}),
-      };
-    }),
+    messages: rows
+      .filter((m) => {
+        const meta = (m.metadata ?? {}) as { csat?: { survey?: unknown } };
+        return meta.csat?.survey !== true;
+      })
+      .map((m) => {
+        const meta = (m.metadata ?? {}) as { attachments?: Array<{ name?: string; fileType?: string; dataUrl?: string }>; widgetSystem?: unknown };
+        return {
+          id: m.id,
+          // DB outbound = agent = "in" for the visitor; DB inbound = visitor = "out".
+          direction: (m.direction === 'outbound' ? 'in' : 'out') as 'in' | 'out',
+          body: m.body ?? '',
+          at: m.created_at,
+          ...(Array.isArray(meta.attachments) && meta.attachments.length ? { attachments: meta.attachments } : {}),
+          ...(meta.widgetSystem === true ? { system: true } : {}),
+        };
+      }),
   };
 }
 

@@ -116,7 +116,7 @@ const WIDGET_PREVIEW_PLACEHOLDER = 'Your website preview — the chat bubble sit
 
 function widgetEmbedSnippetFor(key: string): string {
   const origin = typeof window !== 'undefined' ? window.location.origin : 'https://app.convocx.com';
-  return `<script src="${origin}/widget/widget.js?v=7" defer></script>
+  return `<script src="${origin}/widget/widget.js?v=8" defer></script>
 <script>
   (function () {
     function initWidget() {
@@ -163,7 +163,7 @@ function widgetPreviewDoc(opts: {
     },
   };
   const serialized = JSON.stringify(initCfg).replace(/</g, '\\u003c');
-  return `<!doctype html><html><body style="margin:0;font-family:sans-serif;background:#f3f4f6"><p style="padding:16px;color:#6b7280">${WIDGET_PREVIEW_PLACEHOLDER}</p><script src="${origin}/widget/widget.js?v=7" defer><\/script><script>(function(){var cfg=${serialized};function go(){if(window.ConvoCXWidget)window.ConvoCXWidget.init(cfg);}if(document.readyState!=='loading')go();else document.addEventListener('DOMContentLoaded',go);})();<\/script></body></html>`;
+  return `<!doctype html><html><body style="margin:0;font-family:sans-serif;background:#f3f4f6"><p style="padding:16px;color:#6b7280">${WIDGET_PREVIEW_PLACEHOLDER}</p><script src="${origin}/widget/widget.js?v=8" defer><\/script><script>(function(){var cfg=${serialized};function go(){if(window.ConvoCXWidget)window.ConvoCXWidget.init(cfg);}if(document.readyState!=='loading')go();else document.addEventListener('DOMContentLoaded',go);})();<\/script></body></html>`;
 }
 
 export interface ChannelsPageProps {

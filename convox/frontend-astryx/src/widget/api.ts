@@ -71,6 +71,9 @@ export interface WidgetConversationState {
   status: string;
   options: { allowAttachments: boolean; allowScreenShare: boolean };
   videoMeetingId?: string | null;
+  csatAvailable?: boolean;
+  csatSubmitted?: boolean;
+  csatMessage?: string;
   messages: WidgetPollMessage[];
 }
 

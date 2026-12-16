@@ -278,7 +278,7 @@ export const api = {
     return request('/api/contacts/import', { method: 'POST', body: JSON.stringify({ contacts }) });
   },
 
-  createContact(payload: { name: string; email?: string; phone?: string }): Promise<{ contact: UnifiedContact }> {
+  createContact(payload: { name: string; email?: string; phone?: string; title?: string; company?: string; companyRole?: 'staff' | 'customer'; location?: string }): Promise<{ contact: UnifiedContact }> {
     return request('/api/contacts', { method: 'POST', body: JSON.stringify(payload) });
   },
 
@@ -322,7 +322,8 @@ export const api = {
 
   updateContact(id: string, patch: {
     name?: string; email?: string | null; phone?: string | null;
-    title?: string | null; company?: string | null; location?: string | null; avatarUrl?: string | null;
+    title?: string | null; company?: string | null; companyId?: string | null; companyRole?: 'staff' | 'customer';
+    location?: string | null; avatarUrl?: string | null;
     socialLinks?: { facebook?: string; twitter?: string; linkedin?: string; github?: string; instagram?: string; website?: string };
   }): Promise<{ contact: UnifiedContact }> {
     return request(`/api/contacts/${encodeURIComponent(id)}`, {
@@ -333,6 +334,45 @@ export const api = {
 
   deleteContact(id: string): Promise<{ deleted: boolean }> {
     return request(`/api/contacts/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+
+  // ── CRM companies + linked staff/customer records ───────────────────
+  listCompanies(search?: string): Promise<{ companies: import('./types').Company[] }> {
+    const suffix = search ? `?search=${encodeURIComponent(search)}` : '';
+    return request(`/api/companies${suffix}`);
+  },
+
+  createCompany(payload: {
+    name: string; domain?: string | null; website?: string | null; email?: string | null;
+    phone?: string | null; industry?: string | null; address?: string | null; notes?: string | null;
+  }): Promise<{ company: import('./types').Company }> {
+    return request('/api/companies', { method: 'POST', body: JSON.stringify(payload) });
+  },
+
+  getCompany(id: string): Promise<{ company: import('./types').Company; contacts: import('./types').CompanyContact[] }> {
+    return request(`/api/companies/${encodeURIComponent(id)}`);
+  },
+
+  updateCompany(id: string, patch: Partial<{
+    name: string; domain: string | null; website: string | null; email: string | null;
+    phone: string | null; industry: string | null; address: string | null; notes: string | null;
+  }>): Promise<{ company: import('./types').Company }> {
+    return request(`/api/companies/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) });
+  },
+
+  deleteCompany(id: string): Promise<{ deleted: boolean }> {
+    return request(`/api/companies/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+
+  linkCompanyContact(companyId: string, contactId: string, role: 'staff' | 'customer'): Promise<{ contact: UnifiedContact }> {
+    return request(`/api/companies/${encodeURIComponent(companyId)}/contacts`, {
+      method: 'POST',
+      body: JSON.stringify({ contactId, role }),
+    });
+  },
+
+  unlinkCompanyContact(companyId: string, contactId: string): Promise<{ unlinked: boolean }> {
+    return request(`/api/companies/${encodeURIComponent(companyId)}/contacts/${encodeURIComponent(contactId)}`, { method: 'DELETE' });
   },
 
   listContactNotes(id: string): Promise<{ notes: ContactNote[] }> {

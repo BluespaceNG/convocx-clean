@@ -36,7 +36,7 @@ function conversationPayload(overrides: {
       channels: ['instagram'],
       identities: 1,
       conversations: 1,
-      additional_attributes: { social: overrides.social ?? {} },
+      additional_attributes: { social: overrides.social ?? {}, location: 'Lagos, Lagos, Nigeria', geo: { countryCode: 'NG' } },
     },
     identities: overrides.identities ?? [],
     conversations: [],
@@ -82,5 +82,8 @@ describe('ContactPanel social profile links', () => {
     expect(website.getAttribute('target')).toBe('_blank');
     const instagram = await screen.findByTestId('contact-social-instagram');
     expect(instagram.getAttribute('href')).toBe('https://www.instagram.com/ada');
+    // Geo labels with repeated city/region segments are deduped.
+    expect(screen.getByText(/Lagos, Nigeria/)).toBeTruthy();
+    expect(screen.queryByText(/Lagos, Lagos/)).toBeNull();
   });
 });
