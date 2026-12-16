@@ -40,6 +40,7 @@ function createApp(opts: MockOpts = {}): { app: Express; q: ReturnType<typeof vi
     }
     if (s.includes('SELECT workspace_id FROM accounts')) return { rows: [{ workspace_id: 'ws-9' }] };
     if (s.includes('SELECT id FROM users WHERE id = $1 AND account_id')) return { rows: [{ id: params[0] }] };
+    if (s.includes("FROM roles WHERE key")) return { rows: ['agent', 'workspace_admin'].includes(String(params[0])) ? [{ key: params[0] }] : [] };
     if (s.includes('INSERT INTO workspace_members')) return { rows: [], rowCount: 1 };
     if (s.includes('UPDATE workspace_members')) return { rows: [], rowCount: opts.rowCount ?? 1 };
     if (s.includes('DELETE FROM workspace_members')) return { rows: [], rowCount: opts.rowCount ?? 1 };

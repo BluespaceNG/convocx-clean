@@ -116,7 +116,8 @@ describe('rbac routes', () => {
   describe('PUT /api/rbac/roles/:roleKey/permissions/:permissionKey', () => {
     it('toggles a workspace role permission', async () => {
       const { app, query } = createApp();
-      query.mockResolvedValueOnce({ rows: [{ role_key: 'agent', permission_key: 'inbox.view', enabled: true }] })
+      query.mockResolvedValueOnce({ rows: [{ scope: 'workspace', is_system: true }] })
+        .mockResolvedValueOnce({ rows: [{ role_key: 'agent', permission_key: 'inbox.view', enabled: true }] })
         .mockResolvedValueOnce({ rows: [] });
 
       const res = await request(app)
@@ -125,7 +126,7 @@ describe('rbac routes', () => {
 
       expect(res.status).toBe(200);
       expect(res.body.enabled).toBe(false);
-      expect(query.mock.calls[1][0]).toContain('UPDATE role_permissions');
+      expect(query.mock.calls[2][0]).toContain('UPDATE role_permissions');
     });
 
     it('rejects non-boolean enabled', async () => {
@@ -145,7 +146,8 @@ describe('rbac routes', () => {
     });
 
     it('forbids a workspace admin from toggling platform roles', async () => {
-      const { app } = createApp();
+      const { app, query } = createApp();
+      query.mockResolvedValueOnce({ rows: [{ scope: 'platform', is_system: true }] });
       const res = await request(app)
         .put('/api/rbac/roles/super_admin_s1/permissions/platform.manage')
         .send({ enabled: false });

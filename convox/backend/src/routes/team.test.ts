@@ -117,14 +117,14 @@ describe('POST /api/team/invite - validation', () => {
     expect(res.body.details.some((d: any) => d.field === 'email')).toBe(true);
   });
 
-  it('returns 422 when role is not a valid enum value', async () => {
+  it('returns 422 when role is not a known workspace role', async () => {
+    queryMock.mockResolvedValueOnce({ rows: [] });
     const res = await request(app)
       .post('/api/team/invite')
       .send({ email: 'invitee@test.com', role: 'superadmin' });
 
     expect(res.status).toBe(422);
-    expect(res.body.error).toBe('Validation failed');
-    expect(res.body.details.some((d: any) => d.field === 'role')).toBe(true);
+    expect(String(res.body.error)).toContain('Unknown role');
   });
 });
 

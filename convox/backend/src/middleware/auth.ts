@@ -179,7 +179,7 @@ export function authMiddleware(required: boolean = true) {
 
       let rbac: UserRbac = { role: 'agent', roleLabel: 'Agent', superAdminStage: null, isSuperAdmin: false, canImpersonate: false, permissions: [] };
       try {
-        rbac = await getUserRbac(pg, row.user_id);
+        rbac = await getUserRbac(pg, row.user_id, row.workspace_id ?? null);
       } catch (rbacErr) {
         logger.warn({ err: rbacErr }, 'Failed to load RBAC for user; falling back to agent role');
       }

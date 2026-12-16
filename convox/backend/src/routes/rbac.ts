@@ -15,6 +15,10 @@ import {
   listRolesWithPermissions,
   setRolePermission,
   setSuperAdminStage,
+  createCustomRole,
+  updateCustomRole,
+  deleteCustomRole,
+  roleExists,
   WORKSPACE_ROLES,
   SUPER_ADMIN_ROLES,
 } from '../services/rbac';
@@ -66,17 +70,28 @@ rbacRouter.put(
       return;
     }
 
-    const allKeys = [...WORKSPACE_ROLES, ...SUPER_ADMIN_ROLES];
-    if (!allKeys.includes(roleKey as (typeof allKeys)[number])) {
+    // Any known role (system or custom workspace role) may be toggled.
+    const roleInfo = await pg.query<{ scope: string; is_system: boolean }>(
+      'SELECT scope, is_system FROM roles WHERE key = $1 LIMIT 1',
+      [roleKey],
+    ).catch(() => ({ rows: [] as Array<{ scope: string; is_system: boolean }> }));
+    if (!roleInfo.rows[0]) {
       res.status(400).json({ error: `Unknown role: ${roleKey}` });
       return;
     }
 
     // A non-super workspace admin may only toggle workspace-scope roles.
     const auth = req.auth!;
-    const isPlatformRole = SUPER_ADMIN_ROLES.includes(roleKey as (typeof SUPER_ADMIN_ROLES)[number]);
+    const roleScope = roleInfo.rows[0].scope;
+    const isPlatformRole = roleScope !== 'workspace' || SUPER_ADMIN_ROLES.includes(roleKey as (typeof SUPER_ADMIN_ROLES)[number]);
     if (!auth.isSuperAdmin && isPlatformRole) {
       res.status(403).json({ error: 'Only super admins may manage platform roles' });
+      return;
+    }
+    // A super admin cannot change their own role's permissions — in
+    // particular the `impersonate` capability on the role they hold.
+    if (auth.isSuperAdmin && roleKey === auth.role) {
+      res.status(403).json({ error: 'You cannot change permissions of your own role' });
       return;
     }
 
@@ -89,6 +104,81 @@ rbacRouter.put(
     }
   },
 );
+
+// ── Custom workspace roles (e.g. Team/Department lead or Supervisor) ──────
+const customRoleSchema = z.object({
+  name: z.string().trim().min(2).max(100),
+  description: z.string().max(500).optional().nullable(),
+  permissions: z.array(z.string().max(80)).max(60).optional(),
+  baseRole: z.string().max(50).optional(),
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+rbacRouter.post('/roles', canManageRbac, validate(customRoleSchema), async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+  const pg: Pool = req.app.locals.pg;
+  const auth = req.auth!;
+  const body = req.body as z.infer<typeof customRoleSchema>;
+  // Only super admins define brand-new workspace roles; workspace admins can
+  // toggle permissions of existing roles. (Keeps workspace admins from
+  // minting platform-ish privileges.)
+  if (!auth.isSuperAdmin) {
+    res.status(403).json({ error: 'Only super admins can create custom roles' });
+    return;
+  }
+  try {
+    const role = await createCustomRole(pg, body);
+    logger.info({ actor: auth.userId, roleKey: role.key }, 'Custom workspace role created');
+    res.status(201).json({ role });
+  } catch (err) {
+    logger.error({ err }, 'Failed to create custom role');
+    res.status(500).json({ error: 'Failed to create custom role' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+rbacRouter.put('/roles/:roleKey', canManageRbac, validate(z.object({
+  name: z.string().trim().min(2).max(100).optional(),
+  description: z.string().max(500).nullable().optional(),
+  permissions: z.array(z.string().max(80)).max(60).optional(),
+})), async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+  const pg: Pool = req.app.locals.pg;
+  const auth = req.auth!;
+  if (!auth.isSuperAdmin) {
+    res.status(403).json({ error: 'Only super admins can edit custom roles' });
+    return;
+  }
+  try {
+    const updated = await updateCustomRole(pg, req.params.roleKey, req.body);
+    if (!updated) {
+      res.status(404).json({ error: 'Custom role not found (system roles are edited via permission toggles)' });
+      return;
+    }
+    res.json({ role: updated });
+  } catch (err) {
+    logger.error({ err }, 'Failed to update custom role');
+    res.status(500).json({ error: 'Failed to update custom role' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+rbacRouter.delete('/roles/:roleKey', canManageRbac, async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+  const pg: Pool = req.app.locals.pg;
+  const auth = req.auth!;
+  if (!auth.isSuperAdmin) {
+    res.status(403).json({ error: 'Only super admins can delete custom roles' });
+    return;
+  }
+  try {
+    const result = await deleteCustomRole(pg, req.params.roleKey);
+    if (result === 'not_found') { res.status(404).json({ error: 'Role not found' }); return; }
+    if (result === 'system') { res.status(422).json({ error: 'System roles cannot be deleted' }); return; }
+    logger.info({ actor: auth.userId, roleKey: req.params.roleKey }, 'Custom workspace role deleted');
+    res.json({ deleted: true });
+  } catch (err) {
+    logger.error({ err }, 'Failed to delete custom role');
+    res.status(500).json({ error: 'Failed to delete custom role' });
+  }
+});
 
 // ── Super admin stage management (super admin only) ──────────────
 rbacRouter.get(
@@ -133,6 +223,10 @@ rbacRouter.put(
     const { userId } = req.params;
     const { stage } = req.body as { stage?: number | null };
 
+    if (userId === req.auth!.userId) {
+      res.status(403).json({ error: 'You cannot change your own super admin stage or impersonation ability' });
+      return;
+    }
     if (stage !== null && stage !== 1 && stage !== 2) {
       res.status(422).json({ error: 'stage must be 1, 2, or null (to revoke)' });
       return;

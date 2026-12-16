@@ -22,6 +22,7 @@ import {
   useToast,
 } from '@astryxdesign/core';
 import { api, getToken, setToken } from '../../inbox/api';
+import { useAuth } from '../../inbox/auth';
 import './pages.css';
 
 const SECTIONS = [
@@ -359,6 +360,7 @@ const IMPERSONATION_PREV_KEY = 'convox_prev_token';
 
 function UserDetail({ id, onBack, onOpenWorkspace }: { id: string; onBack: () => void; onOpenWorkspace?: (accountId: string) => void }) {
   const toast = useToast();
+  const { user: currentUser } = useAuth();
   const [data, setData] = useState<Awaited<ReturnType<typeof api.enterpriseUser>> | null>(null);
   const [busyWs, setBusyWs] = useState<string | null>(null);
   const [confirmDeleteUser, setConfirmDeleteUser] = useState(false);
@@ -416,13 +418,15 @@ function UserDetail({ id, onBack, onOpenWorkspace }: { id: string; onBack: () =>
             <h2 className="ccx-templates__wa-title">{user.name}</h2>
             <p className="ccx-channels__cred-desc">{user.email}</p>
           </div>
-          <Button
-            label="Impersonate user"
-            variant="primary"
-            isDisabled={!canImpersonate || busyWs !== null}
-            onClick={() => void impersonate(user.id)}
-            data-testid="enterprise-user-impersonate"
-          />
+          {user.id !== currentUser?.id && (
+            <Button
+              label="Impersonate user"
+              variant="primary"
+              isDisabled={!canImpersonate || busyWs !== null}
+              onClick={() => void impersonate(user.id)}
+              data-testid="enterprise-user-impersonate"
+            />
+          )}
         </div>
         {!canImpersonate && (
           <p className="ccx-channels__cred-desc" data-testid="enterprise-user-impersonate-hint">
@@ -708,8 +712,11 @@ function WorkspaceDrilldown({ id, onBack }: { id: string; onBack: () => void }) 
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [aiGrantDraft, setAiGrantDraft] = useState('');
   const [attachUserId, setAttachUserId] = useState('');
-  const [attachRole, setAttachRole] = useState<'agent' | 'workspace_admin'>('agent');
-  const [memberRoleDraft, setMemberRoleDraft] = useState<Record<string, 'agent' | 'workspace_admin'>>({});
+  const [attachRole, setAttachRole] = useState<string>('agent');
+  const [memberRoleDraft, setMemberRoleDraft] = useState<Record<string, string>>({});
+  const [roleOptions, setRoleOptions] = useState<Array<{ key: string; name: string }>>([
+    { key: 'agent', name: 'Agent' }, { key: 'workspace_admin', name: 'Workspace Admin' },
+  ]);
   const [confirmDeleteWs, setConfirmDeleteWs] = useState(false);
   const [limitsData, setLimitsData] = useState<Awaited<ReturnType<typeof api.enterpriseWorkspaceLimits>> | null>(null);
   const [limitDrafts, setLimitDrafts] = useState<Record<string, string>>({});
@@ -726,6 +733,13 @@ function WorkspaceDrilldown({ id, onBack }: { id: string; onBack: () => void }) 
 
   useEffect(() => {
     void load();
+    void (async () => {
+      try {
+        const { roles } = await api.listRbacRoles();
+        const wsRoles = (roles ?? []).filter((r) => r.scope === 'workspace').map((r) => ({ key: r.key, name: r.name }));
+        if (wsRoles.length > 0) setRoleOptions(wsRoles);
+      } catch { /* defaults */ }
+    })();
   }, [load]);
 
   const loadLimits = useCallback(async () => {
@@ -884,8 +898,8 @@ function WorkspaceDrilldown({ id, onBack }: { id: string; onBack: () => void }) 
                 label="Membership role"
                 isLabelHidden
                 value={attachRole}
-                onChange={(v) => setAttachRole(v as 'agent' | 'workspace_admin')}
-                options={[{ value: 'agent', label: 'Agent' }, { value: 'workspace_admin', label: 'Workspace Admin' }]}
+                onChange={(v) => setAttachRole(v)}
+                options={roleOptions.map((r) => ({ value: r.key, label: r.name }))}
                 size="sm"
                 data-testid="enterprise-ws-attach-role"
               />
@@ -909,8 +923,8 @@ function WorkspaceDrilldown({ id, onBack }: { id: string; onBack: () => void }) 
                               label="Membership role"
                               isLabelHidden
                               value={draft}
-                              onChange={(v) => setMemberRoleDraft((prev) => ({ ...prev, [u.id]: v as 'agent' | 'workspace_admin' }))}
-                              options={[{ value: 'agent', label: 'Agent' }, { value: 'workspace_admin', label: 'Workspace Admin' }]}
+                              onChange={(v) => setMemberRoleDraft((prev) => ({ ...prev, [u.id]: v }))}
+                              options={roleOptions.map((r) => ({ value: r.key, label: r.name }))}
                               size="sm"
                               data-testid={`enterprise-ws-member-role-${u.id}`}
                             />

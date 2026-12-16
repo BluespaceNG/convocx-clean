@@ -22,6 +22,30 @@ import { buildRealtimeKitJoinHtml } from '../widget/joinHtml';
 import { approvedTemplates, buildTemplateComponents, substituteTemplateTokens, templateVarCount } from './whatsappTemplates';
 import type { Conversation, ConversationStatus, Message, TeamMember } from './types';
 
+function summarizeAppEvent(provider: string, eventType: string | null, payload: string | null): string {
+  let details = '';
+  try {
+    const root = payload ? JSON.parse(payload) as Record<string, unknown> : {};
+    const data = (root.data && typeof root.data === 'object' ? root.data : {}) as Record<string, unknown>;
+    const object = (data.object && typeof data.object === 'object' ? data.object : data) as Record<string, unknown>;
+    const amountRaw = object.amount_total ?? object.amount ?? object.total ?? data.amount ?? root.amount ?? root.total;
+    const amount = typeof amountRaw === 'number' ? amountRaw / (object.amount_total !== undefined ? 100 : 1) : null;
+    const currency = String(object.currency ?? data.currency ?? root.currency ?? '').toUpperCase();
+    const orderName = object.name ?? object.order_number ?? object.number ?? object.reference ?? data.reference ?? root.reference ?? object.id ?? data.id;
+    const email = (object.customer_details as { email?: string } | undefined)?.email
+      ?? (object.billing as { email?: string } | undefined)?.email
+      ?? (object.customer as { email?: string } | undefined)?.email
+      ?? object.email;
+    const parts: string[] = [];
+    if (amount !== null && Number.isFinite(amount)) parts.push(`${currency ? currency + ' ' : ''}${amount.toLocaleString()}`);
+    if (orderName) parts.push(`#${String(orderName).slice(0, 24)}`);
+    if (email) parts.push(String(email));
+    details = parts.join(' · ');
+  } catch { /* raw payload unparseable */ }
+  const label = eventType || 'event';
+  return `${provider} · ${label}${details ? ` · ${details}` : ''}`;
+}
+
 function senderOf(m: Message): 'user' | 'assistant' {
   return m.direction === 'outbound' ? 'user' : 'assistant';
 }
@@ -126,6 +150,32 @@ export function ConversationThread({ conversation, messages, loading, sending, o
   const [aiSettingsOpen, setAiSettingsOpen] = useState(false);
   const [attachments, setAttachments] = useState<Array<{ filename: string; contentType: string; dataBase64: string; fileType: string; dataUrl: string }>>([]);
   const [widgetOptions, setWidgetOptions] = useState({ allowAttachments: false, allowScreenShare: false });
+  const [appEvents, setAppEvents] = useState<Array<{ id: string; provider: string; event_type: string | null; payload: string | null; created_at: string }>>([]);
+  const [businessOpen, setBusinessOpen] = useState(false);
+  const [businessLoading, setBusinessLoading] = useState(false);
+
+  const loadAppEvents = useCallback(async () => {
+    if (!conversation?.id) return;
+    setBusinessLoading(true);
+    try {
+      const res = await api.conversationIntegrationEvents(conversation.id);
+      setAppEvents(res.events ?? []);
+    } catch {
+      setAppEvents([]);
+    } finally {
+      setBusinessLoading(false);
+    }
+  }, [conversation?.id]);
+
+  useEffect(() => {
+    setAppEvents([]);
+    setBusinessOpen(false);
+    void loadAppEvents();
+    // Refresh while the conversation stays open so newly paid/placed orders
+    // appear during the session (in addition to the manual refresh button).
+    const timer = setInterval(() => { if (document.visibilityState === 'visible') void loadAppEvents(); }, 15000);
+    return () => clearInterval(timer);
+  }, [loadAppEvents]);
   const [videoJoin, setVideoJoin] = useState<{ meetingId: string; authToken: string } | null>(null);
   const [videoBusy, setVideoBusy] = useState(false);
 
@@ -530,6 +580,14 @@ export function ConversationThread({ conversation, messages, loading, sending, o
           </div>
         </div>
         <div className="ccx-thread__actions">
+          <Button
+            label={`Business context${appEvents.length ? ` (${appEvents.length})` : ''}`}
+            variant={appEvents.length ? 'primary' : 'ghost'}
+            size="sm"
+            icon={uiIcon('building', 15)}
+            onClick={() => { setBusinessOpen(true); void loadAppEvents(); }}
+            data-testid="thread-business-context"
+          />
           {conversation?.channel_platform === 'website' && (
             <>
               <Button
@@ -629,6 +687,54 @@ export function ConversationThread({ conversation, messages, loading, sending, o
         </div>
       </div>
 
+      {appEvents.length > 0 && (
+        <button
+          type="button"
+          className="ccx-thread__context-strip"
+          onClick={() => { setBusinessOpen(true); void loadAppEvents(); }}
+          data-testid="thread-business-strip"
+          style={{
+            display: 'flex', alignItems: 'center', gap: 8, width: '100%', textAlign: 'left',
+            border: 'none', borderBottom: '1px solid var(--color-border-default, #e5e7eb)',
+            background: 'var(--color-background-subtle, #f7f7fb)', padding: '6px 14px', cursor: 'pointer',
+            fontSize: 12,
+          }}
+        >
+          <span style={{ fontWeight: 700 }}>App activity</span>
+          <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {summarizeAppEvent(appEvents[0].provider, appEvents[0].event_type, appEvents[0].payload)}
+          </span>
+          <span>{new Date(appEvents[0].created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+        </button>
+      )}
+      {businessOpen && (
+        <div style={{ position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(0,0,0,0.45)', display: 'flex', justifyContent: 'flex-end' }} data-testid="thread-business-panel">
+          <div style={{ width: 'min(400px, 94vw)', height: '100%', background: 'var(--color-background-body, #fff)', padding: 16, overflowY: 'auto', boxShadow: '-8px 0 24px rgba(0,0,0,0.18)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+              <strong>Business context — orders & payments</strong>
+              <span>
+                <Button label="Refresh" variant="ghost" size="sm" onClick={() => void loadAppEvents()} data-testid="thread-business-refresh" />
+                <Button label="Close" variant="ghost" size="sm" onClick={() => setBusinessOpen(false)} data-testid="thread-business-close" />
+              </span>
+            </div>
+            <p className="ccx-channels__cred-desc">
+              Live app events automatically matched to this customer by email/phone across Shopify, WooCommerce, Paystack, Stripe and other connected apps.
+            </p>
+            {businessLoading && appEvents.length === 0 ? (
+              <div className="ccx-channels__state">Loading app activity…</div>
+            ) : appEvents.length === 0 ? (
+              <div className="ccx-channels__state" data-testid="thread-business-empty">No orders or payments linked to this customer yet.</div>
+            ) : (
+              appEvents.map((ev) => (
+                <div key={ev.id} className="ccx-notifications__row" data-testid="thread-business-event" style={{ display: 'block', padding: '8px 10px', marginBottom: 6, border: '1px solid var(--color-border-default, #e5e7eb)', borderRadius: 8 }}>
+                  <div style={{ fontWeight: 600, fontSize: 13 }}>{summarizeAppEvent(ev.provider, ev.event_type, ev.payload)}</div>
+                  <div className="ccx-channels__cred-desc">{new Date(ev.created_at).toLocaleString()}</div>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
       {summaryOpen && (
         <div className="ccx-thread__summary" data-testid="thread-summary-panel">
           <div className="ccx-thread__summary-head">

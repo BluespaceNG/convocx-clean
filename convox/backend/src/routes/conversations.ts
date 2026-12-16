@@ -222,6 +222,40 @@ conversationsRouter.post('/bulk-status', async (req: AuthenticatedRequest, res: 
   }
 });
 
+// GET /:id/integration-events — business app events (orders/payments) matched
+// to this conversation's unified contact (Shopify/WooCommerce/Paystack/
+// Stripe/...). Feeds the in-thread "Business context" panel.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+conversationsRouter.get('/:id/integration-events', async (req: AuthenticatedRequest, res: Response) => {
+  const pg = req.db ?? (req.app.locals.pg as Pool);
+  try {
+    const { resolveContactForConversation } = await import('../services/contacts');
+    const contact = await resolveContactForConversation(
+      pg as unknown as Pool, req.auth!.accountId, req.auth!.workspaceId ?? null, req.params.id,
+    );
+    if (!contact) {
+      res.status(404).json({ error: 'Conversation not found' });
+      return;
+    }
+    const { rows } = await pg.query<{
+      id: string; provider: string; event_type: string | null; payload: string | null; created_at: string;
+    }>(
+      `SELECT id, provider, event_type, payload, created_at
+       FROM integration_events
+       WHERE account_id = $1 AND contact_id = $2
+       ORDER BY created_at DESC LIMIT 30`,
+      [req.auth!.accountId, contact.id],
+    );
+    res.json({
+      contact: { id: contact.id, name: contact.name, email: contact.email, phone: contact.phone },
+      events: rows,
+    });
+  } catch (err) {
+    logger.error({ err }, 'Failed to load conversation integration events');
+    res.status(500).json({ error: 'Failed to load app activity' });
+  }
+});
+
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 conversationsRouter.get('/:id', async (req: AuthenticatedRequest, res: Response) => {
   try {

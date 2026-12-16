@@ -211,6 +211,7 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
   const [saving, setSaving] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [webhookOnly, setWebhookOnly] = useState(false);
+  const [webhookUrls, setWebhookUrls] = useState<Record<string, string>>({});
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -255,6 +256,13 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
     setAdvancedOpen(false);
     setWebhookOnly(false);
     setEvents([]);
+    if (def.webhook) {
+      // Provision/fetch this workspace's real webhook URL immediately so no
+      // "<token after connecting>" placeholder is ever shown.
+      void api.integrationWebhookUrl(def.id)
+        .then(({ webhookUrl }) => setWebhookUrls((prev) => ({ ...prev, [def.id]: webhookUrl })))
+        .catch(() => { /* plan gate / offline — placeholder fallback */ });
+    }
     try {
       const { events: rows } = await api.integrationEvents(def.id);
       setEvents(rows ?? []);
@@ -365,7 +373,9 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
 
   const webhookDisplay = (def: IntegrationDef): string => {
     const conn = connectionOf(def.id);
-    return conn?.webhookUrl ?? `${window.location.origin}/api/webhooks/integrations/${def.id}/<your-workspace-token after connecting>`;
+    return conn?.webhookUrl
+      ?? webhookUrls[def.id]
+      ?? `${window.location.origin}/api/webhooks/integrations/${def.id}/<unavailable — check your plan or retry>`;
   };
 
   // ── Dialog behaviour derived from provider + admin platform config ──────

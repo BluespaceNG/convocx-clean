@@ -700,8 +700,11 @@ enterpriseRouter.post('/workspaces/:id/users', async (req: AuthenticatedRequest,
     res.status(422).json({ error: 'userId is required' });
     return;
   }
-  if (!['agent', 'workspace_admin'].includes(roleKey)) {
-    res.status(422).json({ error: 'roleKey must be agent or workspace_admin' });
+  const roleCheck = await pg.query<{ key: string }>(
+    "SELECT key FROM roles WHERE key = $1 AND scope = 'workspace' LIMIT 1", [roleKey],
+  );
+  if (roleCheck.rows.length === 0) {
+    res.status(422).json({ error: `Unknown workspace role: ${roleKey}` });
     return;
   }
   try {
@@ -744,8 +747,15 @@ enterpriseRouter.post('/workspaces/:id/users', async (req: AuthenticatedRequest,
 enterpriseRouter.put('/workspaces/:id/users', async (req: AuthenticatedRequest, res: Response) => {
   const pg = req.app.locals.pg as Pool;
   const { userId, roleKey } = req.body as { userId?: string; roleKey?: string };
-  if (!userId || !roleKey || !['agent', 'workspace_admin'].includes(roleKey)) {
-    res.status(422).json({ error: 'userId and a valid roleKey are required' });
+  if (!userId || !roleKey) {
+    res.status(422).json({ error: 'userId and roleKey are required' });
+    return;
+  }
+  const roleCheck = await pg.query<{ key: string }>(
+    "SELECT key FROM roles WHERE key = $1 AND scope = 'workspace' LIMIT 1", [roleKey],
+  );
+  if (roleCheck.rows.length === 0) {
+    res.status(422).json({ error: `Unknown workspace role: ${roleKey}` });
     return;
   }
   try {

@@ -282,6 +282,13 @@ export const api = {
     return request('/api/contacts/duplicates');
   },
 
+  conversationIntegrationEvents(id: string): Promise<{
+    contact?: { id: string; name: string; email: string | null; phone: string | null };
+    events: Array<{ id: string; provider: string; event_type: string | null; payload: string | null; created_at: string }>;
+  }> {
+    return request(`/api/conversations/${encodeURIComponent(id)}/integration-events`);
+  },
+
   contactForConversation(id: string): Promise<{
     contact: UnifiedContact;
     identities: ContactIdentity[];
@@ -993,6 +1000,10 @@ export const api = {
     return request(`/api/integrations/${encodeURIComponent(provider)}/events`);
   },
 
+  integrationWebhookUrl(provider: string): Promise<{ webhookUrl: string }> {
+    return request(`/api/integrations/${encodeURIComponent(provider)}/webhook`);
+  },
+
   // ── Workspace settings (Brand Voice, AI behaviour) ──────────────────────
   workspaceSettings(): Promise<Record<string, unknown>> {
     return request('/api/settings/workspace');
@@ -1108,14 +1119,14 @@ export const api = {
     return request(`/api/enterprise/workspaces/${encodeURIComponent(id)}/end-trial`, { method: 'POST', body: '{}' });
   },
 
-  enterpriseAttachWorkspaceUser(id: string, userId: string, roleKey: 'agent' | 'workspace_admin'): Promise<{ membership: { userId: string; roleKey: string } }> {
+  enterpriseAttachWorkspaceUser(id: string, userId: string, roleKey: string): Promise<{ membership: { userId: string; roleKey: string } }> {
     return request(`/api/enterprise/workspaces/${encodeURIComponent(id)}/users`, {
       method: 'POST',
       body: JSON.stringify({ userId, roleKey }),
     });
   },
 
-  enterpriseUpdateWorkspaceUserRole(id: string, userId: string, roleKey: 'agent' | 'workspace_admin'): Promise<{ membership: { userId: string; roleKey: string } }> {
+  enterpriseUpdateWorkspaceUserRole(id: string, userId: string, roleKey: string): Promise<{ membership: { userId: string; roleKey: string } }> {
     return request(`/api/enterprise/workspaces/${encodeURIComponent(id)}/users`, {
       method: 'PUT',
       body: JSON.stringify({ userId, roleKey }),
@@ -1186,6 +1197,18 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ enabled }),
     });
+  },
+
+  createRbacRole(payload: { name: string; description?: string; permissions?: string[]; baseRole?: string }): Promise<{ role: { key: string; name: string } }> {
+    return request('/api/rbac/roles', { method: 'POST', body: JSON.stringify(payload) });
+  },
+
+  updateRbacRole(roleKey: string, payload: { name?: string; description?: string | null; permissions?: string[] }): Promise<{ role: { key: string; name: string } }> {
+    return request(`/api/rbac/roles/${encodeURIComponent(roleKey)}`, { method: 'PUT', body: JSON.stringify(payload) });
+  },
+
+  deleteRbacRole(roleKey: string): Promise<{ deleted: boolean }> {
+    return request(`/api/rbac/roles/${encodeURIComponent(roleKey)}`, { method: 'DELETE' });
   },
 
   enterpriseCreateReceipt(payload: { invoiceNumber: string; accountId?: string; planLabel?: string; amount: number; tax?: number; currency?: string; billingDate?: string }): Promise<{ receipt: { id: string } }> {

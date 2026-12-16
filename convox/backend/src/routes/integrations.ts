@@ -136,7 +136,7 @@ integrationsRouter.get('/', async (req: AuthenticatedRequest, res: Response) => 
   try {
     const [{ rows }, shopifyCfg, slackCfg, wpCfg, zohoCfg, translateCfg, stripeCfg, openaiCfg] = await Promise.all([
       pg.query<ConnectionRow>(
-        'SELECT * FROM workspace_integrations WHERE account_id = $1 ORDER BY provider',
+        "SELECT * FROM workspace_integrations WHERE account_id = $1 AND status = 'connected' ORDER BY provider",
         [req.auth!.accountId],
       ),
       getPlatformIntegrationConfig(pg, 'shopify'),
@@ -295,6 +295,42 @@ integrationsRouter.delete('/:provider', async (req: AuthenticatedRequest, res: R
   } catch (err) {
     logger.error({ err }, 'Integration disconnect failed');
     res.status(500).json({ error: 'Failed to disconnect integration' });
+  }
+});
+
+// GET /:provider/webhook — ensure a stable per-workspace webhook token
+// exists for this provider and return the real URL (shown before connecting,
+// so users never see a placeholder). The row stays 'pending' until Connect;
+// inbound webhooks are ignored until status = 'connected'.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+integrationsRouter.get('/:provider/webhook', async (req: AuthenticatedRequest, res: Response) => {
+  if (!adminGate(req, res)) return;
+  if (!(await planAllowsIntegrations(req, res))) return;
+  const provider = String(req.params.provider);
+  if (!(INTEGRATION_PROVIDERS as readonly string[]).includes(provider)) {
+    res.status(404).json({ error: `Unknown integration provider '${provider}'` });
+    return;
+  }
+  const pg = req.app.locals.pg as Pool;
+  try {
+    await pg.query(
+      `INSERT INTO workspace_integrations (account_id, workspace_id, provider, status, credentials, config, connected_by)
+       VALUES ($1, $2, $3, 'pending', '{}'::jsonb, '{}'::jsonb, $4)
+       ON CONFLICT (account_id, provider) DO NOTHING`,
+      [req.auth!.accountId, req.auth!.workspaceId ?? null, provider, req.auth!.userId],
+    );
+    const { rows } = await pg.query<{ webhook_token: string }>(
+      'SELECT webhook_token FROM workspace_integrations WHERE account_id = $1 AND provider = $2 LIMIT 1',
+      [req.auth!.accountId, provider],
+    );
+    if (!rows[0]) {
+      res.status(500).json({ error: 'Could not provision webhook endpoint' });
+      return;
+    }
+    res.json({ webhookUrl: webhookUrlFor(req, provider, rows[0].webhook_token) });
+  } catch (err) {
+    logger.error({ err, provider }, 'Failed to provision webhook URL');
+    res.status(500).json({ error: 'Failed to provision webhook URL' });
   }
 });
 
