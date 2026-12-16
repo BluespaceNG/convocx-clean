@@ -8,11 +8,13 @@ import type { Pool } from 'pg';
 import type { RedisClientType } from 'redis';
 import { logger } from '../config/logger';
 import { evaluateAutomation } from './automation';
+import { notifyNewInboundMessage } from './push';
 import { maybeAutoReply } from './autoReply';
 import { config } from '../config';
 import { verifyMetaWebhookSignature, metaGraphUrl } from './metaGraph';
 import { decryptCredentials } from '../utils/crypto';
 import { storeAttachmentBestEffort, kindForContentType } from './objectStore';
+import { instagramLoginApiVersion } from './instagramLogin';
 
 export interface MetaMessagingEvent {
   kind: 'message';
@@ -192,6 +194,10 @@ export async function findMetaChannel(
      FROM channels
      WHERE is_active = true AND platform IN ('facebook', 'instagram')`,
   );
+  // Prefer an exact pageId credential match (Messenger Page, or a
+  // standalone Instagram Login channel whose pageId IS the IG professional
+  // account id), then fall back to an Instagram account linked to a Page.
+  let igFallback: MetaChannelRow | null = null;
   for (const row of rows) {
     let creds: Record<string, unknown>;
     try {
@@ -201,9 +207,10 @@ export async function findMetaChannel(
     }
     const credPageId = typeof creds.pageId === 'string' ? creds.pageId : null;
     const igId = typeof creds.instagramPageId === 'string' ? creds.instagramPageId : null;
-    if (credPageId === pageId || igId === pageId) return row;
+    if (credPageId === pageId) return row;
+    if (igId === pageId && !igFallback) igFallback = row;
   }
-  return null;
+  return igFallback;
 }
 
 export interface MetaIngestResult {
@@ -363,6 +370,7 @@ export async function ingestMetaEvent(
     conversationId, accountId: channel.account_id, workspaceId: channel.workspace_id,
     channelId: channel.id, body: event.text,
   }).catch(() => undefined);
+  void notifyNewInboundMessage(pg, { conversationId, accountId: channel.account_id, workspaceId: channel.workspace_id, senderName: event.senderId, snippet: event.text }).catch(() => undefined);
   void maybeAutoReply(pg, undefined, { conversationId, accountId: channel.account_id, workspaceId: channel.workspace_id, channelId: channel.id }).catch(() => undefined);
 
   // Facebook only: fetch the human name for the PSID (Chatwoot parity — no
@@ -485,7 +493,12 @@ export async function enrichSenderProfile(
     [channel.id, convoExternalId],
   );
   if (convo.rows[0]) {
-    const participant = { ...(convo.rows[0].participant_data ?? {}), name, source: 'page' };
+    const participant = {
+      ...(convo.rows[0].participant_data ?? {}),
+      name,
+      source: 'page',
+      ...(profile.profile_pic ? { avatarUrl: profile.profile_pic, avatar: profile.profile_pic } : {}),
+    };
     await pg.query(
       'UPDATE conversations SET participant_data = $2 WHERE id = $1',
       [convo.rows[0].id, participant],
@@ -499,13 +512,21 @@ export async function enrichSenderProfile(
   }
   // Contact card: name + avatar (matched by the identity's source_id).
   await pg.query(
-    `UPDATE contacts SET name = $2,
-       avatar_url = COALESCE(avatar_url, $3), updated_at = NOW()
+    `UPDATE contacts SET name = $2, updated_at = NOW()
      WHERE id IN (
        SELECT ci.contact_id FROM contact_identities ci WHERE ci.source_id = $1
      ) AND (name IS NULL OR name = '' OR name = $1)`,
-    [event.senderId, name, profile.profile_pic ?? null],
+    [event.senderId, name],
   );
+  if (profile.profile_pic) {
+    await pg.query(
+      `UPDATE contacts SET avatar_url = COALESCE(avatar_url, $2), updated_at = NOW()
+       WHERE id IN (
+         SELECT ci.contact_id FROM contact_identities ci WHERE ci.source_id = $1
+       )`,
+      [event.senderId, profile.profile_pic],
+    );
+  }
 }
 
 /** Best-effort Instagram sender enrichment: fetch username/name/avatar for
@@ -519,18 +540,24 @@ export async function enrichInstagramSender(
   event: MetaMessagingEvent,
 ): Promise<void> {
   let pageToken: string | undefined;
+  let standalone = false;
   try {
     const decrypted = decryptCredentials(channel.credentials ?? {}) as Record<string, unknown>;
-    pageToken = typeof decrypted.pageAccessToken === 'string' ? decrypted.pageAccessToken : undefined;
+    pageToken = typeof decrypted.pageAccessToken === 'string'
+      ? decrypted.pageAccessToken
+      : (typeof decrypted.accessToken === 'string' ? decrypted.accessToken : undefined);
+    standalone = decrypted.instagramLogin === 'true' || decrypted.connectionMethod === 'instagram_login';
   } catch {
     return;
   }
   if (!pageToken) return;
-  const url = metaGraphUrl(config.meta.apiVersion, `/${event.senderId}`, {
-    fields: 'username,name,profile_picture_url',
-    access_token: pageToken,
-  });
-  const res = await fetch(url).catch(() => null);
+  const url = standalone
+    ? `https://graph.instagram.com/${instagramLoginApiVersion()}/${encodeURIComponent(event.senderId)}?fields=username,name,profile_picture_url`
+    : metaGraphUrl(config.meta.apiVersion, `/${event.senderId}`, {
+        fields: 'username,name,profile_picture_url',
+        access_token: pageToken,
+      });
+  const res = await fetch(url, standalone ? { headers: { Authorization: `Bearer ${pageToken}` } } : undefined).catch(() => null);
   if (!res || !res.ok) return;
   const profile = (await res.json().catch(() => null)) as
     | { username?: string; name?: string; profile_picture_url?: string }
@@ -548,6 +575,7 @@ export async function enrichInstagramSender(
       username: profile.username,
       name: profile.name || profile.username,
       source: 'instagram',
+      ...(profile.profile_picture_url ? { avatarUrl: profile.profile_picture_url, avatar: profile.profile_picture_url } : {}),
     };
     await pg.query(
       'UPDATE conversations SET participant_data = $2 WHERE id = $1',
@@ -563,12 +591,21 @@ export async function enrichInstagramSender(
   await pg.query(
     `UPDATE contacts SET
        name = CASE WHEN name IS NULL OR name = '' OR name = $1 THEN $2 ELSE name END,
-       avatar_url = COALESCE(avatar_url, $3), updated_at = NOW()
+       updated_at = NOW()
      WHERE id IN (
        SELECT ci.contact_id FROM contact_identities ci WHERE ci.source_id = $1
      )`,
-    [event.senderId, profile.name || profile.username, profile.profile_picture_url ?? null],
+    [event.senderId, profile.name || profile.username],
   );
+  if (profile.profile_picture_url) {
+    await pg.query(
+      `UPDATE contacts SET avatar_url = COALESCE(avatar_url, $2), updated_at = NOW()
+       WHERE id IN (
+         SELECT ci.contact_id FROM contact_identities ci WHERE ci.source_id = $1
+       )`,
+      [event.senderId, profile.profile_picture_url],
+    );
+  }
 }
 
 function guessContentType(metaType: string): string {

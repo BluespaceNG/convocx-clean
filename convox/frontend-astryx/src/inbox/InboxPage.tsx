@@ -27,6 +27,20 @@ export function InboxPage({ mode }: InboxPageProps) {
 
   const { selectedId, selectedConversation } = inbox;
   const [privateNote, setPrivateNote] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+
+  const toggleSelectId = useCallback((id: string) => {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  }, []);
+  const selectAllIds = useCallback((ids: string[]) => {
+    setSelectedIds(ids);
+  }, []);
+  const clearSelection = useCallback(() => setSelectedIds([]), []);
+  const runSelectedBulk = useCallback(async (action: 'read' | 'resolved' | 'open' | 'archive' | 'unarchive') => {
+    if (selectedIds.length === 0) return;
+    await inbox.bulkSelectedStatus(action, selectedIds);
+    setSelectedIds([]);
+  }, [inbox, selectedIds]);
 
   const focusSearch = useCallback(() => {
     document.querySelector<HTMLInputElement>('[data-testid="inbox-queue"] input[type="text"]')?.focus();
@@ -160,6 +174,11 @@ export function InboxPage({ mode }: InboxPageProps) {
           loadingMore={inbox.loadingMore}
           onBulkStatus={(action) => { void inbox.bulkStatus(action); }}
           labels={inbox.labels}
+          selectedIds={selectedIds}
+          onToggleSelect={toggleSelectId}
+          onSelectAll={selectAllIds}
+          onClearSelection={clearSelection}
+          onBulkSelected={(action) => { void runSelectedBulk(action); }}
         />
 
         <button

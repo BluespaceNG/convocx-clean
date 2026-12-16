@@ -9,6 +9,7 @@ import { Button, TextArea, TextInput, useToast } from '@astryxdesign/core';
 import { AvatarCircle } from '../brand/AvatarCircle';
 import { api } from './api';
 import { platformIcon } from '../brand/platformIcons';
+import { platformLabel } from './platformLabels';
 import { uiIcon } from '../brand/uiIcons';
 import type { ContactDetail, Macro } from './types';
 
@@ -27,6 +28,34 @@ function normalizeSocial(value: string, base: string): string {
   return `https://${base}/${v.replace(/^@/, '')}`;
 }
 
+/** Website field accepts a bare domain/path and stores a clickable URL. */
+function normalizeWebsite(value: string): string {
+  const v = value.trim();
+  if (!v) return '';
+  return /^https?:\/\//i.test(v) ? v : `https://${v}`;
+}
+
+const COUNTRY_NAME_CODES: Record<string, string> = {
+  nigeria: 'NG', ghana: 'GH', kenya: 'KE', 'south africa': 'ZA', egypt: 'EG', morocco: 'MA', algeria: 'DZ',
+  'united kingdom': 'GB', 'united states': 'US', canada: 'CA', germany: 'DE', france: 'FR', netherlands: 'NL',
+  india: 'IN', china: 'CN', 'united arab emirates': 'AE', 'saudi arabia': 'SA', pakistan: 'PK', bangladesh: 'BD',
+  philippines: 'PH', indonesia: 'ID', brazil: 'BR', australia: 'AU', ireland: 'IE', italy: 'IT', spain: 'ES',
+  portugal: 'PT', sweden: 'SE', norway: 'NO', denmark: 'DK', finland: 'FI', poland: 'PL', turkiye: 'TR', turkey: 'TR',
+  'south korea': 'KR', japan: 'JP', ethiopia: 'ET', tanzania: 'TZ', uganda: 'UG', cameroon: 'CM', senegal: 'SN',
+  'ivory coast': 'CI', 'cote d ivoire': 'CI',
+};
+
+/** Flag emoji from an ISO country code, or from a trailing country name in a free-text location. */
+export function countryFlag(countryCode: string | null | undefined, location?: string | null): string {
+  let cc: string | undefined = countryCode?.toUpperCase();
+  if (!cc && location) {
+    const last = location.split(',').pop()?.trim().toLowerCase();
+    if (last) cc = COUNTRY_NAME_CODES[last];
+  }
+  if (!cc || !/^[A-Z]{2}$/.test(cc)) return '';
+  return cc.split('').map((c) => String.fromCodePoint(127397 + c.charCodeAt(0))).join('');
+}
+
 export function ContactPanel({ conversationId, onGoConversation }: ContactPanelProps) {
   const toast = useToast();
   const [detail, setDetail] = useState<ContactDetail | null>(null);
@@ -41,7 +70,7 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
   const [editTitle, setEditTitle] = useState('');
   const [editCompany, setEditCompany] = useState('');
   const [editLocation, setEditLocation] = useState('');
-  const [editSocial, setEditSocial] = useState({ facebook: '', twitter: '', linkedin: '', github: '', instagram: '' });
+  const [editSocial, setEditSocial] = useState({ facebook: '', twitter: '', linkedin: '', github: '', instagram: '', website: '' });
   const [linkQuery, setLinkQuery] = useState('');
   const [linkResults, setLinkResults] = useState<Array<{ id: string; name: string; email?: string | null }>>([]);
   const [linkSearching, setLinkSearching] = useState(false);
@@ -66,12 +95,17 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
     try {
       const res = await api.contactForConversation(conversationId);
       const attrs = ((res.contact as unknown as { additional_attributes?: Record<string, unknown> }).additional_attributes ?? {}) as Record<string, unknown>;
-      const social = (attrs.social ?? {}) as { facebook?: string; twitter?: string; linkedin?: string; github?: string; instagram?: string };
+      const socialRaw = (attrs.social ?? {}) as { facebook?: string; twitter?: string; linkedin?: string; github?: string; instagram?: string; website?: string };
+      const social = {
+        ...socialRaw,
+        website: socialRaw.website || (typeof attrs.website === 'string' ? attrs.website : '') || '',
+      };
       setDetail({
         ...res.contact,
         title: (attrs.title as string | undefined) ?? null,
         company: (attrs.company as string | undefined) ?? null,
         location: ((res.contact as unknown as { location?: string | null }).location ?? (attrs.location as string | undefined)) ?? null,
+        geoCountryCode: ((attrs.geo as { countryCode?: string } | undefined)?.countryCode ?? null) as string | null,
         social,
         identities: res.identities,
         conversations: res.conversations,
@@ -104,6 +138,7 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
         linkedin: bare(social.linkedin) || fromIdentity('linkedin'),
         github: bare(social.github) || fromIdentity('github'),
         instagram: bare(social.instagram) || fromIdentity('instagram'),
+        website: social.website || '',
       });
     } catch {
       setDetail(null);
@@ -143,11 +178,12 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
         socialLinks: {
           facebook: (/^\d+$/.test(editSocial.facebook.trim())
             ? `https://www.facebook.com/profile.php?id=${editSocial.facebook.trim()}`
-            : normalizeSocial(editSocial.facebook, 'facebook.com')) || undefined,
-          twitter: normalizeSocial(editSocial.twitter, 'x.com') || undefined,
-          linkedin: normalizeSocial(editSocial.linkedin, 'linkedin.com/in') || undefined,
-          github: normalizeSocial(editSocial.github, 'github.com') || undefined,
-          instagram: normalizeSocial(editSocial.instagram, 'instagram.com') || undefined,
+            : normalizeSocial(editSocial.facebook, 'facebook.com')) || '',
+          twitter: normalizeSocial(editSocial.twitter, 'x.com') || '',
+          linkedin: normalizeSocial(editSocial.linkedin, 'linkedin.com/in') || '',
+          github: normalizeSocial(editSocial.github, 'github.com') || '',
+          instagram: normalizeSocial(editSocial.instagram, 'instagram.com') || '',
+          website: normalizeWebsite(editSocial.website) || '',
         },
       });
       setDetail((d) => {
@@ -288,6 +324,7 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
         ['linkedin', detail.social.linkedin],
         ['github', detail.social.github],
         ['instagram', detail.social.instagram],
+        ['website', detail.social.website],
       ] as const)
         .filter(([, href]) => Boolean(href))
         .map(([key, href]) => ({ key, href: href as string }))
@@ -309,6 +346,7 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
   };
   const absoluteSocialHref = (key: string, href: string): string => {
     if (/^https?:\/\//i.test(href)) return href;
+    if (key === 'website') return `https://${href}`;
     const base = SOCIAL_BASES[key];
     return base ? base + href.replace(/^@/, '') : href;
   };
@@ -339,6 +377,8 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
         return handleLike ? `https://www.linkedin.com/in/${id}` : undefined;
       case 'github':
         return handleLike ? `https://github.com/${id}` : undefined;
+      case 'website':
+        return undefined;
       default:
         return undefined;
     }
@@ -353,6 +393,9 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
       const raw = idn.channel_platform ?? idn.provider;
       const key = PLATFORM_ALIASES[raw] ?? raw;
       if (key === 'email' || key === 'gmail') continue;
+      // Website identities carry the widget visitor token, not a site URL —
+      // only a known customer website (stored social.website) is linked.
+      if (key === 'website') continue;
       if (!byKey.has(key)) {
         byKey.set(key, { key, href: identityProfileHref(key, idn.source_id, idn.handle), title: idn.channel_name ?? raw });
       }
@@ -420,7 +463,10 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
               {detail.location && (
                 <div className="ccx-contact__fact">
                   <span className="ccx-contact__fact-icon">{uiIcon('location', 15)}</span>
-                  <span className="ccx-contact__fact-value">{detail.location}</span>
+                  <span className="ccx-contact__fact-value">
+                    {countryFlag(detail.geoCountryCode, detail.location) && <span aria-hidden="true">{countryFlag(detail.geoCountryCode, detail.location)} </span>}
+                    {detail.location}
+                  </span>
                 </div>
               )}
               {detail.created_at && (
@@ -437,7 +483,7 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
             {unifiedSocial.length > 0 && (
               <div className="ccx-contact__social" data-testid="contact-social">
                 {unifiedSocial.map((s) => s.href ? (
-                  <a key={s.key} href={s.href} target="_blank" rel="noreferrer" className="ccx-contact__social-icon" title={`Open ${s.key} profile`}>
+                  <a key={s.key} href={s.href} target="_blank" rel="noreferrer" className="ccx-contact__social-icon" title={s.key === 'website' ? 'Open customer website' : `Open ${s.key} profile`} data-testid={`contact-social-${s.key}`}>
                     {platformIcon(s.key).icon}
                   </a>
                 ) : (
@@ -504,18 +550,19 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
 
             {editing && (
               <div className="ccx-contact__edit" data-testid="contact-edit-form">
-                <TextInput label="Name" value={editName} onChange={setEditName} />
-                <TextInput label="Email" value={editEmail} onChange={setEditEmail} />
-                <TextInput label="Phone" value={editPhone} onChange={setEditPhone} />
-                <TextInput label="Job title" value={editTitle} onChange={setEditTitle} placeholder="e.g. Founder, CEO" />
-                <TextInput label="Company" value={editCompany} onChange={setEditCompany} />
-                <TextInput label="Location" value={editLocation} onChange={setEditLocation} placeholder="City, Country" />
+                <TextInput autoComplete="off" label="Name" value={editName} onChange={setEditName} />
+                <TextInput autoComplete="off" label="Email" value={editEmail} onChange={setEditEmail} />
+                <TextInput autoComplete="off" label="Phone" value={editPhone} onChange={setEditPhone} />
+                <TextInput autoComplete="off" label="Job title" value={editTitle} onChange={setEditTitle} placeholder="e.g. Founder, CEO" />
+                <TextInput autoComplete="off" label="Company" value={editCompany} onChange={setEditCompany} />
+                <TextInput autoComplete="off" label="Location" value={editLocation} onChange={setEditLocation} placeholder="City, Country" />
                 <div className="ccx-contact__social-grid">
-                  <TextInput label="Facebook" value={editSocial.facebook} onChange={(v) => setEditSocial((s) => ({ ...s, facebook: v }))} placeholder="handle or URL" />
-                  <TextInput label="Twitter / X" value={editSocial.twitter} onChange={(v) => setEditSocial((s) => ({ ...s, twitter: v }))} placeholder="handle or URL" />
-                  <TextInput label="LinkedIn" value={editSocial.linkedin} onChange={(v) => setEditSocial((s) => ({ ...s, linkedin: v }))} placeholder="handle or URL" />
-                  <TextInput label="GitHub" value={editSocial.github} onChange={(v) => setEditSocial((s) => ({ ...s, github: v }))} placeholder="handle or URL" />
-                  <TextInput label="Instagram" value={editSocial.instagram} onChange={(v) => setEditSocial((s) => ({ ...s, instagram: v }))} placeholder="@handle or URL" />
+                  <TextInput autoComplete="off" label="Facebook" value={editSocial.facebook} onChange={(v) => setEditSocial((s) => ({ ...s, facebook: v }))} placeholder="handle or URL" />
+                  <TextInput autoComplete="off" label="Twitter / X" value={editSocial.twitter} onChange={(v) => setEditSocial((s) => ({ ...s, twitter: v }))} placeholder="handle or URL" />
+                  <TextInput autoComplete="off" label="LinkedIn" value={editSocial.linkedin} onChange={(v) => setEditSocial((s) => ({ ...s, linkedin: v }))} placeholder="handle or URL" />
+                  <TextInput autoComplete="off" label="GitHub" value={editSocial.github} onChange={(v) => setEditSocial((s) => ({ ...s, github: v }))} placeholder="handle or URL" />
+                  <TextInput autoComplete="off" label="Instagram" value={editSocial.instagram} onChange={(v) => setEditSocial((s) => ({ ...s, instagram: v }))} placeholder="@handle or URL" data-testid="contact-edit-instagram" />
+                  <TextInput autoComplete="off" label="Website" value={editSocial.website} onChange={(v) => setEditSocial((s) => ({ ...s, website: v }))} placeholder="example.com or https://…" data-testid="contact-edit-website" />
                 </div>
                 <div className="ccx-contact__row">
                   <Button label="Save" variant="primary" size="sm" onClick={() => void saveEdit()} data-testid="contact-save" />
@@ -526,7 +573,7 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
 
             {merging && (
               <div className="ccx-contact__edit" data-testid="contact-merge-form">
-                <TextInput label="Search existing contacts" value={linkQuery} onChange={setLinkQuery} placeholder="Name, email or phone…" />
+                <TextInput autoComplete="off" label="Search existing contacts" value={linkQuery} onChange={setLinkQuery} placeholder="Name, email or phone…" />
                 <div className="ccx-contact__merge-results" data-testid="contact-merge-results">
                   {linkSearching && <div className="ccx-contact__empty">Searching…</div>}
                   {!linkSearching && linkResults.length === 0 && <div className="ccx-contact__empty">No matching contacts.</div>}
@@ -562,7 +609,7 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
                 data-testid={`contact-convo-${c.id}`}
               >
                 <span className="ccx-contact__convo-subject">{c.subject || c.channel_name || c.channel_platform || 'Conversation'}</span>
-                <span className="ccx-contact__convo-meta">{c.channel_platform} · {c.status}</span>
+                <span className="ccx-contact__convo-meta">{platformLabel(c.channel_platform)} · {c.status}</span>
               </button>
             ))}
             </>)}
@@ -590,7 +637,7 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
             <button type="button" className={`ccx-contact__section-toggle${openSections.macros ? ' is-open' : ''}`} aria-expanded={!!openSections.macros} onClick={() => toggleSection('macros')} data-testid="contact-macros-toggle"><h4>Saved replies ({macros.length})</h4><span className="ccx-contact__section-chevron">▸</span></button>
             {openSections.macros && (<>
             <div className="ccx-contact__note-form">
-              <TextInput label="Name" value={macroName} onChange={setMacroName} placeholder="e.g. Refund approved" data-testid="macro-name" />
+              <TextInput autoComplete="off" label="Name" value={macroName} onChange={setMacroName} placeholder="e.g. Refund approved" data-testid="macro-name" />
               <TextArea label="Reply text" value={macroReply} onChange={setMacroReply} placeholder="Message dropped into the composer when run…" rows={3} data-testid="macro-reply" />
               <label className="ccx-notifications__pref">
                 <input type="checkbox" checked={macroResolve} onChange={(e) => setMacroResolve(e.target.checked)} data-testid="macro-resolve" />

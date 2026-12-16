@@ -37,8 +37,8 @@ export interface ShellProps {
 }
 
 // Icons — the exact Heroicons (v2, 24 outline, stroke 1.5) AllPost ships.
-// Mixpost renders these at 20px (size-5) in nav items and menus with
-// text-fg-neutral-secondary; the separator slash is Mixpost's own mark.
+// AllPost renders these at 20px (size-5) in nav items and menus with
+// text-fg-neutral-secondary; the separator slash is AllPost's own mark.
 const strokeIcon = (children: React.ReactNode, size = 20) => (
   <svg
     width={size}
@@ -304,7 +304,7 @@ function WorkspaceMenu({ routeName }: { routeName: string }) {
       )}
       {prompting ? (
         <div className="ccx-shell__workspace-form" data-testid="shell-workspace-create">
-          <TextInput
+          <TextInput autoComplete="off"
             label="Workspace name"
             isLabelHidden
             placeholder="e.g. Acme Support"
@@ -369,7 +369,7 @@ function ProfileMenu() {
           <span>{email}</span>
         </span>
       </div>
-      {/* Mixpost parity: impersonating badge right under the identity (their
+      {/* AllPost parity: impersonating badge right under the identity (their
           warning Badge), plus stop-impersonating as the LAST item so Sign Out
           stays logout-only. */}
       {impersonation.email && (
@@ -388,7 +388,9 @@ function ProfileMenu() {
       {/* My Settings = USER settings (profile + password), not workspace */}
       <DropdownMenuItem label="My Settings" icon={<CogIcon />} onClick={() => navigate('/my-settings')} data-testid="shell-menu-my-settings" />
       <DropdownMenuItem label="API" icon={<DocSearchIcon />} onClick={() => navigate('/api')} data-testid="shell-menu-api" />
-      <DropdownMenuItem label="Integrations" icon={<PuzzleIcon />} onClick={() => navigate('/integrations')} data-testid="shell-menu-integrations" />
+      {isSuperAdmin && (
+        <DropdownMenuItem label="Services (OAuth apps)" icon={<CogIcon />} onClick={() => navigate('/services')} data-testid="shell-menu-services" />
+      )}
       {impersonation.email && (
         <DropdownMenuItem label="Stop impersonating" icon={<SignOutIcon />} onClick={impersonation.exit} data-testid="shell-menu-stop-impersonation" />
       )}
@@ -428,6 +430,26 @@ export function Shell({ mode, onToggleMode }: ShellProps) {
   const { user } = useAuth();
   const impersonation = useImpersonation();
   const [composeOpen, setComposeOpen] = useState(false);
+  const [sharedBody, setSharedBody] = useState<string | null>(null);
+
+  // Web Share Target: /share-target.html redirects to #/inbox?shared=<text>.
+  // Open the compose dialog prefilled with the shared text, then clean the hash.
+  useEffect(() => {
+    const check = () => {
+      const m = /[?&#]shared=([^&]+)/.exec(window.location.hash ?? '');
+      if (!m) return;
+      try {
+        setSharedBody(decodeURIComponent(m[1]));
+      } catch {
+        setSharedBody(m[1]);
+      }
+      setComposeOpen(true);
+      window.history.replaceState(null, '', '#/inbox');
+    };
+    check();
+    window.addEventListener('hashchange', check);
+    return () => window.removeEventListener('hashchange', check);
+  }, []);
   const { path, navigate } = useHashRoute();
   const openConversations = useOpenConversationCount();
   const counts = useMemo(() => {
@@ -440,14 +462,14 @@ export function Shell({ mode, onToggleMode }: ShellProps) {
   let route: ShellRoute = routeByName(routeName);
   // Route-level role gating (least privilege): admin-only pages fall back to
   // the inbox for non-admin roles, matching the nav menu gating.
-  const adminOnly = ['teams', 'channels', 'templates', 'canned', 'labels', 'knowledge', 'automations', 'csat', 'settings', 'billing', 'services', 'super', 'workspace'].includes(route.name);
+  const adminOnly = ['teams', 'channels', 'templates', 'canned', 'labels', 'knowledge', 'automations', 'csat', 'settings', 'billing', 'services', 'super', 'workspace', 'integrations'].includes(route.name);
   const isAdmin = isAdminRole(user?.role);
   if (adminOnly && !isAdmin) {
     route = routeByName(DEFAULT_ROUTE);
   }
   // Super-admin-only pages bounce non-super-admins with a clear notice
   // instead of an API 403 (Services / Super Admin console).
-  if (['services', 'super', 'enterprise', 'integrations'].includes(route.name) && !isSuperAdminRole(user?.role)) {
+  if (['services', 'super', 'enterprise'].includes(route.name) && !isSuperAdminRole(user?.role)) {
     route = { ...routeByName(DEFAULT_ROUTE) };
   }
   usePageMeta(route.title, route.description);
@@ -581,7 +603,11 @@ export function Shell({ mode, onToggleMode }: ShellProps) {
         </a>
       ))}
     </nav>
-    <ComposeConversationDialog open={composeOpen} onOpenChange={setComposeOpen} />
+    <ComposeConversationDialog
+      open={composeOpen}
+      initialBody={sharedBody ?? undefined}
+      onOpenChange={(open) => { setComposeOpen(open); if (!open) setSharedBody(null); }}
+    />
     </>
   );
 }

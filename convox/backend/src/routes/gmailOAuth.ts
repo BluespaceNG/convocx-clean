@@ -16,6 +16,7 @@ import {
 import { encryptCredentials } from '../utils/crypto';
 import { upsertOAuthChannel } from '../services/channelUpsert';
 // LEGAL: native channels only - external inbox provider removed.
+import { isChannelOAuthEnabled } from '../services/oauthSettings';
 import { validate } from '../validation';
 import { oauthAuthorizeSchema } from '../validation/channels';
 
@@ -45,6 +46,14 @@ function verifyState(state: string): GmailOAuthState | null {
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 gmailOAuthRouter.post('/gmail/authorize', authMiddleware(true), validate(oauthAuthorizeSchema), async (req: AuthenticatedRequest, res: Response) => {
   try {
+    const pg = (req as AuthenticatedRequest & { db?: Pool }).db ?? (req.app.locals.pg as Pool | undefined);
+    if (!(await isChannelOAuthEnabled(pg, 'email'))) {
+      res.status(403).json({
+        error: 'Gmail OAuth has been disabled by the platform admin (Services → OAuth provider active toggle).',
+        code: 'OAUTH_DISABLED',
+      });
+      return;
+    }
     if (!isGmailConfigured()) {
       res.status(503).json({
         error: 'Gmail OAuth is not configured. GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET / GMAIL_OAUTH_REDIRECT_URI must be set.',
@@ -77,12 +86,16 @@ gmailOAuthRouter.post('/gmail/authorize', authMiddleware(true), validate(oauthAu
 });
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
-gmailOAuthRouter.get('/gmail/status', authMiddleware(true), (_req: AuthenticatedRequest, res: Response) => {
+gmailOAuthRouter.get('/gmail/status', authMiddleware(true), async (req: AuthenticatedRequest, res: Response) => {
+  const pg = (req as AuthenticatedRequest & { db?: Pool }).db ?? (req.app.locals.pg as Pool | undefined);
+  const active = await isChannelOAuthEnabled(pg, 'email');
   const status = getGmailAppVerificationStatus();
   res.json({
     platform: 'email',
     ...status,
-    authorizeUrl: isGmailConfigured() ? buildGmailAuthorizeUrl('__placeholder__') : null,
+    active,
+    configured: Boolean(status.configured) && active,
+    authorizeUrl: isGmailConfigured() && active ? buildGmailAuthorizeUrl('__placeholder__') : null,
   });
 });
 

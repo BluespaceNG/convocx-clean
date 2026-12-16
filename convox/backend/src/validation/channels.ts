@@ -22,6 +22,14 @@ const widgetConfigSchema = z.object({
   greeting: z.string().max(400).optional(),
   primaryColor: z.string().max(32).optional(),
   widgetTitle: z.string().max(120).optional(),
+  widgetPosition: z.enum(['left', 'right']).optional(),
+  widgetLogoVariant: z.enum(['default', 'inverted']).optional(),
+  launcherIcon: z.enum(['chat', 'message', 'help', 'sparkles']).optional(),
+  ai: z.object({
+    enabled: z.boolean().optional(),
+    knowledgeBase: z.boolean().optional(),
+    customerRecords: z.boolean().optional(),
+  }).optional(),
   preChat: z.object({
     enabled: z.boolean().optional(),
     fields: z.array(z.object({
@@ -29,6 +37,12 @@ const widgetConfigSchema = z.object({
       label: z.string().max(80).optional(),
       required: z.boolean().optional(),
     })).optional(),
+    customFields: z.array(z.object({
+      key: z.string().min(1).max(40),
+      label: z.string().max(80),
+      type: z.enum(['text', 'email', 'phone', 'number']).optional(),
+      required: z.boolean().optional(),
+    })).max(10).optional(),
   }).optional(),
 });
 
@@ -73,8 +87,9 @@ export const updateChannelSchema = z.object({
   credentials: z.record(z.string(), z.unknown()).optional(),
   widgetConfig: widgetConfigSchema.optional(),
   autoReply: z.object({
-    enabled: z.boolean(),
-    message: z.string().max(2000),
+    mode: z.enum(['default', 'custom', 'disabled']).optional(),
+    enabled: z.boolean().optional(),
+    message: z.string().max(2000).optional(),
   }).optional(),
 });
 

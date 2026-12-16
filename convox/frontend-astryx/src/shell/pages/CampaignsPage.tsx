@@ -6,7 +6,7 @@
  * The backend fans out through each channel's real send path and reports
  * sent / failed tallies per recipient.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Button,
   Dialog,
@@ -19,6 +19,7 @@ import {
 } from '@astryxdesign/core';
 import { api } from '../../inbox/api';
 import type { Campaign } from '../../inbox/types';
+import { parseContactsCsv, CONTACTS_CSV_TEMPLATE, type ParsedRecipient } from '../../inbox/csv';
 import './pages.css';
 
 const stroke = (children: React.ReactNode, size = 20) => (
@@ -69,6 +70,49 @@ export function CampaignsPage(_props: CampaignsPageProps) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [sendingId, setSendingId] = useState<string | null>(null);
+  const [csvRecipients, setCsvRecipients] = useState<ParsedRecipient[]>([]);
+  const [csvFileName, setCsvFileName] = useState('');
+  const csvRef = useRef<HTMLInputElement | null>(null);
+
+  const downloadCampaignTemplate = () => {
+    try {
+      const blob = new Blob([CONTACTS_CSV_TEMPLATE], { type: 'text/csv' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'convocx-campaign-recipients.csv';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch { toast({ body: 'Could not create template', type: 'error' }); }
+  };
+
+  const loadCampaignCsv = async (file: File) => {
+    try {
+      const rows = parseContactsCsv(await file.text());
+      if (rows.length === 0) {
+        toast({ body: 'No recipients with email/phone found in that CSV', type: 'error' });
+        return;
+      }
+      setCsvRecipients(rows);
+      setCsvFileName(file.name);
+      toast({ body: `${rows.length} recipients loaded from ${file.name}` });
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not read CSV', type: 'error' });
+    }
+  };
+
+  const resendFailed = async (c: Campaign) => {
+    setSendingId(c.id);
+    try {
+      const res = await api.resendCampaignFailed(c.id);
+      toast({ body: `Resent ${res.retried} failed recipient${res.retried === 1 ? '' : 's'} — ${res.sent} sent, ${res.failed} still failed`, type: res.failed > 0 ? 'error' : 'info' });
+      void load();
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Resend failed', type: 'error' });
+    } finally {
+      setSendingId(null);
+    }
+  };
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -130,6 +174,7 @@ export function CampaignsPage(_props: CampaignsPageProps) {
           templateId: draftTemplate || undefined,
           segmentLabelId: draftSegment || null,
           body: draftTemplate ? undefined : draftBody.trim() || undefined,
+          ...(csvRecipients.length > 0 ? { recipients: csvRecipients } : {}),
         });
         toast({ body: 'Campaign created as a draft' });
       }
@@ -139,6 +184,8 @@ export function CampaignsPage(_props: CampaignsPageProps) {
       setDraftTemplate('');
       setDraftSegment('');
       setDraftBody('');
+      setCsvRecipients([]);
+      setCsvFileName('');
       void load();
     } catch (err: unknown) {
       toast({ body: err instanceof Error ? err.message : 'Save failed', type: 'error' });
@@ -208,7 +255,7 @@ export function CampaignsPage(_props: CampaignsPageProps) {
               </div>
               <span className="ccx-templates__body-preview">{c.body}</span>
               <span className="ccx-templates__wa-meta">
-                {c.channel_name || 'Channel removed'} · {c.segment_name ? `Segment: ${c.segment_name}` : 'All conversations'}
+                {c.channel_name || 'Channel removed'} · {c.recipients && c.recipients.length > 0 ? `CSV recipients (${c.recipients.length})` : c.segment_name ? `Segment: ${c.segment_name}` : 'All conversations'}
                 {c.template_name ? ` · Template: ${c.template_name}` : ''}
               </span>
             </div>
@@ -225,6 +272,16 @@ export function CampaignsPage(_props: CampaignsPageProps) {
                   size="sm"
                   onClick={() => openEdit(c)}
                   data-testid={`campaigns-edit-${c.id}`}
+                />
+              )}
+              {c.failed > 0 && (
+                <Button
+                  label={`Resend to missed (${c.failed_recipients ?? c.failed})`}
+                  variant="ghost"
+                  size="sm"
+                  isDisabled={sendingId === c.id}
+                  onClick={() => void resendFailed(c)}
+                  data-testid={`campaigns-resend-failed-${c.id}`}
                 />
               )}
               <Button
@@ -251,7 +308,7 @@ export function CampaignsPage(_props: CampaignsPageProps) {
                 The broadcast uses the channel's own send path (WhatsApp Cloud API, Gmail, …) and only reaches conversations on that channel.
               </p>
               <div className="ccx-templates__editor-row">
-                <TextInput label="Campaign name" value={draftName} onChange={setDraftName} data-testid="campaigns-name-input" />
+                <TextInput autoComplete="off" label="Campaign name" value={draftName} onChange={setDraftName} data-testid="campaigns-name-input" />
                 <label className="ccx-templates__field">
                   <span className="ccx-templates__field-label">Channel</span>
                   <select className="ccx-templates__wa-select" value={draftChannel} onChange={(e) => setDraftChannel(e.target.value)} data-testid="campaigns-channel-input">
@@ -288,6 +345,32 @@ export function CampaignsPage(_props: CampaignsPageProps) {
                   <TextArea label="" value={draftBody} onChange={(v) => setDraftBody(v)} data-testid="campaigns-body-input" />
                 </div>
               )}
+              <div className="ccx-templates__field" data-testid="campaigns-csv-section">
+                <span className="ccx-templates__field-label">CSV recipients (optional — email / WhatsApp)</span>
+                <p className="ccx-channels__cred-desc">
+                  Upload your contact list (columns: name, email, phone). Recipients are added as CRM contacts and
+                  messaged directly — <strong>only those who reply appear in the inbox</strong>, so your conversation list
+                  isn’t buried. Supports Email and WhatsApp channels; failed sends can be retried anytime.
+                </p>
+                <div className="ccx-channels__cred-actions">
+                  <Button label="Download CSV template" variant="ghost" size="sm" onClick={downloadCampaignTemplate} data-testid="campaigns-csv-template" />
+                  <Button label="Choose CSV…" variant="ghost" size="sm" onClick={() => csvRef.current?.click()} data-testid="campaigns-csv-choose" />
+                  <input
+                    ref={csvRef}
+                    type="file"
+                    accept=".csv,text/csv"
+                    style={{ display: 'none' }}
+                    data-testid="campaigns-csv-input"
+                    onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void loadCampaignCsv(f); }}
+                  />
+                  {csvRecipients.length > 0 && (
+                    <>
+                      <span className="ccx-templates__wa-meta" data-testid="campaigns-csv-count">{csvFileName}: {csvRecipients.length} recipients</span>
+                      <Button label="Clear" variant="ghost" size="sm" onClick={() => { setCsvRecipients([]); setCsvFileName(''); }} data-testid="campaigns-csv-clear" />
+                    </>
+                  )}
+                </div>
+              </div>
               <div className="ccx-channels__cred-actions">
                 <Button label="Cancel" variant="ghost" onClick={() => setCreateOpen(false)} />
                 <Button label="Create campaign" variant="primary" isDisabled={saving} onClick={() => void create()} data-testid="campaigns-save" />

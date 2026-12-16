@@ -3,6 +3,7 @@ import type { Pool } from 'pg';
 import { authMiddleware } from '../middleware/auth';
 import { AuthenticatedRequest } from '../middleware/types';
 import { logger } from '../config/logger';
+import { getPlanLimits, hasPlanFeature } from '../services/planLimits';
 import type { Db } from '../services/conversations';
 import {
   getWhatsAppEmbeddedConfig,
@@ -16,6 +17,7 @@ import {
   initiateWhatsAppCall,
   whatsappCallAction,
 } from '../services/whatsapp';
+import { isChannelOAuthEnabled } from '../services/oauthSettings';
 import { encryptCredentials, decryptCredentials } from '../utils/crypto';
 import { upsertOAuthChannel } from '../services/channelUpsert';
 // LEGAL: native channels only - external inbox provider removed.
@@ -33,9 +35,17 @@ export const whatsappOAuthRouter: Router = Router();
 // render Meta's Embedded Signup widget (app id + version). Mirrors
 // gmailOAuth / metaOAuth status endpoints.
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
-whatsappOAuthRouter.get('/whatsapp/embedded/config', authMiddleware(true), (_req: AuthenticatedRequest, res: Response) => {
+whatsappOAuthRouter.get('/whatsapp/embedded/config', authMiddleware(true), async (req: AuthenticatedRequest, res: Response) => {
+  const pg = (req as AuthenticatedRequest & { db?: Pool }).db ?? (req.app.locals.pg as Pool | undefined);
+  const active = await isChannelOAuthEnabled(pg, 'whatsapp');
   const cfg = getWhatsAppEmbeddedConfig();
-  res.json({ platform: 'whatsapp', ...cfg });
+  res.json({
+    platform: 'whatsapp',
+    ...cfg,
+    active,
+    configured: Boolean(cfg.configured) && active,
+    ...(!active ? { note: 'WhatsApp OAuth has been disabled by the platform admin (Services → OAuth provider active toggle).' } : {}),
+  });
 });
 
 // POST /whatsapp/embedded/connect — accepts the Embedded Signup result and
@@ -45,6 +55,14 @@ whatsappOAuthRouter.get('/whatsapp/embedded/config', authMiddleware(true), (_req
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 whatsappOAuthRouter.post('/whatsapp/embedded/connect', authMiddleware(true), async (req: AuthenticatedRequest, res: Response) => {
   try {
+    const pg = (req as AuthenticatedRequest & { db?: Pool }).db ?? (req.app.locals.pg as Pool | undefined);
+    if (!(await isChannelOAuthEnabled(pg, 'whatsapp'))) {
+      res.status(403).json({
+        error: 'WhatsApp OAuth has been disabled by the platform admin (Services → OAuth provider active toggle).',
+        code: 'OAUTH_DISABLED',
+      });
+      return;
+    }
     if (!isWhatsAppConfigured()) {
       res.status(503).json({
         error: 'WhatsApp Embedded Signup is not configured. FACEBOOK_APP_ID / FACEBOOK_APP_SECRET must be set.',
@@ -212,8 +230,22 @@ async function whatsappChannelCreds(req: AuthenticatedRequest, res: Response, ch
 // Requires Meta's WhatsApp Calling permission on the app/WABA; Graph errors
 // surface honestly. When conversationId is given, an outbound call message
 // is recorded in the thread.
+async function voiceFeatureGate(req: AuthenticatedRequest, res: Response): Promise<boolean> {
+  const limits = await getPlanLimits(req.app.locals.pg as Pool, req.auth!.plan.tier, req.auth!.accountId);
+  // WhatsApp calling is billed as its own plan feature/add-on (separate from
+  // inbox video calls gated by `voice_calls`). Super admins enable
+  // `whatsapp_calls` per plan or via a workspace feature override.
+  if (hasPlanFeature(limits, 'whatsapp_calls')) return true;
+  res.status(402).json({
+    error: "WhatsApp calling is a separate plan add-on and isn't included in this workspace's current plan. Ask your admin to enable it (Enterprise → Plans / workspace override) or upgrade.",
+    code: 'FEATURE_NOT_INCLUDED', feature: 'whatsapp_calls',
+  });
+  return false;
+}
+
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 whatsappOAuthRouter.post('/whatsapp/:channelId/calls', authMiddleware(true), async (req: AuthenticatedRequest, res: Response) => {
+  if (!(await voiceFeatureGate(req, res))) return;
   try {
     const found = await whatsappChannelCreds(req, res, req.params.channelId);
     if (!found) return;
@@ -254,6 +286,7 @@ whatsappOAuthRouter.post('/whatsapp/:channelId/calls', authMiddleware(true), asy
 // POST /whatsapp/:channelId/calls/action — answer/reject/mute/unmute/terminate.
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 whatsappOAuthRouter.post('/whatsapp/:channelId/calls/action', authMiddleware(true), async (req: AuthenticatedRequest, res: Response) => {
+  if (!(await voiceFeatureGate(req, res))) return;
   try {
     const found = await whatsappChannelCreds(req, res, req.params.channelId);
     if (!found) return;

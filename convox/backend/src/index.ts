@@ -20,6 +20,7 @@ import { adminConsoleRouter } from './routes/adminConsole';
 import { enterpriseRouter } from './routes/enterprise';
 import { channelsRouter } from './routes/channels';
 import { metaOAuthRouter } from './routes/metaOAuth';
+import { instagramOAuthRouter } from './routes/instagramOAuth';
 import { gmailOAuthRouter } from './routes/gmailOAuth';
 import { whatsappOAuthRouter } from './routes/whatsappOAuth';
 import { xOAuthRouter } from './routes/xOAuth';
@@ -27,6 +28,8 @@ import { tiktokOAuthRouter } from './routes/tiktokOAuth';
 import { contactsRouter } from './routes/contacts';
 import { macrosRouter } from './routes/macros';
 import { automationsRouter } from './routes/automations';
+import { pushRouter } from './routes/push';
+import { integrationsRouter } from './routes/integrations';
 import { labelsRouter } from './routes/labels';
 import { webhooksRouter } from './routes/webhooks';
 import { widgetRouter } from './routes/widget';
@@ -57,11 +60,18 @@ import { categorizeError, type ErrorResponse } from './utils/errors';
 const app = express();
 
 app.use(helmet());
-app.use(cors({ origin: config.frontendUrl }));
 // The embeddable web chat widget (FR-3.2.1) is loaded cross-origin from any
 // page that embeds it; the site key is its authz, so the widget surface must
 // allow arbitrary origins while everything else stays pinned to the frontend.
-app.use('/api/widget', cors({ origin: true }));
+// ONE conditional middleware (not two stacked cors mounts): the global mount
+// would otherwise terminate widget OPTIONS preflights with the frontend
+// origin, and browsers would block the widget's JSON POSTs from host sites.
+app.use(((req: express.Request, res: express.Response, next: express.NextFunction) => {
+  const handler = req.path.startsWith('/api/widget')
+    ? cors({ origin: true })
+    : cors({ origin: config.frontendUrl });
+  return (handler as unknown as express.RequestHandler)(req, res, next);
+}) as unknown as express.RequestHandler);
 app.use(requestIdMiddleware as unknown as RequestHandler);
 app.use(metricsMiddleware as unknown as RequestHandler);
 app.use(
@@ -126,6 +136,7 @@ app.use('/api/enterprise', enterpriseRouter);
 // authorize/status endpoints keep their own authMiddleware, so they stay
 // protected; only the provider callback is public (signed state JWT).
 app.use('/api/channels/oauth', metaOAuthRouter);
+app.use('/api/channels/oauth', instagramOAuthRouter);
 app.use('/api/channels/oauth', gmailOAuthRouter);
 app.use('/api/channels/oauth', whatsappOAuthRouter);
 app.use('/api/channels/oauth', xOAuthRouter);
@@ -133,6 +144,8 @@ app.use('/api/channels/oauth', tiktokOAuthRouter);
 app.use('/api/contacts', contactsRouter);
 app.use('/api/macros', macrosRouter);
 app.use('/api/automations', automationsRouter);
+app.use('/api/push', pushRouter);
+app.use('/api/integrations', integrationsRouter);
 app.use('/api/channels', channelsRouter);
 app.use('/api/labels', labelsRouter);
 app.use('/api/webhooks', webhooksRouter);

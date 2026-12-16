@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8" /><title>Sharing to ConvoCX…</title></head>
+<body>
+<p>Opening your inbox…</p>
+<script>
+  (function () {
+    var params = new URLSearchParams(window.location.search);
+    var parts = [];
+    ['title', 'text', 'url'].forEach(function (k) {
+      var v = params.get(k);
+      if (v) parts.push(v);
+    });
+    var shared = parts.join('\n\n');
+    var target = '/#/inbox' + (shared ? '?shared=' + encodeURIComponent(shared) : '');
+    window.location.replace(target);
+  })();
+</script>
+</body>
+</html>

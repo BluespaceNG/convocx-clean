@@ -203,7 +203,7 @@ export const api = {
     return request<PaginatedResponse<Message>>(`/api/conversations/${encodeURIComponent(id)}/messages${before ? `?before=${encodeURIComponent(before)}` : ''}`);
   },
 
-  /** Needs-reply triage toggle on an inbound message (Mixpost Engagement parity). */
+  /** Needs-reply triage toggle on an inbound message (AllPost Engagement parity). */
   setMessageNeedsReply(conversationId: string, messageId: string, needed: boolean): Promise<{ ok: boolean; noReplyNeeded: boolean }> {
     return request(`/api/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/needs-reply`, {
       method: 'POST',
@@ -212,10 +212,14 @@ export const api = {
   },
 
   /** Bulk-by-filter: mark every conversation matching the inbox filters. */
-  bulkConversationStatus(action: 'read' | 'resolved', filters: { search?: string; channel_id?: string[]; status?: string[]; assigned_to?: string; label?: string[] }): Promise<{ updated: number }> {
+  bulkConversationStatus(
+    action: 'read' | 'resolved' | 'open' | 'archive' | 'unarchive',
+    filters: { search?: string; channel_id?: string[]; status?: string[]; assigned_to?: string; label?: string[] },
+    conversationIds?: string[],
+  ): Promise<{ updated: number }> {
     return request('/api/conversations/bulk-status', {
       method: 'POST',
-      body: JSON.stringify({ action, filters }),
+      body: JSON.stringify({ action, filters, ...(conversationIds?.length ? { conversationIds } : {}) }),
     });
   },
 
@@ -270,6 +274,10 @@ export const api = {
     return request<{ contacts: UnifiedContact[] }>(`/api/contacts${suffix}`);
   },
 
+  importContacts(contacts: Array<{ name?: string; email?: string; phone?: string }>): Promise<{ imported: number; skipped: number; total: number }> {
+    return request('/api/contacts/import', { method: 'POST', body: JSON.stringify({ contacts }) });
+  },
+
   createContact(payload: { name: string; email?: string; phone?: string }): Promise<{ contact: UnifiedContact }> {
     return request('/api/contacts', { method: 'POST', body: JSON.stringify(payload) });
   },
@@ -280,6 +288,20 @@ export const api = {
 
   listContactDuplicates(): Promise<{ duplicates: Array<{ matchOn: string; value: string; contacts: Array<{ id: string; name: string; email: string | null; phone: string | null; conversations: number }> }> }> {
     return request('/api/contacts/duplicates');
+  },
+
+  contactIntegrationEvents(id: string): Promise<{
+    contact?: { id: string; name: string; email: string | null; phone: string | null };
+    events: Array<{ id: string; provider: string; payload: string | null; event_type?: string | null; created_at: string; record?: Record<string, unknown> }>;
+  }> {
+    return request(`/api/contacts/${encodeURIComponent(id)}/integration-events`);
+  },
+
+  conversationIntegrationEvents(id: string): Promise<{
+    contact?: { id: string; name: string; email: string | null; phone: string | null };
+    events: Array<{ id: string; provider: string; event_type: string | null; payload: string | null; created_at: string }>;
+  }> {
+    return request(`/api/conversations/${encodeURIComponent(id)}/integration-events`);
   },
 
   contactForConversation(id: string): Promise<{
@@ -301,7 +323,7 @@ export const api = {
   updateContact(id: string, patch: {
     name?: string; email?: string | null; phone?: string | null;
     title?: string | null; company?: string | null; location?: string | null; avatarUrl?: string | null;
-    socialLinks?: { facebook?: string; twitter?: string; linkedin?: string; github?: string; instagram?: string };
+    socialLinks?: { facebook?: string; twitter?: string; linkedin?: string; github?: string; instagram?: string; website?: string };
   }): Promise<{ contact: UnifiedContact }> {
     return request(`/api/contacts/${encodeURIComponent(id)}`, {
       method: 'PATCH',
@@ -329,7 +351,7 @@ export const api = {
     return request('/api/automations');
   },
 
-  createAutomation(payload: { name: string; enabled?: boolean; channelId?: string | null; conditions?: { keywords?: string[]; tone?: string | null }; actions: Array<Record<string, unknown>> }): Promise<{ rule: { id: string } }> {
+  createAutomation(payload: { name: string; enabled?: boolean; channelId?: string | null; conditions?: { keywords?: string[]; tone?: string | null; match?: 'all' | 'any'; clauses?: Array<{ type: 'keyword' | 'tone' | 'channel'; operator?: string; value?: string }> }; actions: Array<Record<string, unknown>> }): Promise<{ rule: { id: string } }> {
     return request('/api/automations', { method: 'POST', body: JSON.stringify(payload) });
   },
 
@@ -359,6 +381,20 @@ export const api = {
 
   deleteMacro(id: string): Promise<{ deleted: boolean }> {
     return request(`/api/macros/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+
+  startConversationVideo(id: string): Promise<{ meetingId: string; authToken: string }> {
+    return request(`/api/conversations/${encodeURIComponent(id)}/video`, { method: 'POST', body: '{}' });
+  },
+
+  setConversationWidgetOptions(
+    id: string,
+    patch: { allowAttachments?: boolean; allowScreenShare?: boolean },
+  ): Promise<{ options: { allowAttachments: boolean; allowScreenShare: boolean } }> {
+    return request(`/api/conversations/${encodeURIComponent(id)}/widget-options`, {
+      method: 'POST',
+      body: JSON.stringify(patch),
+    });
   },
 
   updateConversation(id: string, patch: {
@@ -507,7 +543,7 @@ export const api = {
 
   updateChannel(
     id: string,
-    payload: { name?: string; credentials?: Record<string, unknown>; group?: string | null; widgetConfig?: Record<string, unknown>; autoReply?: { enabled: boolean; message: string } },
+    payload: { name?: string; credentials?: Record<string, unknown>; group?: string | null; widgetConfig?: Record<string, unknown>; autoReply?: { enabled?: boolean; message?: string; mode?: 'default' | 'custom' | 'disabled' } },
   ): Promise<{ channel: Channel }> {
     return request<{ channel: Channel }>(`/api/channels/${encodeURIComponent(id)}`, {
       method: 'PATCH',
@@ -669,26 +705,28 @@ export const api = {
   // reports configured:false until its app credentials are set; the UI
   // always keeps the manual-credential path as fallback.
   oauthStatus(
-    kind: 'meta' | 'gmail' | 'x' | 'tiktok',
-  ): Promise<{ platform: string; configured: boolean; status?: string; note?: string }> {
+    kind: 'meta' | 'gmail' | 'x' | 'tiktok' | 'instagram',
+  ): Promise<{ platform: string; configured: boolean; active?: boolean; status?: string; note?: string; connectionMethod?: string }> {
     const path =
       kind === 'meta' ? '/api/channels/oauth/status'
       : kind === 'gmail' ? '/api/channels/oauth/gmail/status'
       : kind === 'x' ? '/api/channels/oauth/x/status'
+      : kind === 'instagram' ? '/api/channels/oauth/instagram/status'
       : '/api/channels/oauth/tiktok/status';
-    return request<{ platform: string; configured: boolean; status?: string; note?: string }>(path);
+    return request<{ platform: string; configured: boolean; active?: boolean; status?: string; note?: string; connectionMethod?: string }>(path);
   },
 
   oauthAuthorize(
-    kind: 'meta' | 'gmail' | 'x' | 'tiktok',
+    kind: 'meta' | 'gmail' | 'x' | 'tiktok' | 'instagram',
     platform: string,
-  ): Promise<{ url: string; state?: string; platform?: string }> {
+  ): Promise<{ url: string; state?: string; platform?: string; connectionMethod?: string }> {
     const path =
       kind === 'meta' ? '/api/channels/oauth/authorize'
       : kind === 'gmail' ? '/api/channels/oauth/gmail/authorize'
       : kind === 'x' ? '/api/channels/oauth/x/authorize'
+      : kind === 'instagram' ? '/api/channels/oauth/instagram/authorize'
       : '/api/channels/oauth/tiktok/authorize';
-    return request<{ url: string; state?: string; platform?: string }>(path, {
+    return request<{ url: string; state?: string; platform?: string; connectionMethod?: string }>(path, {
       method: 'POST',
       body: JSON.stringify({ platform }),
     });
@@ -809,8 +847,13 @@ export const api = {
     templateId?: string;
     segmentLabelId?: string | null;
     body?: string;
+    recipients?: Array<{ name?: string; email?: string; phone?: string }>;
   }): Promise<{ campaign: Campaign }> {
     return request('/api/campaigns', { method: 'POST', body: JSON.stringify(payload) });
+  },
+
+  resendCampaignFailed(id: string): Promise<{ retried: number; sent: number; failed: number }> {
+    return request(`/api/campaigns/${encodeURIComponent(id)}/resend-failed`, { method: 'POST', body: '{}' });
   },
 
   updateCampaign(id: string, patch: { name?: string; channelId?: string; templateId?: string; segmentLabelId?: string | null; body?: string }): Promise<{ campaign: Campaign }> {
@@ -914,9 +957,74 @@ export const api = {
     });
   },
 
-  // ── Integrations (webhook deliveries per provider) ─────────────────────
-  integrationEvents(provider: string): Promise<{ events: { id: string; provider: string; payload: string | null; created_at: string }[] }> {
-    return request(`/api/webhooks/integrations/${encodeURIComponent(provider)}/events`);
+  // ── Integrations (per-workspace connections) ───────────────────────────
+  listIntegrations(): Promise<{
+    providers: Record<string, { key: string; label: string; secret?: boolean; required?: boolean }[]>;
+    connections: Array<{ id: string; provider: string; status: string; config: Record<string, unknown>; webhookUrl: string; createdAt: string }>;
+    platformOauth: Record<string, boolean>;
+    platformDisabled?: Record<string, boolean>;
+    planHasIntegrations: boolean;
+  }> {
+    return request('/api/integrations');
+  },
+
+  connectIntegration(
+    provider: string,
+    credentials: Record<string, string>,
+  ): Promise<{ connection: { id: string; provider: string; webhookUrl: string }; webhookUrl: string; webhookRegistration?: { ok: boolean; message?: string } }> {
+    return request(`/api/integrations/${encodeURIComponent(provider)}/connect`, {
+      method: 'POST',
+      body: JSON.stringify({ credentials }),
+    });
+  },
+
+  disconnectIntegration(provider: string): Promise<{ disconnected: boolean }> {
+    return request(`/api/integrations/${encodeURIComponent(provider)}`, { method: 'DELETE' });
+  },
+
+  wooAuthorize(storeUrl: string): Promise<{ url: string; storeUrl: string }> {
+    return request('/api/integrations/woocommerce/authorize', {
+      method: 'POST',
+      body: JSON.stringify({ storeUrl }),
+    });
+  },
+
+  oneClickAuthorize(provider: string, extra?: Record<string, unknown>): Promise<{ url: string }> {
+    return request(`/api/integrations/${encodeURIComponent(provider)}/authorize`, {
+      method: 'POST',
+      body: JSON.stringify(extra ?? {}),
+    });
+  },
+
+  testSlackIntegration(): Promise<{ ok: boolean; channel?: string }> {
+    return request('/api/integrations/slack/test', { method: 'POST', body: '{}' });
+  },
+
+  testOpenAiIntegration(): Promise<{ ok: boolean; models?: number }> {
+    return request('/api/integrations/openai/test', { method: 'POST', body: '{}' });
+  },
+
+  translateText(payload: { text: string; target?: string; source?: string }): Promise<{ translatedText: string; target: string }> {
+    return request('/api/integrations/google-translate/translate', { method: 'POST', body: JSON.stringify(payload) });
+  },
+
+  dialogflowDetect(payload: { text: string; sessionId?: string; language?: string }): Promise<{ fulfillmentText: string; intentName: string | null; confidence: number | null }> {
+    return request('/api/integrations/dialogflow/detect', { method: 'POST', body: JSON.stringify(payload) });
+  },
+
+  shopifyAuthorize(shop: string): Promise<{ url: string; shop: string }> {
+    return request('/api/integrations/shopify/authorize', {
+      method: 'POST',
+      body: JSON.stringify({ shop }),
+    });
+  },
+
+  integrationEvents(provider: string): Promise<{ events: { id: string; provider: string; payload: string | null; event_type?: string | null; contact_id?: string | null; created_at: string }[] }> {
+    return request(`/api/integrations/${encodeURIComponent(provider)}/events`);
+  },
+
+  integrationWebhookUrl(provider: string): Promise<{ webhookUrl: string }> {
+    return request(`/api/integrations/${encodeURIComponent(provider)}/webhook`);
   },
 
   // ── Workspace settings (Brand Voice, AI behaviour) ──────────────────────
@@ -1034,14 +1142,14 @@ export const api = {
     return request(`/api/enterprise/workspaces/${encodeURIComponent(id)}/end-trial`, { method: 'POST', body: '{}' });
   },
 
-  enterpriseAttachWorkspaceUser(id: string, userId: string, roleKey: 'agent' | 'workspace_admin'): Promise<{ membership: { userId: string; roleKey: string } }> {
+  enterpriseAttachWorkspaceUser(id: string, userId: string, roleKey: string): Promise<{ membership: { userId: string; roleKey: string } }> {
     return request(`/api/enterprise/workspaces/${encodeURIComponent(id)}/users`, {
       method: 'POST',
       body: JSON.stringify({ userId, roleKey }),
     });
   },
 
-  enterpriseUpdateWorkspaceUserRole(id: string, userId: string, roleKey: 'agent' | 'workspace_admin'): Promise<{ membership: { userId: string; roleKey: string } }> {
+  enterpriseUpdateWorkspaceUserRole(id: string, userId: string, roleKey: string): Promise<{ membership: { userId: string; roleKey: string } }> {
     return request(`/api/enterprise/workspaces/${encodeURIComponent(id)}/users`, {
       method: 'PUT',
       body: JSON.stringify({ userId, roleKey }),
@@ -1114,6 +1222,18 @@ export const api = {
     });
   },
 
+  createRbacRole(payload: { name: string; description?: string; permissions?: string[]; baseRole?: string }): Promise<{ role: { key: string; name: string } }> {
+    return request('/api/rbac/roles', { method: 'POST', body: JSON.stringify(payload) });
+  },
+
+  updateRbacRole(roleKey: string, payload: { name?: string; description?: string | null; permissions?: string[] }): Promise<{ role: { key: string; name: string } }> {
+    return request(`/api/rbac/roles/${encodeURIComponent(roleKey)}`, { method: 'PUT', body: JSON.stringify(payload) });
+  },
+
+  deleteRbacRole(roleKey: string): Promise<{ deleted: boolean }> {
+    return request(`/api/rbac/roles/${encodeURIComponent(roleKey)}`, { method: 'DELETE' });
+  },
+
   enterpriseCreateReceipt(payload: { invoiceNumber: string; accountId?: string; planLabel?: string; amount: number; tax?: number; currency?: string; billingDate?: string }): Promise<{ receipt: { id: string } }> {
     return request('/api/enterprise/receipts', { method: 'POST', body: JSON.stringify(payload) });
   },
@@ -1122,15 +1242,15 @@ export const api = {
     return request(`/api/enterprise/receipts/${encodeURIComponent(id)}`, { method: 'DELETE' });
   },
 
-  enterprisePlans(): Promise<{ plans: { tier: string; name: string; monthly: string; yearly: string; currency: string; active: boolean; recommended: boolean; sort_order: number; limits?: { channels?: number | null; users?: number | null; conversationsPerDay?: number | null; departments?: number | null; templates?: number | null; aiCredits?: number | null; storageMb?: number | null; features?: string[] } | null; builtin?: boolean; monthly_discount_percent?: number | null; monthly_discount_code?: string | null; yearly_discount_percent?: number | null; yearly_discount_code?: string | null }[] }> {
+  enterprisePlans(): Promise<{ plans: { tier: string; name: string; monthly: string; yearly: string; currency: string; active: boolean; recommended: boolean; sort_order: number; limits?: { channels?: number | null; users?: number | null; conversationsPerDay?: number | null; departments?: number | null; templates?: number | null; aiCredits?: number | null; storageMb?: number | null; csvImportRows?: number | null; features?: string[] } | null; builtin?: boolean; monthly_discount_percent?: number | null; monthly_discount_code?: string | null; yearly_discount_percent?: number | null; yearly_discount_code?: string | null }[] }> {
     return request('/api/enterprise/plans');
   },
 
-  enterpriseUpsertPlan(payload: { tier: string; name: string; monthly?: number; yearly?: number; active?: boolean; recommended?: boolean; sortOrder?: number; limits?: { channels?: number | null; users?: number | null; conversationsPerDay?: number | null; departments?: number | null; templates?: number | null; aiCredits?: number | null; storageMb?: number | null; features?: string[] }; monthlyDiscountPercent?: number | null; monthlyDiscountCode?: string | null; yearlyDiscountPercent?: number | null; yearlyDiscountCode?: string | null }): Promise<{ plan: { tier: string } }> {
+  enterpriseUpsertPlan(payload: { tier: string; name: string; monthly?: number; yearly?: number; active?: boolean; recommended?: boolean; sortOrder?: number; limits?: { channels?: number | null; users?: number | null; conversationsPerDay?: number | null; departments?: number | null; templates?: number | null; aiCredits?: number | null; storageMb?: number | null; csvImportRows?: number | null; features?: string[] }; monthlyDiscountPercent?: number | null; monthlyDiscountCode?: string | null; yearlyDiscountPercent?: number | null; yearlyDiscountCode?: string | null }): Promise<{ plan: { tier: string } }> {
     return request('/api/enterprise/plans', { method: 'POST', body: JSON.stringify(payload) });
   },
 
-  enterpriseUpdatePlan(tier: string, patch: { active?: boolean; recommended?: boolean; monthly?: number; yearly?: number; limits?: { channels?: number | null; users?: number | null; conversationsPerDay?: number | null; departments?: number | null; templates?: number | null; aiCredits?: number | null; storageMb?: number | null; features?: string[] }; monthlyDiscountPercent?: number | null; monthlyDiscountCode?: string | null; yearlyDiscountPercent?: number | null; yearlyDiscountCode?: string | null }): Promise<{ updated: boolean }> {
+  enterpriseUpdatePlan(tier: string, patch: { active?: boolean; recommended?: boolean; monthly?: number; yearly?: number; limits?: { channels?: number | null; users?: number | null; conversationsPerDay?: number | null; departments?: number | null; templates?: number | null; aiCredits?: number | null; storageMb?: number | null; csvImportRows?: number | null; features?: string[] }; monthlyDiscountPercent?: number | null; monthlyDiscountCode?: string | null; yearlyDiscountPercent?: number | null; yearlyDiscountCode?: string | null }): Promise<{ updated: boolean }> {
     return request(`/api/enterprise/plans/${encodeURIComponent(tier)}`, {
       method: 'PATCH',
       body: JSON.stringify(patch),
@@ -1142,12 +1262,25 @@ export const api = {
     return request('/api/auth/me', { method: 'PATCH', body: JSON.stringify(payload) });
   },
 
-  getNotificationPrefs(): Promise<{ prefs: Record<string, boolean> }> {
+  getNotificationPrefs(): Promise<{ prefs: Record<string, unknown> }> {
     return request('/api/auth/me/notification-prefs');
   },
 
-  saveNotificationPrefs(prefs: Record<string, boolean>): Promise<{ prefs: Record<string, boolean> }> {
+  saveNotificationPrefs(prefs: Record<string, unknown>): Promise<{ prefs: Record<string, unknown> }> {
     return request('/api/auth/me/notification-prefs', { method: 'PUT', body: JSON.stringify({ prefs }) });
+  },
+
+  // ── Web Push (VAPID) ───────────────────────────────────────────────────
+  getVapidPublicKey(): Promise<{ publicKey: string | null }> {
+    return request('/api/push/vapid-public-key');
+  },
+
+  subscribePush(subscription: { endpoint: string; keys: { p256dh: string; auth: string } }): Promise<{ subscribed: boolean }> {
+    return request('/api/push/subscribe', { method: 'POST', body: JSON.stringify(subscription) });
+  },
+
+  unsubscribePush(endpoint: string): Promise<{ unsubscribed: boolean }> {
+    return request('/api/push/unsubscribe', { method: 'DELETE', body: JSON.stringify({ endpoint }) });
   },
 
   changePassword(payload: { currentPassword: string; newPassword: string }): Promise<{ changed: boolean }> {

@@ -15,6 +15,7 @@ export interface Conversation {
   channel_id: string | null;
   channel_name?: string;
   channel_platform?: string;
+  metadata?: Record<string, unknown>;
   wa_window?: { within24h: boolean; lastInboundAt: string | null; hoursElapsed: number | null } | null;
   external_id: string | null;
   subject: string | null;
@@ -217,6 +218,8 @@ export interface Campaign {
   total: number;
   sent: number;
   failed: number;
+  failed_recipients?: number;
+  recipients?: Array<{ name?: string; email?: string; phone?: string }>;
   template_name?: string | null;
   segment_name?: string | null;
   channel_name?: string | null;
@@ -249,7 +252,7 @@ export interface UnifiedContact {
   title?: string | null;
   company?: string | null;
   location?: string | null;
-  social?: { facebook?: string; twitter?: string; linkedin?: string; github?: string; instagram?: string };
+  social?: { facebook?: string; twitter?: string; linkedin?: string; github?: string; instagram?: string; website?: string };
 }
 
 export interface ContactIdentity {
@@ -278,6 +281,7 @@ export interface ContactNote {
 }
 
 export interface ContactDetail extends Omit<UnifiedContact, 'identities' | 'conversations'> {
+  geoCountryCode?: string | null;
   identities: ContactIdentity[];
   conversations: ContactConversationRef[];
   notes: ContactNote[];

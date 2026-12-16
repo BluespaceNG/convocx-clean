@@ -12,6 +12,16 @@ import { AuthenticatedRequest } from '../middleware/types';
 import { validate } from '../validation';
 import { getPlanLimits } from '../services/planLimits';
 import { inviteSchema, joinSchema, createMemberSchema, departmentSchema, departmentPatchSchema, departmentMemberSchema } from '../validation/team';
+import { roleExists } from '../services/rbac';
+
+/** Accept legacy 'admin' plus any workspace role key (custom roles). */
+async function normalizeWorkspaceRole(pg: Pool, raw: string | undefined, fallback = 'agent'): Promise<{ role: string; valid: boolean }> {
+  const value = raw === 'admin' ? 'workspace_admin' : (raw || fallback);
+  // Built-in workspace roles need no lookup; custom role keys must exist.
+  if (value === 'agent' || value === 'workspace_admin') return { role: value, valid: true };
+  if (!(await roleExists(pg, value, 'workspace'))) return { role: value, valid: false };
+  return { role: value, valid: true };
+}
 
 export const teamRouter: Router = Router();
 
@@ -97,6 +107,17 @@ teamRouter.post('/join', validate(joinSchema), async (req: Request, res: Respons
       'UPDATE team_invites SET accepted_at = NOW() WHERE id = $1',
       [invite.id],
     );
+    if (invite.workspace_id) {
+      const roleKey = invite.role === 'admin' ? 'workspace_admin' : invite.role;
+      if (await roleExists(pg, roleKey, 'workspace').catch(() => false)) {
+        await pg.query(
+          `INSERT INTO workspace_members (workspace_id, user_id, role_key, status, joined_at)
+           VALUES ($1, $2, $3, 'active', NOW())
+           ON CONFLICT (workspace_id, user_id) DO UPDATE SET role_key = $3, status = 'active'`,
+          [invite.workspace_id, userResult.rows[0].id, roleKey],
+        ).catch(() => undefined);
+      }
+    }
 
     // Invited into a department → membership starts with the account.
     if (invite.department_id && invite.workspace_id) {
@@ -272,7 +293,6 @@ teamRouter.get('/invites', async (req: AuthenticatedRequest, res: Response): Pro
 teamRouter.post('/invite', validate(inviteSchema), async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   const auth = req.auth!;
   const { email, role, departmentId } = req.body as { email: string; role?: string; departmentId?: string };
-  const inviteRole = role || 'agent';
 
   const pg: Pool = req.app.locals.pg;
 
@@ -282,6 +302,12 @@ teamRouter.post('/invite', validate(inviteSchema), async (req: AuthenticatedRequ
   }
 
   try {
+    const normalized = await normalizeWorkspaceRole(pg, role);
+    if (!normalized.valid) {
+      res.status(422).json({ error: `Unknown role: ${role}` });
+      return;
+    }
+    const inviteRole = normalized.role;
     // Optional department: must exist in this workspace.
     const wsIdForDept = departmentId ? await resolveWorkspaceId(pg, auth) : null;
     if (departmentId) {
@@ -394,18 +420,27 @@ teamRouter.delete(
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 teamRouter.patch('/members/:userId', validate(z.object({
   displayName: z.string().min(1).max(100).optional(),
-  role: z.enum(['admin', 'agent']).optional(),
+  role: z.string().min(1).max(50).optional(),
   status: z.enum(['active', 'suspended']).optional(),
 })), async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   const auth = req.auth!;
   if (!isWorkspaceAdmin(auth)) { adminOnly(res); return; }
   const pg: Pool = req.app.locals.pg;
   const { displayName, role, status } = req.body as { displayName?: string; role?: string; status?: string };
+  let normalizedRole: string | null = null;
+  if (role !== undefined) {
+    const normalized = await normalizeWorkspaceRole(pg, role);
+    if (!normalized.valid) {
+      res.status(422).json({ error: `Unknown role: ${role}` });
+      return;
+    }
+    normalizedRole = normalized.role;
+  }
   const sets: string[] = [];
   const values: unknown[] = [];
   let i = 1;
   if (displayName !== undefined) { sets.push(`display_name = $${i++}`); values.push(displayName); }
-  if (role !== undefined) { sets.push(`role = $${i++}`); values.push(role); }
+  if (normalizedRole !== null) { sets.push(`role = $${i++}`); values.push(normalizedRole); }
   if (status !== undefined) {
     if (req.params.userId === auth.userId && status === 'suspended') {
       res.status(400).json({ error: 'You cannot suspend yourself' });
@@ -426,6 +461,19 @@ teamRouter.patch('/members/:userId', validate(z.object({
     if (!rows[0]) {
       res.status(404).json({ error: 'Team member not found' });
       return;
+    }
+    if (normalizedRole !== null) {
+      // Keep the workspace membership role in sync so auth resolves the same
+      // (custom) role permissions for the active workspace.
+      const wsId = await resolveWorkspaceId(pg, auth);
+      if (wsId) {
+        await pg.query(
+          `INSERT INTO workspace_members (workspace_id, user_id, role_key, status, joined_at)
+           VALUES ($1, $2, $3, 'active', NOW())
+           ON CONFLICT (workspace_id, user_id) DO UPDATE SET role_key = $3, status = 'active', updated_at = NOW()`,
+          [wsId, req.params.userId, normalizedRole],
+        ).catch(() => undefined);
+      }
     }
     res.json({ member: rows[0] });
   } catch (err) {
@@ -680,7 +728,12 @@ teamRouter.post('/members', validate(createMemberSchema), async (req: Authentica
   const { email, displayName, role, departmentId } = req.body as {
     email: string; displayName: string; role?: string; departmentId?: string;
   };
-  const memberRole = role || 'agent';
+  const normalized = await normalizeWorkspaceRole(pg, role);
+  if (!normalized.valid) {
+    res.status(422).json({ error: `Unknown role: ${role}` });
+    return;
+  }
+  const memberRole = normalized.role;
   const cleanEmail = email.toLowerCase().trim();
 
   try {
@@ -729,6 +782,14 @@ teamRouter.post('/members', validate(createMemberSchema), async (req: Authentica
       [cleanEmail, passwordHash, displayName.trim(), memberRole, auth.accountId, wsId],
     );
     const member = created.rows[0];
+    if (wsId) {
+      await pg.query(
+        `INSERT INTO workspace_members (workspace_id, user_id, role_key, status, joined_at)
+         VALUES ($1, $2, $3, 'active', NOW())
+         ON CONFLICT (workspace_id, user_id) DO UPDATE SET role_key = $3, status = 'active', updated_at = NOW()`,
+        [wsId, member.id, memberRole],
+      ).catch(() => undefined);
+    }
 
     if (departmentId && wsId) {
       await pg.query(

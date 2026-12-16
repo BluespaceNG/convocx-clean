@@ -9,6 +9,10 @@ const mockPublish = vi.fn().mockResolvedValue(1);
 vi.mock('../services/widget', () => ({
   ingestWidgetMessage: mockIngest,
   getWidgetConfig: mockConfig,
+  getWidgetArticles: vi.fn().mockResolvedValue([]),
+  getWidgetConversationState: vi.fn().mockResolvedValue({ status: 'open', options: { allowAttachments: false, allowScreenShare: false }, messages: [] }),
+  signVisitorToken: vi.fn().mockReturnValue('visitor-token-1'),
+  verifyVisitorToken: vi.fn((token: string) => (token === 'visitor-token-1' ? { cid: 'conv-1', sk: 'sitekey-12345678', purpose: 'widget-visitor' } : null)),
 }));
 
 vi.mock('../config/logger', () => ({
@@ -87,6 +91,7 @@ describe('POST /api/widget/messages', () => {
       });
     expect(res.status).toBe(201);
     expect(res.body.conversation_id).toBe('conv-1');
+    expect(res.body.visitorToken).toBe('visitor-token-1');
     expect(mockPublish).toHaveBeenCalledWith('conversation:conv-1:messages', expect.any(String));
     expect(mockPublish).toHaveBeenCalledWith('account:acc-1:updates', expect.any(String));
   });

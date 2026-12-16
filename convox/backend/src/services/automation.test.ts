@@ -52,3 +52,72 @@ describe('evaluateAutomation', () => {
     expect(queries.some((q) => q.sql.includes("status = 'resolved'"))).toBe(false);
   });
 });
+
+describe('multi-condition AND/OR + multi-step actions', () => {
+  it('matches ANY clause (OR) and applies every action step in order', async () => {
+    const { pg, queries } = pgMock({
+      id: 'rule-or', name: 'OR routing', channel_id: null,
+      conditions: {
+        match: 'any',
+        clauses: [
+          { type: 'keyword', operator: 'contains', value: 'refund' },
+          { type: 'tone', operator: 'is', value: 'negative' },
+        ],
+      },
+      actions: [
+        { type: 'assign_team', teamId: 'team-2' },
+        { type: 'set_priority', priority: 'high' },
+        { type: 'add_label', labelId: 'label-9' },
+      ],
+    });
+    const res = await evaluateAutomation(pg, {
+      conversationId: 'c9', accountId: 'a1', workspaceId: 'w1', channelId: 'ch1',
+      body: 'Please cancel my plan', // no keyword refund, but negative lexicon
+    });
+    expect(res.matched).toEqual(['rule-or']);
+    expect(queries.some((q) => q.sql.includes('team_id = $1') && q.params[0] === 'team-2')).toBe(true);
+    expect(queries.some((q) => q.sql.includes('priority = $1') && q.params[0] === 'high')).toBe(true);
+    expect(queries.some((q) => q.sql.includes('conversation_labels') && q.params[1] === 'label-9')).toBe(true);
+  });
+
+  it('does not match ALL clause rule when one clause fails', async () => {
+    const { pg } = pgMock({
+      id: 'rule-and', name: 'AND routing', channel_id: null,
+      conditions: {
+        match: 'all',
+        clauses: [
+          { type: 'keyword', operator: 'contains', value: 'refund' },
+          { type: 'tone', operator: 'is', value: 'negative' },
+        ],
+      },
+      actions: [{ type: 'resolve' }],
+    });
+    const res = await evaluateAutomation(pg, {
+      conversationId: 'c9', accountId: 'a1', workspaceId: 'w1', channelId: 'ch1',
+      body: 'Thanks, the refund arrived — excellent!',
+    });
+    expect(res.matched).toEqual([]);
+  });
+
+  it('supports not_contains and channel clauses', async () => {
+    const { pg } = pgMock({
+      id: 'rule-ch', name: 'Channel gate', channel_id: null,
+      conditions: {
+        match: 'all',
+        clauses: [
+          { type: 'keyword', operator: 'not_contains', value: 'spam' },
+          { type: 'channel', operator: 'is', value: 'ch-email' },
+        ],
+      },
+      actions: [{ type: 'add_label', labelId: 'lbl-1' }],
+    });
+    const res = await evaluateAutomation(pg, {
+      conversationId: 'c9', accountId: 'a1', workspaceId: 'w1', channelId: 'ch-email', body: 'Order question',
+    });
+    expect(res.matched).toEqual(['rule-ch']);
+    const other = await evaluateAutomation(pg, {
+      conversationId: 'c9', accountId: 'a1', workspaceId: 'w1', channelId: 'ch-wa', body: 'Order question',
+    });
+    expect(other.matched).toEqual([]);
+  });
+});

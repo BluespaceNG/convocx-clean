@@ -3,9 +3,11 @@ import type { Pool } from 'pg';
 import { authMiddleware } from '../middleware/auth';
 import { AuthenticatedRequest } from '../middleware/types';
 import { logger } from '../config/logger';
+import { getPlanLimits, hasPlanFeature } from '../services/planLimits';
 import { validate } from '../validation';
 import { z } from 'zod';
 import { resolveContactForConversation, mergeContacts } from '../services/contacts';
+import { describeIntegrationEvent } from '../services/integrationRecords';
 
 export const contactsRouter: Router = Router();
 
@@ -35,6 +37,8 @@ const contactPatchSchema = z.object({
       twitter: z.string().max(255).optional(),
       linkedin: z.string().max(255).optional(),
       github: z.string().max(255).optional(),
+      instagram: z.string().max(255).optional(),
+      website: z.string().max(500).optional(),
     })
     .optional(),
 });
@@ -77,6 +81,84 @@ contactsRouter.get('/', async (req: AuthenticatedRequest, res: Response) => {
   }
 });
 
+// POST /api/contacts/import — bulk CSV import (rows parsed client-side):
+// dedupes against existing contacts by email/phone and inserts the rest.
+// Only creates CRM records — no conversations are created, so the inbox
+// stays clean until someone actually messages.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+contactsRouter.post('/import', validate(z.object({
+  contacts: z.array(z.object({
+    name: z.string().max(255).optional(),
+    email: z.string().max(320).optional(),
+    phone: z.string().max(60).optional(),
+  })).min(1, 'No contacts in file').max(5000),
+})), async (req: AuthenticatedRequest, res: Response) => {
+  const pg: Pool = req.app.locals.pg as Pool;
+  const auth = req.auth!;
+  const rows = (req.body as { contacts: Array<{ name?: string; email?: string; phone?: string }> }).contacts;
+  const limits = await getPlanLimits(pg, auth.plan.tier, auth.accountId);
+  if (!hasPlanFeature(limits, 'csv_import')) {
+    res.status(402).json({
+      error: "CSV contact import is not included in your current plan. Upgrade your plan to import contacts in bulk.",
+      code: 'FEATURE_NOT_INCLUDED', feature: 'csv_import',
+    });
+    return;
+  }
+  try {
+    const monthUsed = await pg.query<{ used: number }>(
+      `SELECT COALESCE(SUM(row_count), 0)::int AS used FROM csv_import_usage
+       WHERE workspace_id IS NOT DISTINCT FROM $2::uuid AND account_id = $1
+         AND created_at >= date_trunc('month', NOW())`,
+      [auth.accountId, auth.workspaceId ?? null],
+    ).catch(() => ({ rows: [{ used: 0 }] }));
+    const usedRows = monthUsed.rows[0]?.used ?? 0;
+    if (limits.csvImportRows !== Infinity && usedRows + rows.length > limits.csvImportRows) {
+      res.status(402).json({
+        error: `Your plan allows ${limits.csvImportRows.toLocaleString()} CSV-imported rows per workspace each month (${usedRows.toLocaleString()} used; this file has ${rows.length.toLocaleString()}). Upgrade your plan or split the file.`,
+        code: 'PLAN_CSV_IMPORT_LIMIT', limit: limits.csvImportRows, used: usedRows, requested: rows.length,
+      });
+      return;
+    }
+    let imported = 0;
+    let skipped = 0;
+    const wsId = auth.workspaceId ?? null;
+    for (const row of rows) {
+      const email = row.email?.trim().toLowerCase().slice(0, 320) || null;
+      const phone = row.phone?.trim().slice(0, 60) || null;
+      const name = row.name?.trim().slice(0, 255) || email || phone || null;
+      if (!email && !phone) { skipped += 1; continue; }
+      if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { skipped += 1; continue; }
+      const exists = await pg.query<{ id: string }>(
+        `SELECT id FROM contacts
+         WHERE (workspace_id IS NOT DISTINCT FROM $3::uuid OR account_id = $1)
+           AND (($2::text IS NOT NULL AND LOWER(email) = $2::text)
+                OR ($4::text IS NOT NULL AND regexp_replace(COALESCE(phone,''), '\\D', '', 'g') = regexp_replace($4::text, '\\D', '', 'g')))
+         LIMIT 1`,
+        [auth.accountId, email, wsId, phone],
+      );
+      if (exists.rows.length > 0) { skipped += 1; continue; }
+      await pg.query(
+        `INSERT INTO contacts (account_id, workspace_id, name, email, phone) VALUES ($1, $2, $3, $4, $5)`,
+        [auth.accountId, wsId, name ?? 'Contact', email, phone],
+      );
+      imported += 1;
+    }
+    await pg.query(
+      `INSERT INTO csv_import_usage (account_id, workspace_id, row_count, imported_count, created_by)
+       VALUES ($1, $2, $3, $4, $5)`,
+      [auth.accountId, auth.workspaceId ?? null, rows.length, imported, auth.userId],
+    ).catch(() => undefined);
+    logger.info({ actor: auth.userId, imported, skipped }, 'Contacts CSV import completed');
+    res.status(201).json({
+      imported, skipped, total: rows.length,
+      ...(limits.csvImportRows !== Infinity ? { remaining: Math.max(0, limits.csvImportRows - usedRows - rows.length), limit: limits.csvImportRows } : {}),
+    });
+  } catch (err) {
+    logger.error({ err }, 'Contacts CSV import failed');
+    res.status(500).json({ error: 'Failed to import contacts' });
+  }
+});
+
 // GET /api/contacts/for-conversation/:id — resolve + return the unified person.
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 contactsRouter.get('/for-conversation/:id', async (req: AuthenticatedRequest, res: Response) => {
@@ -93,6 +175,8 @@ contactsRouter.get('/for-conversation/:id', async (req: AuthenticatedRequest, re
         `SELECT ci.channel_id, ci.source_id, ci.provider, ch.name AS channel_name, ch.platform AS channel_platform,
                 (SELECT c.participant_data->>'username' FROM conversations c
                  WHERE c.account_id = $2 AND c.channel_id = ci.channel_id
+                   AND c.participant_data ? 'username'
+                   AND (c.participant_data->>'providerId' = ci.source_id OR c.external_id LIKE '%:' || ci.source_id)
                  ORDER BY c.last_message_at DESC NULLS LAST LIMIT 1) AS handle
          FROM contact_identities ci LEFT JOIN channels ch ON ch.id = ci.channel_id
          WHERE ci.contact_id = $1 ORDER BY ch.name NULLS LAST`,
@@ -171,6 +255,48 @@ contactsRouter.get('/duplicates', async (req: AuthenticatedRequest, res: Respons
   } catch (err) {
     logger.error({ err }, 'Failed to list duplicate contacts');
     res.status(500).json({ error: 'Failed to list duplicates' });
+  }
+});
+
+// GET /api/contacts/:id/integration-events — connected app records linked
+// to this person (orders, line-item products, payments, refunds …). Uses
+// the integration_events.contact_id link written by the webhook sink, so
+// the CRM card and the in-thread Business context panel show the same data.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+contactsRouter.get('/:id/integration-events', async (req: AuthenticatedRequest, res: Response) => {
+  const auth = req.auth!;
+  const pg: Pool = req.app.locals.pg as Pool;
+  try {
+    const own = await pg.query<{ id: string; name: string; email: string | null; phone: string | null }>(
+      `SELECT id, name, email, phone FROM contacts
+       WHERE id = $1::uuid AND (workspace_id IS NOT DISTINCT FROM $3::uuid OR account_id = $2::uuid)
+       LIMIT 1`,
+      [req.params.id, auth.accountId, auth.workspaceId ?? null],
+    );
+    const contact = own.rows[0];
+    if (!contact) {
+      res.status(404).json({ error: 'Contact not found' });
+      return;
+    }
+    const { rows } = await pg.query<{
+      id: string; provider: string; event_type: string | null; payload: string | null; created_at: string;
+    }>(
+      `SELECT e.id, e.provider, e.event_type, e.payload, e.created_at
+       FROM integration_events e
+       WHERE e.account_id = $1 AND e.contact_id = $2::uuid
+       ORDER BY e.created_at DESC LIMIT 40`,
+      [auth.accountId, contact.id],
+    );
+    res.json({
+      contact,
+      events: rows.map((row) => ({
+        ...row,
+        record: describeIntegrationEvent(row.provider, row.event_type, row.payload),
+      })),
+    });
+  } catch (err) {
+    logger.error({ err }, 'Failed to load contact integration events');
+    res.status(500).json({ error: 'Failed to load app records' });
   }
 });
 

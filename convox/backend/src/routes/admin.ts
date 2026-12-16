@@ -6,6 +6,7 @@ import { superAdminMiddleware } from '../middleware/admin';
 import { AuthenticatedRequest } from '../middleware/types';
 import { config } from '../config';
 import { logger } from '../config/logger';
+import { invalidateOAuthSettingsCache } from '../services/oauthSettings';
 import type { Db } from '../services/conversations';
 
 export const adminRouter: Router = Router();
@@ -465,6 +466,9 @@ adminRouter.patch('/settings', async (req: AuthenticatedRequest, res: Response):
       );
     }
 
+    // Admin saves (Services OAuth apps/active toggles, integrations) take
+    // effect immediately rather than waiting for the 15s settings cache TTL.
+    invalidateOAuthSettingsCache();
     logger.info({ keys: Object.keys(updates) }, 'Platform settings updated');
     res.json({ updated: true, keys: Object.keys(updates) });
   } catch (err) {

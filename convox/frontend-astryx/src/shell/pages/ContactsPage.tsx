@@ -5,11 +5,15 @@
  * notes, and conversation history. Header follows the standard page pattern:
  * title/description in the left column, actions right, content below.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Dialog, DialogHeader, Layout, LayoutContent, TextArea, TextInput, useToast } from '@astryxdesign/core';
 import { api } from '../../inbox/api';
 import type { ContactDetail, UnifiedContact } from '../../inbox/types';
 import { platformIcon } from '../../brand/platformIcons';
+import { AppLogo } from '../../brand/AppLogo';
+import { platformLabel } from '../../inbox/platformLabels';
+import { describeIntegrationRecord, formatRecordAmount } from '../../inbox/integrationRecords';
+import { parseContactsCsv, CONTACTS_CSV_TEMPLATE } from '../../inbox/csv';
 import './pages.css';
 
 const stroke = (children: React.ReactNode, size = 20) => (
@@ -64,6 +68,41 @@ export function ContactsPage(_props: ContactsPageProps) {
   const [fLocation, setFLocation] = useState('');
   const [mergeQuery, setMergeQuery] = useState('');
   const [mergeResults, setMergeResults] = useState<UnifiedContact[]>([]);
+  const [importing, setImporting] = useState(false);
+  const [appEvents, setAppEvents] = useState<Array<{ id: string; provider: string; event_type?: string | null; payload?: string | null; created_at: string; record?: Record<string, unknown> }>>([]);
+  const [appLoading, setAppLoading] = useState(false);
+  const importRef = useRef<HTMLInputElement | null>(null);
+
+  const downloadTemplate = () => {
+    try {
+      const blob = new Blob([CONTACTS_CSV_TEMPLATE], { type: 'text/csv' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'convocx-contacts-template.csv';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch { toast({ body: 'Could not create template', type: 'error' }); }
+  };
+
+  const importCsvFile = async (file: File) => {
+    setImporting(true);
+    try {
+      const text = await file.text();
+      const rows = parseContactsCsv(text);
+      if (rows.length === 0) {
+        toast({ body: 'No contacts with an email or phone found in that CSV', type: 'error' });
+        return;
+      }
+      const res = await api.importContacts(rows);
+      toast({ body: `Imported ${res.imported} contacts${res.skipped ? ` · ${res.skipped} duplicates/skipped` : ''}. No conversations created — people appear in the inbox only when they message you.` });
+      await load();
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'CSV import failed', type: 'error' });
+    } finally {
+      setImporting(false);
+    }
+  };
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -88,9 +127,23 @@ export function ContactsPage(_props: ContactsPageProps) {
     return () => clearTimeout(tmr);
   }, [load]);
 
+  const loadContactApps = useCallback(async (id: string) => {
+    setAppLoading(true);
+    try {
+      const res = await api.contactIntegrationEvents(id);
+      setAppEvents(res.events ?? []);
+    } catch {
+      setAppEvents([]);
+    } finally {
+      setAppLoading(false);
+    }
+  }, []);
+
   const openDetail = useCallback(async (id: string) => {
     setSelectedId(id);
     setDetailLoading(true);
+    setAppEvents([]);
+    void loadContactApps(id);
     try {
       const res = await api.getContact(id);
       const row = res.contact as unknown as UnifiedContact & { additional_attributes?: Record<string, unknown> };
@@ -111,7 +164,7 @@ export function ContactsPage(_props: ContactsPageProps) {
     } finally {
       setDetailLoading(false);
     }
-  }, [toast]);
+  }, [toast, loadContactApps]);
 
   useEffect(() => {
     if (selectedId) void openDetail(selectedId);
@@ -225,6 +278,16 @@ export function ContactsPage(_props: ContactsPageProps) {
           <p className="ccx-page__desc">People across every channel — unified by identity, with notes and full conversation history.</p>
         </div>
         <div className="ccx-page__actions">
+          <Button label="CSV template" variant="ghost" size="sm" onClick={downloadTemplate} data-testid="contacts-import-template" />
+          <Button label={importing ? 'Importing…' : 'Import CSV'} variant="ghost" isDisabled={importing} onClick={() => importRef.current?.click()} data-testid="contacts-import" />
+          <input
+            ref={importRef}
+            type="file"
+            accept=".csv,text/csv"
+            style={{ display: 'none' }}
+            data-testid="contacts-import-input"
+            onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void importCsvFile(f); }}
+          />
           <Button label="Add contact" variant="primary" onClick={() => { resetForm(); setCreateOpen(true); }} data-testid="contacts-add" />
         </div>
       </div>
@@ -255,6 +318,7 @@ export function ContactsPage(_props: ContactsPageProps) {
         </section>
       )}
 
+      <div className="ccx-contacts__body">
       <div className="ccx-contacts__list" data-testid="contacts-list">
         <div className="ccx-contacts__list-head">
           <div className="ccx-channels__search">
@@ -347,10 +411,60 @@ export function ContactsPage(_props: ContactsPageProps) {
                     <span className="ccx-contacts__channel-dot" style={{ color: platformIcon(idn.channel_platform ?? idn.provider).color }}>
                       {platformIcon(idn.channel_platform ?? idn.provider).icon}
                     </span>
-                    {idn.channel_platform ?? idn.provider}{idn.handle ? ` · @${idn.handle}` : ''}
+                    {platformLabel(idn.channel_platform ?? idn.provider)}{idn.handle ? ` · @${idn.handle}` : ''}
                   </span>
                 ))}
               </div>
+            </div>
+
+            <div className="ccx-contacts__history" data-testid="contacts-app-records">
+              <div className="ccx-contacts__app-head">
+                <h4 className="ccx-services__card-title">Connected app records</h4>
+                <Button label="Refresh" variant="ghost" size="sm" onClick={() => void loadContactApps(detail.id)} data-testid="contacts-app-refresh" />
+              </div>
+              <p className="ccx-channels__cred-desc">
+                Orders, line-item products and payments from connected apps (WooCommerce, Shopify, Paystack, Flutterwave,
+                Monnify, Bachs, Paddle, Stripe …) matched to this person by email or phone — the same records shown in
+                the conversation Business context panel.
+              </p>
+              {appLoading ? (
+                <div className="ccx-contacts__empty">Loading app records…</div>
+              ) : appEvents.length === 0 ? (
+                <div className="ccx-contacts__empty" data-testid="contacts-app-empty">No connected-app records linked to this contact yet.</div>
+              ) : (
+                appEvents.map((ev) => {
+                  const rec = describeIntegrationRecord(ev);
+                  const amount = formatRecordAmount(rec);
+                  return (
+                    <div key={ev.id} className="ccx-app-record" data-testid="contacts-app-record">
+                      <div className="ccx-app-record__head">
+                        <AppLogo id={rec.provider} size={26} label={rec.provider} />
+                        <div className="ccx-app-record__titles">
+                          <div className="ccx-app-record__title">{rec.title}</div>
+                          <div className="ccx-app-record__meta">
+                            {amount && <span className="ccx-app-record__amount">{amount}</span>}
+                            {rec.status && <span className={`ccx-app-record__status${/fail|cancel|expire|refund|declin/i.test(rec.status) ? ' is-bad' : /success|paid|complete|settle|deliver/i.test(rec.status) ? ' is-good' : ''}`}>{rec.status}</span>}
+                            {rec.reference && <span>#{rec.reference}</span>}
+                          </div>
+                        </div>
+                      </div>
+                      {rec.detail && <div className="ccx-app-record__detail">{rec.detail}</div>}
+                      {rec.items.length > 0 && (
+                        <ul className="ccx-app-record__items">
+                          {rec.items.map((item, i) => (
+                            <li key={i}>
+                              <span>{item.name}</span>
+                              {(item.quantity ?? 1) > 1 && <span className="ccx-app-record__qty">×{item.quantity}</span>}
+                              {item.price && <span className="ccx-app-record__qty">{item.price}</span>}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      <div className="ccx-channels__cred-desc">{new Date(ev.created_at).toLocaleString()}</div>
+                    </div>
+                  );
+                })
+              )}
             </div>
 
             <div className="ccx-contacts__history">
@@ -366,7 +480,7 @@ export function ContactsPage(_props: ContactsPageProps) {
                 >
                   <span className="ccx-contacts__conv-subject">{c.subject || '(no subject)'}</span>
                   <span className="ccx-contacts__conv-meta">
-                    {c.channel_platform || c.channel_name || ''} · {c.status} · {c.last_message_at ? new Date(c.last_message_at).toLocaleDateString() : '—'}
+                    {platformLabel(c.channel_platform || c.channel_name || '')} · {c.status} · {c.last_message_at ? new Date(c.last_message_at).toLocaleDateString() : '—'}
                   </span>
                 </button>
               ))}
@@ -392,6 +506,7 @@ export function ContactsPage(_props: ContactsPageProps) {
           </div>
         )}
       </div>
+      </div>
 
       <Dialog isOpen={createOpen} onOpenChange={setCreateOpen} width={480}>
         <Layout
@@ -399,9 +514,9 @@ export function ContactsPage(_props: ContactsPageProps) {
           content={
             <LayoutContent>
               <div className="ccx-templates__editor">
-                <TextInput label="Full name *" value={fName} onChange={setFName} data-testid="contacts-create-name" />
-                <TextInput label="Email" value={fEmail} onChange={setFEmail} data-testid="contacts-create-email" />
-                <TextInput label="Phone" value={fPhone} onChange={setFPhone} data-testid="contacts-create-phone" />
+                <TextInput autoComplete="off" label="Full name *" value={fName} onChange={setFName} data-testid="contacts-create-name" />
+                <TextInput autoComplete="off" label="Email" value={fEmail} onChange={setFEmail} data-testid="contacts-create-email" />
+                <TextInput autoComplete="off" label="Phone" value={fPhone} onChange={setFPhone} data-testid="contacts-create-phone" />
                 <div className="ccx-channels__cred-actions">
                   <Button label="Cancel" variant="ghost" onClick={() => setCreateOpen(false)} />
                   <Button label="Create contact" variant="primary" isDisabled={saving || !fName.trim()} onClick={() => void createContact()} data-testid="contacts-create-save" />
@@ -418,12 +533,12 @@ export function ContactsPage(_props: ContactsPageProps) {
           content={
             <LayoutContent>
               <div className="ccx-templates__editor">
-                <TextInput label="Full name" value={fName} onChange={setFName} data-testid="contacts-edit-name" />
-                <TextInput label="Email" value={fEmail} onChange={setFEmail} data-testid="contacts-edit-email" />
-                <TextInput label="Phone" value={fPhone} onChange={setFPhone} data-testid="contacts-edit-phone" />
-                <TextInput label="Job title" value={fTitle} onChange={setFTitle} />
-                <TextInput label="Company" value={fCompany} onChange={setFCompany} />
-                <TextInput label="Location" value={fLocation} onChange={setFLocation} placeholder="City, Country (or discovered from visitor IP)" />
+                <TextInput autoComplete="off" label="Full name" value={fName} onChange={setFName} data-testid="contacts-edit-name" />
+                <TextInput autoComplete="off" label="Email" value={fEmail} onChange={setFEmail} data-testid="contacts-edit-email" />
+                <TextInput autoComplete="off" label="Phone" value={fPhone} onChange={setFPhone} data-testid="contacts-edit-phone" />
+                <TextInput autoComplete="off" label="Job title" value={fTitle} onChange={setFTitle} />
+                <TextInput autoComplete="off" label="Company" value={fCompany} onChange={setFCompany} />
+                <TextInput autoComplete="off" label="Location" value={fLocation} onChange={setFLocation} placeholder="City, Country (or discovered from visitor IP)" />
                 <div className="ccx-channels__cred-actions">
                   <Button label="Cancel" variant="ghost" onClick={() => setEditOpen(false)} />
                   <Button label="Save changes" variant="primary" isDisabled={saving} onClick={() => void saveEdit()} data-testid="contacts-edit-save" />
@@ -441,7 +556,7 @@ export function ContactsPage(_props: ContactsPageProps) {
             <LayoutContent>
               <div className="ccx-templates__editor">
                 <p className="ccx-channels__cred-desc">Search for the surviving record — identities, conversations and notes move to it; this record is removed.</p>
-                <TextInput label="Search contacts" value={mergeQuery} onChange={(v) => void searchMergeTargets(v)} data-testid="contacts-merge-search" />
+                <TextInput autoComplete="off" label="Search contacts" value={mergeQuery} onChange={(v) => void searchMergeTargets(v)} data-testid="contacts-merge-search" />
                 {mergeResults.map((c) => (
                   <div className="ccx-contacts__row" key={c.id}>
                     <span>{c.name} ({c.email || c.phone || 'no email/phone'})</span>

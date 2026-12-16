@@ -25,10 +25,12 @@ export interface ComposeConversationProps {
   open: boolean;
   /** Preselected channel id (e.g. from a Channels card menu). */
   initialChannelId?: string;
+  /** Prefilled message body (e.g. Web Share Target text shared into the inbox). */
+  initialBody?: string;
   onOpenChange: (open: boolean) => void;
 }
 
-export function ComposeConversationDialog({ open, initialChannelId, onOpenChange }: ComposeConversationProps) {
+export function ComposeConversationDialog({ open, initialChannelId, initialBody, onOpenChange }: ComposeConversationProps) {
   const toast = useToast();
   const [channels, setChannels] = useState<{ id: string; name: string; platform: string }[]>([]);
   const [platforms, setPlatforms] = useState<Map<string, string>>(new Map());
@@ -40,13 +42,22 @@ export function ComposeConversationDialog({ open, initialChannelId, onOpenChange
   const [waTemplates, setWaTemplates] = useState<WaTemplateLike[]>([]);
   const [waTemplateName, setWaTemplateName] = useState('');
   const [waTemplateVars, setWaTemplateVars] = useState<Record<number, string>>({});
+  const [contactQuery, setContactQuery] = useState('');
+  const [contactResults, setContactResults] = useState<Array<{ id: string; name: string; email?: string | null; phone?: string | null }>>([]);
+  const [contactSearching, setContactSearching] = useState(false);
+  const [selectedContact, setSelectedContact] = useState<{ id: string; name: string; email?: string | null; phone?: string | null } | null>(null);
+  const [contactError, setContactError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
     setChannelId(initialChannelId ?? '');
     setRecipient({});
     setSubject('');
-    setBody('');
+    setBody(initialBody ?? '');
+    setContactQuery('');
+    setContactResults([]);
+    setSelectedContact(null);
+    setContactError(null);
     void (async () => {
       try {
         const [{ channels: chs }, { platforms: pfs }] = await Promise.all([api.listChannels(), api.listPlatforms()]);
@@ -58,8 +69,31 @@ export function ComposeConversationDialog({ open, initialChannelId, onOpenChange
         setChannels([]);
       }
     })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, initialChannelId]);
+  }, [open, initialChannelId, initialBody]);
+
+  // Existing CRM contact search (debounced) — pick a person to prefill the
+  // recipient fields, or keep typing them manually below.
+  useEffect(() => {
+    if (!open) return;
+    const q = contactQuery.trim();
+    if (q.length < 2) { setContactResults([]); return; }
+    let cancelled = false;
+    setContactSearching(true);
+    const timer = setTimeout(() => {
+      api.listContacts(q)
+        .then(({ contacts }) => { if (!cancelled) { setContactResults(contacts.slice(0, 8)); setContactError(null); } })
+        .catch(() => { if (!cancelled) { setContactResults([]); setContactError('Could not search contacts'); } })
+        .finally(() => { if (!cancelled) setContactSearching(false); });
+    }, 300);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [contactQuery, open]);
+
+  const pickContact = (c: { id: string; name: string; email?: string | null; phone?: string | null }) => {
+    setSelectedContact(c);
+    setRecipient({ name: c.name || '', email: c.email ?? '', phone: c.phone ?? '' });
+    setContactResults([]);
+    setContactQuery('');
+  };
 
   const platform = channels.find((c) => c.id === channelId)?.platform;
   const isWhatsApp = platform === 'whatsapp';
@@ -154,11 +188,38 @@ export function ComposeConversationDialog({ open, initialChannelId, onOpenChange
                   ))}
                 </select>
               </label>
-              <TextInput label="Recipient name (optional)" value={recipient.name ?? ''} onChange={(v) => setRecipient((p) => ({ ...p, name: v }))} data-testid="compose-recipient-name" />
-              {showEmail && <TextInput label="Recipient email *" type="email" value={recipient.email ?? ''} onChange={(v) => setRecipient((p) => ({ ...p, email: v }))} data-testid="compose-recipient-email" />}
-              {showPhone && <TextInput label="Recipient phone *" value={recipient.phone ?? ''} onChange={(v) => setRecipient((p) => ({ ...p, phone: v }))} data-testid="compose-recipient-phone" />}
-              {showExternal && <TextInput label="Recipient chat / user ID *" value={recipient.externalId ?? ''} onChange={(v) => setRecipient((p) => ({ ...p, externalId: v }))} data-testid="compose-recipient-external" />}
-              {showEmail && <TextInput label="Subject" value={subject} onChange={setSubject} data-testid="compose-subject" />}
+              <div data-testid="compose-contact-picker">
+                <TextInput autoComplete="off" label="Use an existing CRM contact (search)" value={contactQuery} onChange={setContactQuery} placeholder="Search name, email or phone…" data-testid="compose-contact-search" />
+                {contactSearching && <p className="ccx-channels__cred-desc">Searching contacts…</p>}
+                {contactError && <p className="ccx-channels__cred-desc">{contactError}</p>}
+                {contactResults.length > 0 && (
+                  <div data-testid="compose-contact-results">
+                    {contactResults.map((c) => (
+                      <button
+                        key={c.id}
+                        type="button"
+                        className="ccx-channels__card"
+                        style={{ display: 'block', width: '100%', textAlign: 'left', padding: '6px 10px', marginBottom: 4 }}
+                        onClick={() => pickContact(c)}
+                        data-testid={`compose-contact-result-${c.id}`}
+                      >
+                        <strong>{c.name}</strong> <span className="ccx-channels__cred-desc">{[c.email, c.phone].filter(Boolean).join(' · ')}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {selectedContact && (
+                  <p className="ccx-channels__cred-desc" data-testid="compose-contact-selected">
+                    CRM contact: <strong>{selectedContact.name}</strong> ({[selectedContact.email, selectedContact.phone].filter(Boolean).join(' · ')})
+                    {' '}<Button label="Clear" variant="ghost" size="sm" onClick={() => { setSelectedContact(null); setRecipient({}); }} data-testid="compose-contact-clear" />
+                  </p>
+                )}
+              </div>
+              <TextInput autoComplete="off" label="Recipient name (optional)" value={recipient.name ?? ''} onChange={(v) => setRecipient((p) => ({ ...p, name: v }))} data-testid="compose-recipient-name" />
+              {showEmail && <TextInput autoComplete="off" label="Recipient email *" type="email" value={recipient.email ?? ''} onChange={(v) => setRecipient((p) => ({ ...p, email: v }))} data-testid="compose-recipient-email" />}
+              {showPhone && <TextInput autoComplete="off" label="Recipient phone *" value={recipient.phone ?? ''} onChange={(v) => setRecipient((p) => ({ ...p, phone: v }))} data-testid="compose-recipient-phone" />}
+              {showExternal && <TextInput autoComplete="off" label="Recipient chat / user ID *" value={recipient.externalId ?? ''} onChange={(v) => setRecipient((p) => ({ ...p, externalId: v }))} data-testid="compose-recipient-external" />}
+              {showEmail && <TextInput autoComplete="off" label="Subject" value={subject} onChange={setSubject} data-testid="compose-subject" />}
               {isWhatsApp && (
                 <>
                   <label className="ccx-templates__field">
@@ -185,6 +246,7 @@ export function ComposeConversationDialog({ open, initialChannelId, onOpenChange
                       {Array.from({ length: waVarCount }, (_, i) => i + 1).map((n) => (
                         <TextInput
                           key={n}
+                          autoComplete="off"
                           label={`{{${n}}}`}
                           value={waTemplateVars[n] ?? ''}
                           onChange={(v) => setWaTemplateVars((prev) => ({ ...prev, [n]: v }))}

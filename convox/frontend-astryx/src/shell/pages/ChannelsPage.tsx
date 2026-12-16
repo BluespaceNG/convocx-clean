@@ -28,9 +28,10 @@ import type { Channel, ChannelPlatform } from '../../inbox/types';
  *  *display-tile* ids — tiles are split by connect method, not vendor:
  *  Gmail OAuth (`gmail`) vs custom IMAP/SMTP (`email_custom`). WhatsApp
  *  uses Embedded Signup directly (single step). */
-const OAUTH_KINDS: Record<string, { kind: 'meta' | 'gmail' | 'x' | 'tiktok'; platform: string; label: string }> = {
+const OAUTH_KINDS: Record<string, { kind: 'meta' | 'gmail' | 'x' | 'tiktok' | 'instagram'; platform: string; label: string }> = {
   facebook: { kind: 'meta', platform: 'facebook', label: 'Facebook' },
   instagram: { kind: 'meta', platform: 'instagram', label: 'Instagram' },
+  instagram_standalone: { kind: 'instagram', platform: 'instagram', label: 'Instagram' },
   gmail: { kind: 'gmail', platform: 'email', label: 'Google' },
   twitter: { kind: 'x', platform: 'twitter', label: 'X' },
   tiktok: { kind: 'tiktok', platform: 'tiktok', label: 'TikTok' },
@@ -41,7 +42,7 @@ const OAUTH_KINDS: Record<string, { kind: 'meta' | 'gmail' | 'x' | 'tiktok'; pla
  *  (direct launch — single step, no intermediate dialog).
  *  `email_custom` is the manual IMAP/SMTP tile. WhatsApp Voice was removed
  *  per user request — voice is negotiated inside the WhatsApp flow. */
-const OAUTH_ONLY_TILES = new Set(['facebook', 'instagram', 'gmail', 'whatsapp', 'twitter', 'tiktok']);
+const OAUTH_ONLY_TILES = new Set(['facebook', 'instagram', 'instagram_standalone', 'gmail', 'whatsapp', 'twitter', 'tiktok']);
 
 /** WhatsApp Embedded Signup (Meta) — loads the FB SDK and launches Meta's
  *  signup widget (the same flow AllPost uses); the result is provisioned
@@ -72,7 +73,7 @@ interface DisplayTile {
   name: string;
   description?: string;
   fields: ChannelPlatform['fields'];
-  oauthKind?: 'meta' | 'gmail' | 'x' | 'tiktok';
+  oauthKind?: 'meta' | 'gmail' | 'x' | 'tiktok' | 'instagram';
   oauthLabel?: string;
   embeddedVoice?: boolean;
 }
@@ -111,6 +112,60 @@ function platformVar(platform: string): string {
   return `var(--color-channel-${platform}, var(--color-neutral-300))`;
 }
 
+const WIDGET_PREVIEW_PLACEHOLDER = 'Your website preview — the chat bubble sits where visitors will see it.';
+
+function widgetEmbedSnippetFor(key: string): string {
+  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://app.convocx.com';
+  return `<script src="${origin}/widget/widget.js?v=7" defer></script>
+<script>
+  (function () {
+    function initWidget() {
+      if (window.ConvoCXWidget) window.ConvoCXWidget.init({
+        siteKey: '${key}',
+        apiBase: '${origin}/api',
+      });
+    }
+    // The widget bundle is deferred: it loads AFTER this inline script runs,
+    // so init must wait for DOMContentLoaded (deferred scripts run before it).
+    if (document.readyState !== 'loading') initWidget();
+    else document.addEventListener('DOMContentLoaded', initWidget);
+  })();
+</script>`;
+}
+
+function widgetPreviewDoc(opts: {
+  color: string;
+  title: string;
+  greeting: string;
+  position: 'left' | 'right';
+  logoVariant: 'default' | 'inverted';
+  preChatEnabled: boolean;
+  fields: Array<{ key: string; label: string; required: boolean }>;
+  customFields: Array<{ key: string; label: string; required: boolean; type: 'text' | 'email' | 'phone' | 'number' }>;
+}): string {
+  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://app.convocx.com';
+  const initCfg = {
+    siteKey: 'preview',
+    apiBase: `${origin}/api`,
+    primaryColor: opts.color,
+    title: opts.title || undefined,
+    greeting: opts.greeting || undefined,
+    position: opts.position,
+    logoVariant: opts.logoVariant,
+    preChat: {
+      enabled: opts.preChatEnabled,
+      fields: [
+        ...opts.fields,
+        ...opts.customFields
+          .filter((f) => f.label.trim())
+          .map((f) => ({ key: f.key, label: f.label.trim(), required: f.required, type: f.type })),
+      ],
+    },
+  };
+  const serialized = JSON.stringify(initCfg).replace(/</g, '\\u003c');
+  return `<!doctype html><html><body style="margin:0;font-family:sans-serif;background:#f3f4f6"><p style="padding:16px;color:#6b7280">${WIDGET_PREVIEW_PLACEHOLDER}</p><script src="${origin}/widget/widget.js?v=7" defer><\/script><script>(function(){var cfg=${serialized};function go(){if(window.ConvoCXWidget)window.ConvoCXWidget.init(cfg);}if(document.readyState!=='loading')go();else document.addEventListener('DOMContentLoaded',go);})();<\/script></body></html>`;
+}
+
 export interface ChannelsPageProps {
   mode?: 'dark' | 'light';
   onToggleMode?: () => void;
@@ -143,11 +198,17 @@ export function ChannelsPage(_props: ChannelsPageProps) {
   const [widgetGreeting, setWidgetGreeting] = useState('');
   const [widgetColor, setWidgetColor] = useState('#1db954');
   const [widgetPreEnabled, setWidgetPreEnabled] = useState(true);
+  const [widgetPosition, setWidgetPosition] = useState<'left' | 'right'>('right');
+  const [widgetLogoVariant, setWidgetLogoVariant] = useState<'default' | 'inverted'>('default');
+  const [widgetCustomFields, setWidgetCustomFields] = useState<Array<{ key: string; label: string; type: 'text' | 'email' | 'phone' | 'number'; required: boolean }>>([]);
   const [widgetFields, setWidgetFields] = useState<Array<{ key: 'name' | 'email' | 'phone'; label: string; required: boolean }>>([
     { key: 'name', label: 'Your name', required: false },
     { key: 'email', label: 'Email address', required: true },
     { key: 'phone', label: 'Phone (optional)', required: false },
   ]);
+  const [widgetAiEnabled, setWidgetAiEnabled] = useState(false);
+  const [widgetAiKnowledgeBase, setWidgetAiKnowledgeBase] = useState(true);
+  const [widgetAiCustomerRecords, setWidgetAiCustomerRecords] = useState(true);
   const [widgetSaving, setWidgetSaving] = useState(false);
   const [widgetCreateOpen, setWidgetCreateOpen] = useState(false);
   const [widgetCreateName, setWidgetCreateName] = useState('');
@@ -190,7 +251,7 @@ export function ChannelsPage(_props: ChannelsPageProps) {
       const [ch, pf] = await Promise.all([api.listChannels(), api.listPlatforms()]);
       setChannels(ch.channels);
       setPlatforms(pf.platforms);
-      // Service liveness (Mixpost is_service_active.*): probe each OAuth
+      // Service liveness (AllPost is_service_active.*): probe each OAuth
       // backend once so unconfigured providers hide their tiles + show the
       // unconfigured notice instead of dead buttons.
       void Promise.allSettled([
@@ -336,8 +397,26 @@ export function ChannelsPage(_props: ChannelsPageProps) {
     setWidgetTitle(String(meta.widgetTitle ?? ''));
     setWidgetGreeting(String(meta.greeting ?? ''));
     setWidgetColor(String(meta.primaryColor ?? '#1db954'));
-    const pc = (meta.preChat ?? {}) as { enabled?: unknown; fields?: unknown };
+    const pc = (meta.preChat ?? {}) as { enabled?: unknown; fields?: unknown; customFields?: unknown };
     setWidgetPreEnabled(pc.enabled !== false);
+    setWidgetPosition(meta.widgetPosition === 'left' ? 'left' : 'right');
+    setWidgetLogoVariant(meta.widgetLogoVariant === 'inverted' ? 'inverted' : 'default');
+    const ai = (meta.ai ?? {}) as { enabled?: unknown; knowledgeBase?: unknown; customerRecords?: unknown };
+    setWidgetAiEnabled(ai.enabled === true);
+    setWidgetAiKnowledgeBase(ai.knowledgeBase !== false);
+    setWidgetAiCustomerRecords(ai.customerRecords !== false);
+    setWidgetCustomFields(
+      Array.isArray(pc.customFields)
+        ? (pc.customFields as Array<Record<string, unknown>>)
+            .filter((f) => f && typeof f.key === 'string' && typeof f.label === 'string')
+            .map((f) => ({
+              key: String(f.key),
+              label: String(f.label),
+              type: (['text', 'email', 'phone', 'number'].includes(String(f.type)) ? String(f.type) : 'text') as 'text' | 'email' | 'phone' | 'number',
+              required: f.required === true,
+            }))
+        : [],
+    );
     const defaults = [
       { key: 'name' as const, label: 'Your name', required: false },
       { key: 'email' as const, label: 'Email address', required: true },
@@ -360,7 +439,10 @@ export function ChannelsPage(_props: ChannelsPageProps) {
           widgetTitle: widgetTitle.trim() || undefined,
           greeting: widgetGreeting.trim() || undefined,
           primaryColor: widgetColor,
-          preChat: { enabled: widgetPreEnabled, fields: widgetFields },
+          widgetPosition,
+          widgetLogoVariant,
+          ai: { enabled: widgetAiEnabled, knowledgeBase: widgetAiKnowledgeBase, customerRecords: widgetAiCustomerRecords },
+          preChat: { enabled: widgetPreEnabled, fields: widgetFields, customFields: widgetCustomFields },
         },
       });
       toast({ body: 'Widget settings saved' });
@@ -372,6 +454,55 @@ export function ChannelsPage(_props: ChannelsPageProps) {
       setWidgetSaving(false);
     }
   };
+
+  const widgetEmbedSnippet = widgetEmbedSnippetFor(
+    widgetChannel ? String((widgetChannel.platformMetadata as Record<string, unknown> | null)?.widgetKey ?? '') : '',
+  );
+
+  const copyWidgetEmbed = async () => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(widgetEmbedSnippet);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = widgetEmbedSnippet;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        ta.remove();
+      }
+      toast({ body: 'Embed script copied to clipboard' });
+    } catch {
+      toast({ body: 'Could not copy automatically — select the code and copy it', type: 'error' });
+    }
+  };
+
+  const renderWidgetPreview = (testId: string) => (
+    <div className="ccx-widget-editor__preview">
+      <span className="ccx-templates__field-label">Live preview (click the bubble)</span>
+      <iframe
+        title="Widget preview"
+        data-testid={testId}
+        className="ccx-widget-preview-frame"
+        srcDoc={widgetPreviewDoc({
+          color: widgetColor,
+          title: widgetTitle,
+          greeting: widgetGreeting,
+          position: widgetPosition,
+          logoVariant: widgetLogoVariant,
+          preChatEnabled: widgetPreEnabled,
+          fields: widgetFields,
+          customFields: widgetCustomFields,
+        })}
+      />
+      <p className="ccx-widget-editor__hint">
+        This is the real widget in click mode — click the chat bubble to preview the open chat, pre-chat form and branding.
+      </p>
+    </div>
+  );
 
   const rename = async () => {
     if (!renaming) return;
@@ -424,7 +555,7 @@ export function ChannelsPage(_props: ChannelsPageProps) {
     }
   }, []);
 
-  /** Live service config (Mixpost is_service_active.* parity): OAuth tiles
+  /** Live service config (AllPost is_service_active.* parity): OAuth tiles
    *  only render when their backend is configured; otherwise an unconfigured
    *  notice shows instead of dead tiles. */
   const [serviceCfg, setServiceCfg] = useState<{
@@ -471,14 +602,31 @@ export function ChannelsPage(_props: ChannelsPageProps) {
         fields: [], oauthKind: 'meta', oauthLabel: 'WhatsApp',
       });
     }
+    // Instagram has two official Meta API setups — offer both as separate
+    // tiles: via a linked Facebook Page (Meta OAuth) and standalone Instagram
+    // Login (no Facebook Page required). Both create platform 'instagram'
+    // channels and are distinguished by credentials/metadata.
+    const ig = byId.get('instagram');
+    if (ig) {
+      out.push({
+        syntheticId: 'instagram', backendId: 'instagram', name: 'Instagram (via Facebook)',
+        description: 'Instagram DMs + comments through a linked Facebook Page — one click.',
+        fields: [], oauthKind: 'meta', oauthLabel: 'Instagram', iconId: 'instagram',
+      });
+      out.push({
+        syntheticId: 'instagram_standalone', backendId: 'instagram', name: 'Instagram (standalone)',
+        description: 'Instagram professional account via Instagram Login — no Facebook Page needed.',
+        fields: [], oauthKind: 'instagram', oauthLabel: 'Instagram', iconId: 'instagram',
+      });
+    }
     // Add Account lists only platforms with a working messaging inbox in
     // ConvoCX (send + receive adapters). Publishing-only networks from the
     // shared catalogue (Facebook Group, Threads, YouTube, Pinterest,
     // Mastodon, LinkedIn posting, SMS/Voice without adapters) stay in
-    // Mixpost — they are not message channels here.
+    // AllPost — they are not message channels here.
     const MESSAGING_PLATFORM_IDS = new Set(['facebook', 'instagram', 'twitter', 'tiktok', 'telegram', 'website']);
     for (const p of platforms) {
-      if (p.id === 'email' || p.id === 'whatsapp') continue;
+      if (p.id === 'email' || p.id === 'whatsapp' || p.id === 'instagram') continue;
       if (!MESSAGING_PLATFORM_IDS.has(p.id)) continue;
       const kind = OAUTH_KINDS[p.id];
       out.push({
@@ -503,6 +651,12 @@ export function ChannelsPage(_props: ChannelsPageProps) {
       setWidgetGreeting('Hi there! How can we help?');
       setWidgetColor('#1db954');
       setWidgetPreEnabled(true);
+      setWidgetPosition('right');
+      setWidgetLogoVariant('default');
+      setWidgetCustomFields([]);
+      setWidgetAiEnabled(false);
+      setWidgetAiKnowledgeBase(true);
+      setWidgetAiCustomerRecords(true);
       setWidgetFields([
         { key: 'name', label: 'Your name', required: false },
         { key: 'email', label: 'Email address', required: true },
@@ -539,31 +693,52 @@ export function ChannelsPage(_props: ChannelsPageProps) {
         .finally(() => setOauthBusy(false));
       return;
     }
+    const kind = OAUTH_KINDS[t.syntheticId];
+    if (kind) {
+      // DIRECT LAUNCH — one click, straight to the provider. The popup is
+      // pre-opened inside the click handler (popup blockers require the
+      // gesture), then navigated to the authorize URL from a SINGLE request:
+      // no status pre-check round-trip, and the connect dialog does not switch
+      // to a "connecting" view behind the popup. The authorize endpoint itself
+      // 503s honestly when the provider app isn't configured; only then do we
+      // fall back to the explanatory dialog (with a retry Connect button).
+      const preopened = window.open('', `${kind.kind}_oauth`, 'width=980,height=760');
+      setOauthBusy(true);
+      void (async () => {
+        try {
+          const { url } = await api.oauthAuthorize(kind.kind, t.backendId);
+          if (preopened && !preopened.closed) {
+            preopened.location.href = url;
+            setConnectOpen(false);
+            // Refresh the grid when the OAuth popup is closed (connect finished).
+            const watcher = setInterval(() => {
+              if (preopened.closed) {
+                clearInterval(watcher);
+                void load();
+              }
+            }, 600);
+          } else {
+            window.location.href = url;
+          }
+        } catch (err: unknown) {
+          try { if (preopened && !preopened.closed) preopened.close(); } catch { /* noop */ }
+          setSelectedTile(t);
+          setSelectedPlatform(platforms.find((p) => p.id === t.backendId) ?? null);
+          setCredentials({});
+          setOauthReady({
+            status: 'unavailable',
+            note: err instanceof Error ? err.message : `Could not start ${kind.label} connect`,
+          });
+          setConnectOpen(true);
+        } finally {
+          setOauthBusy(false);
+        }
+      })();
+      return;
+    }
     setSelectedTile(t);
     setSelectedPlatform(platforms.find((p) => p.id === t.backendId) ?? null);
     setCredentials({});
-    const kind = OAUTH_KINDS[t.syntheticId];
-    if (kind) {
-      setOauthReady({ status: 'checking' });
-      void api
-        .oauthStatus(kind.kind)
-        .then((status) => {
-          if (status.configured) {
-            setOauthReady({ status: 'ready' });
-            void startOAuthTile(t);
-          } else {
-            // Backend not configured: fall through to the dialog with an
-            // honest explanation instead of a dead button.
-            setOauthReady({ status: 'unavailable', note: status.note });
-            setConnectOpen(true);
-          }
-        })
-        .catch(() => {
-          setOauthReady({ status: 'unavailable' });
-          setConnectOpen(true);
-        });
-      return;
-    }
     setOauthReady({ status: 'unchecked' });
     setConnectOpen(true);
   };
@@ -801,7 +976,7 @@ export function ChannelsPage(_props: ChannelsPageProps) {
         <div className="ccx-channels__grid" data-testid="channels-grid">
           {visible.map((channel) => (
             <div className="ccx-channels__card" key={channel.id} data-testid="channels-card">
-              {/* Mixpost parity: card kebab top-right (⋮), profile avatar with
+              {/* AllPost parity: card kebab top-right (⋮), profile avatar with
                   provider badge bottom-right, name + provider chip underneath. */}
               <div className="ccx-channels__card-menu" data-testid={`channels-card-menu-${channel.id}`}>
                 <DropdownMenu
@@ -852,7 +1027,7 @@ export function ChannelsPage(_props: ChannelsPageProps) {
                 >
                   {channel.name.charAt(0).toUpperCase()}
                 </span>
-                {/* Provider glyph badge (Mixpost Account.vue: icon chip on the
+                {/* Provider glyph badge (AllPost Account.vue: icon chip on the
                     avatar corner), not a platform initial. */}
                 <span
                   className="ccx-channels__badge ccx-channels__badge--provider"
@@ -871,6 +1046,23 @@ export function ChannelsPage(_props: ChannelsPageProps) {
                 )}
               </div>
               <div className="ccx-channels__name" title={channel.name}>{channel.name}</div>
+              {channel.platform === 'website' && (
+                <Button
+                  label="Widget setup"
+                  variant="ghost"
+                  size="sm"
+                  className="ccx-channels__widget-btn"
+                  onClick={(e) => { e.stopPropagation(); openWidgetSettings(channel); }}
+                  data-testid={`channels-widget-settings-${channel.id}`}
+                />
+              )}
+              {channel.platform === 'instagram' && (
+                <div className="ccx-channels__chip" data-testid={`channels-connection-method-${channel.id}`}>
+                  {channel.platformMetadata?.connectionMethod === 'instagram_login'
+                    ? 'Standalone (Instagram Login)'
+                    : 'Via Facebook Page'}
+                </div>
+              )}
               <div className="ccx-channels__added">
                 Added {channel.createdAt ? new Date(channel.createdAt).toLocaleDateString() : 'recently'}
               </div>
@@ -974,7 +1166,7 @@ export function ChannelsPage(_props: ChannelsPageProps) {
         )}
       </div>
 
-      {/* Connect flow (Mixpost AddAccount modal parity): one modal lists
+      {/* Connect flow (AllPost AddAccount modal parity): one modal lists
           only configured providers; unconfigured backends collapse into a
           single notice instead of dead tiles. */}
       <Dialog
@@ -1044,11 +1236,16 @@ export function ChannelsPage(_props: ChannelsPageProps) {
                 <p className="ccx-channels__cred-desc">Opening {OAUTH_KINDS[selectedTile.syntheticId].label}…</p>
               )}
               {OAUTH_KINDS[selectedTile.syntheticId] && selectedTile.syntheticId !== 'whatsapp' && oauthReady.status === 'unavailable' && (
-                <p className="ccx-channels__cred-desc" data-testid={`channels-oauth-unavailable-${selectedTile.syntheticId}`}>
-                  One-click {OAUTH_KINDS[selectedTile.syntheticId].label} connect isn&apos;t set up on this
-                  workspace yet{oauthReady.note ? ` — ${oauthReady.note}` : ''}. Ask an admin to configure
-                  the provider app.
-                </p>
+                <>
+                  <p className="ccx-channels__cred-desc" data-testid={`channels-oauth-unavailable-${selectedTile.syntheticId}`}>
+                    One-click {OAUTH_KINDS[selectedTile.syntheticId].label} connect isn&apos;t set up on this
+                    workspace yet{oauthReady.note ? ` — ${oauthReady.note}` : ''}. Ask an admin to configure
+                    the provider app in Services, or try again below.
+                  </p>
+                  <div className="ccx-channels__cred-actions">
+                    <Button label={`Connect ${OAUTH_KINDS[selectedTile.syntheticId].label}`} variant="primary" size="sm" isDisabled={oauthBusy} onClick={() => void startOAuthTile(selectedTile)} data-testid="channels-oauth-retry" />
+                  </div>
+                </>
               )}
               {OAUTH_KINDS[selectedTile.syntheticId] && selectedTile.syntheticId !== 'whatsapp' && oauthReady.status !== 'checking' && (
                 <div className="ccx-channels__cred-actions">
@@ -1063,6 +1260,7 @@ export function ChannelsPage(_props: ChannelsPageProps) {
                       key={field.key}
                       label={field.label + (field.required ? ' *' : '')}
                       type={field.type === 'number' ? 'text' : (field.type as 'text' | 'email' | 'password')}
+                      autoComplete={field.type === 'password' ? 'new-password' : 'off'}
                       placeholder={field.placeholder}
                       value={credentials[field.key] ?? ''}
                       onChange={(v) => setCredentials((prev) => ({ ...prev, [field.key]: v }))}
@@ -1129,118 +1327,219 @@ export function ChannelsPage(_props: ChannelsPageProps) {
           </div>
         </div>
       </Dialog>
-      <Dialog isOpen={widgetCreateOpen} onOpenChange={(o) => !o && setWidgetCreateOpen(false)} width={560}>
+      <Dialog isOpen={widgetCreateOpen} onOpenChange={(o) => !o && setWidgetCreateOpen(false)} width={980}>
         <Layout
           header={<DialogHeader title="Configure website widget" onOpenChange={() => setWidgetCreateOpen(false)} />}
           content={
             <LayoutContent>
-              <div className="ccx-templates__editor">
-                <p className="ccx-channels__cred-desc">Configure the chat widget first — saving creates the Website channel with this branding and pre-chat form. You can change everything later from the channel menu.</p>
-                <TextInput label="Channel name" value={widgetCreateName} onChange={setWidgetCreateName} data-testid="widget-create-name" />
-                <TextInput label="Chat header title" value={widgetTitle} onChange={setWidgetTitle} placeholder="Defaults to channel name" data-testid="widget-create-title" />
-                <TextInput label="Greeting subtitle" value={widgetGreeting} onChange={setWidgetGreeting} data-testid="widget-create-greeting" />
-                <label className="ccx-templates__field">
-                  <span className="ccx-templates__field-label">Launcher color</span>
-                  <span className="ccx-departments__add">
-                    <input type="color" value={/^#[0-9a-f]{6}$/i.test(widgetColor) ? widgetColor : '#1db954'} onChange={(e) => setWidgetColor(e.target.value)} data-testid="widget-create-color" />
-                    <TextInput label="" value={widgetColor} onChange={setWidgetColor} />
-                  </span>
-                </label>
-                <label className="ccx-notifications__pref">
-                  <input type="checkbox" checked={widgetPreEnabled} onChange={(e) => setWidgetPreEnabled(e.target.checked)} data-testid="widget-create-prechat" />
-                  <span className="ccx-notifications__pref-text"><strong>Pre-chat form</strong><span>Ask for details before the first message.</span></span>
-                </label>
-                {widgetPreEnabled && widgetFields.map((f, idx) => (
-                  <label key={f.key} className="ccx-notifications__pref">
-                    <input
-                      type="checkbox"
-                      checked={f.required}
-                      onChange={(e) => setWidgetFields((prev) => prev.map((x, i) => (i === idx ? { ...x, required: e.target.checked } : x)))}
-                      data-testid={`widget-create-field-${f.key}`}
-                    />
-                    <span className="ccx-notifications__pref-text"><strong>{f.label} required</strong></span>
+              <div className="ccx-widget-editor">
+                <div className="ccx-widget-editor__fields ccx-templates__editor">
+                  <p className="ccx-channels__cred-desc">Configure the chat widget first — saving creates the Website channel with this branding and pre-chat form. You can change everything later from the channel menu.</p>
+                  <TextInput label="Channel name" autoComplete="off" value={widgetCreateName} onChange={setWidgetCreateName} data-testid="widget-create-name" />
+                  <TextInput label="Chat header title" autoComplete="off" value={widgetTitle} onChange={setWidgetTitle} placeholder="Defaults to channel name" data-testid="widget-create-title" />
+                  <TextInput label="Greeting subtitle" autoComplete="off" value={widgetGreeting} onChange={setWidgetGreeting} data-testid="widget-create-greeting" />
+                  <label className="ccx-templates__field">
+                    <span className="ccx-templates__field-label">Launcher color</span>
+                    <span className="ccx-departments__add">
+                      <input type="color" value={/^#[0-9a-f]{6}$/i.test(widgetColor) ? widgetColor : '#1db954'} onChange={(e) => setWidgetColor(e.target.value)} data-testid="widget-create-color" />
+                      <TextInput label="" autoComplete="off" value={widgetColor} onChange={setWidgetColor} />
+                    </span>
                   </label>
-                ))}
-                <div className="ccx-channels__cred-actions">
-                  <Button label="Cancel" variant="ghost" onClick={() => setWidgetCreateOpen(false)} />
-                  <Button label="Create website channel" variant="primary" isDisabled={widgetSaving || !widgetCreateName.trim()} onClick={() => void (async () => {
-                    setWidgetSaving(true);
-                    try {
-                      await api.createChannel({
-                        name: widgetCreateName.trim(),
-                        platform: 'website',
-                        credentials: {},
-                        widgetConfig: {
-                          widgetTitle: widgetTitle.trim() || undefined,
-                          greeting: widgetGreeting.trim() || undefined,
-                          primaryColor: widgetColor,
-                          preChat: { enabled: widgetPreEnabled, fields: widgetFields },
-                        },
-                      });
-                      toast({ body: 'Website channel created — add the embed snippet from its Widget settings' });
-                      setWidgetCreateOpen(false);
-                      void load();
-                    } catch (err: unknown) {
-                      toast({ body: err instanceof Error ? err.message : 'Could not create website channel', type: 'error' });
-                    } finally {
-                      setWidgetSaving(false);
-                    }
-                  })()} data-testid="widget-create-save" />
+                  <div className="ccx-templates__field">
+                    <span className="ccx-templates__field-label">Launcher position</span>
+                    <div className="ccx-widget-switch" role="group" aria-label="Launcher position" data-testid="widget-create-position-switch">
+                      <button type="button" className={`ccx-widget-switch__btn${widgetPosition === 'right' ? ' is-active' : ''}`} aria-pressed={widgetPosition === 'right'} onClick={() => setWidgetPosition('right')} data-testid="widget-create-position-right">Bottom right</button>
+                      <button type="button" className={`ccx-widget-switch__btn${widgetPosition === 'left' ? ' is-active' : ''}`} aria-pressed={widgetPosition === 'left'} onClick={() => setWidgetPosition('left')} data-testid="widget-create-position-left">Bottom left</button>
+                    </div>
+                  </div>
+                  <label className="ccx-templates__field">
+                    <span className="ccx-templates__field-label">Chat icon (launcher logo style)</span>
+                    <select className="ccx-templates__wa-select" value={widgetLogoVariant} onChange={(e) => setWidgetLogoVariant(e.target.value === 'inverted' ? 'inverted' : 'default')} data-testid="widget-create-icon">
+                      <option value="default">ConvoCX chat bubble (default)</option>
+                      <option value="inverted">ConvoCX chat bubble (inverted — use when your colour matches the logo)</option>
+                    </select>
+                  </label>
+                  <label className="ccx-notifications__pref">
+                    <input type="checkbox" checked={widgetAiEnabled} onChange={(e) => setWidgetAiEnabled(e.target.checked)} data-testid="widget-create-ai" />
+                    <span className="ccx-notifications__pref-text"><strong>AI responses</strong><span>Automatically answer website chats using your Knowledge Base, Brand Voice and customer records. Requires AI assist plan + credits + an OpenAI key (yours or the admin platform key).</span></span>
+                  </label>
+                  {widgetAiEnabled && (
+                    <>
+                      <label className="ccx-notifications__pref">
+                        <input type="checkbox" checked={widgetAiKnowledgeBase} onChange={(e) => setWidgetAiKnowledgeBase(e.target.checked)} data-testid="widget-create-ai-kb" />
+                        <span className="ccx-notifications__pref-text"><strong>Search knowledge base</strong><span>Ground replies in your workspace help articles.</span></span>
+                      </label>
+                      <label className="ccx-notifications__pref">
+                        <input type="checkbox" checked={widgetAiCustomerRecords} onChange={(e) => setWidgetAiCustomerRecords(e.target.checked)} data-testid="widget-create-ai-records" />
+                        <span className="ccx-notifications__pref-text"><strong>Search customer records (PII match)</strong><span>Match the pre-chat email/phone/name to the CRM contact, orders, products and payments from connected apps.</span></span>
+                      </label>
+                    </>
+                  )}
+                  <label className="ccx-notifications__pref">
+                    <input type="checkbox" checked={widgetPreEnabled} onChange={(e) => setWidgetPreEnabled(e.target.checked)} data-testid="widget-create-prechat" />
+                    <span className="ccx-notifications__pref-text"><strong>Pre-chat form</strong><span>Ask for details before the first message.</span></span>
+                  </label>
+                  {widgetPreEnabled && widgetFields.map((f, idx) => (
+                    <label key={f.key} className="ccx-notifications__pref">
+                      <input
+                        type="checkbox"
+                        checked={f.required}
+                        onChange={(e) => setWidgetFields((prev) => prev.map((x, i) => (i === idx ? { ...x, required: e.target.checked } : x)))}
+                        data-testid={`widget-create-field-${f.key}`}
+                      />
+                      <span className="ccx-notifications__pref-text"><strong>{f.label} required</strong></span>
+                    </label>
+                  ))}
+                  <div className="ccx-channels__cred-actions">
+                    <Button label="Cancel" variant="ghost" onClick={() => setWidgetCreateOpen(false)} />
+                    <Button label="Create website channel" variant="primary" isDisabled={widgetSaving || !widgetCreateName.trim()} onClick={() => void (async () => {
+                      setWidgetSaving(true);
+                      try {
+                        const created = await api.createChannel({
+                          name: widgetCreateName.trim(),
+                          platform: 'website',
+                          credentials: {},
+                          widgetConfig: {
+                            widgetTitle: widgetTitle.trim() || undefined,
+                            greeting: widgetGreeting.trim() || undefined,
+                            primaryColor: widgetColor,
+                            widgetPosition,
+                            widgetLogoVariant,
+                            ai: { enabled: widgetAiEnabled, knowledgeBase: widgetAiKnowledgeBase, customerRecords: widgetAiCustomerRecords },
+                            preChat: { enabled: widgetPreEnabled, fields: widgetFields, customFields: widgetCustomFields },
+                          },
+                        });
+                        toast({ body: 'Website channel created — copy the embed script below to add chat to your site' });
+                        setWidgetCreateOpen(false);
+                        await load();
+                        if (created?.channel) openWidgetSettings(created.channel);
+                      } catch (err: unknown) {
+                        toast({ body: err instanceof Error ? err.message : 'Could not create website channel', type: 'error' });
+                      } finally {
+                        setWidgetSaving(false);
+                      }
+                    })()} data-testid="widget-create-save" />
+                  </div>
                 </div>
+                {renderWidgetPreview('widget-preview-create')}
               </div>
             </LayoutContent>
           }
         />
       </Dialog>
-      <Dialog isOpen={widgetChannel != null} onOpenChange={(o) => !o && setWidgetChannel(null)} width={560}>
+      <Dialog isOpen={widgetChannel != null} onOpenChange={(o) => !o && setWidgetChannel(null)} width={980}>
         <Layout
           header={<DialogHeader title="Website widget settings" onOpenChange={() => setWidgetChannel(null)} />}
           content={
             <LayoutContent>
-              <div className="ccx-templates__editor">
-                <TextInput label="Chat header title" value={widgetTitle} onChange={setWidgetTitle} placeholder="Defaults to channel name" data-testid="widget-title-input" />
-                <TextInput label="Greeting subtitle" value={widgetGreeting} onChange={setWidgetGreeting} placeholder="We typically reply in minutes" data-testid="widget-greeting-input" />
-                <label className="ccx-templates__field">
-                  <span className="ccx-templates__field-label">Launcher color</span>
-                  <span className="ccx-departments__add">
-                    <input type="color" value={/^#[0-9a-f]{6}$/i.test(widgetColor) ? widgetColor : '#1db954'} onChange={(e) => setWidgetColor(e.target.value)} data-testid="widget-color-input" />
-                    <TextInput label="" value={widgetColor} onChange={setWidgetColor} data-testid="widget-color-text" />
-                  </span>
-                </label>
-                <label className="ccx-notifications__pref">
-                  <input type="checkbox" checked={widgetPreEnabled} onChange={(e) => setWidgetPreEnabled(e.target.checked)} data-testid="widget-prechat-enabled" />
-                  <span className="ccx-notifications__pref-text"><strong>Pre-chat form</strong><span>Ask for details before the first message. Untick to open the chat directly.</span></span>
-                </label>
-                {widgetPreEnabled && (
-                  <div className="ccx-templates__editor">
-                    {widgetFields.map((f, idx) => (
-                      <label key={f.key} className="ccx-notifications__pref">
-                        <input
-                          type="checkbox"
-                          checked={f.required}
-                          onChange={(e) => setWidgetFields((prev) => prev.map((x, i) => (i === idx ? { ...x, required: e.target.checked } : x)))}
-                          data-testid={`widget-field-required-${f.key}`}
-                        />
-                        <span className="ccx-notifications__pref-text"><strong>{f.label} required</strong><span>Visitors must provide {f.key} to start chatting.</span></span>
-                      </label>
-                    ))}
+              <div className="ccx-widget-editor">
+                <div className="ccx-widget-editor__fields ccx-templates__editor">
+                  <TextInput label="Chat header title" autoComplete="off" value={widgetTitle} onChange={setWidgetTitle} placeholder="Defaults to channel name" data-testid="widget-title-input" />
+                  <TextInput label="Greeting subtitle" autoComplete="off" value={widgetGreeting} onChange={setWidgetGreeting} placeholder="We typically reply in minutes" data-testid="widget-greeting-input" />
+                  <label className="ccx-templates__field">
+                    <span className="ccx-templates__field-label">Launcher color</span>
+                    <span className="ccx-departments__add">
+                      <input type="color" value={/^#[0-9a-f]{6}$/i.test(widgetColor) ? widgetColor : '#1db954'} onChange={(e) => setWidgetColor(e.target.value)} data-testid="widget-color-input" />
+                      <TextInput label="" autoComplete="off" value={widgetColor} onChange={setWidgetColor} data-testid="widget-color-text" />
+                    </span>
+                  </label>
+                  <div className="ccx-templates__field">
+                    <span className="ccx-templates__field-label">Launcher position</span>
+                    <div className="ccx-widget-switch" role="group" aria-label="Launcher position" data-testid="widget-position-switch">
+                      <button type="button" className={`ccx-widget-switch__btn${widgetPosition === 'right' ? ' is-active' : ''}`} aria-pressed={widgetPosition === 'right'} onClick={() => setWidgetPosition('right')} data-testid="widget-position-right">Bottom right</button>
+                      <button type="button" className={`ccx-widget-switch__btn${widgetPosition === 'left' ? ' is-active' : ''}`} aria-pressed={widgetPosition === 'left'} onClick={() => setWidgetPosition('left')} data-testid="widget-position-left">Bottom left</button>
+                    </div>
                   </div>
-                )}
-                <label className="ccx-templates__field">
-                  <span className="ccx-templates__field-label">Embed script (paste on your website)</span>
-                  <textarea
-                    className="ccx-templates__wa-select"
-                    readOnly
-                    rows={4}
-                    value={`<script src="${typeof window !== 'undefined' ? window.location.origin : 'https://app.convocx.com'}/widget/widget.js" defer></script>\n<script>\n  window.ConvoCXWidget && window.ConvoCXWidget.init({\n    siteKey: '${widgetChannel ? String((widgetChannel.platformMetadata as Record<string, unknown> | null)?.widgetKey ?? '') : ''}',\n    apiBase: '${typeof window !== 'undefined' ? window.location.origin : 'https://app.convocx.com'}/api',\n  });\n</script>`}
-                    data-testid="widget-embed-snippet"
-                    onFocus={(e) => e.currentTarget.select()}
-                  />
-                </label>
-                <div className="ccx-channels__cred-actions">
-                  <Button label="Cancel" variant="ghost" onClick={() => setWidgetChannel(null)} />
-                  <Button label="Save widget settings" variant="primary" isDisabled={widgetSaving} onClick={() => void saveWidgetSettings()} data-testid="widget-settings-save" />
+                  <label className="ccx-templates__field">
+                    <span className="ccx-templates__field-label">Chat icon (launcher logo style)</span>
+                    <select className="ccx-templates__wa-select" value={widgetLogoVariant} onChange={(e) => setWidgetLogoVariant(e.target.value === 'inverted' ? 'inverted' : 'default')} data-testid="widget-logo-select">
+                      <option value="default">ConvoCX chat bubble (default)</option>
+                      <option value="inverted">ConvoCX chat bubble (inverted — use when your colour matches the logo)</option>
+                    </select>
+                  </label>
+                  <label className="ccx-notifications__pref">
+                    <input type="checkbox" checked={widgetAiEnabled} onChange={(e) => setWidgetAiEnabled(e.target.checked)} data-testid="widget-ai-enabled" />
+                    <span className="ccx-notifications__pref-text"><strong>Use AI responses</strong><span>Automatically answer websites chats with OpenAI using your knowledge base, Brand Voice and customer records (needs AI assist plan/credits + OpenAI key).</span></span>
+                  </label>
+                  {widgetAiEnabled && (
+                    <>
+                      <label className="ccx-notifications__pref">
+                        <input type="checkbox" checked={widgetAiKnowledgeBase} onChange={(e) => setWidgetAiKnowledgeBase(e.target.checked)} data-testid="widget-ai-kb" />
+                        <span className="ccx-notifications__pref-text"><strong>Integrate with knowledge base</strong><span>AI replies use your workspace Knowledge Base articles.</span></span>
+                      </label>
+                      <label className="ccx-notifications__pref">
+                        <input type="checkbox" checked={widgetAiCustomerRecords} onChange={(e) => setWidgetAiCustomerRecords(e.target.checked)} data-testid="widget-ai-records" />
+                        <span className="ccx-notifications__pref-text"><strong>Search customer records</strong><span>Uses the pre-chat PII submitted (email/phone/name/custom fields) to match the CRM contact and show orders, products and payments from connected apps in AI answers.</span></span>
+                      </label>
+                    </>
+                  )}
+                  <label className="ccx-notifications__pref">
+                    <input type="checkbox" checked={widgetPreEnabled} onChange={(e) => setWidgetPreEnabled(e.target.checked)} data-testid="widget-prechat-enabled" />
+                    <span className="ccx-notifications__pref-text"><strong>Pre-chat form</strong><span>Ask for details before the first message. Untick to open the chat directly.</span></span>
+                  </label>
+                  {widgetPreEnabled && (
+                    <div className="ccx-templates__editor">
+                      <p className="ccx-channels__cred-desc">Custom fields (e.g. your own customer ID, order number) appear in the pre-chat form after the standard fields.</p>
+                      {widgetCustomFields.map((f, idx) => (
+                        <div key={`${f.key}-${idx}`} className="ccx-departments__add">
+                          <TextInput label="" autoComplete="off" value={f.label} onChange={(v) => setWidgetCustomFields((prev) => prev.map((x, i) => (i === idx ? { ...x, label: v } : x)))} placeholder="Field label e.g. Customer ID" data-testid={`widget-custom-label-${idx}`} />
+                          <select className="ccx-templates__wa-select" value={f.type} onChange={(e) => setWidgetCustomFields((prev) => prev.map((x, i) => (i === idx ? { ...x, type: e.target.value as typeof x.type } : x)))} data-testid={`widget-custom-type-${idx}`}>
+                            <option value="text">Text</option>
+                            <option value="email">Email</option>
+                            <option value="phone">Phone</option>
+                            <option value="number">Number</option>
+                          </select>
+                          <label className="ccx-notifications__pref">
+                            <input type="checkbox" checked={f.required} onChange={(e) => setWidgetCustomFields((prev) => prev.map((x, i) => (i === idx ? { ...x, required: e.target.checked } : x)))} data-testid={`widget-custom-required-${idx}`} />
+                            <span className="ccx-notifications__pref-text"><strong>Required</strong></span>
+                          </label>
+                          <Button label="Remove" variant="ghost" size="sm" onClick={() => setWidgetCustomFields((prev) => prev.filter((_, i) => i !== idx))} data-testid={`widget-custom-remove-${idx}`} />
+                        </div>
+                      ))}
+                      <div className="ccx-channels__cred-actions">
+                        <Button label="Add custom field" variant="ghost" size="sm" onClick={() => {
+                          const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'field';
+                          setWidgetCustomFields((prev) => {
+                            let n = prev.length + 1;
+                            let key = slug(`customer_field_${n}`);
+                            while (prev.some((f) => f.key === key)) { n += 1; key = slug(`customer_field_${n}`); }
+                            return [...prev, { key, label: '', type: 'text', required: false }];
+                          });
+                        }} data-testid="widget-custom-add" />
+                      </div>
+                      {widgetFields.map((f, idx) => (
+                        <label key={f.key} className="ccx-notifications__pref">
+                          <input
+                            type="checkbox"
+                            checked={f.required}
+                            onChange={(e) => setWidgetFields((prev) => prev.map((x, i) => (i === idx ? { ...x, required: e.target.checked } : x)))}
+                            data-testid={`widget-field-required-${f.key}`}
+                          />
+                          <span className="ccx-notifications__pref-text"><strong>{f.label} required</strong><span>Visitors must provide {f.key} to start chatting.</span></span>
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                  <div className="ccx-widget-embed">
+                    <div className="ccx-widget-embed__head">
+                      <span className="ccx-templates__field-label">Embed script (paste on your website)</span>
+                      <Button label="Copy embed script" variant="ghost" size="sm" onClick={() => void copyWidgetEmbed()} data-testid="widget-embed-copy" />
+                    </div>
+                    <textarea
+                      className="ccx-templates__wa-select"
+                      readOnly
+                      rows={5}
+                      value={widgetEmbedSnippet}
+                      data-testid="widget-embed-snippet"
+                      onFocus={(e) => e.currentTarget.select()}
+                    />
+                  </div>
+                  <div className="ccx-channels__cred-actions">
+                    <Button label="Cancel" variant="ghost" onClick={() => setWidgetChannel(null)} />
+                    <Button label="Save widget settings" variant="primary" isDisabled={widgetSaving} onClick={() => void saveWidgetSettings()} data-testid="widget-settings-save" />
+                  </div>
                 </div>
+                {renderWidgetPreview('widget-preview')}
               </div>
             </LayoutContent>
           }
@@ -1253,7 +1552,7 @@ export function ChannelsPage(_props: ChannelsPageProps) {
           content={
             <LayoutContent>
               <div className="ccx-channels__dialog-body">
-                <TextInput label="Channel suffix (shown after the profile name)" value={renameValue} onChange={setRenameValue} placeholder="e.g. Support" />
+                <TextInput label="Channel suffix (shown after the profile name)" autoComplete="off" value={renameValue} onChange={setRenameValue} placeholder="e.g. Support" />
                 {renaming && Array.isArray((renaming.platformMetadata as Record<string, unknown> | null)?.grantedScopes) &&
                   ((renaming.platformMetadata as Record<string, unknown>).grantedScopes as string[]).length > 0 && (
                   <p className="ccx-channels__cred-desc" data-testid="channels-granted-scopes">
@@ -1268,6 +1567,7 @@ export function ChannelsPage(_props: ChannelsPageProps) {
                         key={f.key}
                         label={f.label + (f.required ? ' *' : '')}
                         type={f.type === 'number' ? 'text' : (f.type as 'text' | 'email' | 'password')}
+                        autoComplete={f.type === 'password' ? 'new-password' : 'off'}
                         placeholder={f.required ? 'unchanged' : ''}
                         value={renameCreds[f.key] ?? ''}
                         onChange={(v) => setRenameCreds((prev) => ({ ...prev, [f.key]: v }))}

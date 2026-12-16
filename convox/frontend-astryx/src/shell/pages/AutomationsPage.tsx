@@ -26,17 +26,29 @@ const DEFAULT_DAYS: Record<string, OfficeDay> = {
 };
 const TIMEZONES = ['Africa/Lagos', 'UTC', 'Africa/Nairobi', 'Africa/Johannesburg', 'Europe/London', 'Europe/Berlin', 'America/New_York', 'America/Los_Angeles', 'Asia/Dubai', 'Asia/Kolkata', 'Asia/Singapore', 'Australia/Sydney'];
 
+interface AutomationClause {
+  type: 'keyword' | 'tone' | 'channel';
+  operator?: 'contains' | 'not_contains' | 'is' | 'is_not';
+  value?: string;
+}
 interface Rule {
   id: string;
   name: string;
   enabled: boolean;
   channel_id: string | null;
   channel_name?: string | null;
-  conditions: { keywords?: string[]; tone?: string | null };
+  conditions: { keywords?: string[]; tone?: string | null; match?: 'all' | 'any'; clauses?: AutomationClause[] };
   actions: Array<Record<string, unknown>>;
   hits: number;
   last_matched_at: string | null;
 }
+interface ActionDraft {
+  type: string;
+  value: string;
+  priority: string;
+}
+const EMPTY_ACTION: ActionDraft = { type: 'assign_team', value: '', priority: 'high' };
+const EMPTY_CLAUSE: AutomationClause = { type: 'keyword', operator: 'contains', value: '' };
 
 export interface AutomationsPageProps {
   mode?: 'dark' | 'light';
@@ -57,17 +69,17 @@ export function AutomationsPage(_props: AutomationsPageProps) {
   // form
   const [fName, setFName] = useState('');
   const [fChannel, setFChannel] = useState('');
-  const [fKeywords, setFKeywords] = useState('');
-  const [fTone, setFTone] = useState('');
-  const [fActionType, setFActionType] = useState('assign_team');
-  const [fActionValue, setFActionValue] = useState('');
-  const [fPriority, setFPriority] = useState('high');
+  const [fMatch, setFMatch] = useState<'all' | 'any'>('all');
+  const [fClauses, setFClauses] = useState<AutomationClause[]>([{ ...EMPTY_CLAUSE }]);
+  const [fActions, setFActions] = useState<ActionDraft[]>([{ ...EMPTY_ACTION }]);
   const [tz, setTz] = useState('Africa/Lagos');
   const [officeDays, setOfficeDays] = useState<Record<string, OfficeDay>>(DEFAULT_DAYS);
   const [hoursConfigured, setHoursConfigured] = useState(false);
   const [savingHours, setSavingHours] = useState(false);
-  const [autoReplies, setAutoReplies] = useState<Record<string, { enabled: boolean; message: string }>>({});
+  const [autoReplies, setAutoReplies] = useState<Record<string, { mode: 'default' | 'custom' | 'disabled'; message: string }>>({});
   const [savingChannelId, setSavingChannelId] = useState<string | null>(null);
+  const [globalReply, setGlobalReply] = useState<{ enabled: boolean; message: string }>({ enabled: false, message: '' });
+  const [savingGlobalReply, setSavingGlobalReply] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -93,11 +105,17 @@ export function AutomationsPage(_props: AutomationsPageProps) {
           api.listLabels().catch(() => ({ labels: [] })),
         ]);
         setChannels((chs ?? []).map((c) => ({ id: c.id, name: c.name, platform: c.platform })));
-        const ar: Record<string, { enabled: boolean; message: string }> = {};
+        const ar: Record<string, { mode: 'default' | 'custom' | 'disabled'; message: string }> = {};
         for (const c of chs ?? []) {
           const meta = (c.platformMetadata ?? {}) as Record<string, unknown>;
-          const cfg = (meta.autoReply ?? {}) as { enabled?: unknown; message?: unknown };
-          ar[c.id] = { enabled: cfg.enabled === true, message: typeof cfg.message === 'string' ? cfg.message : '' };
+          const cfg = (meta.autoReply ?? {}) as { mode?: unknown; enabled?: unknown; message?: unknown };
+          const message = typeof cfg.message === 'string' ? cfg.message : '';
+          // New shape: { mode }. Legacy { enabled: true, message } → custom.
+          const mode: 'default' | 'custom' | 'disabled' =
+            cfg.mode === 'custom' || cfg.mode === 'disabled' || cfg.mode === 'default'
+              ? cfg.mode
+              : cfg.enabled === true && message.trim() ? 'custom' : 'default';
+          ar[c.id] = { mode, message };
         }
         setAutoReplies(ar);
         setTeams(deps.departments.map((d) => ({ id: d.id, name: d.name })));
@@ -114,24 +132,36 @@ export function AutomationsPage(_props: AutomationsPageProps) {
           setTz(oh.timezone || 'Africa/Lagos');
           setOfficeDays({ ...DEFAULT_DAYS, ...(oh.days ?? {}) });
         }
+        const gr = s.outOfHoursReply as { enabled?: unknown; message?: unknown } | undefined;
+        if (gr) setGlobalReply({ enabled: gr.enabled === true, message: typeof gr.message === 'string' ? gr.message : '' });
       } catch { /* defaults apply */ }
     })();
   }, [load]);
 
-  const buildAction = (): Record<string, unknown> | null => {
-    if (fActionType === 'assign_team') return fActionValue ? { type: 'assign_team', teamId: fActionValue } : null;
-    if (fActionType === 'assign_user') return fActionValue ? { type: 'assign_user', userId: fActionValue } : null;
-    if (fActionType === 'add_label') return fActionValue ? { type: 'add_label', labelId: fActionValue } : null;
-    if (fActionType === 'set_priority') return { type: 'set_priority', priority: fPriority };
-    if (fActionType === 'resolve') return { type: 'resolve' };
+  const buildAction = (a: ActionDraft): Record<string, unknown> | null => {
+    if (a.type === 'assign_team') return a.value ? { type: 'assign_team', teamId: a.value } : null;
+    if (a.type === 'assign_user') return a.value ? { type: 'assign_user', userId: a.value } : null;
+    if (a.type === 'add_label') return a.value ? { type: 'add_label', labelId: a.value } : null;
+    if (a.type === 'set_priority') return { type: 'set_priority', priority: a.priority };
+    if (a.type === 'resolve') return { type: 'resolve' };
     return null;
   };
 
+  const clauseDefaultOperator = (type: string): AutomationClause['operator'] =>
+    type === 'keyword' ? 'contains' : type === 'tone' || type === 'channel' ? 'is' : undefined;
+
   const create = async () => {
     if (!fName.trim()) return;
-    const action = buildAction();
-    if (!action) {
-      toast({ body: 'Pick a target for the routing action', type: 'error' });
+    const actions = fActions.map(buildAction).filter((a): a is Record<string, unknown> => a !== null);
+    if (actions.length === 0) {
+      toast({ body: 'Configure at least one valid action step', type: 'error' });
+      return;
+    }
+    const clauses = fClauses
+      .filter((c) => c.type === 'tone' ? Boolean(c.value) : Boolean((c.value ?? '').trim()))
+      .map((c) => ({ type: c.type, operator: c.operator ?? clauseDefaultOperator(c.type), value: (c.value ?? '').trim() }));
+    if (clauses.length === 0) {
+      toast({ body: 'Add at least one condition (keyword, tone or channel)', type: 'error' });
       return;
     }
     setSaving(true);
@@ -139,15 +169,12 @@ export function AutomationsPage(_props: AutomationsPageProps) {
       await api.createAutomation({
         name: fName.trim(),
         channelId: fChannel || null,
-        conditions: {
-          keywords: fKeywords.split(',').map((k) => k.trim()).filter(Boolean),
-          tone: fTone || null,
-        },
-        actions: [action],
+        conditions: { match: fMatch, clauses },
+        actions,
       });
-      toast({ body: 'Automation rule created' });
+      toast({ body: `Automation rule created — ${fMatch === 'all' ? 'ALL' : 'ANY'} of ${clauses.length} condition(s), ${actions.length} action step(s)` });
       setCreateOpen(false);
-      setFName(''); setFKeywords(''); setFTone(''); setFActionValue('');
+      setFName(''); setFClauses([{ ...EMPTY_CLAUSE }]); setFActions([{ ...EMPTY_ACTION }]); setFMatch('all');
       void load();
     } catch (err: unknown) {
       toast({ body: err instanceof Error ? err.message : 'Could not create rule', type: 'error' });
@@ -178,9 +205,22 @@ export function AutomationsPage(_props: AutomationsPageProps) {
   const describe = (r: Rule): string => {
     const parts: string[] = [];
     if (r.channel_name) parts.push(`Channel: ${r.channel_name}`);
-    const kws = r.conditions?.keywords ?? [];
-    if (kws.length) parts.push(`Contains: ${kws.join(', ')}`);
-    if (r.conditions?.tone) parts.push(`Tone: ${r.conditions.tone}`);
+    const clauses = r.conditions?.clauses ?? [];
+    if (clauses.length) {
+      const joiner = r.conditions?.match === 'any' ? ' OR ' : ' AND ';
+      const rendered = clauses.map((c) => {
+        const val = c.value ?? '';
+        if (c.type === 'keyword') return `${c.operator === 'not_contains' ? 'Not contains' : 'Contains'}: ${val}`;
+        if (c.type === 'tone') return `${c.operator === 'is_not' ? 'Tone not' : 'Tone'}: ${val}`;
+        if (c.type === 'channel') return `${c.operator === 'is_not' ? 'Channel not' : 'Channel'}: ${channels.find((ch) => ch.id === val)?.name ?? val}`;
+        return `${c.type}: ${val}`;
+      });
+      parts.push(`(${rendered.join(joiner)})`);
+    } else {
+      const kws = r.conditions?.keywords ?? [];
+      if (kws.length) parts.push(`Contains: ${kws.join(', ')}`);
+      if (r.conditions?.tone) parts.push(`Tone: ${r.conditions.tone}`);
+    }
     if (!parts.length) parts.push('Every inbound message');
     const acts = (r.actions ?? []).map((a) => {
       if (a.type === 'assign_team') return `Assign team: ${teams.find((t) => t.id === a.teamId)?.name ?? 'team'}`;
@@ -211,12 +251,26 @@ export function AutomationsPage(_props: AutomationsPageProps) {
     if (!cfg) return;
     setSavingChannelId(channelId);
     try {
-      await api.updateChannel(channelId, { autoReply: cfg });
-      toast({ body: 'Auto-reply saved for channel' });
+      await api.updateChannel(channelId, {
+        autoReply: { mode: cfg.mode, message: cfg.message, enabled: cfg.mode === 'custom' },
+      });
+      toast({ body: cfg.mode === 'default' ? 'Channel uses the workspace default' : cfg.mode === 'disabled' ? 'Auto-reply disabled for this channel' : 'Channel-specific auto-reply saved' });
     } catch (err: unknown) {
       toast({ body: err instanceof Error ? err.message : 'Could not save auto-reply', type: 'error' });
     } finally {
       setSavingChannelId(null);
+    }
+  };
+
+  const saveGlobalReply = async () => {
+    setSavingGlobalReply(true);
+    try {
+      await api.updateWorkspaceSettings({ outOfHoursReply: globalReply });
+      toast({ body: 'Out-of-hours auto-reply saved — applies to all channels unless a channel exception is set' });
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not save auto-reply', type: 'error' });
+    } finally {
+      setSavingGlobalReply(false);
     }
   };
 
@@ -235,7 +289,7 @@ export function AutomationsPage(_props: AutomationsPageProps) {
       <section className="ccx-wssettings__card" data-testid="automations-office-hours" style={{ marginBottom: 16 }}>
         <h2 className="ccx-templates__wa-title">Office hours</h2>
         <p className="ccx-channels__cred-desc">
-          Messages arriving outside these hours get the channel auto-reply below. Auto-replies never count as agent replies —
+          Messages arriving outside these hours get the shared workspace auto-reply below (with optional per-channel exceptions). Auto-replies never count as agent replies —
           they don’t clear “Needs reply” or affect response-time reports.
         </p>
         <label className="ccx-templates__field">
@@ -272,24 +326,59 @@ export function AutomationsPage(_props: AutomationsPageProps) {
           <Button label={hoursConfigured ? 'Save office hours' : 'Enable office hours'} variant="primary" size="sm" isDisabled={savingHours} onClick={() => void saveOfficeHours()} data-testid="office-hours-save" />
         </div>
 
-        <h3 className="ccx-templates__wa-title" style={{ marginTop: 18 }}>Auto-replies per channel (outside office hours)</h3>
+        <h3 className="ccx-templates__wa-title" style={{ marginTop: 18 }}>Out-of-hours auto-reply (all channels)</h3>
+        <p className="ccx-channels__cred-desc">
+          One shared reply for every channel when messages arrive outside office hours. Set a channel exception below
+          to customise it or turn it off for a specific channel.
+        </p>
+        <div className="ccx-adminconsole__row" data-testid="autoreply-global">
+          <span className="ccx-adminconsole__row-label">Enabled</span>
+          <span className="ccx-adminconsole__row-value">
+            <label>
+              <input
+                type="checkbox"
+                checked={globalReply.enabled}
+                onChange={(e) => setGlobalReply((prev) => ({ ...prev, enabled: e.target.checked }))}
+                data-testid="autoreply-global-enabled"
+              /> Send this reply outside office hours
+            </label>
+          </span>
+        </div>
+        <TextArea
+          label="Workspace out-of-hours message"
+          value={globalReply.message}
+          onChange={(v) => setGlobalReply((prev) => ({ ...prev, message: v }))}
+          placeholder="e.g. Thanks for messaging us — we are offline now and will reply when we open."
+          rows={2}
+          data-testid="autoreply-global-message"
+        />
+        <div className="ccx-channels__cred-actions">
+          <Button label="Save workspace auto-reply" variant="primary" size="sm" isDisabled={savingGlobalReply} onClick={() => void saveGlobalReply()} data-testid="autoreply-global-save" />
+        </div>
+
+        <h3 className="ccx-templates__wa-title" style={{ marginTop: 18 }}>Channel exceptions (optional)</h3>
+        <p className="ccx-channels__cred-desc">By default every channel uses the workspace message above. Choose a channel to override it or turn off its auto-reply.</p>
         {channels.length === 0 && <div className="ccx-channels__state">No channels connected yet.</div>}
         {channels.map((c) => {
-          const cfg = autoReplies[c.id] ?? { enabled: false, message: '' };
+          const cfg = autoReplies[c.id] ?? { mode: 'default', message: '' };
           return (
             <div className="ccx-adminconsole__row" key={c.id} data-testid={`autoreply-row-${c.id}`}>
               <span className="ccx-adminconsole__row-label">{c.name} <span className="ccx-channels__cred-desc">({c.platform})</span></span>
               <span className="ccx-adminconsole__row-value">
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={cfg.enabled}
-                    onChange={(e) => setAutoReplies((prev) => ({ ...prev, [c.id]: { ...cfg, enabled: e.target.checked } }))}
-                    data-testid={`autoreply-enabled-${c.id}`}
-                  /> Enabled
-                </label>
-                <TextArea label="" value={cfg.message} onChange={(v) => setAutoReplies((prev) => ({ ...prev, [c.id]: { ...cfg, message: v } }))} placeholder="e.g. Thanks for messaging us — we are offline now and will reply when we open." rows={2} data-testid={`autoreply-message-${c.id}`} />
-                <Button label="Save auto-reply" variant="ghost" size="sm" isDisabled={savingChannelId === c.id} onClick={() => void saveAutoReply(c.id)} data-testid={`autoreply-save-${c.id}`} />
+                <select
+                  className="ccx-templates__wa-select"
+                  value={cfg.mode}
+                  onChange={(e) => setAutoReplies((prev) => ({ ...prev, [c.id]: { ...cfg, mode: e.target.value as 'default' | 'custom' | 'disabled' } }))}
+                  data-testid={`autoreply-mode-${c.id}`}
+                >
+                  <option value="default">Use workspace default</option>
+                  <option value="custom">Custom message for this channel</option>
+                  <option value="disabled">No auto-reply on this channel</option>
+                </select>
+                {cfg.mode === 'custom' && (
+                  <TextArea label="" value={cfg.message} onChange={(v) => setAutoReplies((prev) => ({ ...prev, [c.id]: { ...cfg, message: v } }))} placeholder="e.g. Channel-specific out-of-hours reply…" rows={2} data-testid={`autoreply-message-${c.id}`} />
+                )}
+                <Button label="Save exception" variant="ghost" size="sm" isDisabled={savingChannelId === c.id} onClick={() => void saveAutoReply(c.id)} data-testid={`autoreply-save-${c.id}`} />
               </span>
             </div>
           );
@@ -334,7 +423,7 @@ export function AutomationsPage(_props: AutomationsPageProps) {
           content={
             <LayoutContent>
               <div className="ccx-templates__editor">
-                <TextInput label="Rule name" value={fName} onChange={setFName} placeholder="e.g. Angry billing messages → Support" data-testid="automation-name" />
+                <TextInput autoComplete="off" label="Rule name" value={fName} onChange={setFName} placeholder="e.g. Angry billing messages → Support" data-testid="automation-name" />
                 <label className="ccx-templates__field">
                   <span className="ccx-templates__field-label">Channel (blank = all)</span>
                   <select className="ccx-templates__wa-select" value={fChannel} onChange={(e) => setFChannel(e.target.value)} data-testid="automation-channel">
@@ -342,65 +431,126 @@ export function AutomationsPage(_props: AutomationsPageProps) {
                     {channels.map((c) => (<option key={c.id} value={c.id}>{c.name} ({c.platform})</option>))}
                   </select>
                 </label>
-                <TextInput label="Keywords (comma-separated, any match)" value={fKeywords} onChange={setFKeywords} placeholder="refund, broken, cancel…" data-testid="automation-keywords" />
-                <label className="ccx-templates__field">
-                  <span className="ccx-templates__field-label">Tone</span>
-                  <select className="ccx-templates__wa-select" value={fTone} onChange={(e) => setFTone(e.target.value)} data-testid="automation-tone">
-                    <option value="">Any tone</option>
-                    <option value="negative">Negative (complaints)</option>
-                    <option value="positive">Positive (praise)</option>
-                    <option value="neutral">Neutral</option>
-                  </select>
-                </label>
-                <p className="ccx-channels__cred-desc">Tone uses the AI sentiment label when available, otherwise a keyword lexicon over the message text.</p>
-                <label className="ccx-templates__field">
-                  <span className="ccx-templates__field-label">Then</span>
-                  <select className="ccx-templates__wa-select" value={fActionType} onChange={(e) => { setFActionType(e.target.value); setFActionValue(''); }} data-testid="automation-action-type">
-                    <option value="assign_team">Assign to team (department)</option>
-                    <option value="assign_user">Assign to agent</option>
-                    <option value="add_label">Add label</option>
-                    <option value="set_priority">Set priority</option>
-                    <option value="resolve">Resolve conversation</option>
-                  </select>
-                </label>
-                {fActionType === 'assign_team' && (
-                  <label className="ccx-templates__field">
-                    <span className="ccx-templates__field-label">Team</span>
-                    <select className="ccx-templates__wa-select" value={fActionValue} onChange={(e) => setFActionValue(e.target.value)} data-testid="automation-action-value">
-                      <option value="">Select a team…</option>
-                      {teams.map((t) => (<option key={t.id} value={t.id}>{t.name}</option>))}
-                    </select>
-                  </label>
-                )}
-                {fActionType === 'assign_user' && (
-                  <label className="ccx-templates__field">
-                    <span className="ccx-templates__field-label">Agent</span>
-                    <select className="ccx-templates__wa-select" value={fActionValue} onChange={(e) => setFActionValue(e.target.value)} data-testid="automation-action-value">
-                      <option value="">Select an agent…</option>
-                      {members.map((m) => (<option key={m.id} value={m.id}>{m.displayName}</option>))}
-                    </select>
-                  </label>
-                )}
-                {fActionType === 'add_label' && (
-                  <label className="ccx-templates__field">
-                    <span className="ccx-templates__field-label">Label</span>
-                    <select className="ccx-templates__wa-select" value={fActionValue} onChange={(e) => setFActionValue(e.target.value)} data-testid="automation-action-value">
-                      <option value="">Select a label…</option>
-                      {labels.map((l) => (<option key={l.id} value={l.id}>{l.name}</option>))}
-                    </select>
-                  </label>
-                )}
-                {fActionType === 'set_priority' && (
-                  <label className="ccx-templates__field">
-                    <span className="ccx-templates__field-label">Priority</span>
-                    <select className="ccx-templates__wa-select" value={fPriority} onChange={(e) => setFPriority(e.target.value)} data-testid="automation-action-value">
-                      <option value="low">Low</option>
-                      <option value="normal">Medium</option>
-                      <option value="high">High</option>
-                      <option value="urgent">Urgent</option>
-                    </select>
-                  </label>
-                )}
+                <div data-testid="automation-conditions">
+                  <div className="ccx-templates__editor-row">
+                    <label className="ccx-templates__field">
+                      <span className="ccx-templates__field-label">Match conditions</span>
+                      <select className="ccx-templates__wa-select" value={fMatch} onChange={(e) => setFMatch(e.target.value === 'any' ? 'any' : 'all')} data-testid="automation-match-mode">
+                        <option value="all">ALL conditions (AND)</option>
+                        <option value="any">ANY condition (OR)</option>
+                      </select>
+                    </label>
+                  </div>
+                  {fClauses.map((clause, idx) => (
+                    <div className="ccx-templates__editor-row" key={idx} data-testid={`automation-clause-${idx}`}>
+                      <label className="ccx-templates__field">
+                        <span className="ccx-templates__field-label">Condition {idx + 1} type</span>
+                        <select
+                          className="ccx-templates__wa-select"
+                          value={clause.type}
+                          onChange={(e) => {
+                            const type = e.target.value as AutomationClause['type'];
+                            setFClauses((prev) => prev.map((c, i) => (i === idx ? { type, operator: clauseDefaultOperator(type), value: '' } : c)));
+                          }}
+                          data-testid={`automation-clause-type-${idx}`}
+                        >
+                          <option value="keyword">Message keyword</option>
+                          <option value="tone">Tone</option>
+                          <option value="channel">Channel</option>
+                        </select>
+                      </label>
+                      <label className="ccx-templates__field">
+                        <span className="ccx-templates__field-label">Operator</span>
+                        <select
+                          className="ccx-templates__wa-select"
+                          value={clause.operator ?? clauseDefaultOperator(clause.type)}
+                          onChange={(e) => setFClauses((prev) => prev.map((c, i) => (i === idx ? { ...c, operator: e.target.value as AutomationClause['operator'] } : c)))}
+                          data-testid={`automation-clause-op-${idx}`}
+                        >
+                          {clause.type === 'keyword' && <><option value="contains">contains</option><option value="not_contains">does not contain</option></>}
+                          {(clause.type === 'tone' || clause.type === 'channel') && <><option value="is">is</option><option value="is_not">is not</option></>}
+                        </select>
+                      </label>
+                      <label className="ccx-templates__field">
+                        <span className="ccx-templates__field-label">Value</span>
+                        {clause.type === 'keyword' ? (
+                          <TextInput autoComplete="off" label="" value={clause.value ?? ''} onChange={(v) => setFClauses((prev) => prev.map((c, i) => (i === idx ? { ...c, value: v } : c)))} placeholder="refund, broken…" data-testid={`automation-clause-value-${idx}`} />
+                        ) : clause.type === 'tone' ? (
+                          <select className="ccx-templates__wa-select" value={clause.value ?? ''} onChange={(e) => setFClauses((prev) => prev.map((c, i) => (i === idx ? { ...c, value: e.target.value } : c)))} data-testid={`automation-clause-value-${idx}`}>
+                            <option value="">Select tone…</option>
+                            <option value="negative">Negative (complaints)</option>
+                            <option value="positive">Positive (praise)</option>
+                            <option value="neutral">Neutral</option>
+                          </select>
+                        ) : (
+                          <select className="ccx-templates__wa-select" value={clause.value ?? ''} onChange={(e) => setFClauses((prev) => prev.map((c, i) => (i === idx ? { ...c, value: e.target.value } : c)))} data-testid={`automation-clause-value-${idx}`}>
+                            <option value="">Select channel…</option>
+                            {channels.map((c) => (<option key={c.id} value={c.id}>{c.name} ({c.platform})</option>))}
+                          </select>
+                        )}
+                      </label>
+                      {fClauses.length > 1 && (
+                        <Button label="Remove" variant="ghost" size="sm" onClick={() => setFClauses((prev) => prev.filter((_, i) => i !== idx))} data-testid={`automation-clause-remove-${idx}`} />
+                      )}
+                    </div>
+                  ))}
+                  <Button label="Add condition" variant="ghost" size="sm" onClick={() => setFClauses((prev) => [...prev, { ...EMPTY_CLAUSE }])} data-testid="automation-add-clause" />
+                  <p className="ccx-channels__cred-desc">Tone uses the AI sentiment label when available, otherwise a keyword lexicon over the message text. Combine AND/OR for multi-step routing.</p>
+                </div>
+                <div data-testid="automation-actions">
+                  <span className="ccx-templates__field-label">Actions (run in order)</span>
+                  {fActions.map((action, idx) => (
+                    <div key={idx} data-testid={`automation-action-${idx}`} style={{ border: '1px solid var(--color-border-default, #e5e7eb)', borderRadius: 8, padding: 8, marginBottom: 8 }}>
+                      <div className="ccx-templates__editor-row">
+                        <label className="ccx-templates__field">
+                          <span className="ccx-templates__field-label">Step {idx + 1}</span>
+                          <select
+                            className="ccx-templates__wa-select"
+                            value={action.type}
+                            onChange={(e) => setFActions((prev) => prev.map((a, i) => (i === idx ? { ...EMPTY_ACTION, type: e.target.value } : a)))}
+                            data-testid={idx === 0 ? 'automation-action-type' : `automation-action-type-${idx}`}
+                          >
+                            <option value="assign_team">Assign to team (department)</option>
+                            <option value="assign_user">Assign to agent</option>
+                            <option value="add_label">Add label</option>
+                            <option value="set_priority">Set priority</option>
+                            <option value="resolve">Resolve conversation</option>
+                          </select>
+                        </label>
+                        {action.type === 'assign_team' && (
+                          <select className="ccx-templates__wa-select" value={action.value} onChange={(e) => setFActions((prev) => prev.map((a, i) => (i === idx ? { ...a, value: e.target.value } : a)))} data-testid={idx === 0 ? 'automation-action-value' : `automation-action-value-${idx}`}>
+                            <option value="">Select a team…</option>
+                            {teams.map((t) => (<option key={t.id} value={t.id}>{t.name}</option>))}
+                          </select>
+                        )}
+                        {action.type === 'assign_user' && (
+                          <select className="ccx-templates__wa-select" value={action.value} onChange={(e) => setFActions((prev) => prev.map((a, i) => (i === idx ? { ...a, value: e.target.value } : a)))} data-testid={idx === 0 ? 'automation-action-value' : `automation-action-value-${idx}`}>
+                            <option value="">Select an agent…</option>
+                            {members.map((m) => (<option key={m.id} value={m.id}>{m.displayName}</option>))}
+                          </select>
+                        )}
+                        {action.type === 'add_label' && (
+                          <select className="ccx-templates__wa-select" value={action.value} onChange={(e) => setFActions((prev) => prev.map((a, i) => (i === idx ? { ...a, value: e.target.value } : a)))} data-testid={idx === 0 ? 'automation-action-value' : `automation-action-value-${idx}`}>
+                            <option value="">Select a label…</option>
+                            {labels.map((l) => (<option key={l.id} value={l.id}>{l.name}</option>))}
+                          </select>
+                        )}
+                        {action.type === 'set_priority' && (
+                          <select className="ccx-templates__wa-select" value={action.priority} onChange={(e) => setFActions((prev) => prev.map((a, i) => (i === idx ? { ...a, priority: e.target.value } : a)))} data-testid={idx === 0 ? 'automation-action-value' : `automation-action-value-${idx}`}>
+                            <option value="low">Low</option>
+                            <option value="normal">Medium</option>
+                            <option value="high">High</option>
+                            <option value="urgent">Urgent</option>
+                          </select>
+                        )}
+                        {fActions.length > 1 && (
+                          <Button label="Remove step" variant="ghost" size="sm" onClick={() => setFActions((prev) => prev.filter((_, i) => i !== idx))} data-testid={`automation-action-remove-${idx}`} />
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                  <Button label="Add action step" variant="ghost" size="sm" onClick={() => setFActions((prev) => [...prev, { ...EMPTY_ACTION }])} data-testid="automation-add-action" />
+                </div>
                 <div className="ccx-channels__cred-actions">
                   <Button label="Cancel" variant="ghost" onClick={() => setCreateOpen(false)} />
                   <Button label="Create rule" variant="primary" isDisabled={saving} onClick={() => void create()} data-testid="automation-create" />

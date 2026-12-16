@@ -13,6 +13,8 @@ import { dispatchWebhook } from './outgoingWebhooks';
 import { getWorkspaceSetting } from './workspaceSettings';
 import { getPlanLimits, hasPlanFeature } from '../services/planLimits';
 import { consumeAiCredit } from '../services/aiCredits';
+import { resolveOpenAiKey } from '../services/aiProvider';
+import { buildBrandVoicePrompt } from '../services/brandVoice';
 
 const templatesRouter = Router();
 const campaignsRouter = Router();
@@ -36,6 +38,11 @@ const campaignSchema = z.object({
   templateId: z.string().uuid().optional(),
   segmentLabelId: z.string().uuid().nullable().optional(),
   body: z.string().min(1).optional(),
+  recipients: z.array(z.object({
+    name: z.string().max(255).optional(),
+    email: z.string().max(320).optional(),
+    phone: z.string().max(60).optional(),
+  })).max(5000).optional(),
 });
 
 const campaignSendSchema = z.object({});
@@ -118,7 +125,8 @@ templatesRouter.delete('/:id', async (req: AuthenticatedRequest, res) => {
 campaignsRouter.get('/', async (req: AuthenticatedRequest, res) => {
   const pg: Db = (req.db ?? (req.app.locals.pg as Pool)) as Pool;
   const result = await pg.query(
-    `SELECT c.*, t.name AS template_name, l.name AS segment_name, ch.name AS channel_name
+    `SELECT c.*, t.name AS template_name, l.name AS segment_name, ch.name AS channel_name,
+            (SELECT COUNT(*)::int FROM campaign_recipients cr WHERE cr.campaign_id = c.id AND cr.status = 'failed') AS failed_recipients
      FROM campaigns c
      LEFT JOIN message_templates t ON t.id = c.template_id
      LEFT JOIN labels l ON l.id = c.segment_label_id
@@ -152,7 +160,10 @@ campaignsRouter.post('/', validate(campaignSchema), async (req: AuthenticatedReq
     res.status(402).json({ error: "The 'campaigns' feature is not included in your current plan. Upgrade your plan to use it.", code: 'FEATURE_NOT_INCLUDED', feature: 'campaigns' });
     return;
   }
-  const { name, channelId, templateId, segmentLabelId = null, body } = req.body;
+  const { name, channelId, templateId, segmentLabelId = null, body, recipients = [] } = req.body as {
+    name: string; channelId: string; templateId?: string; segmentLabelId?: string | null; body?: string;
+    recipients?: Array<{ name?: string; email?: string; phone?: string }>;
+  };
   let finalBody = body ?? null;
   let subject: string | null = null;
   if (templateId) {
@@ -169,9 +180,9 @@ campaignsRouter.post('/', validate(campaignSchema), async (req: AuthenticatedReq
     return;
   }
   const result = await pg.query(
-    `INSERT INTO campaigns (account_id, workspace_id, name, channel_id, template_id, segment_label_id, body, created_by)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
-    [req.auth!.accountId, req.auth!.workspaceId, name, channelId, templateId ?? null, segmentLabelId, finalBody, req.auth!.userId],
+    `INSERT INTO campaigns (account_id, workspace_id, name, channel_id, template_id, segment_label_id, body, created_by, recipients)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb) RETURNING *`,
+    [req.auth!.accountId, req.auth!.workspaceId, name, channelId, templateId ?? null, segmentLabelId, finalBody, req.auth!.userId, JSON.stringify(recipients ?? [])],
   );
   if (subject) {
     await pg.query('UPDATE campaigns SET body = body WHERE id = $1', [result.rows[0].id]);
@@ -219,6 +230,106 @@ campaignsRouter.patch('/:id', validate(campaignSchema.partial()), async (req: Au
   res.json({ campaign: result.rows[0] });
 });
 
+interface CsvRecipientRow {
+  id?: string;
+  conversation_id?: string | null;
+  name?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  address?: string | null;
+}
+
+/**
+ * Deliver one CSV/outreach recipient on an email or WhatsApp channel.
+ * Creates (or reuses) a hidden outreach conversation (metadata.outreach=true)
+ * and a CRM contact when missing; only a visitor reply surfaces it in inbox.
+ */
+async function deliverOutreachRecipient(
+  pg: Db,
+  ctx: {
+    accountId: string; workspaceId: string | null; userId: string;
+    campaign: { id: string; name: string; body: string; channel_id: string };
+    channel: { id: string; platform: string; credentials: Record<string, unknown>; name?: string };
+    recipient: CsvRecipientRow;
+  },
+): Promise<{ ok: boolean; error?: string; conversationId?: string; contactId?: string }> {
+  const { channel, recipient, campaign } = ctx;
+  const platform = channel.platform;
+  const email = recipient.email?.trim().toLowerCase() || null;
+  const phone = recipient.phone?.trim() || null;
+  const address = platform === 'email' ? email : platform === 'whatsapp' ? phone : null;
+  if (platform !== 'email' && platform !== 'whatsapp') {
+    return { ok: false, error: 'CSV outreach supports Email and WhatsApp channels (use a website/custom broadcast segment for other channels)' };
+  }
+  if (!address) return { ok: false, error: platform === 'email' ? 'Missing email address' : 'Missing phone number' };
+  try {
+    let contactId: string | null = null;
+    const found = await pg.query<{ id: string }>(
+      `SELECT id FROM contacts WHERE account_id = $1 AND (
+         ($2::text IS NOT NULL AND LOWER(email) = $2::text) OR
+         ($3::text IS NOT NULL AND regexp_replace(COALESCE(phone,''), '\\D', '', 'g') = regexp_replace($3::text, '\\D', '', 'g'))
+       ) LIMIT 1`,
+      [ctx.accountId, email, phone],
+    );
+    contactId = found.rows[0]?.id ?? null;
+    if (!contactId) {
+      const created = await pg.query<{ id: string }>(
+        `INSERT INTO contacts (account_id, workspace_id, name, email, phone) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+        [ctx.accountId, ctx.workspaceId, recipient.name?.trim() || email || phone || 'Contact', email, phone],
+      );
+      contactId = created.rows[0].id;
+    }
+    let conversationId = recipient.conversation_id ?? null;
+    if (!conversationId) {
+      const conv = await pg.query<{ id: string }>(
+        `INSERT INTO conversations (channel_id, external_id, subject, status, priority, participant_data, account_id, workspace_id, metadata, last_message_at)
+         VALUES ($1, $2, $3, 'open', 'normal', $4::jsonb, $5, $6, '{"outreach":true}'::jsonb, NOW())
+         RETURNING id`,
+        [
+          channel.id,
+          `outreach:${campaign.id}:${Math.random().toString(36).slice(2, 10)}`,
+          campaign.name,
+          JSON.stringify({ name: recipient.name ?? '', email: email ?? '', phone: phone ?? '' }),
+          ctx.accountId,
+          ctx.workspaceId,
+        ],
+      );
+      conversationId = conv.rows[0].id;
+    }
+    const convoRowRes = await pg.query<{ id: string; external_id: string | null; subject: string | null }>(
+      'SELECT id, external_id, subject FROM conversations WHERE id = $1',
+      [conversationId],
+    );
+    const convoRow = convoRowRes.rows[0];
+    if (platform === 'whatsapp') {
+      const result = await sendWhatsAppReply(
+        pg,
+        {
+          id: channel.id, name: channel.name ?? 'WhatsApp', credentials: channel.credentials,
+          account_id: ctx.accountId, workspace_id: ctx.workspaceId, created_by: null,
+        },
+        { id: conversationId },
+        { to: address, body: campaign.body },
+      );
+      if (result.error) return { ok: false, error: result.error, conversationId, contactId };
+    } else {
+      await sendEmailReply(
+        pg,
+        {
+          id: channel.id, name: channel.name ?? 'Email', credentials: channel.credentials,
+          account_id: ctx.accountId, workspace_id: ctx.workspaceId, created_by: null,
+        },
+        { id: conversationId, external_id: convoRow?.external_id ?? null, subject: convoRow?.subject ?? campaign.name },
+        { to: address, body: campaign.body, subject: campaign.name },
+      );
+    }
+    await localSendMessage(pg, conversationId, ctx.accountId, ctx.workspaceId, { body: campaign.body }, ctx.userId);
+    return { ok: true, conversationId, contactId };
+  } catch (err: unknown) {
+    return { ok: false, error: err instanceof Error ? err.message : 'send failed' };
+  }
+}
+
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 campaignsRouter.post('/:id/send', validate(campaignSendSchema), async (req: AuthenticatedRequest, res) => {
   const pg: Db = req.db ?? (req.app.locals.pg as Pool);
@@ -234,6 +345,53 @@ campaignsRouter.post('/:id/send', validate(campaignSendSchema), async (req: Auth
     return;
   }
   const campaign = campaignResult.rows[0];
+  const csvRecipients = (Array.isArray(campaign.recipients) ? campaign.recipients : []) as CsvRecipientRow[];
+
+  if (csvRecipients.length > 0) {
+    const chRes = await pg.query<{ id: string; name: string; platform: string; credentials: Record<string, unknown> }>(
+      'SELECT id, name, platform, credentials FROM channels WHERE id = $1',
+      [campaign.channel_id],
+    );
+    const channel = chRes.rows[0];
+    if (!channel) {
+      res.status(422).json({ error: 'Campaign channel not found — pick a connected email or WhatsApp channel' });
+      return;
+    }
+    let sent = 0;
+    let failed = 0;
+    const errors: string[] = [];
+    for (const r of csvRecipients) {
+      const address = channel.platform === 'email' ? (r.email?.trim().toLowerCase() ?? '') : (r.phone?.trim() ?? '');
+      const result = await deliverOutreachRecipient(pg as unknown as Db, {
+        accountId: auth.accountId, workspaceId: auth.workspaceId, userId: auth.userId,
+        campaign: { id: campaign.id, name: campaign.name, body: campaign.body, channel_id: campaign.channel_id },
+        channel, recipient: r,
+      });
+      if (result.ok) sent += 1; else { failed += 1; errors.push(`${address || r.name || 'recipient'}: ${result.error}`); }
+      await pg.query(
+        `INSERT INTO campaign_recipients (campaign_id, account_id, contact_id, conversation_id, name, email, phone, address, status, error)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+         ON CONFLICT (campaign_id, address) DO UPDATE
+           SET status = EXCLUDED.status, error = EXCLUDED.error, contact_id = COALESCE(EXCLUDED.contact_id, campaign_recipients.contact_id),
+               conversation_id = COALESCE(EXCLUDED.conversation_id, campaign_recipients.conversation_id), updated_at = NOW()`,
+        [campaign.id, auth.accountId, result.contactId ?? null, result.conversationId ?? r.conversation_id ?? null,
+         r.name ?? null, r.email ?? null, r.phone ?? null, address || `${r.name ?? 'unknown'}:${Math.random().toString(36).slice(2, 6)}`,
+         result.ok ? 'sent' : 'failed', result.ok ? null : (result.error ?? 'send failed')],
+      ).catch(() => undefined);
+    }
+    const result = await pg.query(
+      `UPDATE campaigns SET status = 'sent', total = $3, sent = $4, failed = $5, updated_at = NOW()
+       WHERE id = $1 AND account_id = $2 RETURNING *`,
+      [campaign.id, auth.accountId, csvRecipients.length, sent, failed],
+    );
+    const campaignPg = req.app.locals.pg as Pool;
+    void dispatchWebhook(campaignPg, auth.accountId, auth.workspaceId, 'campaign.sent', {
+      campaignId: campaign.id, name: campaign.name, total: csvRecipients.length, sent, failed,
+    }).catch(() => {});
+    logger.info({ campaignId: campaign.id, total: csvRecipients.length, sent, failed }, 'CSV outreach campaign sent');
+    res.json({ campaign: result.rows[0], errors: errors.slice(0, 5) });
+    return;
+  }
 
   const recipients = await pg.query<{ id: string; channel_id: string | null }>(
     `SELECT c.id, c.channel_id
@@ -320,6 +478,55 @@ campaignsRouter.post('/:id/send', validate(campaignSendSchema), async (req: Auth
   res.json({ campaign: result.rows[0], errors: errors.slice(0, 5) });
 });
 
+// POST /:id/resend-failed — retry recipients whose last delivery failed/missed.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+campaignsRouter.post('/:id/resend-failed', async (req: AuthenticatedRequest, res) => {
+  const pg: Db = req.db ?? (req.app.locals.pg as Pool);
+  const auth = req.auth!;
+  try {
+    const campRes = await pg.query('SELECT * FROM campaigns WHERE id = $1 AND account_id = $2', [req.params.id, auth.accountId]);
+    const campaign = campRes.rows[0];
+    if (!campaign) { res.status(404).json({ error: 'Campaign not found' }); return; }
+    const chRes = await pg.query<{ id: string; name: string; platform: string; credentials: Record<string, unknown> }>(
+      'SELECT id, name, platform, credentials FROM channels WHERE id = $1', [campaign.channel_id],
+    );
+    const channel = chRes.rows[0];
+    if (!channel) { res.status(422).json({ error: 'Campaign channel not found' }); return; }
+    const failedRows = await pg.query<CsvRecipientRow & { id: string; status: string }>(
+      "SELECT id, conversation_id, name, email, phone, address FROM campaign_recipients WHERE campaign_id = $1 AND status = 'failed' ORDER BY created_at ASC LIMIT 500",
+      [campaign.id],
+    );
+    let retried = 0, sent = 0, failed = 0;
+    for (const r of failedRows.rows) {
+      retried += 1;
+      const result = await deliverOutreachRecipient(pg as unknown as Db, {
+        accountId: auth.accountId, workspaceId: auth.workspaceId, userId: auth.userId,
+        campaign: { id: campaign.id, name: campaign.name, body: campaign.body, channel_id: campaign.channel_id },
+        channel, recipient: r,
+      });
+      if (result.ok) sent += 1; else failed += 1;
+      await pg.query(
+        `UPDATE campaign_recipients
+         SET status = $2, error = $3, contact_id = COALESCE($4, contact_id), conversation_id = COALESCE($5, conversation_id), updated_at = NOW()
+         WHERE id = $1`,
+        [r.id, result.ok ? 'sent' : 'failed', result.ok ? null : (result.error ?? 'send failed'), result.contactId ?? null, result.conversationId ?? null],
+      );
+    }
+    const totals = await pg.query<{ sent: number; failed: number }>(
+      `SELECT COUNT(*) FILTER (WHERE status = 'sent')::int AS sent, COUNT(*) FILTER (WHERE status = 'failed')::int AS failed
+       FROM campaign_recipients WHERE campaign_id = $1`, [campaign.id],
+    );
+    await pg.query(
+      `UPDATE campaigns SET sent = $3, failed = $4, total = $5, updated_at = NOW() WHERE id = $1 AND account_id = $2`,
+      [campaign.id, auth.accountId, totals.rows[0]?.sent ?? 0, totals.rows[0]?.failed ?? 0, (totals.rows[0]?.sent ?? 0) + (totals.rows[0]?.failed ?? 0)],
+    );
+    res.json({ retried, sent, failed });
+  } catch (err) {
+    logger.error({ err }, 'Resend failed campaign recipients failed');
+    res.status(500).json({ error: 'Failed to resend' });
+  }
+});
+
 // ── AI assistance (reply suggestions, call/conv summarisation) ──────────
 // Uses the OpenAI-compatible chat completions API when OPENAI_API_KEY is
 // set; otherwise falls back to rule-based suggestions from the workspace's
@@ -364,24 +571,16 @@ aiRouter.post('/suggest', async (req: AuthenticatedRequest, res) => {
     const lastInbound = [...messages.rows].reverse().find((m) => m.direction === 'inbound');
     const lastText = String(lastInbound?.body ?? '').slice(0, 400);
 
-    const apiKey = process.env.OPENAI_API_KEY;
+    const apiKey = await resolveOpenAiKey(pg, req.auth!.accountId);
     if (apiKey) {
       if (!(await aiGate(req, res, pg, { consume: true }))) return;
       // Brand Voice (workspace setting) shapes the assistant's system prompt.
       const bv = await getWorkspaceSetting<Record<string, unknown> | null>(pg, req.auth!.workspaceId, 'brandvoice', null);
-      const voiceBits: string[] = [];
-      if (bv) {
-        if (bv.businessName) voiceBits.push(`You are replying on behalf of ${bv.businessName}.`);
-        if (bv.mission) voiceBits.push(`Business mission: ${bv.mission}`);
-        if (bv.industry) voiceBits.push(`Industry: ${bv.industry}`);
-        if (bv.personality) voiceBits.push(`Brand personality: ${bv.personality}`);
-        if (bv.targetAudience) voiceBits.push(`Audience: ${bv.targetAudience}`);
-        if (bv.toneFormality) voiceBits.push(`Formality (0-10): ${bv.toneFormality}`);
-        if (bv.tonePlayfulness) voiceBits.push(`Playfulness (0-10): ${bv.tonePlayfulness}`);
-        if (bv.toneDepth) voiceBits.push(`Technical depth (0-10): ${bv.toneDepth}`);
-      }
-      const systemPrompt = voiceBits.length > 0
-        ? `You are a customer-support assistant. Suggest a short, helpful reply to the latest inbound message. Reply with the reply text only. ${voiceBits.join(' ')}`
+      const voicePrompt = buildBrandVoicePrompt(bv);
+      const systemPrompt = voicePrompt
+        ? `You are a customer-support assistant. Suggest a short, helpful reply to the latest inbound message. Reply with the reply text only.
+
+${voicePrompt}`
         : 'You are a customer-support assistant. Suggest a short, helpful reply to the latest inbound message. Reply with the reply text only.';
       const aiRes = await fetch('https://api.openai.com/v1/chat/completions', {
         method: 'POST',
@@ -424,15 +623,16 @@ aiRouter.post('/suggest', async (req: AuthenticatedRequest, res) => {
 aiRouter.post('/summarise', async (req: AuthenticatedRequest, res) => {
   const pg: Pool = (req.db ?? (req.app.locals.pg as Pool)) as Pool;
   const { conversationId } = req.body as { conversationId?: string };
-  if (!(await aiGate(req, res, pg, { consume: true }))) return;
+  if (!(await aiGate(req, res, pg, { consume: false }))) return;
   try {
     const messages = await pg.query('SELECT direction, body FROM messages WHERE conversation_id = $1 ORDER BY created_at ASC LIMIT 50', [conversationId]);
     const transcript = messages.rows.map((m) => `${m.direction === 'inbound' ? 'Customer' : 'Agent'}: ${m.body}`).join('\n');
-    const apiKey = process.env.OPENAI_API_KEY;
+    const apiKey = await resolveOpenAiKey(pg, req.auth!.accountId);
     if (!apiKey) {
-      res.status(501).json({ error: 'AI summarisation requires OPENAI_API_KEY on the server', code: 'AI_NOT_CONFIGURED' });
+      res.status(501).json({ error: 'AI summarisation requires a configured OpenAI key (Services → OpenAI or workspace OpenAI integration)', code: 'AI_NOT_CONFIGURED' });
       return;
     }
+    if (!(await aiGate(req, res, pg, { consume: true }))) return;
     const aiRes = await fetch('https://api.openai.com/v1/chat/completions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
@@ -464,13 +664,14 @@ aiRouter.post('/summarise', async (req: AuthenticatedRequest, res) => {
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 aiRouter.post('/brandvoice/autocomplete', async (req: AuthenticatedRequest, res) => {
   const pg: Pool = (req.db ?? (req.app.locals.pg as Pool)) as Pool;
-  if (!(await aiGate(req, res, pg, { consume: true }))) return;
   const { businessName, industry, mission } = req.body as { businessName?: string; industry?: string; mission?: string };
-  const apiKey = process.env.OPENAI_API_KEY;
+  if (!(await aiGate(req, res, pg, { consume: false }))) return;
+  const apiKey = await resolveOpenAiKey(pg, req.auth!.accountId);
   if (!apiKey) {
-    res.status(501).json({ error: 'AI autocomplete requires OPENAI_API_KEY on the server', code: 'AI_NOT_CONFIGURED' });
+    res.status(501).json({ error: 'AI autocomplete requires a configured OpenAI key (Services → OpenAI or workspace OpenAI integration)', code: 'AI_NOT_CONFIGURED' });
     return;
   }
+  if (!(await aiGate(req, res, pg, { consume: true }))) return;
   try {
     const aiRes = await fetch('https://api.openai.com/v1/chat/completions', {
       method: 'POST',
@@ -504,36 +705,25 @@ aiRouter.post('/brandvoice/autocomplete', async (req: AuthenticatedRequest, res)
 aiRouter.post('/brandvoice/test', async (req: AuthenticatedRequest, res) => {
   const pg: Pool = (req.db ?? (req.app.locals.pg as Pool)) as Pool;
   const { prompt } = req.body as { prompt?: string };
-  const apiKey = process.env.OPENAI_API_KEY;
+  if (!(await aiGate(req, res, pg, { consume: false }))) return;
+  const apiKey = await resolveOpenAiKey(pg, req.auth!.accountId);
   if (!apiKey) {
-    res.status(501).json({ error: 'AI generation requires OPENAI_API_KEY on the server', code: 'AI_NOT_CONFIGURED' });
+    res.status(501).json({ error: 'AI generation requires a configured OpenAI key (Services → OpenAI or workspace OpenAI integration)', code: 'AI_NOT_CONFIGURED' });
     return;
   }
   if (!(await aiGate(req, res, pg, { consume: true }))) return;
   try {
     const bv = await getWorkspaceSetting<Record<string, unknown> | null>(pg, req.auth!.workspaceId, 'brandvoice', null);
-    const bits: string[] = [];
-    if (bv) {
-      if (bv.businessName) bits.push(`Business: ${bv.businessName}`);
-      if (bv.mission) bits.push(`Mission: ${bv.mission}`);
-      if (bv.industry) bits.push(`Industry: ${bv.industry}`);
-      if (bv.personality) bits.push(`Personality: ${bv.personality}`);
-      if (bv.toneFormality != null) bits.push(`Formality (0-10): ${bv.toneFormality}`);
-      if (bv.tonePlayfulness != null) bits.push(`Playfulness (0-10): ${bv.tonePlayfulness}`);
-      if (bv.toneDepth != null) bits.push(`Technical depth (0-10): ${bv.toneDepth}`);
-      if (bv.emojiUsage) bits.push(`Emoji usage: ${bv.emojiUsage}`);
-      if (bv.hashtagStrategy) bits.push(`Hashtag strategy: ${bv.hashtagStrategy}`);
-      if (Array.isArray(bv.wordsToAvoid) && bv.wordsToAvoid.length) bits.push(`Words to avoid: ${(bv.wordsToAvoid as string[]).join(', ')}`);
-      if (Array.isArray(bv.preferredCtas) && bv.preferredCtas.length) bits.push(`Preferred CTAs: ${(bv.preferredCtas as string[]).join(', ')}`);
-      if (Array.isArray(bv.examplePosts) && bv.examplePosts.length) bits.push(`Example posts for voice reference:\n${(bv.examplePosts as string[]).slice(0, 3).join('\n---\n')}`);
-    }
+    const voicePrompt = buildBrandVoicePrompt(bv);
     const aiRes = await fetch('https://api.openai.com/v1/chat/completions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
       body: JSON.stringify({
         model: process.env.OPENAI_MODEL ?? 'gpt-4o-mini',
         messages: [
-          { role: 'system', content: `Write a customer message in this brand's voice. Reply with the message text only. ${bits.join(' ')}` },
+          { role: 'system', content: `Write a customer response in this brand's voice. Reply with the response text only.${voicePrompt ? `
+
+${voicePrompt}` : ''}` },
           { role: 'user', content: prompt || 'Write a friendly check-in message to a customer.' },
         ],
         max_tokens: 200,

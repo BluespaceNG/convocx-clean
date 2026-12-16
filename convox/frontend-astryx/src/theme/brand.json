@@ -8,12 +8,12 @@
     ],
     "sync": "node scripts/build-tokens.mjs",
     "sources": {
-      "allpost": "Mixpost live theme (CT112, app_color=custom) \u2014 primary ramp, accent, canvas, surfaces, navigation, radii, Inter",
-      "mixpost": "Mixpost vendor CSS (app bundle) \u2014 status fg/hover/active, alpha washes, link colors, thread-canvas and sunken formulas",
+      "allpost": "AllPost live theme (CT112, app_color=custom) \u2014 primary ramp, accent, canvas, surfaces, navigation, radii, Inter",
+      "mixpost": "AllPost vendor CSS (app bundle) \u2014 status fg/hover/active, alpha washes, link colors, thread-canvas and sunken formulas",
       "verified": "2026-12-08 against /vendor/mixpost/assets/app-CurufLuz.css on the live AllPost instance"
     },
     "rule": "Components reference token names, never raw values. To change the look: edit THIS file, run 'node scripts/build-tokens.mjs', commit the regenerated CSS/JSON. CI test theme-consistency fails if generated files drift from this file.",
-    "formulas": "Derived colours are color-mix() formulas over the base values, so they follow any re-brand automatically. Literal fallbacks (pre-color-mix browsers) are emitted just before each formula, Mixpost-style."
+    "formulas": "Derived colours are color-mix() formulas over the base values, so they follow any re-brand automatically. Literal fallbacks (pre-color-mix browsers) are emitted just before each formula, AllPost-style."
   },
   "color": {
     "primary": {
@@ -45,7 +45,7 @@
       "$docOn": "Text ON an accent surface \u2014 white ink, readable on the brand green in both modes."
     },
     "status": {
-      "$doc": "fg values are Mixpost's own (light theme). Dark fg values are Mixpost's [data-appearance=dark] set. muted = Mixpost '25% over surface' formula.",
+      "$doc": "fg values are AllPost's own (light theme). Dark fg values are AllPost's [data-appearance=dark] set. muted = AllPost '25% over surface' formula.",
       "success": {
         "light": "#00714a",
         "hoverFormula": "color-mix(in srgb, var(--color-success) 80%, black)",
@@ -76,7 +76,7 @@
       }
     },
     "neutrals": {
-      "$doc": "Pure black-alpha greys (Mixpost system), replacing the old purple-tinted ramp. In dark mode the ramp flips to white-alpha so component usages stay readable.",
+      "$doc": "Pure black-alpha greys (AllPost system), replacing the old purple-tinted ramp. In dark mode the ramp flips to white-alpha so component usages stay readable.",
       "light": {
         "0": "#ffffff",
         "50": "#f9f9f9",
@@ -105,7 +105,7 @@
       }
     },
     "surface": {
-      "$doc": "Mixpost canvas/surface verbatim: #fff / #131315 canvas, #1b1b1d dark surface, #222224 = Allpost --theme-navigation (dark raised). inverted = Mixpost container-inverted (#131315 light ink / #e8e8ea dark).",
+      "$doc": "AllPost canvas/surface verbatim: #fff / #131315 canvas, #1b1b1d dark surface, #222224 = Allpost --theme-navigation (dark raised). inverted = AllPost container-inverted (#131315 light ink / #e8e8ea dark).",
       "canvas": {
         "light": "#ffffff",
         "dark": "#131315"
@@ -138,7 +138,7 @@
       }
     },
     "border": {
-      "$doc": "Mixpost border alphas: default 10%, strong 20% light / 18% dark, subtle 5% light / 6% dark.",
+      "$doc": "AllPost border alphas: default 10%, strong 20% light / 18% dark, subtle 5% light / 6% dark.",
       "light": {
         "default": "rgba(0, 0, 0, 0.10)",
         "strong": "rgba(0, 0, 0, 0.20)",
@@ -151,7 +151,7 @@
       }
     },
     "wash": {
-      "$doc": "Alpha washes + formulas, Mixpost-verified. threadCanvas = container-neutral-solid; sunken = container-neutral-strong-solid; nav = black/white alpha on the sidebar.",
+      "$doc": "Alpha washes + formulas, AllPost-verified. threadCanvas = container-neutral-solid; sunken = container-neutral-strong-solid; nav = black/white alpha on the sidebar.",
       "navHover": {
         "light": "rgba(0, 0, 0, 0.025)",
         "dark": "rgba(255, 255, 255, 0.03)"
@@ -192,7 +192,7 @@
       }
     },
     "link": {
-      "$doc": "Mixpost link colours \u2014 AllPost renders links blue, not brand green.",
+      "$doc": "AllPost link colours \u2014 AllPost renders links blue, not brand green.",
       "light": "#1a6ac9",
       "hoverFormula": "color-mix(in srgb, var(--color-link) 80%, black)",
       "hoverFallback": "#1555a1",
@@ -201,7 +201,7 @@
       "hoverDarkFallback": "#4888d4"
     },
     "channel": {
-      "$doc": "Platform identity colours for conversation avatars. Instagram/Twitter aligned to Mixpost's current values.",
+      "$doc": "Platform identity colours for conversation avatars. Instagram/Twitter aligned to AllPost's current values.",
       "whatsapp": "#25d366",
       "messenger": "#0084ff",
       "instagram": "#e4405f",
@@ -237,7 +237,7 @@
     }
   },
   "typography": {
-    "$doc": "Inter is the sole face (matches Mixpost). Loaded via Google Fonts in index.html and the widget loader.",
+    "$doc": "Inter is the sole face (matches AllPost). Loaded via Google Fonts in index.html and the widget loader.",
     "sans": "Inter",
     "sansFallback": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
     "mono": "JetBrains Mono",
@@ -265,7 +265,7 @@
     "control": "0"
   },
   "control": {
-    "$doc": "AllPost control parity (Mixpost ButtonCore/Input md, verified against the live theme).",
+    "$doc": "AllPost control parity (AllPost ButtonCore/Input md, verified against the live theme).",
     "minHeight": "36px",
     "buttonPadding": "6px 16px",
     "inputPaddingX": "12px",
@@ -308,7 +308,7 @@
     "controlRadius": "0"
   },
   "layout": {
-    "$doc": "Allpost chrome metrics. navHeight = Mixpost --spacing-nav (3.25rem / 52px, the h-nav bar). sidebarWidth = Mixpost .aside (240px).",
+    "$doc": "Allpost chrome metrics. navHeight = AllPost --spacing-nav (3.25rem / 52px, the h-nav bar). sidebarWidth = AllPost .aside (240px).",
     "sidebarWidth": "240px",
     "sidebarCollapsed": "72px",
     "conversationListWidth": "360px",

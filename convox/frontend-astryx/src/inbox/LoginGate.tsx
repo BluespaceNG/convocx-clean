@@ -30,7 +30,7 @@ export function LoginGate() {
   const autoTried = useRef(false);
 
   // Silent SSO (PRD B-1.1): after the first explicit AllPost connection this
-  // browser resumes with zero clicks — visit → bounce through Mixpost (which
+  // browser resumes with zero clicks — visit → bounce through AllPost (which
   // auto-approves returning users) → land logged in. Guards: only when a
   // previous link exists (email-only users are never bounced), not after an
   // explicit logout (tab-scoped opt-out), not on error returns (no loops),
@@ -155,6 +155,13 @@ export function LoginGate() {
                 <button type="button" className="ccx-login__link" onClick={cancelAutoSso}>
                   Cancel — use email instead
                 </button>
+              </Text>
+            )}
+            {mode === 'signup' && (
+              <Text type="supporting" color="secondary" style={{ textAlign: 'center' }}>
+                One account works for everything —{' '}
+                <a href="https://app.allpost.co/in/register" style={{ fontWeight: 600 }}>create an AllPost account</a>
+                {' '}and your inbox, plan and login come with it. Prefer standalone? Use the form below.
               </Text>
             )}
             <Divider label="or" />

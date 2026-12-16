@@ -8,6 +8,7 @@ import { resolveOAuthRedirectUri } from '../services/oauthHosts';
 import { logger } from '../config/logger';
 import { encryptCredentials } from '../utils/crypto';
 import { upsertOAuthChannel } from '../services/channelUpsert';
+import { isChannelOAuthEnabled } from '../services/oauthSettings';
 import { validate } from '../validation';
 import { oauthAuthorizeSchema } from '../validation/channels';
 import { buildTikTokAuthorizeUrl, exchangeTikTokCode, isTikTokConfigured } from '../services/tiktokdm';
@@ -37,6 +38,14 @@ function verifyState(state: string): TikTokOAuthState | null {
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 tiktokOAuthRouter.post('/tiktok/authorize', authMiddleware(true), validate(oauthAuthorizeSchema), async (req: AuthenticatedRequest, res: Response) => {
   try {
+    const pg = (req as AuthenticatedRequest & { db?: Pool }).db ?? (req.app.locals.pg as Pool | undefined);
+    if (!(await isChannelOAuthEnabled(pg, 'tiktok'))) {
+      res.status(403).json({
+        error: 'TikTok OAuth has been disabled by the platform admin (Services → OAuth provider active toggle).',
+        code: 'OAUTH_DISABLED',
+      });
+      return;
+    }
     if (!isTikTokConfigured()) {
       res.status(503).json({
         error: 'TikTok OAuth is not configured. TIKTOK_CLIENT_KEY / TIKTOK_CLIENT_SECRET must be set.',
@@ -61,14 +70,20 @@ tiktokOAuthRouter.post('/tiktok/authorize', authMiddleware(true), validate(oauth
 });
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
-tiktokOAuthRouter.get('/tiktok/status', authMiddleware(true), (_req: AuthenticatedRequest, res: Response) => {
+tiktokOAuthRouter.get('/tiktok/status', authMiddleware(true), async (req: AuthenticatedRequest, res: Response) => {
+  const pg = (req as AuthenticatedRequest & { db?: Pool }).db ?? (req.app.locals.pg as Pool | undefined);
+  const active = await isChannelOAuthEnabled(pg, 'tiktok');
+  const configured = isTikTokConfigured() && active;
   res.json({
     platform: 'tiktok',
-    configured: isTikTokConfigured(),
-    status: isTikTokConfigured() ? 'ready' : 'pending',
-    note: isTikTokConfigured()
+    active,
+    configured,
+    status: configured ? 'ready' : 'pending',
+    note: configured
       ? 'Business Messaging open beta — needs VBA + privacy review for DMs.'
-      : 'TikTok app not configured (TIKTOK_CLIENT_KEY / TIKTOK_CLIENT_SECRET).',
+      : !active
+        ? 'TikTok OAuth has been disabled by the platform admin.'
+        : 'TikTok app not configured (TIKTOK_CLIENT_KEY / TIKTOK_CLIENT_SECRET).',
   });
 });
 

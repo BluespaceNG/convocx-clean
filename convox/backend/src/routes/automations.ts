@@ -19,8 +19,14 @@ const ruleSchema = z.object({
   enabled: z.boolean().optional(),
   channelId: z.string().uuid().nullable().optional(),
   conditions: z.object({
+    match: z.enum(['all', 'any']).optional(),
     keywords: z.array(z.string().max(80)).max(20).optional(),
     tone: z.enum(['negative', 'positive', 'neutral']).nullable().optional(),
+    clauses: z.array(z.object({
+      type: z.enum(['keyword', 'tone', 'channel']),
+      operator: z.enum(['contains', 'not_contains', 'is', 'is_not']).optional(),
+      value: z.string().max(200).optional(),
+    })).max(30).optional(),
   }).optional(),
   actions: z.array(z.object({
     type: z.enum(['assign_team', 'assign_user', 'add_label', 'set_priority', 'resolve']),

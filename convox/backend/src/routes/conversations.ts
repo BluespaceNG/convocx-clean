@@ -12,10 +12,13 @@ import { sendEmailReply } from '../services/emailIngest';
 import { sendWhatsAppReply } from '../services/whatsappIngest';
 import { sendWhatsAppReaction } from '../services/whatsapp';
 import { storeAttachmentBestEffort } from '../services/objectStore';
+import { scanAttachment } from '../services/attachmentScanner';
+import { realtimeKitConfigured, loadRealtimeKitConfig, createRealtimeKitMeeting, addRealtimeKitParticipant } from '../services/realtimeKit';
 import { getStorageUsedBytes } from '../services/storageUsage';
-import { getPlanLimits } from '../services/planLimits';
+import { getPlanLimits, hasPlanFeature } from '../services/planLimits';
 import { sendInstagramMessage, sendMessengerMessage, sendMetaAttachment, sendMetaReaction } from '../services/metaGraph';
 import { decryptCredentials } from '../utils/crypto';
+import { describeIntegrationEvent } from '../services/integrationRecords';
 import type { Conversation } from '../models/conversations';
 import { validate } from '../validation';
 import { sendMessageSchema, updateConversationSchema } from '../validation/conversations';
@@ -169,35 +172,52 @@ conversationsRouter.post('/bulk-status', async (req: AuthenticatedRequest, res: 
     const pg = req.db ?? (req.app.locals.pg as Pool);
     const accountId = req.auth!.accountId;
     const workspaceId = req.auth!.workspaceId ?? null;
-    const { action, filters } = req.body as {
+    const { action, filters, conversationIds } = req.body as {
       action?: string;
       filters?: { search?: string; channel_id?: string | string[]; status?: string | string[]; assigned_to?: string; label?: string | string[] };
+      conversationIds?: string[];
     };
-    if (action !== 'read' && action !== 'resolved') {
-      res.status(422).json({ error: "action must be 'read' or 'resolved'" });
+    const ACTIONS = ['read', 'resolved', 'open', 'archive', 'unarchive'];
+    if (!action || !ACTIONS.includes(action)) {
+      res.status(422).json({ error: `action must be one of: ${ACTIONS.join(', ')}` });
       return;
     }
-    const channelId = filters?.channel_id
-      ? (Array.isArray(filters.channel_id) ? filters.channel_id : [filters.channel_id])
-      : undefined;
-    const status = filters?.status
-      ? (Array.isArray(filters.status) ? filters.status : [filters.status]) as Conversation['status'][]
-      : undefined;
-    // Page through the filtered view in chunks (cap 1000 conversations).
-    const ids: string[] = [];
-    for (let offset = 0; offset < 1000; offset += 100) {
-      const page = await localListConversations(pg, accountId, workspaceId, {
-        search: filters?.search || undefined,
-        channel_id: channelId,
-        status,
-        assigned_to: filters?.assigned_to || undefined,
-        label: filters?.label ? (Array.isArray(filters.label) ? filters.label : [filters.label]) : undefined,
-        archived: false,
-        limit: 100,
-        offset,
-      });
-      ids.push(...page.data.map((c) => c.id));
-      if (page.data.length < 100) break;
+    let ids: string[] = [];
+    if (Array.isArray(conversationIds) && conversationIds.length > 0) {
+      // Explicit per-conversation selection from the queue (multi-select).
+      const cleaned = conversationIds.filter((id) => typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id)).slice(0, 500);
+      if (cleaned.length > 0) {
+        const owned = await pg.query<{ id: string }>(
+          `SELECT id FROM conversations
+           WHERE id = ANY($1::uuid[]) AND account_id = $2
+             AND workspace_id IS NOT DISTINCT FROM $3::uuid
+           LIMIT 500`,
+          [cleaned, accountId, workspaceId],
+        );
+        ids = owned.rows.map((r) => r.id);
+      }
+    } else {
+      const channelId = filters?.channel_id
+        ? (Array.isArray(filters.channel_id) ? filters.channel_id : [filters.channel_id])
+        : undefined;
+      const status = filters?.status
+        ? (Array.isArray(filters.status) ? filters.status : [filters.status]) as Conversation['status'][]
+        : undefined;
+      // Page through the filtered view in chunks (cap 1000 conversations).
+      for (let offset = 0; offset < 1000; offset += 100) {
+        const page = await localListConversations(pg, accountId, workspaceId, {
+          search: filters?.search || undefined,
+          channel_id: channelId,
+          status,
+          assigned_to: filters?.assigned_to || undefined,
+          label: filters?.label ? (Array.isArray(filters.label) ? filters.label : [filters.label]) : undefined,
+          archived: false,
+          limit: 100,
+          offset,
+        });
+        ids.push(...page.data.map((c) => c.id));
+        if (page.data.length < 100) break;
+      }
     }
     if (ids.length === 0) {
       res.json({ updated: 0 });
@@ -209,14 +229,57 @@ conversationsRouter.post('/bulk-status', async (req: AuthenticatedRequest, res: 
         "UPDATE messages SET read_at = NOW() WHERE conversation_id = ANY($1::uuid[]) AND direction = 'inbound' AND read_at IS NULL",
         [ids],
       );
-    } else {
+    } else if (action === 'resolved') {
       await pg.query("UPDATE conversations SET status = 'resolved', updated_at = NOW() WHERE id = ANY($1::uuid[])", [ids]);
+    } else if (action === 'open') {
+      await pg.query("UPDATE conversations SET status = 'open', updated_at = NOW() WHERE id = ANY($1::uuid[])", [ids]);
+    } else if (action === 'archive') {
+      await pg.query('UPDATE conversations SET is_archived = true, updated_at = NOW() WHERE id = ANY($1::uuid[])', [ids]);
+    } else if (action === 'unarchive') {
+      await pg.query('UPDATE conversations SET is_archived = false, updated_at = NOW() WHERE id = ANY($1::uuid[])', [ids]);
     }
     logger.info({ actor: req.auth!.userId, action, count: ids.length }, 'Bulk conversation status applied');
     res.json({ updated: ids.length });
   } catch (err: unknown) {
     logger.error({ err }, 'Bulk conversation status failed');
     res.status(500).json({ error: 'Bulk action failed' });
+  }
+});
+
+// GET /:id/integration-events — business app events (orders/payments) matched
+// to this conversation's unified contact (Shopify/WooCommerce/Paystack/
+// Stripe/...). Feeds the in-thread "Business context" panel.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+conversationsRouter.get('/:id/integration-events', async (req: AuthenticatedRequest, res: Response) => {
+  const pg = req.db ?? (req.app.locals.pg as Pool);
+  try {
+    const { resolveContactForConversation } = await import('../services/contacts');
+    const contact = await resolveContactForConversation(
+      pg as unknown as Pool, req.auth!.accountId, req.auth!.workspaceId ?? null, req.params.id,
+    );
+    if (!contact) {
+      res.status(404).json({ error: 'Conversation not found' });
+      return;
+    }
+    const { rows } = await pg.query<{
+      id: string; provider: string; event_type: string | null; payload: string | null; created_at: string;
+    }>(
+      `SELECT id, provider, event_type, payload, created_at
+       FROM integration_events
+       WHERE account_id = $1 AND contact_id = $2
+       ORDER BY created_at DESC LIMIT 30`,
+      [req.auth!.accountId, contact.id],
+    );
+    res.json({
+      contact: { id: contact.id, name: contact.name, email: contact.email, phone: contact.phone },
+      events: rows.map((row) => ({
+        ...row,
+        record: describeIntegrationEvent(row.provider, row.event_type, row.payload),
+      })),
+    });
+  } catch (err) {
+    logger.error({ err }, 'Failed to load conversation integration events');
+    res.status(500).json({ error: 'Failed to load app activity' });
   }
 });
 
@@ -308,6 +371,15 @@ conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (re
       if (!a || typeof a.dataBase64 !== 'string' || a.dataBase64.length === 0 || typeof a.contentType !== 'string') continue;
       try {
         const buffer = Buffer.from(a.dataBase64, 'base64');
+        // Malware scan (same gate as widget uploads): blocked files never store.
+        const verdict = await scanAttachment({ name: a.filename ?? 'attachment', contentType: a.contentType, buffer });
+        if (verdict.status === 'blocked') {
+          res.status(422).json({
+            error: `Attachment "${a.filename ?? 'file'}" was blocked: ${verdict.reasons.join('; ')}`,
+            code: 'ATTACHMENT_BLOCKED',
+          });
+          return;
+        }
         const extension = (a.filename ?? '').includes('.') ? (a.filename ?? '').split('.').pop() : undefined;
         const key = `inbox/${req.params.id}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${extension ?? 'bin'}`;
         const stored = await storeAttachmentBestEffort(key, buffer, a.contentType, `data:${a.contentType};base64,${a.dataBase64}`, a.filename);
@@ -406,9 +478,11 @@ conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (re
       if (channel.rows[0].platform === 'facebook' || channel.rows[0].platform === 'instagram') {
         const meta = channel.rows[0].platform_metadata as { pageId?: string; instagramAccountId?: string | null } | null;
         let pageAccessToken: string | undefined;
+        let instagramStandalone = false;
         try {
           const decrypted = decryptCredentials(channel.rows[0].credentials as Record<string, unknown>) as Record<string, string | undefined>;
           pageAccessToken = typeof decrypted.pageAccessToken === 'string' ? decrypted.pageAccessToken : undefined;
+          instagramStandalone = decrypted.instagramLogin === 'true' || decrypted.connectionMethod === 'instagram_login';
         } catch {
           pageAccessToken = undefined;
         }
@@ -438,7 +512,7 @@ conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (re
             buffer: Buffer.from(raw.dataBase64, 'base64'),
             contentType: raw.contentType ?? 'application/octet-stream',
             filename: raw.filename ?? `attachment-${ai}`,
-          });
+          }, { standalone: instagramStandalone });
           if (sent.error) {
             res.status(502).json({ error: sent.error, code: 'META_SEND_FAILED' });
             return;
@@ -446,7 +520,7 @@ conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (re
         }
         if (messageBody) {
           sent = channel.rows[0].platform === 'instagram'
-            ? await sendInstagramMessage(metaPageId, pageAccessToken, recipientId, messageBody)
+            ? await sendInstagramMessage(metaPageId, pageAccessToken, recipientId, messageBody, { standalone: instagramStandalone })
             : await sendMessengerMessage(pageAccessToken, recipientId, messageBody);
           if (sent.error) {
             res.status(502).json({ error: sent.error, code: 'META_SEND_FAILED' });
@@ -758,6 +832,123 @@ conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (re
   }
 });
 
+// POST /:id/widget-options — agent activates widget capabilities per
+// conversation (customer attachments, screen share). Stored on
+// conversations.metadata.widgetOptions; the public widget poll surfaces them.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+conversationsRouter.post('/:id/widget-options', async (req: AuthenticatedRequest, res: Response) => {
+  const pg = req.db ?? (req.app.locals.pg as Pool);
+  const body = (req.body ?? {}) as { allowAttachments?: unknown; allowScreenShare?: unknown };
+  const patch: Record<string, boolean> = {};
+  if (typeof body.allowAttachments === 'boolean') patch.allowAttachments = body.allowAttachments;
+  if (typeof body.allowScreenShare === 'boolean') patch.allowScreenShare = body.allowScreenShare;
+  if (Object.keys(patch).length === 0) {
+    res.status(422).json({ error: 'allowAttachments and/or allowScreenShare booleans are required' });
+    return;
+  }
+  try {
+    const { rows } = await pg.query<{ metadata: Record<string, unknown> | null }>(
+      `UPDATE conversations
+       SET metadata = COALESCE(metadata, '{}'::jsonb) ||
+           jsonb_build_object('widgetOptions', COALESCE(metadata->'widgetOptions', '{}'::jsonb) || $3::jsonb),
+           updated_at = NOW()
+       WHERE id::text = $1 AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $4::uuid
+       RETURNING metadata`,
+      [req.params.id, req.auth!.accountId, JSON.stringify(patch), req.auth!.workspaceId ?? null],
+    );
+    if (!rows[0]) {
+      res.status(404).json({ error: 'Conversation not found' });
+      return;
+    }
+    const opts = ((rows[0].metadata ?? {}) as { widgetOptions?: Record<string, unknown> }).widgetOptions ?? {};
+    res.json({ options: { allowAttachments: opts.allowAttachments === true, allowScreenShare: opts.allowScreenShare === true } });
+  } catch (err) {
+    logger.error({ err }, 'Widget options update failed');
+    res.status(500).json({ error: 'Failed to update widget options' });
+  }
+});
+
+// POST /:id/video — agent starts/joins a Cloudflare RealtimeKit call for a
+// website-chat conversation (video + screen sharing inside the meeting UI).
+// Creates the meeting once (stored on conversation metadata), enables the
+// visitor's screen-share option, and returns the agent's participant token.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+conversationsRouter.post('/:id/video', async (req: AuthenticatedRequest, res: Response) => {
+  {
+    const limits = await getPlanLimits(req.app.locals.pg as Pool, req.auth!.plan.tier, req.auth!.accountId);
+    if (!hasPlanFeature(limits, 'voice_calls')) {
+      res.status(402).json({
+        error: "Video and voice calls are not included in your current plan. Upgrade your plan to enable calling.",
+        code: 'FEATURE_NOT_INCLUDED', feature: 'voice_calls',
+      });
+      return;
+    }
+  }
+  const rkCfg = await loadRealtimeKitConfig(req.app.locals.pg as Pool);
+  if (!realtimeKitConfigured(rkCfg)) {
+    res.status(503).json({
+      error: 'Video calls are not configured on this platform yet — a super admin sets Cloudflare RealtimeKit Account ID, API token and App ID under Services → Platform OAuth apps (or env vars).',
+      code: 'REALTIMEKIT_NOT_CONFIGURED',
+    });
+    return;
+  }
+  const pg = req.db ?? (req.app.locals.pg as Pool);
+  try {
+    const { rows } = await pg.query<{
+      id: string; subject: string | null; metadata: Record<string, unknown> | null; platform: string;
+    }>(
+      `SELECT c.id, c.subject, c.metadata, ch.platform
+       FROM conversations c JOIN channels ch ON ch.id = c.channel_id
+       WHERE c.id::text = $1 AND c.account_id = $2 AND c.workspace_id IS NOT DISTINCT FROM $3::uuid
+       LIMIT 1`,
+      [req.params.id, req.auth!.accountId, req.auth!.workspaceId ?? null],
+    );
+    const convo = rows[0];
+    if (!convo) {
+      res.status(404).json({ error: 'Conversation not found' });
+      return;
+    }
+    if (convo.platform !== 'website') {
+      res.status(422).json({ error: 'Video calls from the inbox currently work on website-chat conversations (the customer joins from the chat widget).' });
+      return;
+    }
+    const meta = (convo.metadata ?? {}) as { videoMeeting?: { meetingId?: string }; widgetOptions?: Record<string, unknown> };
+    let meetingId = meta.videoMeeting?.meetingId;
+    if (!meetingId) {
+      meetingId = await createRealtimeKitMeeting(convo.subject ? `ConvoCX support — ${convo.subject}` : 'ConvoCX support call', rkCfg);
+      await pg.query(
+        `UPDATE conversations
+         SET metadata = COALESCE(metadata, '{}'::jsonb)
+             || jsonb_build_object('videoMeeting', jsonb_build_object('meetingId', $2::text, 'createdAt', to_jsonb(NOW())))
+             || jsonb_build_object('widgetOptions', COALESCE(metadata->'widgetOptions', '{}'::jsonb) || '{"allowScreenShare": true}'::jsonb),
+             updated_at = NOW()
+         WHERE id = $1`,
+        [convo.id, meetingId],
+      );
+    }
+    const participant = await addRealtimeKitParticipant(meetingId, {
+      customParticipantId: `agent-${req.auth!.userId}`,
+      name: req.auth!.userEmail || 'Support agent',
+      presetName: rkCfg.presetHost,
+    }, rkCfg);
+    // System message so the customer (and transcript) see the call started.
+    await pg.query(
+      `INSERT INTO messages (conversation_id, direction, body, sender_data, metadata, workspace_id)
+       VALUES ($1, 'outbound', '🎥 Video call started — join from the chat window (camera, microphone and screen sharing available).', $2::jsonb, $3::jsonb, $4)`,
+      [
+        convo.id,
+        JSON.stringify({ name: req.auth!.userEmail, source: 'system' }),
+        JSON.stringify({ widgetSystem: false, videoMeetingId: meetingId }),
+        req.auth!.workspaceId ?? null,
+      ],
+    ).catch(() => undefined);
+    res.json({ meetingId, authToken: participant.authToken });
+  } catch (err) {
+    logger.error({ err }, 'RealtimeKit video start failed');
+    res.status(502).json({ error: err instanceof Error ? err.message : 'Could not start the video call', code: 'REALTIMEKIT_FAILED' });
+  }
+});
+
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 conversationsRouter.post('/:id/toggle-status', async (req: AuthenticatedRequest, res: Response) => {
   try {
@@ -925,7 +1116,8 @@ conversationsRouter.post('/:id/messages/:messageId/reaction', async (req: Authen
             const pageId = ch.rows[0].platform === 'instagram'
               ? (ch.rows[0].platform_metadata?.instagramAccountId as string ?? ch.rows[0].platform_metadata?.pageId as string ?? '')
               : (ch.rows[0].platform_metadata?.pageId as string ?? '');
-            const r = await sendMetaReaction(pageId, decrypted.pageAccessToken, recipientId, providerMid, emoji ? String(emoji) : '');
+            const instagramStandalone = decrypted.instagramLogin === 'true' || decrypted.connectionMethod === 'instagram_login';
+            const r = await sendMetaReaction(pageId, decrypted.pageAccessToken, recipientId, providerMid, emoji ? String(emoji) : '', { standalone: instagramStandalone });
             if (!r.ok) logger.warn({ err: r.error }, 'Provider reaction failed (stored locally)');
           }
         } catch (err) {

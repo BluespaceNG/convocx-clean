@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Button, Dialog, DialogHeader, Layout, LayoutContent, Selector, TextInput, useToast } from '@astryxdesign/core';
 import { api, setToken, getToken } from '../../inbox/api';
+import { useAuth } from '../../inbox/auth';
 import type { SuperAdminUser } from '../../inbox/types';
 import './pages.css';
 
@@ -83,6 +84,11 @@ function RolesSection() {
   const toast = useToast();
   const [roles, setRoles] = useState<Awaited<ReturnType<typeof api.listRbacRoles>>['roles']>([]);
   const [savingKey, setSavingKey] = useState<string | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [roleName, setRoleName] = useState('');
+  const [roleDesc, setRoleDesc] = useState('');
+  const [rolePerms, setRolePerms] = useState<string[]>(['inbox.view', 'inbox.respond', 'inbox.assign', 'analytics.view']);
+  const [creating, setCreating] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -100,6 +106,38 @@ function RolesSection() {
     if (!seen.has(perm.key)) { seen.add(perm.key); allPerms.push(perm); }
   }
   allPerms.sort((a, b) => a.category.localeCompare(b.category) || a.key.localeCompare(b.key));
+
+  const createRole = async (preset?: { name: string; perms: string[] }) => {
+    const name = (preset?.name ?? roleName).trim();
+    if (!name) return;
+    setCreating(true);
+    try {
+      await api.createRbacRole({
+        name,
+        description: roleDesc.trim() || (preset ? 'Custom workspace role' : undefined),
+        permissions: preset?.perms ?? rolePerms,
+      });
+      toast({ body: `Role “${name}” created` });
+      setCreateOpen(false);
+      setRoleName(''); setRoleDesc('');
+      setRolePerms(['inbox.view', 'inbox.respond', 'inbox.assign', 'analytics.view']);
+      await load();
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not create role', type: 'error' });
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const removeRole = async (roleKey: string, name: string) => {
+    try {
+      await api.deleteRbacRole(roleKey);
+      toast({ body: `Role “${name}” deleted — members fall back to Agent` });
+      await load();
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not delete role', type: 'error' });
+    }
+  };
 
   const toggle = async (roleKey: string, permissionKey: string, enabled: boolean) => {
     const key = `${roleKey}:${permissionKey}`;
@@ -125,6 +163,15 @@ function RolesSection() {
       <p className="ccx-channels__cred-desc">
         Workspace role permissions, enforced on write routes. Platform (super admin) roles are managed in Super Admins and shown read-only.
       </p>
+      <div className="ccx-channels__cred-actions" style={{ marginBottom: 10 }}>
+        <Button label="New custom role" variant="primary" size="sm" onClick={() => setCreateOpen(true)} data-testid="admin-roles-new" />
+        {workspaceRoles.filter((r) => !r.isSystem).map((r) => (
+          <span key={r.key} className="ccx-notifications__row" data-testid={`admin-custom-role-${r.key}`}>
+            <span className="ccx-notifications__text"><strong>{r.name}</strong> · {r.key}</span>
+            <Button label={`Delete ${r.name}`} variant="ghost" size="sm" onClick={() => void removeRole(r.key, r.name)} data-testid={`admin-custom-role-delete-${r.key}`} />
+          </span>
+        ))}
+      </div>
       <div className="ccx-table-scroll">
         <table className="ccx-webhooks__table" data-testid="admin-roles-table">
           <thead>
@@ -164,6 +211,41 @@ function RolesSection() {
         </table>
       </div>
       {roles.length === 0 && <div className="ccx-channels__state">Loading roles…</div>}
+      <Dialog isOpen={createOpen} onOpenChange={setCreateOpen} width={520}>
+        <Layout
+          header={<DialogHeader title="New custom role" onOpenChange={() => setCreateOpen(false)} />}
+          content={
+            <LayoutContent>
+              <div className="ccx-templates__editor">
+                <p className="ccx-channels__cred-desc">Create a workspace role such as <strong>Department lead</strong> or <strong>Supervisor</strong>. Permissions are enforced on write routes; assign the role to members in Enterprise → Workspace members or Team.</p>
+                <div className="ccx-channels__cred-actions">
+                  <Button label="Preset: Supervisor" variant="ghost" size="sm" onClick={() => void createRole({ name: 'Supervisor', perms: ['inbox.view', 'inbox.respond', 'inbox.assign', 'analytics.view'] })} data-testid="admin-role-preset-supervisor" />
+                  <Button label="Preset: Department lead" variant="ghost" size="sm" onClick={() => void createRole({ name: 'Department lead', perms: ['inbox.view', 'inbox.respond', 'inbox.assign', 'analytics.view', 'team.manage'] })} data-testid="admin-role-preset-lead" />
+                </div>
+                <TextInput autoComplete="off" label="Role name" value={roleName} onChange={setRoleName} placeholder="e.g. Department lead" data-testid="admin-role-name" />
+                <TextInput autoComplete="off" label="Description (optional)" value={roleDesc} onChange={setRoleDesc} data-testid="admin-role-desc" />
+                <div data-testid="admin-role-permissions">
+                  {allPerms.filter((p) => p.key !== 'impersonate' && p.key !== 'platform.manage').map((perm) => (
+                    <label className="ccx-notifications__pref" key={perm.key}>
+                      <input
+                        type="checkbox"
+                        checked={rolePerms.includes(perm.key)}
+                        onChange={(e) => setRolePerms((prev) => e.target.checked ? [...prev, perm.key] : prev.filter((k) => k !== perm.key))}
+                        data-testid={`admin-role-perm-${perm.key}`}
+                      />
+                      <span className="ccx-notifications__pref-text"><strong>{perm.name}</strong><span>{perm.key}</span></span>
+                    </label>
+                  ))}
+                </div>
+                <div className="ccx-channels__cred-actions">
+                  <Button label="Cancel" variant="ghost" onClick={() => setCreateOpen(false)} />
+                  <Button label="Create role" variant="primary" isDisabled={creating || !roleName.trim()} onClick={() => void createRole()} data-testid="admin-role-save" />
+                </div>
+              </div>
+            </LayoutContent>
+          }
+        />
+      </Dialog>
     </section>
   );
 }
@@ -387,8 +469,8 @@ function SystemWebhooksSection() {
           content={
             <LayoutContent>
               <div className="ccx-templates__editor">
-                <TextInput label="Name" value={draftName} onChange={setDraftName} data-testid="admin-webhooks-name" />
-                <TextInput label="Callback URL" placeholder="https://example.com/webhook" value={draftUrl} onChange={setDraftUrl} data-testid="admin-webhooks-url" />
+                <TextInput autoComplete="off" label="Name" value={draftName} onChange={setDraftName} data-testid="admin-webhooks-name" />
+                <TextInput autoComplete="off" label="Callback URL" placeholder="https://example.com/webhook" value={draftUrl} onChange={setDraftUrl} data-testid="admin-webhooks-url" />
                 <div className="ccx-channels__cred-actions">
                   <Button label="Cancel" variant="ghost" onClick={() => setCreateOpen(false)} />
                   <Button label="Create" variant="primary" isDisabled={saving} onClick={() => void create()} data-testid="admin-webhooks-save" />
@@ -405,6 +487,7 @@ function SystemWebhooksSection() {
 /* ── Super Admins (stage management) ──────────────────────────────────── */
 function SuperAdminsSection() {
   const toast = useToast();
+  const { user } = useAuth();
   const [superAdmins, setSuperAdmins] = useState<{ userId: string; email: string; displayName: string; stage: number }[]>([]);
   const [stageBusyId, setStageBusyId] = useState<string | null>(null);
 
@@ -447,7 +530,8 @@ function SuperAdminsSection() {
                 <select
                   className="ccx-templates__wa-select"
                   value={String(s.stage)}
-                  disabled={stageBusyId === s.userId}
+                  disabled={stageBusyId === s.userId || s.userId === user?.id}
+                  title={s.userId === user?.id ? 'You cannot change your own super admin stage or impersonation ability' : undefined}
                   onChange={(e) => void setStage(s.userId, e.target.value === 'none' ? null : Number(e.target.value))}
                   data-testid={`admin-stage-${s.userId}`}
                 >
@@ -455,6 +539,7 @@ function SuperAdminsSection() {
                   <option value="2">Stage 2</option>
                   <option value="none">Revoke</option>
                 </select>
+                {s.userId === user?.id && <span className="ccx-channels__cred-desc" data-testid="admin-stage-self-note"> (you)</span>}
               </span>
             </div>
           ))}
@@ -467,6 +552,7 @@ function SuperAdminsSection() {
 /* ── Users (impersonation) ────────────────────────────────────────────── */
 function UsersSection() {
   const toast = useToast();
+  const { user: currentUser } = useAuth();
   const [users, setUsers] = useState<SuperAdminUser[]>([]);
   const [search, setSearch] = useState('');
   const [impersonatingId, setImpersonatingId] = useState<string | null>(null);
@@ -565,14 +651,18 @@ function UsersSection() {
                 <span className="ccx-templates__wa-meta">{u.accountName ?? 'No account'} · {u.role}</span>
               </div>
               <span className="ccx-templates__row-actions">
-                <Button
-                  label={`Sign in as ${u.email}`}
-                  variant="ghost"
-                  size="sm"
-                  isDisabled={impersonatingId === u.id}
-                  onClick={() => void impersonate(u)}
-                  data-testid={`admin-impersonate-${u.id}`}
-                />
+                {u.id !== currentUser?.id ? (
+                  <Button
+                    label={`Sign in as ${u.email}`}
+                    variant="ghost"
+                    size="sm"
+                    isDisabled={impersonatingId === u.id}
+                    onClick={() => void impersonate(u)}
+                    data-testid={`admin-impersonate-${u.id}`}
+                  />
+                ) : (
+                  <span className="ccx-channels__cred-desc" data-testid="admin-impersonate-self-note">You (can’t impersonate yourself)</span>
+                )}
               </span>
             </div>
           ))}
@@ -585,10 +675,10 @@ function UsersSection() {
           content={
             <LayoutContent>
               <div className="ccx-templates__editor">
-                <TextInput label="Email address" type="email" value={draftEmail} onChange={setDraftEmail} placeholder="person@company.com" isRequired data-testid="admin-create-email" />
-                <TextInput label="Display name" value={draftName} onChange={setDraftName} placeholder="Full name" data-testid="admin-create-name" />
-                <TextInput label="Password" type="password" value={draftPassword} onChange={setDraftPassword} placeholder="At least 8 characters" isRequired data-testid="admin-create-password" />
-                <TextInput label="Workspace / company name (optional)" value={draftWorkspace} onChange={setDraftWorkspace} placeholder="Defaults to the person's name" data-testid="admin-create-workspace" />
+                <TextInput autoComplete="off" label="Email address" type="email" value={draftEmail} onChange={setDraftEmail} placeholder="person@company.com" isRequired data-testid="admin-create-email" />
+                <TextInput autoComplete="off" label="Display name" value={draftName} onChange={setDraftName} placeholder="Full name" data-testid="admin-create-name" />
+                <TextInput autoComplete="new-password" label="Password" type="password" value={draftPassword} onChange={setDraftPassword} placeholder="At least 8 characters" isRequired data-testid="admin-create-password" />
+                <TextInput autoComplete="off" label="Workspace / company name (optional)" value={draftWorkspace} onChange={setDraftWorkspace} placeholder="Defaults to the person's name" data-testid="admin-create-workspace" />
                 <Selector
                   label="Role"
                   value={draftRole}

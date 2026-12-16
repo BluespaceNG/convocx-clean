@@ -44,6 +44,7 @@ export const PLAN_LIMITS: Record<PlanTier, {
   templates: number;
   aiCredits: number;
   storageMb: number;
+  csvImportRows: number;
   features: string[];
 }> = {
   starter: {
@@ -55,6 +56,7 @@ export const PLAN_LIMITS: Record<PlanTier, {
     templates: 10,
     aiCredits: 0,
     storageMb: 500,
+    csvImportRows: 0,
     features: ['unified_inbox'],
   },
   growth: {
@@ -66,7 +68,8 @@ export const PLAN_LIMITS: Record<PlanTier, {
     templates: 100,
     aiCredits: 300,
     storageMb: 2048,
-    features: ['unified_inbox', 'analytics', 'canned_responses', 'webhooks', 'csat', 'campaigns', 'ai_assist'],
+    csvImportRows: 1000,
+    features: ['unified_inbox', 'analytics', 'canned_responses', 'webhooks', 'csat', 'campaigns', 'ai_assist', 'integrations', 'csv_import', 'voice_calls'],
   },
   business: {
     level: 2,
@@ -77,7 +80,8 @@ export const PLAN_LIMITS: Record<PlanTier, {
     templates: Infinity,
     aiCredits: Infinity,
     storageMb: Infinity,
-    features: ['unified_inbox', 'analytics', 'canned_responses', 'custom_branding', 'priority_support', 'api_access', 'webhooks', 'csat', 'campaigns', 'ai_assist'],
+    csvImportRows: 5000,
+    features: ['unified_inbox', 'analytics', 'canned_responses', 'custom_branding', 'priority_support', 'api_access', 'webhooks', 'csat', 'campaigns', 'ai_assist', 'integrations', 'csv_import', 'voice_calls'],
   },
   unlimited: {
     level: 3,
@@ -88,7 +92,8 @@ export const PLAN_LIMITS: Record<PlanTier, {
     templates: Infinity,
     aiCredits: Infinity,
     storageMb: Infinity,
-    features: ['unified_inbox', 'analytics', 'canned_responses', 'custom_branding', 'priority_support', 'api_access', 'webhooks', 'csat', 'campaigns', 'ai_assist'],
+    csvImportRows: Infinity,
+    features: ['unified_inbox', 'analytics', 'canned_responses', 'custom_branding', 'priority_support', 'api_access', 'webhooks', 'csat', 'campaigns', 'ai_assist', 'integrations', 'csv_import', 'voice_calls'],
   },
 };
 

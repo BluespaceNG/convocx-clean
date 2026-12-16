@@ -108,7 +108,7 @@ export function DepartmentsPanel({ members, isAdmin, onChanged }: DepartmentsPan
 
       {isAdmin && (
         <div className="ccx-departments__create" data-testid="departments-create-row">
-          <TextInput label="New department name" placeholder="e.g. Support" value={newName} onChange={setNewName} data-testid="departments-name" />
+          <TextInput autoComplete="off" label="New department name" placeholder="e.g. Support" value={newName} onChange={setNewName} data-testid="departments-name" />
           <Button label="Create department" variant="primary" isDisabled={creating || !newName.trim()} onClick={() => void create()} data-testid="departments-create" />
         </div>
       )}
@@ -258,8 +258,8 @@ export function AddMemberDialog({ open, onClose, departments, onAdded }: AddMemb
                 </>
               ) : (
                 <>
-                  <TextInput label="Full name" placeholder="Agent name" value={displayName} onChange={setDisplayName} data-testid="add-member-name" />
-                  <TextInput label="Email" placeholder="agent@company.com" value={email} onChange={setEmail} data-testid="add-member-email" />
+                  <TextInput autoComplete="off" label="Full name" placeholder="Agent name" value={displayName} onChange={setDisplayName} data-testid="add-member-name" />
+                  <TextInput autoComplete="off" label="Email" placeholder="agent@company.com" value={email} onChange={setEmail} data-testid="add-member-email" />
                   <label className="ccx-notifications__pref" data-testid="add-member-role-agent">
                     <input type="radio" name="add-role" checked={role === 'agent'} onChange={() => setRole('agent')} />
                     <span className="ccx-notifications__pref-text"><strong>Agent</strong><span>Works conversations in the inbox.</span></span>
@@ -339,7 +339,7 @@ export function MemberEditDialog({ member, onClose, onSaved }: MemberEditDialogP
         content={
           <LayoutContent>
             <div className="ccx-templates__editor">
-              <TextInput label="Display name" value={displayName} onChange={setDisplayName} data-testid="member-edit-name" />
+              <TextInput autoComplete="off" label="Display name" value={displayName} onChange={setDisplayName} data-testid="member-edit-name" />
               <label className="ccx-notifications__pref" data-testid="member-edit-role-agent">
                 <input type="radio" name="member-role" checked={role === 'agent'} onChange={() => setRole('agent')} />
                 <span className="ccx-notifications__pref-text"><strong>Agent</strong><span>Works conversations in the inbox.</span></span>

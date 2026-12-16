@@ -1,6 +1,7 @@
 import type { Pool, PoolClient } from 'pg';
 import { logger } from '../config/logger';
 import { evaluateAutomation } from './automation';
+import { notifyNewInboundMessage } from './push';
 import { maybeAutoReply } from './autoReply';
 import {
   refreshGmailAccessToken,
@@ -224,6 +225,7 @@ export async function upsertEmailMessage(
     conversationId, accountId: channel.account_id, workspaceId: channel.workspace_id,
     channelId: channel.id, body: parsed.textBody ?? '',
   }).catch(() => undefined);
+  void notifyNewInboundMessage(pg as unknown as import('pg').Pool, { conversationId, accountId: channel.account_id, workspaceId: channel.workspace_id, senderName: senderData.name ?? 'New email', snippet: parsed.textBody ?? '' }).catch(() => undefined);
   void maybeAutoReply(pg as unknown as import('pg').Pool, undefined, { conversationId, accountId: channel.account_id, workspaceId: channel.workspace_id, channelId: channel.id }).catch(() => undefined);
 
   // Fire-and-forget webhook (message.received) — needs a Pool, the caller may

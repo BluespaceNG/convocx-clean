@@ -36,9 +36,41 @@ type ServiceSettings = Record<string, ServiceConfig | undefined>;
 
 let cache: { at: number; data: ServiceSettings } | null = null;
 
+/** Drop the memoized settings snapshot (admin save / tests). */
+export function invalidateOAuthSettingsCache(): void {
+  cache = null;
+}
+
 /** Test hook: drop the memoized settings snapshot. */
 export function resetOAuthSettingsCacheForTests(): void {
-  cache = null;
+  invalidateOAuthSettingsCache();
+}
+
+/**
+ * Is a channel OAuth provider allowed to start new connections?
+ *
+ * Super admins can deactivate any provider from Services (saved as
+ * `oauth.<provider>.active = false`) to hide a not-yet-configured provider
+ * or switch off a live one without deleting its credentials. Missing rows
+ * stay enabled so env-configured deployments keep working; only an explicit
+ * `active: false` disables the provider.
+ */
+export async function isChannelOAuthEnabled(pg: Pool | undefined, providerId: string): Promise<boolean> {
+  if (!pg) return true;
+  try {
+    const services = await loadServiceSettings(pg);
+    const row = services[providerId];
+    if (!row) return true;
+    return row.active !== false;
+  } catch {
+    return true;
+  }
+}
+
+/** Sync test/utility variant for an already-loaded settings snapshot. */
+export function isProviderActiveInSettings(services: ServiceSettings, providerId: string): boolean {
+  const row = services[providerId];
+  return !row || row.active !== false;
 }
 
 export async function loadServiceSettings(pg: Pool): Promise<ServiceSettings> {
@@ -82,12 +114,20 @@ export async function loadServiceSettings(pg: Pool): Promise<ServiceSettings> {
  */
 type Writable<T> = { -readonly [K in keyof T]: T[K] };
 
+interface InstagramLoginConfig {
+  appId: string;
+  appSecret: string;
+  apiVersion: string;
+  redirectUri: string;
+}
+
 export async function hydrateOAuthConfig(pg: Pool): Promise<void> {
   const services = await loadServiceSettings(pg);
   const meta = config.meta as Writable<typeof config.meta>;
   const gmail = config.gmail as Writable<typeof config.gmail>;
   const x = config.x as Writable<typeof config.x>;
   const tiktok = config.tiktok as Writable<typeof config.tiktok>;
+  const instagram = (config as unknown as { instagram?: InstagramLoginConfig }).instagram;
 
   const metaSrc = services.facebook ?? services.instagram ?? services.whatsapp;
   if (metaSrc?.appId && metaSrc.appSecret) {
@@ -112,5 +152,14 @@ export async function hydrateOAuthConfig(pg: Pool): Promise<void> {
   if (ttSrc?.appId && ttSrc.appSecret) {
     tiktok.clientKey = ttSrc.appId;
     tiktok.clientSecret = ttSrc.appSecret;
+  }
+
+  // Standalone Instagram (Instagram API with Instagram Login) uses its own
+  // Instagram App ID / Secret, separate from the Meta/Facebook app above.
+  const igLoginSrc = services.instagram_standalone;
+  if (instagram && igLoginSrc?.appId && igLoginSrc.appSecret) {
+    instagram.appId = igLoginSrc.appId;
+    instagram.appSecret = igLoginSrc.appSecret;
+    if (igLoginSrc.apiVersion) instagram.apiVersion = igLoginSrc.apiVersion;
   }
 }

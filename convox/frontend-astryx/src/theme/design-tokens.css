@@ -2,8 +2,8 @@
    ConvoCX Design Tokens — v2.1.0  (GENERATED — do not edit)
    Single source of truth: src/theme/brand.json — edit that, then run:
      node scripts/build-tokens.mjs
-   Sources: Mixpost live theme (CT112, app_color=custom) — primary ramp, accent, canvas, surfaces, navigation, radii, Inter
-            Mixpost vendor CSS (app bundle) — status fg/hover/active, alpha washes, link colors, thread-canvas and sunken formulas
+   Sources: AllPost live theme (CT112, app_color=custom) — primary ramp, accent, canvas, surfaces, navigation, radii, Inter
+            AllPost vendor CSS (app bundle) — status fg/hover/active, alpha washes, link colors, thread-canvas and sunken formulas
    Verified: 2026-12-08 against /vendor/mixpost/assets/app-CurufLuz.css on the live AllPost instance
    Values that differ per mode are declared here (light, the product default)
    and overridden in the [data-theme="dark"] block below.
@@ -24,7 +24,7 @@
   --color-primary-hover: color-mix(in srgb, var(--color-primary-500) 85%, black);
   --color-primary-active: color-mix(in srgb, var(--color-primary-500) 72%, black);
   
-  /* Allpost accent (#84e9f5) — fg pairs text with accent surfaces (Mixpost fg-accent) */
+  /* Allpost accent (#84e9f5) — fg pairs text with accent surfaces (AllPost fg-accent) */
   --color-accent: #1db954;
   --color-accent-fg: #14682f;
   --color-accent-fg: color-mix(in srgb, var(--color-accent) 45%, black);
@@ -68,9 +68,6 @@
   --color-channel-messenger: #0084ff;
   --color-channel-instagram: #e4405f;
   --color-channel-email: #6b7280;
-  --color-channel-gmail: #EA4335;
-  --color-channel-outlook: #0F6CBD;
-  --color-channel-zoho: #C8202F;
   --color-channel-sms: #4399ff;
   --color-channel-web: #1db954;
   --color-channel-telegram: #29a9eb;
@@ -81,9 +78,6 @@
   --color-channel-voice: #f97316;
   --color-channel-tiktok: #fe2c55;
   --color-channel-api: #6366f1;
-  /* Mixpost parity providers */
-  --color-channel-facebook: #1877f2;
-  --color-channel-facebook_page: #1877f2;
   --color-channel-facebook_group: #1877f2;
   --color-channel-threads: #000000;
   --color-channel-mastodon: #6364ff;
@@ -91,8 +85,12 @@
   --color-channel-youtube: #FF0000;
   --color-channel-pinterest: #BD081C;
   --color-channel-linkedin_page: #0a66c2;
+  --color-channel-facebook_page: #1877f2;
+  --color-channel-gmail: #EA4335;
+  --color-channel-outlook: #0F6CBD;
+  --color-channel-zoho: #C8202F;
   
-  /* Links (Mixpost link blue) */
+  /* Links (AllPost link blue) */
   --color-link: #1a6ac9;
   --color-link-hover: #1555a1;
   --color-link-hover: color-mix(in srgb, var(--color-link) 80%, black);
@@ -349,7 +347,7 @@
   --interactive-primary-subtle: color-mix(in srgb, var(--color-primary-500) 16%, transparent);
   --interactive-primary-subtle-hover: color-mix(in srgb, var(--color-primary-500) 24%, transparent);
   
-  /* Status — dark fg uses Mixpost dark shades */
+  /* Status — dark fg uses AllPost dark shades */
   --color-success: #45c08a;
   --color-warning: #e2a55b;
   --color-danger: #b93737;
@@ -398,7 +396,9 @@
   --color-background-surface: #1b1b1d;
   --color-background-card: #1b1b1d;
   --color-background-popover: #222224;
+  --color-background-canvas: #1c1c1e;
   --color-background-canvas: color-mix(in srgb, white 4%, var(--color-canvas));
+  --color-background-muted: #2d2d2f;
   --color-background-muted: color-mix(in srgb, white 8%, var(--color-surface));
   --color-background-inverted: #e8e8ea;
   --color-background-error-inverted: #b93737;
@@ -440,7 +440,7 @@
   --color-accent-strong: var(--color-primary-400);
 }
 
-/* ---- Buttons: AllPost convention (Mixpost ButtonCore) ------------------
+/* ---- Buttons: AllPost convention (AllPost ButtonCore) ------------------
    The Astryx core fills solid buttons with --color-accent. AllPost fills
    them with the BRAND primary (#1db954) + white text, hover/active via
    color-mix toward black — pin buttons to the interactive-primary token
@@ -462,7 +462,7 @@
   background-color: var(--control-primary-active);
 }
 
-/* ---- AllPost control parity (Mixpost live theme) ----------------------
+/* ---- AllPost control parity (AllPost live theme) ----------------------
    Values come from brand.control / brand.radius — change them there. */
 :root {
   --control-radius: 0;

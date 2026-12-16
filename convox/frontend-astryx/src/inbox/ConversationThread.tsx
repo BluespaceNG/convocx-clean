@@ -18,8 +18,23 @@ import { useAuth } from './auth';
 import { uiIcon } from '../brand/uiIcons';
 import { AvatarCircle } from '../brand/AvatarCircle';
 import { AiSettingsDialog } from './AiSettingsDialog';
+import { buildRealtimeKitJoinHtml } from '../widget/joinHtml';
 import { approvedTemplates, buildTemplateComponents, substituteTemplateTokens, templateVarCount } from './whatsappTemplates';
 import type { Conversation, ConversationStatus, Message, TeamMember } from './types';
+import { AppLogo } from '../brand/AppLogo';
+import { describeIntegrationRecord, formatRecordAmount } from './integrationRecords';
+import { platformLabel } from './platformLabels';
+import { participantAvatar } from './participant';
+
+function summarizeAppEvent(provider: string, eventType: string | null, payload: string | null): string {
+  const rec = describeIntegrationRecord({ provider, event_type: eventType, payload });
+  const parts: string[] = [];
+  const amount = formatRecordAmount(rec);
+  if (amount) parts.push(amount);
+  if (rec.items.length > 0) parts.push(rec.items.map((i) => i.name).slice(0, 2).join(', '));
+  if (rec.detail) parts.push(rec.detail);
+  return `${provider} · ${rec.title}${parts.length ? ` · ${parts.join(' · ')}` : ''}`;
+}
 
 function senderOf(m: Message): 'user' | 'assistant' {
   return m.direction === 'outbound' ? 'user' : 'assistant';
@@ -124,6 +139,71 @@ export function ConversationThread({ conversation, messages, loading, sending, o
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [aiSettingsOpen, setAiSettingsOpen] = useState(false);
   const [attachments, setAttachments] = useState<Array<{ filename: string; contentType: string; dataBase64: string; fileType: string; dataUrl: string }>>([]);
+  const [widgetOptions, setWidgetOptions] = useState({ allowAttachments: false, allowScreenShare: false });
+  const [appEvents, setAppEvents] = useState<Array<{ id: string; provider: string; event_type: string | null; payload: string | null; created_at: string; record?: Record<string, unknown> }>>([]);
+  const [businessOpen, setBusinessOpen] = useState(false);
+  const [businessLoading, setBusinessLoading] = useState(false);
+
+  const loadAppEvents = useCallback(async () => {
+    if (!conversation?.id) return;
+    setBusinessLoading(true);
+    try {
+      const res = await api.conversationIntegrationEvents(conversation.id);
+      setAppEvents(res.events ?? []);
+    } catch {
+      setAppEvents([]);
+    } finally {
+      setBusinessLoading(false);
+    }
+  }, [conversation?.id]);
+
+  useEffect(() => {
+    setAppEvents([]);
+    setBusinessOpen(false);
+    void loadAppEvents();
+    // Refresh while the conversation stays open so newly paid/placed orders
+    // appear during the session (in addition to the manual refresh button).
+    const timer = setInterval(() => { if (document.visibilityState === 'visible') void loadAppEvents(); }, 15000);
+    return () => clearInterval(timer);
+  }, [loadAppEvents]);
+  const [videoJoin, setVideoJoin] = useState<{ meetingId: string; authToken: string } | null>(null);
+  const [videoBusy, setVideoBusy] = useState(false);
+
+  const startVideoCall = async () => {
+    if (!conversation || videoBusy) return;
+    setVideoBusy(true);
+    try {
+      const res = await api.startConversationVideo(conversation.id);
+      setWidgetOptions((prev) => ({ ...prev, allowScreenShare: true }));
+      setVideoJoin(res);
+    } catch (err: unknown) {
+      setSuggestError(err instanceof Error ? err.message : 'Could not start the video call');
+    } finally {
+      setVideoBusy(false);
+    }
+  };
+
+  // Agent-activated widget capabilities (website chat only), from conversation metadata.
+  useEffect(() => {
+    const meta = (conversation?.metadata ?? {}) as { widgetOptions?: { allowAttachments?: unknown; allowScreenShare?: unknown } };
+    setWidgetOptions({
+      allowAttachments: meta.widgetOptions?.allowAttachments === true,
+      allowScreenShare: meta.widgetOptions?.allowScreenShare === true,
+    });
+  }, [conversation?.id, conversation?.metadata]);
+
+  const toggleWidgetOption = async (key: 'allowAttachments' | 'allowScreenShare') => {
+    if (!conversation) return;
+    const next = { ...widgetOptions, [key]: !widgetOptions[key] };
+    setWidgetOptions(next);
+    try {
+      const res = await api.setConversationWidgetOptions(conversation.id, { [key]: next[key] });
+      setWidgetOptions(res.options);
+    } catch (err: unknown) {
+      setWidgetOptions(widgetOptions);
+      setSuggestError(err instanceof Error ? err.message : 'Could not update widget options');
+    }
+  };
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [recording, setRecording] = useState(false);
   const [reactionFor, setReactionFor] = useState<string | null>(null);
@@ -446,7 +526,10 @@ export function ConversationThread({ conversation, messages, loading, sending, o
   }
 
   const participant = (conversation.participant_data ?? {}) as { name?: string; email?: string; phone?: string };
-  const displayName = participant.name || participant.email || conversation.subject || 'Conversation';
+  const rawDisplayName = participant.name || participant.email || conversation.subject || 'Conversation';
+  const displayName = conversation.channel_platform === 'website' && rawDisplayName !== 'Website visitor'
+    ? `Website (${rawDisplayName})`
+    : rawDisplayName;
 
   return (
     <div className="ccx-inbox__thread" data-testid="inbox-thread">
@@ -456,7 +539,7 @@ export function ConversationThread({ conversation, messages, loading, sending, o
             <Button label="Back to inbox" variant="ghost" size="sm" onClick={onBack} />
           </span>
         )}
-        <AvatarCircle name={displayName} size={36} tone="customer" />
+        <AvatarCircle name={displayName} size={36} tone="customer" src={participantAvatar(conversation)} />
         <div style={{ minWidth: 0 }}>
           <div className="ccx-thread__name">{displayName}</div>
           <div className="ccx-thread__meta">
@@ -482,11 +565,51 @@ export function ConversationThread({ conversation, messages, loading, sending, o
             ) : (
               <span className={`ccx-status ccx-status--${conversation.status}`}>{conversation.status}</span>
             )}
-            {conversation.channel_name && <span>{conversation.channel_name}</span>}
+            {conversation.channel_platform && (
+              <span title={conversation.channel_name || undefined}>{platformLabel(conversation.channel_platform)}</span>
+            )}
             {(conversation.unread_count ?? 0) > 0 && <span>{conversation.unread_count} unread</span>}
           </div>
         </div>
         <div className="ccx-thread__actions">
+          <Button
+            label={`Business context${appEvents.length ? ` (${appEvents.length})` : ''}`}
+            variant={appEvents.length ? 'primary' : 'ghost'}
+            size="sm"
+            icon={uiIcon('building', 15)}
+            onClick={() => { setBusinessOpen(true); void loadAppEvents(); }}
+            data-testid="thread-business-context"
+          />
+          {conversation?.channel_platform === 'website' && (
+            <>
+              <Button
+                label={widgetOptions.allowAttachments ? 'Customer attachments enabled' : 'Allow customer attachments'}
+                isIconOnly
+                variant={widgetOptions.allowAttachments ? 'primary' : 'ghost'}
+                size="sm"
+                icon={uiIcon('paperclip', 16)}
+                onClick={() => void toggleWidgetOption('allowAttachments')}
+                data-testid="thread-widget-attach-toggle"
+                aria-pressed={widgetOptions.allowAttachments}
+              />
+              <Button
+                label={widgetOptions.allowScreenShare ? 'Screen sharing on' : 'Allow screen sharing'}
+                variant={widgetOptions.allowScreenShare ? 'primary' : 'ghost'}
+                size="sm"
+                onClick={() => void toggleWidgetOption('allowScreenShare')}
+                data-testid="thread-widget-screenshare-toggle"
+                aria-pressed={widgetOptions.allowScreenShare}
+              />
+              <Button
+                label={videoBusy ? 'Starting…' : 'Video call'}
+                variant="ghost"
+                size="sm"
+                isDisabled={videoBusy}
+                onClick={() => void startVideoCall()}
+                data-testid="thread-video-call"
+              />
+            </>
+          )}
           {conversation?.channel_platform === 'whatsapp' && conversation.channel_id && (
             <Button
               label="Call customer on WhatsApp"
@@ -556,6 +679,81 @@ export function ConversationThread({ conversation, messages, loading, sending, o
         </div>
       </div>
 
+      {appEvents.length > 0 && (
+        <button
+          type="button"
+          className="ccx-thread__context-strip"
+          onClick={() => { setBusinessOpen(true); void loadAppEvents(); }}
+          data-testid="thread-business-strip"
+          style={{
+            display: 'flex', alignItems: 'center', gap: 8, width: '100%', textAlign: 'left',
+            border: 'none', borderBottom: '1px solid var(--color-border-default, #e5e7eb)',
+            background: 'var(--color-background-subtle, #f7f7fb)', padding: '6px 14px', cursor: 'pointer',
+            fontSize: 12,
+          }}
+        >
+          <span style={{ fontWeight: 700 }}>App activity</span>
+          <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {summarizeAppEvent(appEvents[0].provider, appEvents[0].event_type, appEvents[0].payload)}
+          </span>
+          <span>{new Date(appEvents[0].created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+        </button>
+      )}
+      {businessOpen && (
+        <div style={{ position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(0,0,0,0.45)', display: 'flex', justifyContent: 'flex-end' }} data-testid="thread-business-panel">
+          <div style={{ width: 'min(400px, 94vw)', height: '100%', background: 'var(--color-background-body, #fff)', padding: 16, overflowY: 'auto', boxShadow: '-8px 0 24px rgba(0,0,0,0.18)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+              <strong>Business context — orders, products &amp; payments</strong>
+              <span>
+                <Button label="Refresh" variant="ghost" size="sm" onClick={() => void loadAppEvents()} data-testid="thread-business-refresh" />
+                <Button label="Close" variant="ghost" size="sm" onClick={() => setBusinessOpen(false)} data-testid="thread-business-close" />
+              </span>
+            </div>
+            <p className="ccx-channels__cred-desc">
+              Live app records automatically matched to this customer’s CRM contact by email/phone across Shopify,
+              WooCommerce (orders &amp; line-item products), Paystack, Flutterwave, Monnify, Bachs, Paddle, Stripe and other connected apps.
+            </p>
+            {businessLoading && appEvents.length === 0 ? (
+              <div className="ccx-channels__state">Loading app activity…</div>
+            ) : appEvents.length === 0 ? (
+              <div className="ccx-channels__state" data-testid="thread-business-empty">No orders, products or payments linked to this customer yet.</div>
+            ) : (
+              appEvents.map((ev) => {
+                const rec = describeIntegrationRecord(ev);
+                const amount = formatRecordAmount(rec);
+                return (
+                  <div key={ev.id} className="ccx-app-record" data-testid="thread-business-event">
+                    <div className="ccx-app-record__head">
+                      <AppLogo id={rec.provider} size={26} label={rec.provider} />
+                      <div className="ccx-app-record__titles">
+                        <div className="ccx-app-record__title">{rec.title}</div>
+                        <div className="ccx-app-record__meta">
+                          {amount && <span className="ccx-app-record__amount">{amount}</span>}
+                          {rec.status && <span className={`ccx-app-record__status${/fail|cancel|expire|refund|declin/i.test(rec.status) ? ' is-bad' : /success|paid|complete|settle|deliver/i.test(rec.status) ? ' is-good' : ''}`}>{rec.status}</span>}
+                          {rec.reference && <span>#{rec.reference}</span>}
+                        </div>
+                      </div>
+                    </div>
+                    {rec.detail && <div className="ccx-app-record__detail">{rec.detail}</div>}
+                    {rec.items.length > 0 && (
+                      <ul className="ccx-app-record__items">
+                        {rec.items.map((item, i) => (
+                          <li key={i}>
+                            <span>{item.name}</span>
+                            {(item.quantity ?? 1) > 1 && <span className="ccx-app-record__qty">×{item.quantity}</span>}
+                            {item.price && <span className="ccx-app-record__qty">{item.price}</span>}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    <div className="ccx-channels__cred-desc">{new Date(ev.created_at).toLocaleString()}</div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
       {summaryOpen && (
         <div className="ccx-thread__summary" data-testid="thread-summary-panel">
           <div className="ccx-thread__summary-head">
@@ -630,7 +828,7 @@ export function ConversationThread({ conversation, messages, loading, sending, o
                       src={(senderInfo as { avatarUrl?: string; avatar_url?: string }).avatarUrl ?? (senderInfo as { avatar_url?: string }).avatar_url}
                     />}
                   >
-                    {/* Mixpost MessageCard treatment (verified 2026-12-07):
+                    {/* AllPost MessageCard treatment (verified 2026-12-07):
                         inbound = ghost row (avatar + name + text, no panel);
                         outbound = square primary-50 wash panel, full column
                         width. Keeps core components; styling via ccx classes
@@ -868,6 +1066,24 @@ export function ConversationThread({ conversation, messages, loading, sending, o
                 {s.name}
               </button>
             ))}
+          </div>
+        )}
+        {videoJoin && (
+          <div style={{ position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(0,0,0,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }} data-testid="thread-video-dialog">
+            <div style={{ width: 'min(980px, 96vw)', height: 'min(640px, 90vh)', background: '#111827', borderRadius: 12, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 12px', color: '#fff' }}>
+                <span>Video call — camera, mic and screen sharing are in the meeting controls</span>
+                <button type="button" onClick={() => setVideoJoin(null)} data-testid="thread-video-close" style={{ background: 'none', border: '1px solid #4b5563', color: '#fff', borderRadius: 6, padding: '4px 10px', cursor: 'pointer' }}>Leave</button>
+              </div>
+              <iframe
+                title="Video call"
+                style={{ flex: 1, border: 'none', width: '100%' }}
+                allow="camera; microphone; display-capture; fullscreen"
+                allowFullScreen
+                sandbox="allow-scripts allow-forms allow-popups"
+                srcDoc={buildRealtimeKitJoinHtml(videoJoin.authToken)}
+              />
+            </div>
           </div>
         )}
         <AiSettingsDialog open={aiSettingsOpen} onOpenChange={setAiSettingsOpen} />

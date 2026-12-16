@@ -13,6 +13,7 @@ import type { Conversation } from './types';
 import type { InboxFilters } from './useInbox';
 import { platformIcon } from '../brand/platformIcons';
 import { AvatarCircle } from '../brand/AvatarCircle';
+import { participantAvatar } from './participant';
 
 const CHANNELS: Array<{ id: string; label: string }> = [
   { id: 'whatsapp', label: 'WhatsApp' },
@@ -107,7 +108,7 @@ function formatTime(iso: string | null | undefined): string {
   return date.toLocaleDateString();
 }
 
-function participantName(c: Conversation): string {
+function participantNameRaw(c: Conversation): string {
   const p = (c.participant_data ?? {}) as { name?: string; email?: string; phone?: string; contactName?: string };
   // Known CRM contact wins; a purely numeric platform id is not a name.
   if (p.contactName) return p.contactName;
@@ -119,6 +120,14 @@ function participantName(c: Conversation): string {
   if (platform === 'facebook') return 'Facebook user';
   if (platform === 'whatsapp') return 'WhatsApp user';
   return c.subject || `Conversation #${c.id.slice(0, 6)}`;
+}
+
+function participantName(c: Conversation): string {
+  const base = participantNameRaw(c);
+  if ((c.channel_platform ?? '') === 'website' && base && base !== 'Website visitor' && !base.startsWith('Website (')) {
+    return `Website (${base})`;
+  }
+  return base;
 }
 
 interface QueueProps {
@@ -137,6 +146,12 @@ interface QueueProps {
   loadingMore?: boolean;
   onBulkStatus?: (action: 'read' | 'resolved') => void;
   labels?: Array<{ id: string; name: string; color?: string | null }>;
+  /** Multi-select: ids checked via the avatar hover select box. */
+  selectedIds?: string[];
+  onToggleSelect?: (id: string) => void;
+  onSelectAll?: (ids: string[]) => void;
+  onClearSelection?: () => void;
+  onBulkSelected?: (action: 'read' | 'resolved' | 'open' | 'archive' | 'unarchive') => void;
 }
 
 export function ConversationQueue({
@@ -155,12 +170,20 @@ export function ConversationQueue({
   loadingMore,
   onBulkStatus,
   labels = [],
+  selectedIds = [],
+  onToggleSelect,
+  onSelectAll,
+  onClearSelection,
+  onBulkSelected,
 }: QueueProps) {
   const [needsReplyOnly, setNeedsReplyOnly] = useState(false);
   const [bulkOpen, setBulkOpen] = useState(false);
   const visibleConversations = needsReplyOnly
     ? conversations.filter((c) => (c.needs_reply_count ?? 0) > 0)
     : conversations;
+  const selectedSet = new Set(selectedIds);
+  const allVisibleSelected = visibleConversations.length > 0 && visibleConversations.every((c) => selectedSet.has(c.id));
+  const someVisibleSelected = visibleConversations.some((c) => selectedSet.has(c.id));
   return (
     <div className="ccx-inbox__queue" data-testid="inbox-queue">
       <div className="ccx-queue__head">
@@ -168,6 +191,59 @@ export function ConversationQueue({
           <span className="ccx-queue__title">Conversations</span>
           {!loading && !error && conversations.length > 0 && <Badge label={String(conversations.length)} variant="neutral" />}
           <span className="ccx-queue__title-spacer" />
+          {onSelectAll && visibleConversations.length > 0 && (
+            <label className="ccx-queue__select-all" data-testid="queue-select-all-wrap">
+              <input
+                type="checkbox"
+                checked={allVisibleSelected}
+                ref={(el) => { if (el) el.indeterminate = !allVisibleSelected && someVisibleSelected; }}
+                onChange={() => {
+                  if (allVisibleSelected) onClearSelection?.();
+                  else onSelectAll(visibleConversations.map((c) => c.id));
+                }}
+                aria-label={allVisibleSelected ? 'Clear conversation selection' : 'Select all conversations'}
+                data-testid="queue-select-all"
+              />
+              <span>Select all</span>
+            </label>
+          )}
+          {onBulkStatus && (
+            <span className="ccx-queue__bulk-wrap">
+              <button
+                type="button"
+                className="ccx-queue__bulk-btn"
+                aria-label="Bulk actions for filtered conversations"
+                aria-haspopup="menu"
+                aria-expanded={bulkOpen}
+                onClick={() => setBulkOpen((v) => !v)}
+                data-testid="queue-bulk-toggle"
+              >
+                ⋯
+              </button>
+              {bulkOpen && (
+                <span className="ccx-queue__bulk-menu" role="menu" data-testid="queue-bulk-menu">
+                  <button type="button" role="menuitem" onClick={() => { setBulkOpen(false); onBulkStatus('read'); }} data-testid="queue-bulk-read">
+                    Mark all filtered as read
+                  </button>
+                  <button type="button" role="menuitem" onClick={() => { setBulkOpen(false); onBulkStatus('resolved'); }} data-testid="queue-bulk-resolved">
+                    Mark all filtered as resolved
+                  </button>
+                </span>
+              )}
+            </span>
+          )}
+        </div>
+        {selectedIds.length > 0 && onBulkSelected && (
+          <div className="ccx-queue__selection-bar" data-testid="queue-selection-bar">
+            <span className="ccx-queue__selection-count">{selectedIds.length} selected</span>
+            <button type="button" onClick={() => onBulkSelected('read')} data-testid="queue-selected-read">Mark read</button>
+            <button type="button" onClick={() => onBulkSelected('resolved')} data-testid="queue-selected-resolved">Resolve</button>
+            <button type="button" onClick={() => onBulkSelected('open')} data-testid="queue-selected-open">Reopen</button>
+            <button type="button" onClick={() => onBulkSelected('archive')} data-testid="queue-selected-archive">Archive</button>
+            <button type="button" className="ccx-queue__selection-clear" onClick={() => onClearSelection?.()} data-testid="queue-selected-clear" aria-label="Clear selection">✕</button>
+          </div>
+        )}
+        <div className="ccx-queue__filters-row" data-testid="queue-filter-row">
           <FilterDropdown
             label="Status"
             allLabel="All statuses"
@@ -194,31 +270,6 @@ export function ConversationQueue({
             selected={filters.channels}
             onChange={(channels) => onFiltersChange({ ...filters, channels })}
           />
-          {onBulkStatus && (
-            <span className="ccx-queue__bulk-wrap">
-              <button
-                type="button"
-                className="ccx-queue__bulk-btn"
-                aria-label="Bulk actions for filtered conversations"
-                aria-haspopup="menu"
-                aria-expanded={bulkOpen}
-                onClick={() => setBulkOpen((v) => !v)}
-                data-testid="queue-bulk-toggle"
-              >
-                ⋯
-              </button>
-              {bulkOpen && (
-                <span className="ccx-queue__bulk-menu" role="menu" data-testid="queue-bulk-menu">
-                  <button type="button" role="menuitem" onClick={() => { setBulkOpen(false); onBulkStatus('read'); }} data-testid="queue-bulk-read">
-                    Mark all filtered as read
-                  </button>
-                  <button type="button" role="menuitem" onClick={() => { setBulkOpen(false); onBulkStatus('resolved'); }} data-testid="queue-bulk-resolved">
-                    Mark all filtered as resolved
-                  </button>
-                </span>
-              )}
-            </span>
-          )}
         </div>
         <div className="ccx-queue__tabs" role="tablist" aria-label="Conversation views" data-testid="queue-tabs">
           {([
@@ -254,7 +305,7 @@ export function ConversationQueue({
           })}
         </div>
         <div className="ccx-queue__search">
-          <TextInput
+          <TextInput autoComplete="off"
             label="Search conversations"
             isLabelHidden
             placeholder="Search conversations…"
@@ -284,11 +335,12 @@ export function ConversationQueue({
           const unread = c.unread_count ?? 0;
           const subject = (c.subject ?? '').trim();
           const preview = (c.last_message_preview ?? '').trim();
-          const showSubject = subject !== '' && subject !== preview;
+          // Website chats already show "Website (Name)" — their subject is the raw visitor name, so hide the duplicate line.
+          const showSubject = subject !== '' && subject !== preview && c.channel_platform !== 'website';
           return (
             <div
               key={c.id}
-              className={`ccx-queue__row${selectedId === c.id ? ' is-active' : ''}${unread > 0 ? ' is-unread' : ''}`}
+              className={`ccx-queue__row${selectedId === c.id ? ' is-active' : ''}${unread > 0 ? ' is-unread' : ''}${selectedSet.has(c.id) ? ' is-selected' : ''}`}
               onClick={() => onSelect(c.id)}
               data-testid="inbox-queue-row"
               role="button"
@@ -301,8 +353,24 @@ export function ConversationQueue({
                 }
               }}
             >
-              <div className="ccx-queue__row-avatar">
-                <AvatarCircle name={participantName(c)} size={36} tone="customer" />
+              <div className={`ccx-queue__row-avatar${onToggleSelect ? ' ccx-queue__row-avatar--selectable' : ''}`}>
+                <span className="ccx-queue__avatar-view">
+                  <AvatarCircle name={participantName(c)} size={36} tone="customer" src={participantAvatar(c)} />
+                </span>
+                {onToggleSelect && (
+                  <button
+                    type="button"
+                    className="ccx-queue__select"
+                    aria-label={selectedSet.has(c.id) ? 'Deselect conversation' : 'Select conversation'}
+                    aria-pressed={selectedSet.has(c.id)}
+                    onClick={(e) => { e.stopPropagation(); onToggleSelect(c.id); }}
+                    data-testid={`queue-select-${c.id}`}
+                  >
+                    <span className={`ccx-queue__select-box${selectedSet.has(c.id) ? ' is-checked' : ''}`} aria-hidden="true">
+                      {selectedSet.has(c.id) ? '✓' : ''}
+                    </span>
+                  </button>
+                )}
               </div>
               <div className="ccx-queue__row-body">
                 <div className="ccx-queue__row-channel">

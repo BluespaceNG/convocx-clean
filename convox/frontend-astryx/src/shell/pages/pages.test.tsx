@@ -21,9 +21,11 @@ import { ApiPage } from './ApiPage';
 import { AdminConsolePage } from './AdminConsolePage';
 import { IntegrationsPage } from './IntegrationsPage';
 import { ComposeConversationDialog } from './ComposeConversation';
+import { ContactsPage } from './ContactsPage';
 
 let fetchMock: ReturnType<typeof vi.fn>;
 let patchedSettings: Record<string, unknown> | null = null;
+let patchedIntegration: Record<string, unknown> | null = null;
 
 const channels = [
   { id: 'ch-1', name: 'Support WhatsApp', platform: 'whatsapp', isActive: true, connectionStatus: 'connected', portalInboxId: 1, createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z' },
@@ -34,6 +36,7 @@ const platforms = [
   { id: 'whatsapp', name: 'WhatsApp', description: 'WhatsApp Business messages', icon: 'chat', fields: [{ key: 'botToken', label: 'Bot Token', type: 'password', required: true }] },
   { id: 'website', name: 'Web chat', description: 'Website live chat widget', icon: 'globe', fields: [{ key: 'domain', label: 'Domain', type: 'text', required: true, default: 'example.com' }] },
   { id: 'facebook', name: 'Facebook', description: 'Facebook Page messages', icon: 'facebook', fields: [] },
+  { id: 'instagram', name: 'Instagram', description: 'Instagram Direct Messages', icon: 'instagram', fields: [] },
   { id: 'email', name: 'Email', description: 'Email inbox', icon: 'email', fields: [{ key: 'imapHost', label: 'IMAP host', type: 'text', required: true }] },
 ];
 
@@ -105,7 +108,7 @@ describe('ChannelsPage (AllPost Social Accounts parity)', () => {
     expect(screen.getAllByTestId('channels-card').length).toBe(1);
   });
 
-  it('card menu exposes Update, Edit suffix and Delete (Mixpost parity)', async () => {
+  it('card menu exposes Update, Edit suffix and Delete (AllPost parity)', async () => {
     render(<Harness><ChannelsPage /></Harness>);
     await waitFor(() => expect(screen.getByTestId('channels-grid')).toBeTruthy(), { timeout: 3000 });
     fireEvent.click(screen.getByTestId('channels-card-menu-ch-1').querySelector('button') ?? screen.getByTestId('channels-card-menu-ch-1'));
@@ -115,7 +118,7 @@ describe('ChannelsPage (AllPost Social Accounts parity)', () => {
     expect(screen.queryByRole('menuitem', { name: 'Copy ID' })).toBeNull();
   });
 
-  it('cards show Added line and red-dot unauthorized badge (Mixpost parity)', async () => {
+  it('cards show Added line and red-dot unauthorized badge (AllPost parity)', async () => {
     const withDown = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url === '/api/channels' || url.startsWith('/api/channels?')) {
@@ -194,11 +197,37 @@ describe('ChannelsPage (AllPost Social Accounts parity)', () => {
     expect(screen.queryByTestId('channels-field-botToken')).toBeNull();
   });
 
+  it('offers both Instagram via Facebook and standalone Instagram Login tiles', async () => {
+    const calls: Array<[string, RequestInit?]> = [];
+    const withIg = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/api/channels/oauth/instagram/authorize')) {
+        calls.push([url, init]);
+        return new Response(JSON.stringify({ url: 'https://www.instagram.com/oauth/authorize?client_id=IG' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return (fetchMock as ReturnType<typeof vi.fn>)(input, init);
+    });
+    vi.stubGlobal('fetch', withIg);
+    render(<Harness><ChannelsPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('channels-grid')).toBeTruthy(), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('channels-connect'));
+    expect(await screen.findByTestId('channels-platform-instagram')).toBeTruthy();
+    expect(screen.getByTestId('channels-platform-instagram').textContent).toContain('Instagram (via Facebook)');
+    const standalone = screen.getByTestId('channels-platform-instagram_standalone');
+    expect(standalone.textContent).toContain('Instagram (standalone)');
+    fireEvent.click(standalone);
+    await waitFor(() => expect(calls.length).toBe(1));
+    expect(calls[0][0]).toContain('/api/channels/oauth/instagram/authorize');
+    expect(JSON.parse(String(calls[0][1]?.body ?? '{}')).platform).toBe('instagram');
+  });
+
   it('OAuth tile falls back to an honest note when the provider is not configured', async () => {
     const withStatus = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      if (url.endsWith('/api/channels/oauth/status')) {
-        return new Response(JSON.stringify({ platform: 'facebook', configured: false, note: 'Meta app not set' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      // Direct launch: no status pre-check — the authorize endpoint itself
+      // 503s honestly when the provider app is not configured.
+      if (url.endsWith('/api/channels/oauth/authorize')) {
+        return new Response(JSON.stringify({ error: 'Meta OAuth is not configured', code: 'META_NOT_CONFIGURED' }), { status: 503, headers: { 'Content-Type': 'application/json' } });
       }
       return (fetchMock as ReturnType<typeof vi.fn>)(input, init);
     });
@@ -207,7 +236,8 @@ describe('ChannelsPage (AllPost Social Accounts parity)', () => {
     await waitFor(() => expect(screen.getByTestId('channels-grid')).toBeTruthy(), { timeout: 3000 });
     fireEvent.click(screen.getByTestId('channels-connect'));
     fireEvent.click(await screen.findByTestId('channels-platform-facebook'));
-    expect(await screen.findByTestId('channels-oauth-unavailable-facebook')).toBeTruthy();
+    const note = await screen.findByTestId('channels-oauth-unavailable-facebook');
+    expect(note.textContent).toContain('Meta OAuth is not configured');
   });
 
   it('website tile opens the widget configuration before saving the channel', async () => {
@@ -218,14 +248,43 @@ describe('ChannelsPage (AllPost Social Accounts parity)', () => {
     // Configuration-first: widget settings dialog, not an immediate create.
     expect(await screen.findByTestId('widget-create-name')).toBeTruthy();
     expect(screen.getByTestId('widget-create-save')).toBeTruthy();
+    fireEvent.change(screen.getByTestId('widget-create-name'), { target: { value: 'Support site' } });
+    fireEvent.change(screen.getByTestId('widget-create-icon'), { target: { value: 'inverted' } });
+    fireEvent.click(screen.getByTestId('widget-create-ai'));
+    expect(screen.getByTestId('widget-create-ai-kb')).toBeTruthy();
+    expect(screen.getByTestId('widget-create-ai-records')).toBeTruthy();
     fireEvent.click(screen.getByTestId('widget-create-save'));
     await waitFor(() => {
       const posts = fetchMock.mock.calls.filter(([u, i]) => String(u).startsWith('/api/channels') && (i?.method ?? 'GET') === 'POST');
       expect(posts.length).toBe(1);
       const body = JSON.parse(String(posts[0][1]?.body ?? '{}')) as Record<string, unknown>;
       expect(body.platform).toBe('website');
-      expect(body.widgetConfig).toBeTruthy();
+      expect(body.widgetConfig).toMatchObject({
+        widgetLogoVariant: 'inverted',
+        ai: { enabled: true, knowledgeBase: true, customerRecords: true },
+      });
+      expect(body.widgetConfig).not.toHaveProperty('launcherIcon');
     });
+  });
+
+  it('website widget settings shows the live preview column, position switch and copyable embed script', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    render(<Harness><ChannelsPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('channels-grid')).toBeTruthy(), { timeout: 3000 });
+    fireEvent.click(await screen.findByTestId('channels-widget-settings-ch-2'));
+    expect(await screen.findByTestId('widget-preview')).toBeTruthy();
+    expect(screen.getByTestId('widget-embed-copy')).toBeTruthy();
+    expect(screen.getByTestId('widget-position-right').getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(screen.getByTestId('widget-position-left'));
+    expect(screen.getByTestId('widget-position-left').getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByTestId('widget-position-right').getAttribute('aria-pressed')).toBe('false');
+    fireEvent.change(screen.getByTestId('widget-logo-select'), { target: { value: 'inverted' } });
+    expect((screen.getByTestId('widget-logo-select') as HTMLSelectElement).value).toBe('inverted');
+    fireEvent.click(screen.getByTestId('widget-embed-copy'));
+    await waitFor(() => expect(writeText).toHaveBeenCalled());
+    expect(String(writeText.mock.calls[0][0])).toContain('/widget/widget.js?v=7');
+    delete (navigator as unknown as { clipboard?: unknown }).clipboard;
   });
 
   it('borrow section surfaces AllPost accounts with one-click link', async () => {
@@ -409,6 +468,59 @@ describe('ServicesPage (admin OAuth services)', () => {
     await waitFor(() => expect(screen.getByTestId('services-callbacks')).toBeTruthy(), { timeout: 3000 });
     const cb = screen.getByTestId('services-whatsapp-callback') as HTMLInputElement;
     expect(cb.value).toContain('/api/channels/oauth/whatsapp/embedded/connect');
+  });
+
+  it('renders page header as heading + subheading, with bundled official logos', async () => {
+    render(<Harness><ServicesPage /></Harness>);
+    const header = await screen.findByTestId('ccx-services-page-header', {}, { timeout: 3000 });
+    expect(header.querySelector('h1')?.textContent).toBe('Services');
+    expect(header.querySelector('.ccx-page__desc')?.textContent).toContain('Provider OAuth configuration for admins');
+    // Header is outside the two-pane body so it never becomes a sidebar column.
+    expect(header.parentElement?.querySelector('.ccx-services__body')?.contains(header)).toBe(false);
+    const item = screen.getByTestId('services-item-whatsapp');
+    const img = item.querySelector('img');
+    expect(img?.getAttribute('src')).toContain('/logos/whatsapp.svg');
+    await waitFor(() => expect(screen.getByTestId('services-platform-shopify')).toBeTruthy(), { timeout: 3000 });
+    expect(screen.getByTestId('services-platform-shopify').querySelector('img')?.getAttribute('src')).toContain('/logos/shopify.svg');
+    expect(screen.getByTestId('services-platform-stripe').querySelector('img')?.getAttribute('src')).toContain('/logos/stripe.svg');
+  });
+
+  it('saves the per-provider OAuth activation switch', async () => {
+    render(<Harness><ServicesPage /></Harness>);
+    await waitFor(() => expect((screen.getByTestId('services-whatsapp-appid') as HTMLInputElement).value).toBe('123'), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('services-whatsapp-active'));
+    fireEvent.click(screen.getByTestId('services-whatsapp-save'));
+    await waitFor(() => expect(patchedSettings).not.toBeNull());
+    expect(patchedSettings?.['oauth.whatsapp']).toMatchObject({ appId: '123', active: false });
+  });
+
+  it('shows standalone Instagram Login as its own provider with separate credentials', async () => {
+    render(<Harness><ServicesPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('services-panel')).toBeTruthy(), { timeout: 3000 });
+    const item = screen.getByTestId('services-item-instagram_standalone');
+    expect(item.textContent).toContain('Instagram (standalone)');
+    expect(item.querySelector('img')?.getAttribute('src')).toContain('/logos/instagram.svg');
+    fireEvent.click(item);
+    expect(await screen.findByTestId('services-capability-instagram_standalone')).toBeTruthy();
+    expect(screen.getByTestId('services-capability-note-instagram_standalone').textContent).toContain('no Facebook Page required');
+    fireEvent.change(screen.getByTestId('services-instagram_standalone-appid'), { target: { value: 'IG_APP' } });
+    fireEvent.change(screen.getByTestId('services-instagram_standalone-secret'), { target: { value: 'IG_SECRET' } });
+    fireEvent.click(screen.getByTestId('services-instagram_standalone-save'));
+    await waitFor(() => expect(patchedSettings).not.toBeNull());
+    expect(patchedSettings?.['oauth.instagram_standalone']).toMatchObject({ appId: 'IG_APP', appSecret: 'IG_SECRET', active: true });
+    const cb = screen.getByTestId('services-instagram_standalone-callback') as HTMLInputElement;
+    expect(cb.value).toContain('/api/channels/oauth/instagram/callback');
+  });
+
+  it('lets a super admin activate/deactivate each platform OAuth app', async () => {
+    render(<Harness><ServicesPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('services-platform-shopify')).toBeTruthy(), { timeout: 3000 });
+    const toggle = screen.getByTestId('services-platform-shopify-active') as HTMLInputElement;
+    expect(toggle.checked).toBe(true);
+    fireEvent.click(toggle);
+    fireEvent.click(screen.getByTestId('services-platform-shopify-save'));
+    await waitFor(() => expect(patchedSettings).not.toBeNull());
+    expect(patchedSettings?.['integration.shopify']).toMatchObject({ active: false });
   });
 });
 
@@ -634,6 +746,13 @@ function pageMockApi() {
     });
     if (url.startsWith('/api/admin/console/webhooks')) return json({ webhooks: [{ id: 'swh-1', name: 'n8n all events', url: 'https://n8n.bluespace.ng/webhook/app', method: 'POST', maxAttempts: 3, active: true, hasSecret: true, events: ['conversation.created'] }] });
     if (url.startsWith('/api/rbac/super-admins/') && method === 'PUT') return json({ userId: url.split('/')[4], stage: 2 });
+    if (url.startsWith('/api/integrations/') && url.endsWith('/connect') && method === 'POST') {
+      patchedIntegration = JSON.parse(String(init?.body ?? '{}'));
+      const provider = url.split('/')[3];
+      return json({ connection: { id: 'conn-1', provider, status: 'connected', config: {}, webhookUrl: `http://local/api/webhooks/integrations/${provider}/tok-1`, createdAt: '2026-12-15T10:00:00Z' }, webhookUrl: `http://local/api/webhooks/integrations/${provider}/tok-1` }, 201);
+    }
+    if (url.startsWith('/api/integrations/') && url.endsWith('/events')) return json({ events: [{ id: 'ev-1', provider: 'paystack', payload: '{"event":"charge.success"}', event_type: 'charge.success', contact_id: 'ct-1', created_at: '2026-12-08T10:00:00Z' }] });
+    if (url === '/api/integrations') return json({ providers: {}, connections: [], platformOauth: { shopify: false }, planHasIntegrations: true });
     if (url.startsWith('/api/webhooks/integrations/')) return json({ events: [{ id: 'ev-1', provider: 'paystack', payload: '{"event":"charge.success"}', created_at: '2026-12-08T10:00:00Z' }] });
     if (url.startsWith('/api/admin/settings') && method === 'PATCH') {
       patchedSettings = JSON.parse(String(init?.body ?? '{}'));
@@ -791,6 +910,19 @@ describe('Notifications / Knowledge / CSAT / Help / API pages', () => {
     expect(toggle.checked).toBe(true);
     fireEvent.click(toggle);
     expect(toggle.checked).toBe(false);
+    // Per-event notification tones: selectable from a list + persisted with prefs.
+    const tone = screen.getByTestId('notifications-tone-select-newMessageTone') as HTMLSelectElement;
+    expect(tone.value).toBe('chime');
+    expect(Array.from(tone.options).map((o) => o.value)).toContain('bell');
+    fireEvent.change(tone, { target: { value: 'bell' } });
+    expect((screen.getByTestId('notifications-tone-select-newMessageTone') as HTMLSelectElement).value).toBe('bell');
+    expect(screen.getByTestId('notifications-tone-select-mentionTone')).toBeTruthy();
+    expect(screen.getByTestId('notifications-tone-preview-newMessageTone')).toBeTruthy();
+    // Gentle spaced unread reminder sound (defaults on, soft tone).
+    const reminderTone = screen.getByTestId('notifications-tone-select-unreadReminderTone') as HTMLSelectElement;
+    expect(reminderTone.value).toBe('soft');
+    const reminderPref = screen.getByTestId('notifications-pref-unreadReminders').querySelector('input') as HTMLInputElement;
+    expect(reminderPref.checked).toBe(true);
   });
 
   it('KnowledgePage lists seeded articles and creates a new one', async () => {
@@ -896,9 +1028,10 @@ describe('AdminConsolePage (impersonation console)', () => {
   });
 });
 
-describe('IntegrationsPage (e-commerce / payments / custom webhooks)', () => {
+describe('IntegrationsPage (per-workspace e-commerce / payments / custom webhooks)', () => {
   beforeEach(() => {
     patchedSettings = null;
+    patchedIntegration = null;
     fetchMock = pageMockApi();
     vi.stubGlobal('fetch', fetchMock);
   });
@@ -915,7 +1048,7 @@ describe('IntegrationsPage (e-commerce / payments / custom webhooks)', () => {
     expect((screen.getByTestId('integrations-status-paystack')).textContent).toBe('Not connected');
   });
 
-  it('connects an integration through admin settings with its webhook URL', async () => {
+  it('connects an integration for THIS workspace with its own webhook URL', async () => {
     render(<Harness><IntegrationsPage /></Harness>);
     await waitFor(() => expect(screen.getByTestId('integrations-card-paystack')).toBeTruthy(), { timeout: 3000 });
     fireEvent.click(screen.getByTestId('integrations-card-paystack'));
@@ -923,8 +1056,101 @@ describe('IntegrationsPage (e-commerce / payments / custom webhooks)', () => {
     expect(screen.getByTestId('integrations-webhook').textContent).toContain('/api/webhooks/integrations/paystack');
     fireEvent.change(screen.getByTestId('integrations-field-secretKey'), { target: { value: 'sk_test_x' } });
     fireEvent.click(screen.getByTestId('integrations-save'));
-    await waitFor(() => expect(patchedSettings).not.toBeNull());
-    expect(patchedSettings?.['integration.paystack']).toMatchObject({ configured: true, secretKey: 'sk_test_x' });
+    await waitFor(() => expect(patchedIntegration).not.toBeNull());
+    expect(patchedIntegration?.credentials).toMatchObject({ secretKey: 'sk_test_x' });
+    // No longer written into global platform settings.
+    expect(patchedSettings).toBeNull();
+  });
+
+  it('OAuth providers ask the admin to configure instead of showing key fields', async () => {
+    render(<Harness><IntegrationsPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('integrations-card-shopify')).toBeTruthy(), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('integrations-card-shopify'));
+    // platformOauth.shopify is false in the mock → honest admin notice, no token field.
+    expect(await screen.findByTestId('integrations-needs-admin-shopify')).toBeTruthy();
+    expect(screen.queryByTestId('integrations-field-accessToken')).toBeNull();
+    expect(screen.queryByTestId('integrations-save')).toBeNull();
+  });
+
+  it('renders Bachs + Paddle payment apps with official logos', async () => {
+    render(<Harness><IntegrationsPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('integrations-card-bachs')).toBeTruthy(), { timeout: 3000 });
+    expect(screen.getByTestId('integrations-card-paddle')).toBeTruthy();
+    expect(screen.getByTestId('integrations-card-bachs').querySelector('img')?.getAttribute('src')).toContain('/logos/bachs.png');
+    expect(screen.getByTestId('integrations-card-paddle').querySelector('img')?.getAttribute('src')).toContain('/logos/paddle.svg');
+    expect(screen.getByTestId('integrations-card-paystack').querySelector('img')?.getAttribute('src')).toContain('/logos/paystack.png');
+  });
+
+  it('shows plan gating and admin-disabled state from the integration API', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/integrations') {
+        return new Response(JSON.stringify({
+          providers: {},
+          connections: [],
+          platformOauth: { shopify: false },
+          platformDisabled: { shopify: true },
+          planHasIntegrations: false,
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({ error: 'nf' }), { status: 404, headers: { 'Content-Type': 'application/json' } });
+    }));
+    render(<Harness><IntegrationsPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('integrations-plan-gate')).toBeTruthy(), { timeout: 3000 });
+    expect(screen.getByTestId('integrations-plan-gate').textContent).toContain('integrations');
+    expect(screen.getByTestId('integrations-locked-bachs')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('integrations-card-shopify'));
+    expect(await screen.findByTestId('integrations-admin-disabled-shopify')).toBeTruthy();
+    expect(screen.queryByTestId('integrations-save')).toBeNull();
+  });
+});
+
+describe('ContactsPage app records linking (CRM ↔ apps)', () => {
+  beforeEach(() => {
+    fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+      if (url.startsWith('/api/contacts/duplicates')) return json({ duplicates: [] });
+      if (url.startsWith('/api/contacts/ct-1/integration-events')) {
+        return json({
+          contact: { id: 'ct-1', name: 'Ada Lovelace', email: 'ada@example.com', phone: null },
+          events: [
+            {
+              id: 'ev-1', provider: 'woocommerce', event_type: 'order.created', created_at: '2026-12-08T10:00:00Z',
+              payload: JSON.stringify({ id: 1042, number: '1042', status: 'processing', total: '125.50', currency: 'USD', billing: { email: 'ada@example.com', first_name: 'Ada', last_name: 'Lovelace' }, line_items: [{ name: 'ConvoCX Pro Plan', quantity: 2, price: '50.00' }] }),
+            },
+            {
+              id: 'ev-2', provider: 'paystack', event_type: 'charge.success', created_at: '2026-12-08T09:00:00Z',
+              payload: JSON.stringify({ event: 'charge.success', data: { reference: 'ref_abc', status: 'success', amount: 150000, currency: 'NGN', customer: { email: 'ada@example.com' } } }),
+            },
+          ],
+        });
+      }
+      if (url.startsWith('/api/contacts/ct-1')) {
+        return json({
+          contact: { id: 'ct-1', name: 'Ada Lovelace', email: 'ada@example.com', phone: null, additional_attributes: {} },
+          identities: [], conversations: [], notes: [],
+        });
+      }
+      if (url.startsWith('/api/contacts')) {
+        return json({ contacts: [{ id: 'ct-1', name: 'Ada Lovelace', email: 'ada@example.com', phone: null, channels: ['email'], identities: 1, conversations: 1 }] });
+      }
+      return json({ error: 'nf' }, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('shows WooCommerce line-item products and Paystack payments on the contact CRM card', async () => {
+    render(<Harness><ContactsPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('contacts-row-ct-1')).toBeTruthy(), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('contacts-row-ct-1'));
+    await waitFor(() => expect(screen.getAllByTestId('contacts-app-record').length).toBe(2), { timeout: 3000 });
+    const text = screen.getByTestId('contacts-app-records').textContent ?? '';
+    expect(text).toContain('WooCommerce order #1042');
+    expect(text).toContain('ConvoCX Pro Plan');
+    expect(text).toContain('Paystack payment — success');
+    expect(text).toContain('#ref_abc');
   });
 });
 
@@ -935,6 +1161,15 @@ describe('+ New conversation compose', () => {
     vi.stubGlobal('fetch', fetchMock);
   });
   afterEach(() => vi.unstubAllGlobals());
+
+  it('prefills the body from the share-target initialBody prop', async () => {
+    render(<Harness><ComposeConversationDialog open initialChannelId="ch-1" initialBody="Shared from another app" onOpenChange={() => {}} /></Harness>);
+    await screen.findByTestId('compose-channel', {}, { timeout: 3000 });
+    await waitFor(() => {
+      const body = screen.getByTestId('compose-body').querySelector('textarea') as HTMLTextAreaElement | null;
+      expect(body?.value ?? (screen.getByTestId('compose-body') as HTMLTextAreaElement).value).toContain('Shared from another app');
+    });
+  });
 
   it('lists connected channels and creates a conversation through the API', async () => {
     render(<Harness><ComposeConversationDialog open initialChannelId="ch-1" onOpenChange={() => {}} /></Harness>);

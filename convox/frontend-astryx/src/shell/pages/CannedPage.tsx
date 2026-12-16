@@ -228,8 +228,8 @@ export function CannedPage(_props: CannedPageProps) {
           <LayoutContent>
             <div className="ccx-templates__editor">
               <div className="ccx-templates__editor-row">
-                <TextInput label="Name" value={draftName} onChange={setDraftName} data-testid="canned-name-input" />
-                <TextInput label="Category" value={draftCategory} onChange={setDraftCategory} data-testid="canned-category-input" />
+                <TextInput autoComplete="off" label="Name" value={draftName} onChange={setDraftName} data-testid="canned-name-input" />
+                <TextInput autoComplete="off" label="Category" value={draftCategory} onChange={setDraftCategory} data-testid="canned-category-input" />
               </div>
               <div className="ccx-templates__field">
                 <span className="ccx-templates__field-label">Reply body — click a token to insert</span>

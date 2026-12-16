@@ -53,6 +53,187 @@ describe('widget mount (jsdom smoke)', () => {
     expect(document.querySelectorAll('#convocx-widget')).toHaveLength(1);
   });
 
+  it('shows Powered by AllPost × ConvoCX linking to allpost.co', () => {
+    init({ siteKey: SITE_KEY, apiBase: '/api' });
+    const shadow = document.getElementById('convocx-widget')?.shadowRoot;
+    const link = shadow?.querySelector('.ccx-powered a') as HTMLAnchorElement | null;
+    expect(link?.getAttribute('href')).toBe('https://allpost.co');
+    expect(link?.textContent).toContain('AllPost');
+  });
+
+  it('places the launcher on the left when position=left', () => {
+    init({ siteKey: SITE_KEY, apiBase: '/api', position: 'left' });
+    const shadow = document.getElementById('convocx-widget')?.shadowRoot;
+    expect(shadow?.querySelector('.ccx-root.ccx-left')).not.toBeNull();
+  });
+
+  it('renders business-custom pre-chat fields from config', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        config: {
+          enabled: true,
+          name: 'Acme',
+          greeting: 'Hi',
+          primaryColor: '#1db954',
+          chatBubble: '',
+          siteKey: SITE_KEY,
+          title: 'Acme Support',
+          preChat: {
+            enabled: true,
+            fields: [
+              { key: 'name', label: 'Your name', required: false },
+              { key: 'email', label: 'Email address', required: true },
+              { key: 'customer_id', label: 'Customer ID', required: true, type: 'text' },
+            ],
+          },
+        },
+      }),
+    }));
+    init({ siteKey: SITE_KEY, apiBase: '/api' });
+    await new Promise((r) => setTimeout(r, 50));
+    const shadow = document.getElementById('convocx-widget')?.shadowRoot;
+    (shadow?.querySelector('.ccx-launcher') as HTMLElement).click();
+    expect(shadow?.querySelector('#ccx-customer_id')).not.toBeNull();
+    expect(shadow?.querySelector('#ccx-email')).not.toBeNull();
+  });
+
+  it('aligns visitor bubbles right and agent bubbles left (CSS classes)', async () => {
+    const { WIDGET_CSS } = await import('./styles');
+    expect(WIDGET_CSS).toContain('.ccx-msg.out');
+    expect(WIDGET_CSS).toContain('align-self: flex-end');
+    expect(WIDGET_CSS).toContain('.ccx-msg.in');
+    expect(WIDGET_CSS).toContain('align-self: flex-start');
+  });
+
+  it('shows the greeting as header subtitle (not the title again)', async () => {
+    init({ siteKey: SITE_KEY, apiBase: '/api', title: 'Acme Support', greeting: 'Hello there, how can we help?' });
+    const shadow = document.getElementById('convocx-widget')?.shadowRoot;
+    expect(shadow?.querySelector('.ccx-header-title')?.textContent).toBe('Acme Support');
+    expect(shadow?.querySelector('.ccx-header-sub')?.textContent).toBe('Hello there, how can we help?');
+  });
+
+  it('swaps logo colours for the inverted variant', () => {
+    init({ siteKey: SITE_KEY, apiBase: '/api', logoVariant: 'inverted' });
+    const shadow = document.getElementById('convocx-widget')?.shadowRoot;
+    const logoHtml = shadow?.querySelector('.ccx-logo')?.innerHTML ?? '';
+    expect(logoHtml).toContain('stroke:var(--ccx-surface)');
+    expect(logoHtml).toContain('fill:var(--ccx-primary)');
+  });
+
+  it('keeps the composer hidden until the required pre-chat form is submitted', () => {
+    init({ siteKey: SITE_KEY, apiBase: '/api' });
+    const shadow = document.getElementById('convocx-widget')?.shadowRoot;
+    (shadow?.querySelector('.ccx-launcher') as HTMLElement).click();
+    const composer = shadow?.querySelector('.ccx-composer') as HTMLElement;
+    expect(composer.classList.contains('ccx-hidden')).toBe(true);
+    expect(shadow?.querySelector('.ccx-prechat')).not.toBeNull();
+    const email = shadow?.querySelector('#ccx-email') as HTMLInputElement;
+    const name = shadow?.querySelector('#ccx-name') as HTMLInputElement;
+    email.value = 'jane@example.com';
+    name.value = 'Jane Doe';
+    const form = shadow?.querySelector('.ccx-prechat') as HTMLFormElement;
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    expect(composer.classList.contains('ccx-hidden')).toBe(false);
+  });
+
+  it('restores a pre-chat session that is missing required fields back to the form', async () => {
+    localStorage.setItem(`convocx-widget:${SITE_KEY}`, JSON.stringify({
+      conversationId: 'c-old', visitorToken: 'tok-old', visitor: { name: 'Old Visitor' },
+    }));
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        config: {
+          enabled: true, name: 'Acme', greeting: 'Hi', primaryColor: '#1db954', chatBubble: '',
+          siteKey: SITE_KEY,
+          preChat: {
+            enabled: true,
+            fields: [
+              { key: 'name', label: 'Your name', required: true },
+              { key: 'email', label: 'Email address', required: true },
+            ],
+          },
+        },
+      }),
+    }));
+    init({ siteKey: SITE_KEY, apiBase: '/api' });
+    await new Promise((r) => setTimeout(r, 50));
+    const shadow = document.getElementById('convocx-widget')?.shadowRoot;
+    (shadow?.querySelector('.ccx-launcher') as HTMLElement).click();
+    expect(shadow?.querySelector('.ccx-prechat')).not.toBeNull();
+    expect(shadow?.querySelector('.ccx-composer')?.classList.contains('ccx-hidden')).toBe(true);
+    expect((shadow?.querySelector('#ccx-name') as HTMLInputElement).value).toBe('Old Visitor');
+  });
+
+  it('inverted logo paints the body and all three dots with the bubble background colour', async () => {
+    const { CHAT_BUBBLE_SVG_INVERTED, CHAT_BUBBLE_SVG } = await import('./styles');
+    const invertedPrimaryFills = CHAT_BUBBLE_SVG_INVERTED.match(/fill:var\(--ccx-primary\)/g) ?? [];
+    const invertedSurfaceFills = CHAT_BUBBLE_SVG_INVERTED.match(/fill:var\(--ccx-surface\)/g) ?? [];
+    expect(invertedPrimaryFills).toHaveLength(4);
+    expect(invertedSurfaceFills).toHaveLength(0);
+    expect(CHAT_BUBBLE_SVG_INVERTED).toContain('stroke:var(--ccx-surface)');
+    expect(CHAT_BUBBLE_SVG.match(/fill:var\(--ccx-primary\)/g) ?? []).toHaveLength(0);
+  });
+
+  it('shows unread badge for agent replies while closed and renders polled attachments', async () => {
+    localStorage.setItem(`convocx-widget:${SITE_KEY}`, JSON.stringify({
+      conversationId: 'c-1', visitorToken: 'tok-1', visitor: { email: 'jane@example.com' },
+    }));
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/widget/config')) {
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            config: {
+              enabled: true, name: 'Acme', greeting: 'Hi', primaryColor: '#1db954', chatBubble: '',
+              siteKey: SITE_KEY, title: 'Acme',
+              preChat: { enabled: true, fields: [{ key: 'email', label: 'Email address', required: true }] },
+            },
+          }),
+        } as Response;
+      }
+      if (url.includes('/widget/conversation')) {
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            status: 'open',
+            options: { allowAttachments: true, allowScreenShare: false },
+            messages: [
+              { id: 'agent-m1', direction: 'in', body: 'Here is your invoice', at: new Date().toISOString(), attachments: [{ name: 'invoice.pdf', fileType: 'file', dataUrl: '/api/attachments/invoice.pdf' }] },
+            ],
+          }),
+        } as Response;
+      }
+      return { ok: false, status: 404, json: async () => ({}) } as Response;
+    }));
+    init({ siteKey: SITE_KEY, apiBase: '/api' });
+    await new Promise((r) => setTimeout(r, 80));
+    const shadow = document.getElementById('convocx-widget')?.shadowRoot;
+    const badge = shadow?.querySelector('.ccx-badge') as HTMLElement;
+    expect(badge.classList.contains('ccx-hidden')).toBe(false);
+    expect(badge.textContent).toBe('1');
+    (shadow?.querySelector('.ccx-launcher') as HTMLElement).click();
+    const file = shadow?.querySelector('.ccx-msg-file') as HTMLAnchorElement;
+    expect(file).not.toBeNull();
+    expect(file.textContent).toContain('invoice.pdf');
+    expect(file.getAttribute('href')).toBe('/api/attachments/invoice.pdf');
+  });
+
+  it('polls agent replies on a short 2s cadence (not 8s)', async () => {
+    const setIntervalSpy = vi.spyOn(window, 'setInterval');
+    localStorage.setItem(`convocx-widget:${SITE_KEY}`, JSON.stringify({
+      conversationId: 'c-2', visitorToken: 'tok-2', visitor: { email: 'jane@example.com' },
+    }));
+    init({ siteKey: SITE_KEY, apiBase: '/api' });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(setIntervalSpy.mock.calls.some(([, ms]) => ms === 2000)).toBe(true);
+    setIntervalSpy.mockRestore();
+  });
+
   it('throws when siteKey is missing', () => {
     expect(() => init({} as never)).toThrow(/siteKey/);
   });

@@ -8,12 +8,12 @@
     ],
     "sync": "node scripts/build-tokens.mjs",
     "sources": {
-      "allpost": "Mixpost live theme (CT112, app_color=custom) — primary ramp, accent, canvas, surfaces, navigation, radii, Inter",
-      "mixpost": "Mixpost vendor CSS (app bundle) — status fg/hover/active, alpha washes, link colors, thread-canvas and sunken formulas",
+      "allpost": "AllPost live theme (CT112, app_color=custom) — primary ramp, accent, canvas, surfaces, navigation, radii, Inter",
+      "mixpost": "AllPost vendor CSS (app bundle) — status fg/hover/active, alpha washes, link colors, thread-canvas and sunken formulas",
       "verified": "2026-12-08 against /vendor/mixpost/assets/app-CurufLuz.css on the live AllPost instance"
     },
     "rule": "Components reference token names, never raw values. To change the look: edit THIS file, run 'node scripts/build-tokens.mjs', commit the regenerated CSS/JSON. CI test theme-consistency fails if generated files drift from this file.",
-    "formulas": "Derived colours are color-mix() formulas over the base values, so they follow any re-brand automatically. Literal fallbacks (pre-color-mix browsers) are emitted just before each formula, Mixpost-style.",
+    "formulas": "Derived colours are color-mix() formulas over the base values, so they follow any re-brand automatically. Literal fallbacks (pre-color-mix browsers) are emitted just before each formula, AllPost-style.",
     "note": "GENERATED from src/theme/brand.json by scripts/build-tokens.mjs — do not edit by hand."
   },
   "color": {
@@ -74,17 +74,25 @@
         "whatsapp": "#25d366",
         "messenger": "#0084ff",
         "instagram": "#e4405f",
-        "email": "#6b6b80",
+        "email": "#6b7280",
         "sms": "#4399ff",
         "web": "#1db954",
         "telegram": "#29a9eb",
         "twitter": "#000000",
         "facebook": "#1877f2",
         "linkedin": "#0a66c2",
-        "line": "#00c300",
+        "line": "#06C755",
         "voice": "#f97316",
         "tiktok": "#fe2c55",
-        "api": "#6366f1"
+        "api": "#6366f1",
+        "threads": "#000000",
+        "mastodon": "#6364ff",
+        "bluesky": "#0285ff",
+        "youtube": "#FF0000",
+        "pinterest": "#BD081C",
+        "gmail": "#EA4335",
+        "outlook": "#0F6CBD",
+        "zoho": "#C8202F"
       },
       "link": {
         "light": "#1a6ac9",
@@ -140,7 +148,7 @@
     }
   },
   "typography": {
-    "$doc": "Inter is the sole face (matches Mixpost). Loaded via Google Fonts in index.html and the widget loader.",
+    "$doc": "Inter is the sole face (matches AllPost). Loaded via Google Fonts in index.html and the widget loader.",
     "sans": "Inter",
     "sansFallback": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
     "mono": "JetBrains Mono",
@@ -211,7 +219,7 @@
     "easeDeceleration": "cubic-bezier(0.0, 0.0, 0.2, 1.0)"
   },
   "layout": {
-    "$doc": "Allpost chrome metrics. navHeight = Mixpost --spacing-nav (3.25rem / 52px, the h-nav bar). sidebarWidth = Mixpost .aside (240px).",
+    "$doc": "Allpost chrome metrics. navHeight = AllPost --spacing-nav (3.25rem / 52px, the h-nav bar). sidebarWidth = AllPost .aside (240px).",
     "sidebarWidth": "240px",
     "sidebarCollapsed": "72px",
     "conversationListWidth": "360px",

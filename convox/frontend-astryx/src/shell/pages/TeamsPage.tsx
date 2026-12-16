@@ -204,7 +204,7 @@ export function TeamsPage(_props: TeamsPageProps) {
           <div className="ccx-teams__invite-panel">
             <h3 className="ccx-teams__invite-title">Invite member</h3>
             <p className="ccx-channels__cred-desc">Invite: the person joins via email link and sets their own password. Use “Add user” (admins) to create the account instantly with a temporary password instead.</p>
-            <TextInput
+            <TextInput autoComplete="off"
               label="Email address"
               placeholder="teammate@company.com"
               value={inviteEmail}
