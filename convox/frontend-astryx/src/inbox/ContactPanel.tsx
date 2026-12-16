@@ -28,6 +28,13 @@ function normalizeSocial(value: string, base: string): string {
   return `https://${base}/${v.replace(/^@/, '')}`;
 }
 
+/** Website field accepts a bare domain/path and stores a clickable URL. */
+function normalizeWebsite(value: string): string {
+  const v = value.trim();
+  if (!v) return '';
+  return /^https?:\/\//i.test(v) ? v : `https://${v}`;
+}
+
 const COUNTRY_NAME_CODES: Record<string, string> = {
   nigeria: 'NG', ghana: 'GH', kenya: 'KE', 'south africa': 'ZA', egypt: 'EG', morocco: 'MA', algeria: 'DZ',
   'united kingdom': 'GB', 'united states': 'US', canada: 'CA', germany: 'DE', france: 'FR', netherlands: 'NL',
@@ -63,7 +70,7 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
   const [editTitle, setEditTitle] = useState('');
   const [editCompany, setEditCompany] = useState('');
   const [editLocation, setEditLocation] = useState('');
-  const [editSocial, setEditSocial] = useState({ facebook: '', twitter: '', linkedin: '', github: '', instagram: '' });
+  const [editSocial, setEditSocial] = useState({ facebook: '', twitter: '', linkedin: '', github: '', instagram: '', website: '' });
   const [linkQuery, setLinkQuery] = useState('');
   const [linkResults, setLinkResults] = useState<Array<{ id: string; name: string; email?: string | null }>>([]);
   const [linkSearching, setLinkSearching] = useState(false);
@@ -88,7 +95,11 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
     try {
       const res = await api.contactForConversation(conversationId);
       const attrs = ((res.contact as unknown as { additional_attributes?: Record<string, unknown> }).additional_attributes ?? {}) as Record<string, unknown>;
-      const social = (attrs.social ?? {}) as { facebook?: string; twitter?: string; linkedin?: string; github?: string; instagram?: string };
+      const socialRaw = (attrs.social ?? {}) as { facebook?: string; twitter?: string; linkedin?: string; github?: string; instagram?: string; website?: string };
+      const social = {
+        ...socialRaw,
+        website: socialRaw.website || (typeof attrs.website === 'string' ? attrs.website : '') || '',
+      };
       setDetail({
         ...res.contact,
         title: (attrs.title as string | undefined) ?? null,
@@ -127,6 +138,7 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
         linkedin: bare(social.linkedin) || fromIdentity('linkedin'),
         github: bare(social.github) || fromIdentity('github'),
         instagram: bare(social.instagram) || fromIdentity('instagram'),
+        website: social.website || '',
       });
     } catch {
       setDetail(null);
@@ -166,11 +178,12 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
         socialLinks: {
           facebook: (/^\d+$/.test(editSocial.facebook.trim())
             ? `https://www.facebook.com/profile.php?id=${editSocial.facebook.trim()}`
-            : normalizeSocial(editSocial.facebook, 'facebook.com')) || undefined,
-          twitter: normalizeSocial(editSocial.twitter, 'x.com') || undefined,
-          linkedin: normalizeSocial(editSocial.linkedin, 'linkedin.com/in') || undefined,
-          github: normalizeSocial(editSocial.github, 'github.com') || undefined,
-          instagram: normalizeSocial(editSocial.instagram, 'instagram.com') || undefined,
+            : normalizeSocial(editSocial.facebook, 'facebook.com')) || '',
+          twitter: normalizeSocial(editSocial.twitter, 'x.com') || '',
+          linkedin: normalizeSocial(editSocial.linkedin, 'linkedin.com/in') || '',
+          github: normalizeSocial(editSocial.github, 'github.com') || '',
+          instagram: normalizeSocial(editSocial.instagram, 'instagram.com') || '',
+          website: normalizeWebsite(editSocial.website) || '',
         },
       });
       setDetail((d) => {
@@ -311,6 +324,7 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
         ['linkedin', detail.social.linkedin],
         ['github', detail.social.github],
         ['instagram', detail.social.instagram],
+        ['website', detail.social.website],
       ] as const)
         .filter(([, href]) => Boolean(href))
         .map(([key, href]) => ({ key, href: href as string }))
@@ -332,6 +346,7 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
   };
   const absoluteSocialHref = (key: string, href: string): string => {
     if (/^https?:\/\//i.test(href)) return href;
+    if (key === 'website') return `https://${href}`;
     const base = SOCIAL_BASES[key];
     return base ? base + href.replace(/^@/, '') : href;
   };
@@ -362,6 +377,8 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
         return handleLike ? `https://www.linkedin.com/in/${id}` : undefined;
       case 'github':
         return handleLike ? `https://github.com/${id}` : undefined;
+      case 'website':
+        return undefined;
       default:
         return undefined;
     }
@@ -376,6 +393,9 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
       const raw = idn.channel_platform ?? idn.provider;
       const key = PLATFORM_ALIASES[raw] ?? raw;
       if (key === 'email' || key === 'gmail') continue;
+      // Website identities carry the widget visitor token, not a site URL —
+      // only a known customer website (stored social.website) is linked.
+      if (key === 'website') continue;
       if (!byKey.has(key)) {
         byKey.set(key, { key, href: identityProfileHref(key, idn.source_id, idn.handle), title: idn.channel_name ?? raw });
       }
@@ -463,7 +483,7 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
             {unifiedSocial.length > 0 && (
               <div className="ccx-contact__social" data-testid="contact-social">
                 {unifiedSocial.map((s) => s.href ? (
-                  <a key={s.key} href={s.href} target="_blank" rel="noreferrer" className="ccx-contact__social-icon" title={`Open ${s.key} profile`}>
+                  <a key={s.key} href={s.href} target="_blank" rel="noreferrer" className="ccx-contact__social-icon" title={s.key === 'website' ? 'Open customer website' : `Open ${s.key} profile`} data-testid={`contact-social-${s.key}`}>
                     {platformIcon(s.key).icon}
                   </a>
                 ) : (
@@ -541,7 +561,8 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
                   <TextInput autoComplete="off" label="Twitter / X" value={editSocial.twitter} onChange={(v) => setEditSocial((s) => ({ ...s, twitter: v }))} placeholder="handle or URL" />
                   <TextInput autoComplete="off" label="LinkedIn" value={editSocial.linkedin} onChange={(v) => setEditSocial((s) => ({ ...s, linkedin: v }))} placeholder="handle or URL" />
                   <TextInput autoComplete="off" label="GitHub" value={editSocial.github} onChange={(v) => setEditSocial((s) => ({ ...s, github: v }))} placeholder="handle or URL" />
-                  <TextInput autoComplete="off" label="Instagram" value={editSocial.instagram} onChange={(v) => setEditSocial((s) => ({ ...s, instagram: v }))} placeholder="@handle or URL" />
+                  <TextInput autoComplete="off" label="Instagram" value={editSocial.instagram} onChange={(v) => setEditSocial((s) => ({ ...s, instagram: v }))} placeholder="@handle or URL" data-testid="contact-edit-instagram" />
+                  <TextInput autoComplete="off" label="Website" value={editSocial.website} onChange={(v) => setEditSocial((s) => ({ ...s, website: v }))} placeholder="example.com or https://…" data-testid="contact-edit-website" />
                 </div>
                 <div className="ccx-contact__row">
                   <Button label="Save" variant="primary" size="sm" onClick={() => void saveEdit()} data-testid="contact-save" />

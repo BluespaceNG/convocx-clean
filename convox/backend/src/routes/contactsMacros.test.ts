@@ -94,6 +94,26 @@ describe('contactsRouter', () => {
     expect(res.body.events[0].record.amount).toBe(500);
   });
 
+  it('saves Instagram and website social links on a contact', async () => {
+    const queryMock = vi.fn(async () => ({ rows: [{ id: 'ct-1', name: 'Ada', additional_attributes: {} }] }));
+    const app = await contactsApp(queryMock);
+    injectAuth();
+    const res = await request(app).patch('/api/contacts/ct-1').send({
+      socialLinks: {
+        instagram: 'https://www.instagram.com/ada',
+        website: 'https://ada.example.com',
+      },
+    });
+    expect(res.status).toBe(200);
+    const update = queryMock.mock.calls.find((c) => String(c[0]).includes('UPDATE contacts'));
+    expect(update).toBeTruthy();
+    const payload = JSON.parse(String((update as unknown as [string, unknown[]])[1][3]));
+    expect(payload.social).toEqual({
+      instagram: 'https://www.instagram.com/ada',
+      website: 'https://ada.example.com',
+    });
+  });
+
   it('returns 404 for app records when contact is not owned', async () => {
     const queryMock = vi.fn(async () => ({ rows: [] }));
     const app = await contactsApp(queryMock);

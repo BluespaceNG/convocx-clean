@@ -918,6 +918,11 @@ describe('Notifications / Knowledge / CSAT / Help / API pages', () => {
     expect((screen.getByTestId('notifications-tone-select-newMessageTone') as HTMLSelectElement).value).toBe('bell');
     expect(screen.getByTestId('notifications-tone-select-mentionTone')).toBeTruthy();
     expect(screen.getByTestId('notifications-tone-preview-newMessageTone')).toBeTruthy();
+    // Gentle spaced unread reminder sound (defaults on, soft tone).
+    const reminderTone = screen.getByTestId('notifications-tone-select-unreadReminderTone') as HTMLSelectElement;
+    expect(reminderTone.value).toBe('soft');
+    const reminderPref = screen.getByTestId('notifications-pref-unreadReminders').querySelector('input') as HTMLInputElement;
+    expect(reminderPref.checked).toBe(true);
   });
 
   it('KnowledgePage lists seeded articles and creates a new one', async () => {

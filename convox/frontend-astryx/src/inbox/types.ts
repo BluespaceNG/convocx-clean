@@ -252,7 +252,7 @@ export interface UnifiedContact {
   title?: string | null;
   company?: string | null;
   location?: string | null;
-  social?: { facebook?: string; twitter?: string; linkedin?: string; github?: string; instagram?: string };
+  social?: { facebook?: string; twitter?: string; linkedin?: string; github?: string; instagram?: string; website?: string };
 }
 
 export interface ContactIdentity {

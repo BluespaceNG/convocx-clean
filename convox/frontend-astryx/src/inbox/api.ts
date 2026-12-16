@@ -323,7 +323,7 @@ export const api = {
   updateContact(id: string, patch: {
     name?: string; email?: string | null; phone?: string | null;
     title?: string | null; company?: string | null; location?: string | null; avatarUrl?: string | null;
-    socialLinks?: { facebook?: string; twitter?: string; linkedin?: string; github?: string; instagram?: string };
+    socialLinks?: { facebook?: string; twitter?: string; linkedin?: string; github?: string; instagram?: string; website?: string };
   }): Promise<{ contact: UnifiedContact }> {
     return request(`/api/contacts/${encodeURIComponent(id)}`, {
       method: 'PATCH',

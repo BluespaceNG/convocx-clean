@@ -149,6 +149,11 @@ export const WIDGET_CSS = `
 .ccx-msg.out { background: var(--ccx-primary); color: var(--ccx-surface); align-self: flex-end; border-bottom-right-radius: 4px; }
 .ccx-msg.ccx-queued { opacity: 0.6; }
 .ccx-msg-meta { font-size: 11px; margin-top: 4px; opacity: 0.7; }
+.ccx-msg-attachments { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.ccx-msg-image { display: block; max-width: 100%; max-height: 220px; border-radius: 8px; border: 1px solid var(--ccx-border); }
+.ccx-msg-audio { width: 100%; max-width: 240px; }
+.ccx-msg-file { font-size: 12px; font-weight: 600; color: var(--ccx-primary); text-decoration: underline; word-break: break-word; }
+.ccx-msg.out .ccx-msg-file { color: var(--ccx-surface); }
 
 /* ── Composer ────────────────────────────────────────────────── */
 .ccx-composer {

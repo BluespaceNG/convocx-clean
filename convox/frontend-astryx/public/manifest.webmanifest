@@ -1,7 +1,7 @@
 {
-  "name": "ConvoCX \u2014 Unified Messaging Inbox",
-  "short_name": "ConvoCX",
-  "description": "Consolidate social media, chat, web, and email messages into one unified inbox.",
+  "name": "AllPost x ConvoCX",
+  "short_name": "AllPost x ConvoCX",
+  "description": "Every customer chat, email and social message in one inbox. Reply faster. Never miss a customer.",
   "id": "/",
   "start_url": "/",
   "scope": "/",

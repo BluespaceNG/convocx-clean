@@ -205,7 +205,14 @@ export async function transferWidgetEmail(
   visitorToken: string,
   email: string,
   name?: string,
-): Promise<{ transferred: boolean; emailSent?: boolean }> {
+): Promise<{
+  transferred: boolean;
+  emailSent?: boolean;
+  emailTicketCreated?: boolean;
+  ticketId?: string | null;
+  ticketSubject?: string | null;
+  emailedTo?: string;
+}> {
   const base = normalizeApiBase(cfg.apiBase);
   const res = await fetch(`${base}/widget/transfer-email`, {
     method: 'POST',
@@ -216,7 +223,14 @@ export async function transferWidgetEmail(
     const detail = await res.json().catch(() => null);
     throw new WidgetApiError(detail?.error || 'Could not transfer to email', res.status);
   }
-  return (await res.json()) as { transferred: boolean; emailSent?: boolean };
+  return (await res.json()) as {
+    transferred: boolean;
+    emailSent?: boolean;
+    emailTicketCreated?: boolean;
+    ticketId?: string | null;
+    ticketSubject?: string | null;
+    emailedTo?: string;
+  };
 }
 
 /** Exchange the visitor token for a RealtimeKit participant authToken. */

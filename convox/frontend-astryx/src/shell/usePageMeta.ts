@@ -4,8 +4,8 @@
 
 import { useEffect } from 'react';
 
-const BRAND = 'ConvoCX';
-const DEFAULT_TITLE = 'ConvoCX — Unified Messaging Inbox';
+const BRAND = 'AllPost x ConvoCX';
+const DEFAULT_TITLE = 'AllPost x ConvoCX — Every customer message in one inbox';
 
 function upsertMeta(attr: 'name' | 'property', key: string, content: string): void {
   let el = document.head.querySelector<HTMLMetaElement>(`meta[${attr}="${key}"]`);

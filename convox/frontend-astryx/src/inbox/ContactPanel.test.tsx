@@ -1,0 +1,86 @@
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { render, screen } from '@testing-library/react';
+import { Theme } from '@astryxdesign/core';
+import { convocx } from '../theme/convocx';
+import { ContactPanel } from './ContactPanel';
+
+const mockContactForConversation = vi.fn();
+const mockListMacros = vi.fn();
+const mockListLabels = vi.fn();
+
+vi.mock('./api', () => ({
+  api: {
+    contactForConversation: (...args: unknown[]) => mockContactForConversation(...args),
+    listMacros: (...args: unknown[]) => mockListMacros(...args),
+    listLabels: (...args: unknown[]) => mockListLabels(...args),
+    updateContact: vi.fn(),
+    listContacts: vi.fn().mockResolvedValue({ contacts: [] }),
+  },
+}));
+
+function Harness({ children }: { children: React.ReactNode }) {
+  return <Theme theme={convocx} mode="light">{children}</Theme>;
+}
+
+function conversationPayload(overrides: {
+  social?: Record<string, string>;
+  identities?: Array<Record<string, unknown>>;
+}) {
+  return {
+    contact: {
+      id: 'ct-1',
+      name: 'Ada Lovelace',
+      email: 'ada@example.com',
+      phone: null,
+      avatar_url: null,
+      channels: ['instagram'],
+      identities: 1,
+      conversations: 1,
+      additional_attributes: { social: overrides.social ?? {} },
+    },
+    identities: overrides.identities ?? [],
+    conversations: [],
+    notes: [],
+  };
+}
+
+describe('ContactPanel social profile links', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockListMacros.mockResolvedValue({ macros: [] });
+    mockListLabels.mockResolvedValue({ labels: [] });
+  });
+
+  it('links the Instagram icon from the identity handle and never renders an unlinked website icon', async () => {
+    mockContactForConversation.mockResolvedValue(conversationPayload({
+      identities: [
+        { channel_id: 'ch-ig', source_id: '25109162622060465', provider: 'instagram', channel_name: 'Instagram', channel_platform: 'instagram', handle: 'ada.lovelace' },
+        { channel_id: 'ch-web', source_id: 'widget:abc123', provider: 'website', channel_name: 'Website', channel_platform: 'website', handle: null },
+      ],
+    }));
+    render(<Harness><ContactPanel conversationId="conv-1" onGoConversation={() => {}} /></Harness>);
+    const instagram = await screen.findByTestId('contact-social-instagram');
+    expect(instagram.tagName).toBe('A');
+    expect(instagram.getAttribute('href')).toBe('https://www.instagram.com/ada.lovelace');
+    expect(screen.queryByTestId('contact-social-website')).toBeNull();
+  });
+
+  it('links the website icon to the customer website when stored on the contact', async () => {
+    mockContactForConversation.mockResolvedValue(conversationPayload({
+      social: {
+        instagram: 'https://www.instagram.com/ada',
+        website: 'https://ada.example.com',
+      },
+      identities: [
+        { channel_id: 'ch-web', source_id: 'widget:abc123', provider: 'website', channel_name: 'Website', channel_platform: 'website', handle: null },
+      ],
+    }));
+    render(<Harness><ContactPanel conversationId="conv-1" onGoConversation={() => {}} /></Harness>);
+    const website = await screen.findByTestId('contact-social-website');
+    expect(website.tagName).toBe('A');
+    expect(website.getAttribute('href')).toBe('https://ada.example.com');
+    expect(website.getAttribute('target')).toBe('_blank');
+    const instagram = await screen.findByTestId('contact-social-instagram');
+    expect(instagram.getAttribute('href')).toBe('https://www.instagram.com/ada');
+  });
+});

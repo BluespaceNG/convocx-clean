@@ -34,12 +34,19 @@ import {
 } from './api';
 import { appendToQueue, flushQueue, readQueue, isOnline, type QueuedWidgetMessage } from './offlineQueue';
 
+type WidgetAttachment = {
+  name?: string;
+  fileType?: 'image' | 'audio' | 'video' | 'file' | string;
+  dataUrl?: string;
+};
+
 type MessageView = {
   id: string;
   direction: 'in' | 'out';
   body: string;
   queued: boolean;
   at: string;
+  attachments?: WidgetAttachment[];
 };
 
 interface WidgetElements {
@@ -93,6 +100,9 @@ interface RenderCtx {
   pendingFiles: File[];
   articles: WidgetArticle[] | null;
   view: 'main' | 'articles' | 'article' | 'email' | 'ended';
+  audio: AudioContext | null;
+  reminderAt: number;
+  pollTimer: number | null;
 }
 
 const SELF_ID = 'convocx-widget';
@@ -196,6 +206,9 @@ export function init(cfg: WidgetInitConfig): void {
     pendingFiles: [],
     articles: null,
     view: 'main',
+    audio: null,
+    reminderAt: 0,
+    pollTimer: null,
   };
 
   // Restore a previous conversation on this device (replies keep flowing).
@@ -331,6 +344,9 @@ function wire(ctx: RenderCtx): void {
     ctx.online = false;
     renderStatus(ctx);
   });
+  document.addEventListener('visibilitychange', () => {
+    if (isActivelyViewing(ctx)) markWidgetSeen(ctx);
+  });
 }
 
 async function applyBranding(ctx: RenderCtx): Promise<void> {
@@ -375,9 +391,9 @@ function toggle(ctx: RenderCtx): void {
 }
 
 function open(ctx: RenderCtx): void {
+  primeAudio(ctx);
   ctx.opened = true;
-  ctx.unread = 0;
-  ctx.el.badge.classList.add('ccx-hidden');
+  markWidgetSeen(ctx);
   ctx.el.window.classList.remove('ccx-hidden');
   ctx.el.launcher.classList.add('ccx-open');
   ctx.el.launcher.setAttribute('aria-label', 'Close chat');
@@ -462,6 +478,7 @@ function renderPreChat(ctx: RenderCtx): void {
       const v = val(f.key);
       if (v) ctx.visitor[f.key] = v;
     }
+    primeAudio(ctx);
     persistSession(ctx);
     ctx.started = true;
     renderThread(ctx);
@@ -506,6 +523,17 @@ function appendBodyWithLinks(node: HTMLElement, body: string): void {
   }
 }
 
+function resolveWidgetAssetUrl(ctx: RenderCtx, raw?: string): string {
+  const url = (raw ?? '').trim();
+  if (!url) return '';
+  if (/^(https?:|data:|blob:)/i.test(url)) return url;
+  try {
+    const base = normalizeApiBase(ctx.cfg.apiBase);
+    if (/^https?:\/\//i.test(base)) return new URL(url, base).toString();
+  } catch { /* keep relative URL */ }
+  return url;
+}
+
 function renderThread(ctx: RenderCtx): void {
   const list = document.createElement('div');
   list.className = 'ccx-messages';
@@ -518,7 +546,38 @@ function renderThread(ctx: RenderCtx): void {
   for (const m of ctx.messages) {
     const node = document.createElement('div');
     node.className = `ccx-msg ${m.direction}${m.queued ? ' ccx-queued' : ''}`;
-    appendBodyWithLinks(node, m.body);
+    if (m.body) appendBodyWithLinks(node, m.body);
+    if (Array.isArray(m.attachments) && m.attachments.length > 0) {
+      const wrap = document.createElement('div');
+      wrap.className = 'ccx-msg-attachments';
+      for (const att of m.attachments) {
+        const url = resolveWidgetAssetUrl(ctx, att.dataUrl);
+        if (!url) continue;
+        if (att.fileType === 'image') {
+          const img = document.createElement('img');
+          img.className = 'ccx-msg-image';
+          img.src = url;
+          img.alt = att.name ?? 'Attachment';
+          img.loading = 'lazy';
+          wrap.appendChild(img);
+        } else if (att.fileType === 'audio') {
+          const audio = document.createElement('audio');
+          audio.className = 'ccx-msg-audio';
+          audio.controls = true;
+          audio.src = url;
+          wrap.appendChild(audio);
+        } else {
+          const a = document.createElement('a');
+          a.className = 'ccx-msg-file';
+          a.href = url;
+          a.target = '_blank';
+          a.rel = 'noopener noreferrer';
+          a.textContent = `📎 ${att.name ?? 'Attachment'}`;
+          wrap.appendChild(a);
+        }
+      }
+      if (wrap.childElementCount > 0) node.appendChild(wrap);
+    }
     const meta = document.createElement('div');
     meta.className = 'ccx-msg-meta';
     meta.textContent = `${m.queued ? 'Queued · ' : ''}${formatTime(m.at)}`;
@@ -581,6 +640,7 @@ async function sendCurrent(ctx: RenderCtx): Promise<void> {
   const body = ctx.el.input.value.trim();
   if (!body && ctx.pendingFiles.length === 0) return;
   if (ctx.ended && ctx.view === 'ended') return;
+  primeAudio(ctx);
   // Pre-chat gate: a new visitor without the required pre-chat details must
   // never be able to type a chat message — return to the form instead.
   if (!ctx.visitorToken && !hasCompletedPreChat(ctx)) {
@@ -652,14 +712,91 @@ async function sendCurrent(ctx: RenderCtx): Promise<void> {
   }
 }
 
+// ── Customer-side sounds + unread reminders ─────────────────────────────
+// The visitor gets the same friendly chime when an agent replies while the
+// widget is closed or the browser tab is in the background, plus a quiet
+// reminder every 3 minutes until those unread replies are actually seen.
+
+const WIDGET_REMINDER_MS = 3 * 60 * 1000;
+
+function primeAudio(ctx: RenderCtx): void {
+  try {
+    if (!ctx.audio) {
+      const AudioCtor = window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtor) return;
+      ctx.audio = new AudioCtor();
+    }
+    if (ctx.audio.state === 'suspended') void ctx.audio.resume().catch(() => undefined);
+  } catch { /* audio unavailable */ }
+}
+
+function isActivelyViewing(ctx: RenderCtx): boolean {
+  if (!ctx.opened || ctx.view !== 'main') return false;
+  return typeof document === 'undefined' || document.visibilityState === 'visible';
+}
+
+function markWidgetSeen(ctx: RenderCtx): void {
+  ctx.unread = 0;
+  ctx.reminderAt = 0;
+  ctx.el.badge.classList.add('ccx-hidden');
+  ctx.el.badge.textContent = '0';
+}
+
+function playWidgetTone(ctx: RenderCtx, kind: 'message' | 'reminder'): void {
+  try {
+    if (!ctx.audio) primeAudio(ctx);
+    const ac = ctx.audio;
+    if (!ac) return;
+    if (ac.state === 'suspended') void ac.resume().catch(() => undefined);
+    const now = ac.currentTime;
+    const notes = kind === 'reminder'
+      ? [
+          { freq: 523.25, at: 0, dur: 0.32, gain: 0.12 },
+          { freq: 392.0, at: 0.42, dur: 0.42, gain: 0.1 },
+        ]
+      : [
+          { freq: 880, at: 0, dur: 0.14, gain: 0.32 },
+          { freq: 1174.66, at: 0.13, dur: 0.18, gain: 0.28 },
+        ];
+    for (const note of notes) {
+      const osc = ac.createOscillator();
+      const gain = ac.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = note.freq;
+      gain.gain.setValueAtTime(0, now + note.at);
+      gain.gain.linearRampToValueAtTime(note.gain, now + note.at + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + note.at + note.dur);
+      osc.connect(gain);
+      gain.connect(ac.destination);
+      osc.start(now + note.at);
+      osc.stop(now + note.at + note.dur + 0.02);
+    }
+  } catch { /* audio blocked before user gesture — silent */ }
+}
+
+function maybeWidgetReminder(ctx: RenderCtx): void {
+  if (ctx.unread <= 0 || isActivelyViewing(ctx)) return;
+  if (!ctx.reminderAt) ctx.reminderAt = Date.now();
+  if (Date.now() - ctx.reminderAt >= WIDGET_REMINDER_MS) {
+    playWidgetTone(ctx, 'reminder');
+    ctx.reminderAt = Date.now();
+  }
+}
+
 // ── Reply polling: agent answers arrive here ──────────────────────────────
 
-let pollTimer: number | null = null;
-
 function startPolling(ctx: RenderCtx): void {
-  if (pollTimer !== null) return;
+  if (ctx.pollTimer !== null) return;
   const tick = async () => {
-    if (!ctx.visitorToken || ctx.destroyed) return;
+    if (ctx.destroyed) return;
+    if (ctx.root.host && !ctx.root.host.isConnected) {
+      ctx.destroyed = true;
+      if (ctx.pollTimer !== null) window.clearInterval(ctx.pollTimer);
+      ctx.pollTimer = null;
+      return;
+    }
+    if (!ctx.visitorToken) return;
     const state = await fetchConversationState(ctx.cfg, ctx.visitorToken);
     if (state === 'invalid') {
       // Token expired/revoked: reset to a fresh pre-chat (visitor identity
@@ -674,13 +811,19 @@ function startPolling(ctx: RenderCtx): void {
       if (ctx.opened) render(ctx);
       return;
     }
+    if (!ctx.destroyed) maybeWidgetReminder(ctx);
     if (!state || ctx.destroyed) return;
     // Defensive: a malformed poll payload must never throw inside the timer.
     const polled = state as Partial<typeof state>;
     if (!Array.isArray(polled.messages)) return;
     ctx.options = polled.options ?? ctx.options;
     ctx.el.videoBtn.classList.toggle('ccx-hidden', !polled.videoMeetingId);
-    mergePolledMessages(ctx, polled.messages);
+    const newAgentReplies = mergePolledMessages(ctx, polled.messages);
+    if (newAgentReplies > 0 && !isActivelyViewing(ctx)) {
+      playWidgetTone(ctx, 'message');
+      if (!ctx.reminderAt) ctx.reminderAt = Date.now();
+    }
+    if (isActivelyViewing(ctx) && ctx.unread > 0) markWidgetSeen(ctx);
     if (ctx.view === 'main') {
       // Agent resolved => show "resolved" state, but the visitor can type a
       // message to reopen (the server flips status back to open); if the
@@ -695,32 +838,49 @@ function startPolling(ctx: RenderCtx): void {
     if (ctx.view === 'main' && ctx.started) renderThread(ctx);
   };
   void tick();
-  pollTimer = window.setInterval(() => void tick(), 8000);
+  // Agent replies land in the widget within ~2s instead of waiting for the
+  // old 8s poll cadence.
+  ctx.pollTimer = window.setInterval(() => void tick(), 2000);
 }
 
-function mergePolledMessages(ctx: RenderCtx, incoming: Array<{ id: string; direction: 'in' | 'out'; body: string; at: string; system?: boolean; attachments?: Array<{ name?: string }> }>): void {
-  if (!Array.isArray(incoming)) return;
+function mergePolledMessages(ctx: RenderCtx, incoming: Array<{ id: string; direction: 'in' | 'out'; body: string; at: string; system?: boolean; attachments?: WidgetAttachment[] }>): number {
+  if (!Array.isArray(incoming)) return 0;
+  const viewing = isActivelyViewing(ctx);
+  let newAgentReplies = 0;
   for (const m of incoming) {
-    if (ctx.seenIds.has(m.id) || m.system) continue;
+    if (m.system) continue;
+    if (ctx.seenIds.has(m.id)) {
+      // A poll after an attachment storage update can carry attachments for a
+      // message we already rendered — attach them without duplicating.
+      if (Array.isArray(m.attachments) && m.attachments.length > 0) {
+        const existing = ctx.messages.find((v) => v.id === m.id);
+        if (existing && !(existing.attachments?.length)) existing.attachments = m.attachments;
+      }
+      continue;
+    }
     ctx.seenIds.add(m.id);
+    const attachments = Array.isArray(m.attachments) ? m.attachments : undefined;
     if (m.direction === 'out') {
       // Own message echoed back: link the optimistic bubble instead of duplicating.
       const local = ctx.messages.find((v) => v.id.startsWith('local-') && v.body === m.body);
       if (local) {
         local.id = m.id;
+        if (attachments?.length) local.attachments = attachments;
         continue;
       }
-      ctx.messages.push({ id: m.id, direction: 'out', body: m.body, queued: false, at: m.at });
+      ctx.messages.push({ id: m.id, direction: 'out', body: m.body, queued: false, at: m.at, ...(attachments?.length ? { attachments } : {}) });
     } else {
-      const body = m.body || (m.attachments ?? []).map((a) => `📎 ${a.name ?? 'attachment'}`).join('\n');
-      ctx.messages.push({ id: m.id, direction: 'in', body, queued: false, at: m.at });
-      if (!ctx.opened) {
+      const body = m.body || (attachments ?? []).map((a) => `📎 ${a.name ?? 'attachment'}`).join('\n');
+      ctx.messages.push({ id: m.id, direction: 'in', body, queued: false, at: m.at, ...(attachments?.length ? { attachments } : {}) });
+      if (!viewing) {
         ctx.unread += 1;
+        newAgentReplies += 1;
         ctx.el.badge.textContent = String(ctx.unread);
         ctx.el.badge.classList.remove('ccx-hidden');
       }
     }
   }
+  return newAgentReplies;
 }
 
 // ── Help articles (knowledge base in-widget) ──────────────────────────────
@@ -833,9 +993,14 @@ function renderEmailView(ctx: RenderCtx): void {
         ctx.ended = true;
         ctx.view = 'ended';
         persistSession(ctx);
-        renderEndedView(ctx, res.emailSent
-          ? `We’ll continue by email at ${email} — a confirmation is on its way there.`
-          : `We’ll continue by email at ${email}. Our team has your address and the chat summary.`);
+        renderEndedView(
+          ctx,
+          res.emailSent
+            ? (res.emailTicketCreated
+              ? `We emailed the full conversation to ${email} and opened an email ticket — reply to that email to continue.`
+              : `We emailed the full conversation to ${email} — reply to that email to continue.`)
+            : `We saved your email (${email}) for the team to continue the conversation by email.`,
+        );
       } catch (err) {
         renderFormError(ctx, err instanceof Error ? err.message : 'Could not transfer to email');
       }
@@ -870,6 +1035,7 @@ function renderEndedView(ctx: RenderCtx, message: string): void {
     ctx.messages = [];
     ctx.seenIds.clear();
     ctx.unread = 0;
+    ctx.reminderAt = 0;
     ctx.ended = false;
     ctx.visitorToken = null;
     ctx.conversationId = null;

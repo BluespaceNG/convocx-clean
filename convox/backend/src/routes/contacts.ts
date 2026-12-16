@@ -37,6 +37,8 @@ const contactPatchSchema = z.object({
       twitter: z.string().max(255).optional(),
       linkedin: z.string().max(255).optional(),
       github: z.string().max(255).optional(),
+      instagram: z.string().max(255).optional(),
+      website: z.string().max(500).optional(),
     })
     .optional(),
 });
@@ -173,6 +175,8 @@ contactsRouter.get('/for-conversation/:id', async (req: AuthenticatedRequest, re
         `SELECT ci.channel_id, ci.source_id, ci.provider, ch.name AS channel_name, ch.platform AS channel_platform,
                 (SELECT c.participant_data->>'username' FROM conversations c
                  WHERE c.account_id = $2 AND c.channel_id = ci.channel_id
+                   AND c.participant_data ? 'username'
+                   AND (c.participant_data->>'providerId' = ci.source_id OR c.external_id LIKE '%:' || ci.source_id)
                  ORDER BY c.last_message_at DESC NULLS LAST LIMIT 1) AS handle
          FROM contact_identities ci LEFT JOIN channels ch ON ch.id = ci.channel_id
          WHERE ci.contact_id = $1 ORDER BY ch.name NULLS LAST`,
