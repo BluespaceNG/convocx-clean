@@ -11,6 +11,7 @@ import {
   normalizeStoreUrl,
   buildWooAuthorizeUrl,
   buildSlackAuthorizeUrl,
+  buildStripeConnectAuthorizeUrl,
   buildWordpressAuthorizeUrl,
   buildZohoAuthorizeUrl,
   verifyStripeSignature,
@@ -202,5 +203,16 @@ describe('extractCustomer (Stripe)', () => {
     });
     expect(c.email).toBe('buyer@example.com');
     expect(c.name).toBe('Probe Buyer');
+  });
+});
+
+describe('buildStripeConnectAuthorizeUrl', () => {
+  it('builds the Stripe Connect OAuth URL with read_only scope', () => {
+    const u = new URL(buildStripeConnectAuthorizeUrl('ca_123', 'https://h/api/integrations/stripe/callback', 'STATE'));
+    expect(u.host).toBe('connect.stripe.com');
+    expect(u.pathname).toBe('/oauth/authorize');
+    expect(u.searchParams.get('client_id')).toBe('ca_123');
+    expect(u.searchParams.get('scope')).toBe('read_only');
+    expect(u.searchParams.get('response_type')).toBe('code');
   });
 });

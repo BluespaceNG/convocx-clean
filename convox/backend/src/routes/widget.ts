@@ -27,7 +27,7 @@ import {
   type VisitorTokenPayload,
 } from '../services/widget';
 import { scanAttachment } from '../services/attachmentScanner';
-import { realtimeKitConfigured, getRealtimeKitConfig, addRealtimeKitParticipant } from '../services/realtimeKit';
+import { realtimeKitConfigured, loadRealtimeKitConfig, addRealtimeKitParticipant } from '../services/realtimeKit';
 import { storeAttachmentBestEffort } from '../services/objectStore';
 import { lookupIpGeo } from '../services/geoIp';
 import { getCsatConfig } from '../services/csat';
@@ -559,11 +559,12 @@ widgetRouter.post('/join-video', async (req: Request, res: Response) => {
     res.status(401).json({ error: 'Invalid or missing visitor token' });
     return;
   }
-  if (!realtimeKitConfigured()) {
+  const pg = req.app.locals.pg as Pool;
+  const rkCfg = await loadRealtimeKitConfig(pg);
+  if (!realtimeKitConfigured(rkCfg)) {
     res.status(503).json({ error: 'Video calls are not configured on this server yet.', code: 'REALTIMEKIT_NOT_CONFIGURED' });
     return;
   }
-  const pg = req.app.locals.pg as Pool;
   try {
     const state = await getWidgetConversationState(pg, payload);
     if (!state?.videoMeetingId) {
@@ -579,12 +580,11 @@ widgetRouter.post('/join-video', async (req: Request, res: Response) => {
       [payload.cid],
     );
     const name = String(rows[0]?.participant_data?.name ?? 'Visitor').slice(0, 120);
-    const cfg = getRealtimeKitConfig();
     const participant = await addRealtimeKitParticipant(state.videoMeetingId, {
       customParticipantId: `visitor-${payload.cid}`,
       name,
-      presetName: cfg.presetParticipant,
-    });
+      presetName: rkCfg.presetParticipant,
+    }, rkCfg);
     res.json({ meetingId: state.videoMeetingId, authToken: participant.authToken });
   } catch (err) {
     logger.error({ err }, 'Widget join-video failed');

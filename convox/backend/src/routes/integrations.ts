@@ -36,10 +36,11 @@ import {
   buildWordpressAuthorizeUrl,
   buildZohoAuthorizeUrl,
   zohoAccountsUrl,
+  buildStripeConnectAuthorizeUrl,
 } from '../services/integrations';
 import { parseServiceAccountJson, exchangeServiceAccountToken, detectDialogflowIntent } from '../services/dialogflow';
 import { translateText } from '../services/googleTranslate';
-import { realtimeKitConfigured } from '../services/realtimeKit';
+import { realtimeKitConfiguredAsync } from '../services/realtimeKit';
 
 /**
  * Host for OAuth redirect URIs and post-auth redirects: validated against
@@ -133,7 +134,7 @@ integrationsRouter.use(((req: AuthenticatedRequest, res: Response, next: () => v
 integrationsRouter.get('/', async (req: AuthenticatedRequest, res: Response) => {
   const pg = req.app.locals.pg as Pool;
   try {
-    const [{ rows }, shopifyCfg, slackCfg, wpCfg, zohoCfg, translateCfg] = await Promise.all([
+    const [{ rows }, shopifyCfg, slackCfg, wpCfg, zohoCfg, translateCfg, stripeCfg, openaiCfg] = await Promise.all([
       pg.query<ConnectionRow>(
         'SELECT * FROM workspace_integrations WHERE account_id = $1 ORDER BY provider',
         [req.auth!.accountId],
@@ -143,6 +144,8 @@ integrationsRouter.get('/', async (req: AuthenticatedRequest, res: Response) => 
       getPlatformIntegrationConfig(pg, 'wordpress'),
       getPlatformIntegrationConfig(pg, 'zoho-crm'),
       getPlatformIntegrationConfig(pg, 'google-translate'),
+      getPlatformIntegrationConfig(pg, 'stripe'),
+      getPlatformIntegrationConfig(pg, 'openai'),
     ]);
     const limits = await getPlanLimits(pg, req.auth!.plan.tier, req.auth!.accountId);
     res.json({
@@ -154,7 +157,9 @@ integrationsRouter.get('/', async (req: AuthenticatedRequest, res: Response) => 
         wordpress: platformOauthConfigured(wpCfg),
         zoho: platformOauthConfigured(zohoCfg),
         googleTranslate: Boolean((translateCfg as { apiKey?: string }).apiKey),
-        realtimekit: realtimeKitConfigured(),
+        openai: Boolean((openaiCfg as { apiKey?: string }).apiKey),
+        stripe: platformOauthConfigured(stripeCfg),
+        realtimekit: await realtimeKitConfiguredAsync(pg),
       },
       planHasIntegrations: hasPlanFeature(limits, 'integrations'),
     });
@@ -204,14 +209,14 @@ integrationsRouter.post('/:provider/connect', async (req: AuthenticatedRequest, 
   }
   if (!adminGate(req, res)) return;
   if (!(await planAllowsIntegrations(req, res))) return;
-  if (['slack', 'wordpress', 'zoho-crm'].includes(provider)) {
+  if (['slack', 'wordpress', 'zoho-crm', 'shopify'].includes(provider)) {
     res.status(422).json({
-      error: `${provider} connects with one-click OAuth — use its Connect with one-click button.`,
+      error: `${provider} connects with one-click OAuth — use its Connect with one-click button (a super admin registers the platform app in Services).`,
       code: 'USE_ONE_CLICK',
     });
     return;
   }
-  if (provider === 'realtimekit' && !realtimeKitConfigured()) {
+  if (provider === 'realtimekit' && !(await realtimeKitConfiguredAsync(req.app.locals.pg as Pool))) {
     res.status(503).json({
       error: 'Video calls are not configured on this server yet (Cloudflare RealtimeKit platform credentials missing).',
       code: 'REALTIMEKIT_NOT_CONFIGURED',
@@ -221,7 +226,15 @@ integrationsRouter.post('/:provider/connect', async (req: AuthenticatedRequest, 
   const pg = req.app.locals.pg as Pool;
   const body = (req.body ?? {}) as { credentials?: Record<string, unknown>; config?: Record<string, unknown> };
   const credentials = body.credentials ?? {};
-  const validationError = validateCredentials(provider, credentials);
+  // OpenAI accepts no workspace key when the super admin configured the
+  // platform fallback key (Services → Platform OAuth apps) — just Enable.
+  let validationError: string | null = null;
+  if (provider === 'openai' && !String(credentials.apiKey ?? '').trim()) {
+    const plat = await getPlatformIntegrationConfig(pg, 'openai');
+    if (!plat.apiKey) validationError = 'OpenAI API key is required (no platform key configured by admin)';
+  } else {
+    validationError = validateCredentials(provider, credentials);
+  }
   if (validationError) {
     res.status(422).json({ error: validationError });
     return;
@@ -639,6 +652,112 @@ integrationsRouter.post('/dialogflow/detect', async (req: AuthenticatedRequest, 
     res.json(result);
   } catch (err) {
     res.status(502).json({ error: err instanceof Error ? err.message : 'Dialogflow detect failed' });
+  }
+});
+
+// ── Stripe Connect OAuth ──────────────────────────────────────────────────
+// Super admin registers a Stripe Connect platform app (client id ca_... +
+// secret) in Services; workspaces one-click connect read-only and ConvoCX
+// auto-registers the webhook endpoint + stores its signing secret.
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+integrationsRouter.post('/stripe/authorize', async (req: AuthenticatedRequest, res: Response) => {
+  const host = integrationHost(req);
+  return oneClickAuthorize(req, res, 'stripe', (cfg, state) =>
+    buildStripeConnectAuthorizeUrl(cfg.oauthClientId, `https://${host}/api/integrations/stripe/callback`, state));
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+integrationsRouter.get('/stripe/callback', async (req: AuthenticatedRequest, res: Response) => {
+  const pg = req.app.locals.pg as Pool;
+  const host = integrationHost(req);
+  const finish = (suffix: string) => res.redirect(`https://${host}/#/integrations?${suffix}`);
+  try {
+    const { code, state, error } = req.query as Record<string, string | undefined>;
+    const parsed = state ? verifyOAuthState(state) : null;
+    if (error || !code || !parsed || parsed.provider !== 'stripe') { finish('stripe=error'); return; }
+    const cfg = await getPlatformIntegrationConfig(pg, 'stripe');
+    if (!platformOauthConfigured(cfg)) { finish('stripe=error'); return; }
+    const tokenRes = await fetch('https://connect.stripe.com/oauth/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        client_secret: cfg.oauthClientSecret!,
+        code,
+        grant_type: 'authorization_code',
+      }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    const tokenJson = (await tokenRes.json().catch(() => ({}))) as {
+      access_token?: string; refresh_token?: string; stripe_user_id?: string; scope?: string;
+      error_description?: string;
+    };
+    if (!tokenRes.ok || !tokenJson.access_token) {
+      logger.warn({ status: tokenRes.status, err: tokenJson.error_description }, 'Stripe OAuth token exchange failed');
+      finish('stripe=error');
+      return;
+    }
+    let conn = await upsertConnection(pg, {
+      accountId: parsed.accountId,
+      workspaceId: parsed.workspaceId,
+      provider: 'stripe',
+      credentials: {
+        accessToken: tokenJson.access_token,
+        refreshToken: tokenJson.refresh_token ?? '',
+        stripeUserId: tokenJson.stripe_user_id ?? '',
+      },
+      config: { stripeUserId: tokenJson.stripe_user_id ?? '', scope: tokenJson.scope ?? '' },
+      userId: parsed.userId,
+    });
+    // Auto-register the workspace webhook endpoint with the new token and
+    // store the returned whsec_ signing secret — zero manual setup.
+    try {
+      const webhookUrl = webhookUrlFor(req, 'stripe', conn.webhook_token);
+      const form = new URLSearchParams();
+      form.append('url', webhookUrl);
+      form.append('description', 'ConvoCX workspace');
+      for (const ev of [
+        'checkout.session.completed', 'payment_intent.succeeded', 'charge.succeeded', 'charge.refunded',
+        'invoice.paid', 'invoice.payment_failed', 'customer.subscription.created',
+        'customer.subscription.updated', 'customer.subscription.deleted',
+      ]) form.append('enabled_events[]', ev);
+      const whRes = await fetch('https://api.stripe.com/v1/webhook_endpoints', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${tokenJson.access_token}`, 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: form,
+        signal: AbortSignal.timeout(20_000),
+      });
+      const whJson = (await whRes.json().catch(() => ({}))) as { id?: string; secret?: string; error?: { message?: string } };
+      if (whRes.ok && whJson.id && whJson.secret) {
+        conn = await upsertConnection(pg, {
+          accountId: parsed.accountId,
+          workspaceId: parsed.workspaceId,
+          provider: 'stripe',
+          credentials: {
+            accessToken: tokenJson.access_token,
+            refreshToken: tokenJson.refresh_token ?? '',
+            stripeUserId: tokenJson.stripe_user_id ?? '',
+            signingSecret: whJson.secret,
+          },
+          config: {
+            stripeUserId: tokenJson.stripe_user_id ?? '',
+            scope: tokenJson.scope ?? '',
+            webhookEndpointId: whJson.id,
+            webhookRegistered: true,
+          },
+          userId: parsed.userId,
+        });
+      } else {
+        logger.warn({ status: whRes.status, err: whJson.error?.message }, 'Stripe auto webhook registration failed; URL remains available');
+      }
+    } catch (err) {
+      logger.warn({ err }, 'Stripe auto webhook registration failed');
+    }
+    void conn;
+    finish('stripe=connected');
+  } catch (err) {
+    logger.error({ err }, 'Stripe OAuth callback failed');
+    finish('stripe=error');
   }
 });
 

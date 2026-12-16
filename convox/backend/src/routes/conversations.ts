@@ -13,7 +13,7 @@ import { sendWhatsAppReply } from '../services/whatsappIngest';
 import { sendWhatsAppReaction } from '../services/whatsapp';
 import { storeAttachmentBestEffort } from '../services/objectStore';
 import { scanAttachment } from '../services/attachmentScanner';
-import { realtimeKitConfigured, getRealtimeKitConfig, createRealtimeKitMeeting, addRealtimeKitParticipant } from '../services/realtimeKit';
+import { realtimeKitConfigured, loadRealtimeKitConfig, createRealtimeKitMeeting, addRealtimeKitParticipant } from '../services/realtimeKit';
 import { getStorageUsedBytes } from '../services/storageUsage';
 import { getPlanLimits } from '../services/planLimits';
 import { sendInstagramMessage, sendMessengerMessage, sendMetaAttachment, sendMetaReaction } from '../services/metaGraph';
@@ -811,9 +811,10 @@ conversationsRouter.post('/:id/widget-options', async (req: AuthenticatedRequest
 // visitor's screen-share option, and returns the agent's participant token.
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 conversationsRouter.post('/:id/video', async (req: AuthenticatedRequest, res: Response) => {
-  if (!realtimeKitConfigured()) {
+  const rkCfg = await loadRealtimeKitConfig(req.app.locals.pg as Pool);
+  if (!realtimeKitConfigured(rkCfg)) {
     res.status(503).json({
-      error: 'Video calls are not configured on this server yet (Cloudflare RealtimeKit app credentials missing). Screen sharing via RealtimeKit requires CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_API_TOKEN / REALTIMEKIT_APP_ID.',
+      error: 'Video calls are not configured on this platform yet — a super admin sets Cloudflare RealtimeKit Account ID, API token and App ID under Services → Platform OAuth apps (or env vars).',
       code: 'REALTIMEKIT_NOT_CONFIGURED',
     });
     return;
@@ -841,7 +842,7 @@ conversationsRouter.post('/:id/video', async (req: AuthenticatedRequest, res: Re
     const meta = (convo.metadata ?? {}) as { videoMeeting?: { meetingId?: string }; widgetOptions?: Record<string, unknown> };
     let meetingId = meta.videoMeeting?.meetingId;
     if (!meetingId) {
-      meetingId = await createRealtimeKitMeeting(convo.subject ? `ConvoCX support — ${convo.subject}` : 'ConvoCX support call');
+      meetingId = await createRealtimeKitMeeting(convo.subject ? `ConvoCX support — ${convo.subject}` : 'ConvoCX support call', rkCfg);
       await pg.query(
         `UPDATE conversations
          SET metadata = COALESCE(metadata, '{}'::jsonb)
@@ -852,12 +853,11 @@ conversationsRouter.post('/:id/video', async (req: AuthenticatedRequest, res: Re
         [convo.id, meetingId],
       );
     }
-    const cfg = getRealtimeKitConfig();
     const participant = await addRealtimeKitParticipant(meetingId, {
       customParticipantId: `agent-${req.auth!.userId}`,
       name: req.auth!.userEmail || 'Support agent',
-      presetName: cfg.presetHost,
-    });
+      presetName: rkCfg.presetHost,
+    }, rkCfg);
     // System message so the customer (and transcript) see the call started.
     await pg.query(
       `INSERT INTO messages (conversation_id, direction, body, sender_data, metadata, workspace_id)

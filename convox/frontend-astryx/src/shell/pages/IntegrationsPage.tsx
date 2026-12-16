@@ -1,20 +1,17 @@
 /**
- * Integrations — per-workspace connections to business tools.
+ * Apps — workspace integrations with business tools.
  *
- * Channels = conversations in/out (WhatsApp, email, …). Integrations =
- * the workspace's OWN business apps (Shopify, WooCommerce, Paystack, …):
- * each workspace connects its own store/account (workspace admins only,
- * gated by the plan's `integrations` feature — Growth and above). Tokens
- * are stored server-side per workspace, encrypted, and order/payment
- * events land on the matching ConvoCX contact (matched by email/phone).
- *
- * One-click where the provider offers merchant OAuth: the PLATFORM app is
- * registered ONCE by a super admin (Services → Platform OAuth apps, stored
- * in platform_settings with env fallback); each workspace then connects with
- * one click and gets its own token. Providers without merchant OAuth
- * (Paystack/Flutterwave keys, self-hosted WooCommerce key pairs) use the
- * guided credential form — still per-workspace, and WooCommerce/Shopify
- * webhooks are registered automatically where their APIs allow it.
+ * Workspace users should never have to enter API keys/secrets where the
+ * provider supports OAuth. Super admins register each OAuth app ONCE in
+ * Services → Platform OAuth apps (platform_settings, env fallback); here
+ * workspace admins just click "Connect with <Provider>" and approve in the
+ * provider's own screen. Providers with no OAuth/delegated connect
+ * (Dialogflow service account, OpenAI when no platform key exists) or the
+ * webhook-only payment providers keep a minimal connect flow — optional
+ * signature secrets are tucked into an "Advanced (optional)" disclosure.
+ * One-click availability comes from the API (`platformOauth` flags);
+ * when the admin hasn't configured a provider yet we show a clear notice
+ * instead of asking the user for keys.
  */
 import { useCallback, useEffect, useState } from 'react';
 import {
@@ -29,14 +26,23 @@ import {
 import { api } from '../../inbox/api';
 import './pages.css';
 
+interface FieldDef {
+  key: string;
+  label: string;
+  type?: 'text' | 'password';
+  advanced?: boolean;
+}
+
 interface IntegrationDef {
   id: string;
   name: string;
   group: string;
   description: string;
-  fields: { key: string; label: string; type?: 'text' | 'password' }[];
+  fields: FieldDef[];
   recommended?: boolean;
-  oneClickNote?: string;
+  /** Provider needs a super-admin platform app/key (Services → Platform OAuth apps). */
+  adminKey?: string;
+  webhook?: boolean;
 }
 
 const INTEGRATIONS: IntegrationDef[] = [
@@ -44,104 +50,112 @@ const INTEGRATIONS: IntegrationDef[] = [
     id: 'woocommerce',
     name: 'WooCommerce',
     group: 'E-commerce',
-    description: 'Orders, refunds and customer updates from your WooCommerce store — events land on the matching ConvoCX contact. One-click connect approves ConvoCX inside your own WP admin and registers webhooks automatically — you never type or share an API key.',
+    description: 'Orders, refunds and customer updates from your WooCommerce store — matched to ConvoCX contacts. One-click: enter your store URL and approve ConvoCX inside your WP admin; WooCommerce sends a scoped key pair to us and we register webhooks — no keys to copy.',
     fields: [
-      { key: 'storeUrl', label: 'Store URL', type: 'text' },
-      { key: 'consumerKey', label: 'Consumer key', type: 'text' },
-      { key: 'consumerSecret', label: 'Consumer secret', type: 'password' },
+      { key: 'storeUrl', label: 'Store URL (https://your-shop.com)', type: 'text' },
+      { key: 'consumerKey', label: 'Manual fallback: Consumer key', type: 'text', advanced: true },
+      { key: 'consumerSecret', label: 'Manual fallback: Consumer secret', type: 'password', advanced: true },
     ],
     recommended: true,
-    oneClickNote: 'One-click: enter your store URL and approve ConvoCX on the WooCommerce authorization screen in your WP admin. WooCommerce generates a scoped key pair for ConvoCX and sends it straight to us — no copy/pasting keys. The manual key fields below are only a fallback.',
+    webhook: true,
   },
   {
     id: 'shopify',
     name: 'Shopify',
     group: 'E-commerce',
-    description: 'Order events and customer data from your Shopify store, matched to contacts by email/phone.',
-    fields: [
-      { key: 'storeDomain', label: 'Store domain (xxx.myshopify.com)', type: 'text' },
-      { key: 'accessToken', label: 'Admin API access token (manual fallback)', type: 'password' },
-    ],
-    oneClickNote: 'With one-click connect, Shopify asks your store owner to approve ConvoCX — no tokens to copy. We register order webhooks automatically.',
+    description: 'Order events and customer data from your Shopify store. One-click connect: approve ConvoCX in Shopify and order webhooks are registered automatically.',
+    fields: [{ key: 'storeDomain', label: 'Store domain (your-shop.myshopify.com)', type: 'text' }],
+    adminKey: 'shopify',
+    webhook: true,
   },
   {
     id: 'paystack',
     name: 'Paystack',
     group: 'Payments',
-    description: 'Payment success, failure and refund events from your Paystack account. No keys needed: click Connect, then in the NEW Paystack dashboard go to Developers → API configuration and paste the webhook URL below — separately for Test mode and Live mode (they have separate URL fields). For signature verification, generate a Webhook signing secret (whsec_…) under Developers → API configuration → Webhook signing secrets and paste it here; the legacy secret key also still works.',
+    description: 'Payment success, failure and refund events from your Paystack account. Click Connect (no keys needed), then paste the webhook URL below into the Paystack dashboard → Developers → API configuration — separately for Test and Live mode. Signature verification is optional in Advanced.',
     fields: [
-      { key: 'signingSecret', label: 'Webhook signing secret (whsec_… — recommended, optional)', type: 'password' },
-      { key: 'secretKey', label: 'Secret key (legacy verification, optional)', type: 'password' },
+      { key: 'signingSecret', label: 'Webhook signing secret (whsec_…, optional)', type: 'password', advanced: true },
+      { key: 'secretKey', label: 'Secret key (legacy verification, optional)', type: 'password', advanced: true },
     ],
     recommended: true,
+    webhook: true,
   },
   {
     id: 'flutterwave',
     name: 'Flutterwave',
     group: 'Payments',
-    description: 'Transaction events from Flutterwave across cards, bank transfer and USSD. No keys needed: click Connect, then paste the webhook URL below into Flutterwave (Settings → Webhooks). The secret hash is optional.',
-    fields: [{ key: 'secretHash', label: 'Secret hash (optional — signature verification only)', type: 'password' }],
+    description: 'Transaction events from Flutterwave across cards, bank transfer and USSD. Click Connect (no keys needed), then paste the webhook URL into Flutterwave → Settings → Webhooks.',
+    fields: [{ key: 'secretHash', label: 'Secret hash (optional verification)', type: 'password', advanced: true }],
     recommended: true,
+    webhook: true,
   },
   {
     id: 'monnify',
     name: 'Monnify',
     group: 'Payments',
-    description: 'Bank transfer and reserve-account events from Monnify.',
+    description: 'Bank transfer and reserve-account events from Monnify. Click Connect, then paste the webhook URL into Monnify.',
     fields: [
-      { key: 'apiKey', label: 'API key (optional — only needed to query Monnify later)', type: 'text' },
-      { key: 'contractCode', label: 'Contract code (optional)', type: 'text' },
+      { key: 'apiKey', label: 'API key (optional)', type: 'text', advanced: true },
+      { key: 'contractCode', label: 'Contract code (optional)', type: 'text', advanced: true },
     ],
-  },
-  {
-    id: 'slack',
-    name: 'Slack',
-    group: 'Communication',
-    description: 'Post new-conversation notifications and alerts into your Slack channel. One-click connect — your team approves ConvoCX in Slack, no tokens to copy.',
-    fields: [],
-    recommended: true,
-  },
-  {
-    id: 'wordpress',
-    name: 'WordPress',
-    group: 'Communication',
-    description: 'Connect your WordPress site via WordPress.com (Jetpack sites): ConvoCX verifies the site you own and links it to this workspace. Add the chat widget with our embed snippet on any site.',
-    fields: [],
-  },
-  {
-    id: 'realtimekit',
-    name: 'Cloudflare RealtimeKit',
-    group: 'Communication',
-    description: 'Audio/video calls with screen sharing from the inbox (agent starts calls in website-chat threads). Enabled by platform configuration — connect here to switch it on for this workspace.',
-    fields: [],
+    webhook: true,
   },
   {
     id: 'stripe',
     name: 'Stripe',
     group: 'Payments',
-    description: 'Payment, subscription and invoice events from Stripe. No keys needed: click Connect, then add the webhook URL below in Stripe (Developers → Webhooks → Add destination). The whsec_ signing secret is optional, for signature verification.',
-    fields: [{ key: 'signingSecret', label: 'Webhook signing secret (whsec_…, optional)', type: 'password' }],
+    description: 'Payment, subscription and invoice events. One-click connects your Stripe account (read-only) and automatically registers the webhook — zero setup. If your admin hasn’t enabled Stripe one-click yet, you can still connect webhook-only with the URL below.',
+    fields: [{ key: 'signingSecret', label: 'Webhook signing secret (whsec_…, optional for webhook-only)', type: 'password', advanced: true }],
     recommended: true,
+    adminKey: 'stripe',
+    webhook: true,
+  },
+  {
+    id: 'slack',
+    name: 'Slack',
+    group: 'Communication',
+    description: 'Post new-conversation notifications into your Slack channel. One-click — your team approves ConvoCX in Slack; nothing to copy.',
+    fields: [],
+    recommended: true,
+    adminKey: 'slack',
+  },
+  {
+    id: 'wordpress',
+    name: 'WordPress',
+    group: 'Communication',
+    description: 'Connect your WordPress site via WordPress.com (Jetpack sites): approve access once and your site is linked. Add the chat widget with our embed snippet on any site.',
+    fields: [],
+    adminKey: 'wordpress',
+  },
+  {
+    id: 'realtimekit',
+    name: 'Cloudflare RealtimeKit',
+    group: 'Communication',
+    description: 'Audio/video calls with screen sharing from the inbox (agent starts calls in website-chat threads). Enabled for this workspace once your admin has configured RealtimeKit in Services.',
+    fields: [],
+    adminKey: 'realtimekit',
   },
   {
     id: 'openai',
     name: 'OpenAI',
     group: 'AI & Translation',
-    description: 'Use your own OpenAI key for AI reply assistance in this workspace. Stored encrypted, write-only; test the connection any time.',
+    description: 'AI reply assistance in this workspace. When your admin has configured the platform OpenAI key you just enable it — no key needed. Otherwise your own key is required (OpenAI has no OAuth for this).',
     fields: [{ key: 'apiKey', label: 'OpenAI API key', type: 'password' }],
+    adminKey: 'openai',
   },
   {
     id: 'google-translate',
     name: 'Google Translate',
     group: 'AI & Translation',
-    description: 'Translate messages between your language and your customers’ — agents and customers each write in their own language. Enabled by the platform translation key; pick your default target language.',
+    description: 'Translate messages between your language and your customers’ — set the default target language and enable. Uses the platform translation key configured by your admin.',
     fields: [{ key: 'targetLanguage', label: 'Default target language (e.g. en, yo, ig, ha)', type: 'text' }],
+    adminKey: 'googleTranslate',
   },
   {
     id: 'dialogflow',
     name: 'Dialogflow',
     group: 'AI & Translation',
-    description: 'Google Dialogflow: route widget questions to your Dialogflow agent (detectIntent) so common queries are answered automatically before an agent picks up.',
+    description: 'Google Dialogflow: route widget questions to your Dialogflow agent. Dialogflow has no one-click OAuth for this — connect with your own agent’s service account (per workspace).',
     fields: [
       { key: 'projectId', label: 'Dialogflow project ID', type: 'text' },
       { key: 'serviceAccountJson', label: 'Service account JSON (one-line paste)', type: 'password' },
@@ -152,20 +166,23 @@ const INTEGRATIONS: IntegrationDef[] = [
     id: 'zoho-crm',
     name: 'Zoho CRM',
     group: 'CRM',
-    description: 'Sync customer context with Zoho CRM (read access). One-click connect via Zoho OAuth — sign in to Zoho and approve; tokens refresh automatically.',
-    fields: [{ key: 'dataCenter', label: 'Zoho data centre (com = US, eu, in, au, jp, ca)', type: 'text' }],
+    description: 'Sync customer context with Zoho CRM (read access). One-click — sign in to Zoho and approve; tokens refresh automatically.',
+    fields: [{ key: 'dataCenter', label: 'Zoho region (com = US, eu, in, au…; defaults to US)', type: 'text', advanced: true }],
+    adminKey: 'zoho',
   },
   {
     id: 'custom',
     name: 'Custom webhook',
     group: 'Custom',
-    description: 'Bring any tool: point its webhook at the URL below and the payloads land in this workspace’s deliveries log, matched to contacts when they carry an email/phone.',
-    fields: [{ key: 'secret', label: 'Shared secret (optional)', type: 'password' }],
+    description: 'Bring any tool: point its webhook at the URL below and payloads land in this workspace’s deliveries log, matched to contacts when they carry an email/phone.',
+    fields: [{ key: 'secret', label: 'Shared secret (optional)', type: 'password', advanced: true }],
     recommended: true,
+    webhook: true,
   },
 ];
 
 const GROUPS = ['E-commerce', 'Payments', 'Communication', 'AI & Translation', 'CRM', 'Custom'];
+const OAUTH_ONLY = new Set(['slack', 'wordpress', 'zoho-crm', 'shopify']);
 
 interface Connection {
   id: string;
@@ -185,13 +202,15 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
   const toast = useToast();
   const [connections, setConnections] = useState<Connection[]>([]);
   const [planHas, setPlanHas] = useState(true);
-  const [shopifyOneClick, setShopifyOneClick] = useState(false);
+  const [platformOauth, setPlatformOauth] = useState<Record<string, boolean>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<IntegrationDef | null>(null);
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [events, setEvents] = useState<Array<{ id: string; created_at: string; payload: string | null; event_type?: string | null; contact_id?: string | null }>>([]);
   const [saving, setSaving] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [webhookOnly, setWebhookOnly] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -200,7 +219,7 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
       const data = await api.listIntegrations();
       setConnections(data.connections ?? []);
       setPlanHas(data.planHasIntegrations !== false);
-      setShopifyOneClick(data.platformOauth?.shopify === true);
+      setPlatformOauth((data.platformOauth as Record<string, boolean> | undefined) ?? {});
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to load integrations');
     } finally {
@@ -210,21 +229,14 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
 
   useEffect(() => {
     void load();
-    // Shopify/WooCommerce one-click callbacks land back here flagged.
-    if (/shopify=connected/.test(window.location.hash)) {
-      toast({ body: 'Shopify connected to this workspace' });
+    // One-click callbacks land back here flagged (?provider=connected|error).
+    const connected = /([a-z-]+)=connected/.exec(window.location.hash);
+    if (connected) {
+      const label = INTEGRATIONS.find((i) => i.id === connected[1])?.name ?? connected[1];
+      toast({ body: `${label} connected to this workspace` });
       window.history.replaceState(null, '', '#/integrations');
-    } else if (/woocommerce=connected/.test(window.location.hash)) {
-      toast({ body: 'WooCommerce connected to this workspace' });
-      window.history.replaceState(null, '', '#/integrations');
-    } else if (/slack=connected/.test(window.location.hash)) {
-      toast({ body: 'Slack connected to this workspace' });
-      window.history.replaceState(null, '', '#/integrations');
-    } else if (/wordpress=connected/.test(window.location.hash)) {
-      toast({ body: 'WordPress site connected to this workspace' });
-      window.history.replaceState(null, '', '#/integrations');
-    } else if (/zoho=connected/.test(window.location.hash)) {
-      toast({ body: 'Zoho CRM connected to this workspace' });
+    } else if (/([a-z-]+)=error/.test(window.location.hash)) {
+      toast({ body: 'Connect did not complete — please try again (or ask your admin to check the app setup in Services).', type: 'error' });
       window.history.replaceState(null, '', '#/integrations');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -240,6 +252,8 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
       next[f.key] = f.type === 'password' ? '' : String(conn?.config?.[f.key] ?? '');
     }
     setDraft(next);
+    setAdvancedOpen(false);
+    setWebhookOnly(false);
     setEvents([]);
     try {
       const { events: rows } = await api.integrationEvents(def.id);
@@ -354,6 +368,64 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
     return conn?.webhookUrl ?? `${window.location.origin}/api/webhooks/integrations/${def.id}/<your-workspace-token after connecting>`;
   };
 
+  // ── Dialog behaviour derived from provider + admin platform config ──────
+  const sel = selected;
+  const conn = sel ? connectionOf(sel.id) : undefined;
+  const adminReady = (def: IntegrationDef): boolean => !def.adminKey || platformOauth[def.adminKey] === true;
+
+  const needsAdmin = (def: IntegrationDef): boolean => {
+    if (!def.adminKey) return false;
+    // Stripe stays usable without admin OAuth (webhook-only); OpenAI falls back to own key.
+    if (def.id === 'stripe' || def.id === 'openai') return false;
+    return !adminReady(def);
+  };
+
+  const effectiveFields = (def: IntegrationDef): FieldDef[] => {
+    if (def.id === 'openai' && platformOauth.openai === true) return [];
+    return def.fields;
+  };
+
+  const primaryFields = sel ? effectiveFields(sel).filter((f) => !f.advanced) : [];
+  const advancedFields = sel ? effectiveFields(sel).filter((f) => f.advanced) : [];
+  const showAdvanced = advancedFields.length > 0 && !(sel?.id === 'stripe' && platformOauth.stripe === true && !webhookOnly);
+
+  const showOneClick = sel && (
+    (sel.id === 'slack' || sel.id === 'wordpress' || sel.id === 'zoho-crm' || sel.id === 'shopify') ||
+    (sel.id === 'stripe' && platformOauth.stripe === true && !webhookOnly)
+  );
+
+  const showGenericConnect = (() => {
+    if (!sel) return false;
+    if (needsAdmin(sel)) return false;
+    if (OAUTH_ONLY.has(sel.id)) return false;
+    if (sel.id === 'woocommerce') return advancedOpen;
+    if (sel.id === 'stripe') return platformOauth.stripe !== true || webhookOnly;
+    if (sel.id === 'google-translate') return platformOauth.googleTranslate === true;
+    if (sel.id === 'realtimekit') return platformOauth.realtimekit === true;
+    return true;
+  })();
+
+  const connectLabel = (def: IntegrationDef): string => {
+    if (conn) return 'Save';
+    if (def.id === 'realtimekit') return 'Enable video calls';
+    if (def.id === 'openai' && platformOauth.openai === true) return 'Enable OpenAI';
+    if (def.id === 'google-translate') return 'Enable translation';
+    if (def.id === 'stripe') return 'Connect webhook-only';
+    return 'Connect';
+  };
+
+  const renderField = (f: FieldDef) => (
+    <TextInput
+      key={f.key}
+      label={f.label}
+      type={f.type === 'password' ? 'password' : 'text'}
+      autoComplete={f.type === 'password' ? 'new-password' : 'off'}
+      value={draft[f.key] ?? ''}
+      onChange={(v) => setDraft((prev) => ({ ...prev, [f.key]: v }))}
+      data-testid={`integrations-field-${f.key}`}
+    />
+  );
+
   return (
     <div className="ccx-templates ccx-page">
       <div className="ccx-page__header" data-testid="ccx-templates-page-header">
@@ -363,19 +435,20 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
         </div>
       </div>
     <p className="ccx-channels__cred-desc" style={{ maxWidth: 720 }}>
-      Integrations differ from Channels: channels move conversations (WhatsApp, email, …), integrations connect
-      this workspace’s own tools — Shopify, WooCommerce, Paystack … — so orders and payments land in this inbox
-      matched to the same contact records. Each workspace connects its own accounts; tokens never leave the workspace.
+      Apps connect this workspace’s own tools — Shopify, Slack, Stripe, Paystack … — so orders, payments and
+      conversations stay synced with the same contact records. Where a provider supports OAuth, your admin
+      sets the app up once in Services and you only approve access with one click here. No keys or secrets
+      needed unless a provider has no OAuth/delegated connect.
     </p>
 
     {!planHas && (
       <div className="ccx-channels__state" data-testid="integrations-plan-gate">
-        Integrations are included on Growth plans and above. Upgrade to connect Shopify, WooCommerce, Paystack and other apps to this workspace.
+        Apps are included on Growth plans and above. Upgrade to connect Shopify, WooCommerce, Paystack and other apps to this workspace.
       </div>
     )}
 
     {loading ? (
-      <div className="ccx-channels__state" data-testid="integrations-loading">Loading integrations…</div>
+      <div className="ccx-channels__state" data-testid="integrations-loading">Loading apps…</div>
     ) : error ? (
       <div className="ccx-channels__state ccx-channels__state--error" data-testid="integrations-error">
         {error}
@@ -389,7 +462,7 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
           </div>
           <div className="ccx-channels__grid" data-testid="integrations-grid">
             {INTEGRATIONS.filter((d) => d.group === group).map((def) => {
-              const conn = connectionOf(def.id);
+              const c = connectionOf(def.id);
               return (
                 <button
                   key={def.id}
@@ -406,8 +479,8 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
                   <span className="ccx-channels__name">{def.name}</span>
                   <span className="ccx-templates__body-preview">{def.description}</span>
                   <span className="ccx-integrations__status-row">
-                    <span className={`ccx-integrations__status${conn ? ' ccx-integrations__status--on' : ''}`} data-testid={`integrations-status-${def.id}`}>
-                      {conn ? 'Connected' : 'Not connected'}
+                    <span className={`ccx-integrations__status${c ? ' ccx-integrations__status--on' : ''}`} data-testid={`integrations-status-${def.id}`}>
+                      {c ? 'Connected' : 'Not connected'}
                     </span>
                     {def.recommended && <span className="ccx-integrations__rec">Recommended</span>}
                   </span>
@@ -421,68 +494,125 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
 
     <Dialog isOpen={selected != null} onOpenChange={(o) => !o && setSelected(null)} width={520}>
       <Layout
-        header={<DialogHeader title={selected?.name ?? ''} onOpenChange={() => setSelected(null)} />}
+        header={<DialogHeader title={sel?.name ?? ''} onOpenChange={() => setSelected(null)} />}
         content={
           <LayoutContent>
             <div className="ccx-templates__editor">
-              {selected?.description && <p className="ccx-channels__cred-desc">{selected.description}</p>}
-              {selected?.oneClickNote && <p className="ccx-channels__cred-desc">{selected.oneClickNote}</p>}
-              {selected && (
+              {sel?.description && <p className="ccx-channels__cred-desc">{sel.description}</p>}
+
+              {sel && needsAdmin(sel) && (
+                <div className="ccx-channels__state" data-testid={`integrations-needs-admin-${sel.id}`}>
+                  One-click {sel.name} isn’t enabled yet — a super admin needs to add the {sel.name} app in
+                  {' '}Services → Platform OAuth apps. No keys will be needed here once that’s done.
+                </div>
+              )}
+
+              {sel && sel.webhook && (
                 <div className="ccx-integrations__webhook" data-testid="integrations-webhook">
-                  <span className="ccx-templates__field-label">This workspace’s webhook endpoint — point the provider here</span>
+                  <span className="ccx-templates__field-label">
+                    {sel.id === 'shopify' || sel.id === 'woocommerce' ? 'This workspace’s webhook endpoint (registered automatically on connect)' : 'This workspace’s webhook endpoint — point the provider here'}
+                  </span>
                   <div className="ccx-integrations__webhook-row">
-                    <code>{webhookDisplay(selected)}</code>
-                    <Button label="Copy URL" variant="ghost" size="sm" onClick={() => void copy(webhookDisplay(selected))} />
+                    <code>{webhookDisplay(sel)}</code>
+                    <Button label="Copy URL" variant="ghost" size="sm" onClick={() => void copy(webhookDisplay(sel))} />
                   </div>
                 </div>
               )}
-              {selected?.id === 'woocommerce' && (
+
+              {primaryFields.map(renderField)}
+
+              {showOneClick && sel && (
+                <div className="ccx-channels__cred-actions" data-testid={`integrations-${sel.id}-oneclick`}>
+                  {sel.id === 'slack' && (
+                    <>
+                      <Button label="Connect with Slack (one-click)" variant="primary" size="sm" isDisabled={saving || !planHas} onClick={() => void oneClickConnect('slack')} data-testid="integrations-slack-connect" />
+                      {conn && (
+                        <Button label="Send test message" variant="ghost" size="sm" isDisabled={saving} onClick={() => void testConnection('slack')} data-testid="integrations-slack-test" />
+                      )}
+                    </>
+                  )}
+                  {sel.id === 'wordpress' && (
+                    <Button label="Connect WordPress site (one-click)" variant="primary" size="sm" isDisabled={saving || !planHas} onClick={() => void oneClickConnect('wordpress')} data-testid="integrations-wordpress-connect" />
+                  )}
+                  {sel.id === 'zoho-crm' && (
+                    <Button label="Connect with Zoho (one-click)" variant="primary" size="sm" isDisabled={saving || !planHas} onClick={() => void oneClickConnect('zoho-crm', { dataCenter: (draft.dataCenter || 'com').trim().toLowerCase() })} data-testid="integrations-zoho-connect" />
+                  )}
+                  {sel.id === 'shopify' && (
+                    <Button label="Connect with Shopify (one-click)" variant="primary" size="sm" isDisabled={saving || !planHas} onClick={() => void connectShopifyOneClick()} data-testid="integrations-shopify-connect" />
+                  )}
+                  {sel.id === 'stripe' && (
+                    <Button label="Connect with Stripe (one-click)" variant="primary" size="sm" isDisabled={saving || !planHas} onClick={() => void oneClickConnect('stripe')} data-testid="integrations-stripe-connect" />
+                  )}
+                </div>
+              )}
+
+              {sel?.id === 'woocommerce' && !needsAdmin(sel) && (
                 <div className="ccx-channels__cred-actions" data-testid="integrations-woo-oneclick">
                   <Button label="Connect with WooCommerce (one-click)" variant="primary" size="sm" isDisabled={saving || !planHas} onClick={() => void connectWooOneClick()} data-testid="integrations-woo-connect" />
                 </div>
               )}
-              {selected?.id === 'slack' && (
-                <div className="ccx-channels__cred-actions" data-testid="integrations-slack-oneclick">
-                  <Button label="Connect with Slack (one-click)" variant="primary" size="sm" isDisabled={saving || !planHas} onClick={() => void oneClickConnect('slack')} data-testid="integrations-slack-connect" />
-                  {connectionOf('slack') && (
-                    <Button label="Send test message" variant="ghost" size="sm" isDisabled={saving} onClick={() => void testConnection('slack')} data-testid="integrations-slack-test" />
-                  )}
-                </div>
+
+              {sel?.id === 'stripe' && platformOauth.stripe === true && !webhookOnly && (
+                <button
+                  type="button"
+                  className="ccx-help-link"
+                  data-testid="integrations-stripe-webhook-only-toggle"
+                  onClick={() => { setWebhookOnly(true); setAdvancedOpen(true); }}
+                  style={{ background: 'none', border: 'none', color: 'var(--color-primary-600)', cursor: 'pointer', padding: 0, marginTop: 8 }}
+                >
+                  Or connect webhook-only without linking a Stripe account
+                </button>
               )}
-              {selected?.id === 'wordpress' && (
-                <div className="ccx-channels__cred-actions" data-testid="integrations-wordpress-oneclick">
-                  <Button label="Connect WordPress site (one-click)" variant="primary" size="sm" isDisabled={saving || !planHas} onClick={() => void oneClickConnect('wordpress')} data-testid="integrations-wordpress-connect" />
-                </div>
+
+              {sel?.id === 'stripe' && platformOauth.stripe !== true && (
+                <p className="ccx-channels__cred-desc" data-testid="integrations-stripe-admin-hint">
+                  Stripe one-click isn’t enabled by your admin yet — you can still connect webhook-only without
+                  entering any keys, or ask your admin to configure Stripe in Services.
+                </p>
               )}
-              {selected?.id === 'zoho-crm' && (
-                <div className="ccx-channels__cred-actions" data-testid="integrations-zoho-oneclick">
-                  <Button label="Connect with Zoho (one-click)" variant="primary" size="sm" isDisabled={saving || !planHas} onClick={() => void oneClickConnect('zoho-crm', { dataCenter: (draft.dataCenter || 'com').trim().toLowerCase() })} data-testid="integrations-zoho-connect" />
-                </div>
+
+              {sel?.id === 'openai' && platformOauth.openai === true && (
+                <p className="ccx-channels__cred-desc" data-testid="integrations-openai-platform-key">
+                  Uses your admin’s platform OpenAI key — no key needed here. Just enable it.
+                </p>
               )}
-              {selected?.id === 'openai' && connectionOf('openai') && (
+              {sel?.id === 'openai' && conn && (
                 <div className="ccx-channels__cred-actions">
                   <Button label="Test connection" variant="ghost" size="sm" isDisabled={saving} onClick={() => void testConnection('openai')} data-testid="integrations-openai-test" />
                 </div>
               )}
-              {selected?.id === 'shopify' && shopifyOneClick && (
-                <div className="ccx-channels__cred-actions" data-testid="integrations-shopify-oneclick">
-                  <Button label="Connect with Shopify (one-click)" variant="primary" size="sm" isDisabled={saving || !planHas} onClick={() => void connectShopifyOneClick()} data-testid="integrations-shopify-connect" />
-                </div>
+
+              {sel?.id === 'dialogflow' && (
+                <p className="ccx-channels__cred-desc" data-testid="integrations-dialogflow-note">
+                  Dialogflow has no one-click OAuth for this — connect with your own Google service account for this workspace.
+                </p>
               )}
-              <p className="ccx-channels__cred-desc" data-testid="integrations-security-note">
-                Security: anything you paste here is encrypted at rest, write-only (never shown again or sent to the browser), scoped to this workspace only, and deleted when you disconnect. Where a provider offers it, prefer a restricted / read-only key.
-              </p>
-              {(selected?.fields ?? []).filter((f) => !(selected?.id === 'shopify' && shopifyOneClick && f.key === 'accessToken')).map((f) => (
-                <TextInput
-                  key={f.key}
-                  label={f.label}
-                  type={f.type === 'password' ? 'password' : 'text'}
-                  autoComplete={f.type === 'password' ? 'new-password' : 'off'}
-                  value={draft[f.key] ?? ''}
-                  onChange={(v) => setDraft((prev) => ({ ...prev, [f.key]: v }))}
-                  data-testid={`integrations-field-${f.key}`}
-                />
-              ))}
+
+              {showAdvanced && (
+                <details
+                  data-testid="integrations-advanced"
+                  open={advancedOpen}
+                  onToggle={(e) => setAdvancedOpen((e.currentTarget as HTMLDetailsElement).open)}
+                >
+                  <summary style={{ cursor: 'pointer', fontWeight: 600, fontSize: 13 }}>
+                    Advanced — optional verification / manual fallback
+                  </summary>
+                  {sel?.id === 'woocommerce' && (
+                    <p className="ccx-channels__cred-desc">
+                      Prefer one-click above. Only use these keys if your store blocks the authorization screen.
+                    </p>
+                  )}
+                  {advancedFields.map(renderField)}
+                </details>
+              )}
+
+              {(primaryFields.length > 0 || (showAdvanced && advancedFields.length > 0)) && (
+                <p className="ccx-channels__cred-desc" data-testid="integrations-security-note">
+                  Security: anything you paste here is encrypted at rest, write-only (never shown again or sent to the
+                  browser), scoped to this workspace only, and deleted when you disconnect.
+                </p>
+              )}
+
               {events.length > 0 && (
                 <div className="ccx-integrations__events" data-testid="integrations-events">
                   <span className="ccx-templates__field-label">Recent deliveries (this workspace)</span>
@@ -495,18 +625,13 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
                 </div>
               )}
                 <div className="ccx-channels__cred-actions">
-                  {connectionOf(selected?.id ?? '') ? (
+                  {conn ? (
                     <Button label="Disconnect" variant="ghost" onClick={() => void disconnect()} data-testid="integrations-disconnect" />
                   ) : null}
                   <Button label="Cancel" variant="ghost" onClick={() => setSelected(null)} />
-                  {!(
-                    selected && (
-                      ['slack', 'wordpress', 'zoho-crm'].includes(selected.id) ||
-                      (selected.id === 'shopify' && shopifyOneClick)
-                    )
-                  ) && (
+                  {showGenericConnect && sel && (
                     <Button
-                      label={connectionOf(selected?.id ?? '') ? 'Save' : selected?.id === 'realtimekit' ? 'Enable video calls' : 'Connect'}
+                      label={connectLabel(sel)}
                       variant="primary"
                       isDisabled={saving || !planHas}
                       onClick={() => void save()}

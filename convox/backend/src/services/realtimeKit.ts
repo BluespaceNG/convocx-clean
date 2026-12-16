@@ -14,6 +14,7 @@
  * Presets are defined in the RealtimeKit dashboard (or via Presets API) and
  * carry the media permissions (camera/mic/screenshare/chat) per role.
  */
+import type { Pool } from 'pg';
 import { logger } from '../config/logger';
 
 export interface RealtimeKitConfig {
@@ -34,9 +35,40 @@ export function getRealtimeKitConfig(): RealtimeKitConfig {
   };
 }
 
-export function realtimeKitConfigured(): boolean {
-  const c = getRealtimeKitConfig();
-  return Boolean(c.accountId && c.apiToken && c.appId);
+export function realtimeKitConfigured(cfg: RealtimeKitConfig = getRealtimeKitConfig()): boolean {
+  return Boolean(cfg.accountId && cfg.apiToken && cfg.appId);
+}
+
+/**
+ * Resolve config: Services UI settings (platform_settings
+ * `integration.realtimekit`) win; env vars are the ops fallback.
+ */
+export async function loadRealtimeKitConfig(pg: Pool): Promise<RealtimeKitConfig> {
+  const envCfg = getRealtimeKitConfig();
+  try {
+    const { rows } = await pg.query<{ value: unknown }>(
+      "SELECT value FROM platform_settings WHERE key = 'integration.realtimekit' LIMIT 1",
+    );
+    let raw: unknown = rows[0]?.value;
+    if (typeof raw === 'string') {
+      try { raw = JSON.parse(raw); } catch { raw = null; }
+    }
+    const rec = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+    const str = (v: unknown): string => (typeof v === 'string' && v.trim() ? v.trim() : '');
+    return {
+      accountId: str(rec.accountId) || envCfg.accountId,
+      apiToken: str(rec.apiToken) || envCfg.apiToken,
+      appId: str(rec.appId) || envCfg.appId,
+      presetHost: str(rec.presetHost) || envCfg.presetHost,
+      presetParticipant: str(rec.presetParticipant) || envCfg.presetParticipant,
+    };
+  } catch {
+    return envCfg;
+  }
+}
+
+export async function realtimeKitConfiguredAsync(pg: Pool): Promise<boolean> {
+  return realtimeKitConfigured(await loadRealtimeKitConfig(pg));
 }
 
 const CF_API = 'https://api.cloudflare.com/client/v4';
@@ -61,8 +93,10 @@ async function cfPost(cfg: RealtimeKitConfig, path: string, body: Record<string,
 }
 
 /** Create a meeting room; returns its meeting id. */
-export async function createRealtimeKitMeeting(title: string): Promise<string> {
-  const cfg = getRealtimeKitConfig();
+export async function createRealtimeKitMeeting(
+  title: string,
+  cfg: RealtimeKitConfig = getRealtimeKitConfig(),
+): Promise<string> {
   const meeting = await cfPost(cfg, '/meetings', { title: title.slice(0, 120) });
   logger.info({ meetingId: meeting.id }, 'RealtimeKit meeting created');
   return meeting.id;
@@ -72,8 +106,8 @@ export async function createRealtimeKitMeeting(title: string): Promise<string> {
 export async function addRealtimeKitParticipant(
   meetingId: string,
   opts: { customParticipantId: string; name: string; presetName: string },
+  cfg: RealtimeKitConfig = getRealtimeKitConfig(),
 ): Promise<{ participantId: string; authToken: string }> {
-  const cfg = getRealtimeKitConfig();
   const participant = await cfPost(cfg, `/meetings/${meetingId}/participants`, {
     custom_participant_id: opts.customParticipantId,
     preset_name: opts.presetName,

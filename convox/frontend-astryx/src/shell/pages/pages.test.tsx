@@ -940,6 +940,16 @@ describe('IntegrationsPage (per-workspace e-commerce / payments / custom webhook
     // No longer written into global platform settings.
     expect(patchedSettings).toBeNull();
   });
+
+  it('OAuth providers ask the admin to configure instead of showing key fields', async () => {
+    render(<Harness><IntegrationsPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('integrations-card-shopify')).toBeTruthy(), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('integrations-card-shopify'));
+    // platformOauth.shopify is false in the mock → honest admin notice, no token field.
+    expect(await screen.findByTestId('integrations-needs-admin-shopify')).toBeTruthy();
+    expect(screen.queryByTestId('integrations-field-accessToken')).toBeNull();
+    expect(screen.queryByTestId('integrations-save')).toBeNull();
+  });
 });
 
 describe('+ New conversation compose', () => {
