@@ -8,6 +8,7 @@ import { resolveOAuthRedirectUri } from '../services/oauthHosts';
 import { logger } from '../config/logger';
 import { encryptCredentials, decryptCredentials } from '../utils/crypto';
 import { upsertOAuthChannel } from '../services/channelUpsert';
+import { isChannelOAuthEnabled } from '../services/oauthSettings';
 import { validate } from '../validation';
 import { oauthAuthorizeSchema } from '../validation/channels';
 import {
@@ -43,6 +44,14 @@ function verifyState(state: string): XOAuthState | null {
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 xOAuthRouter.post('/x/authorize', authMiddleware(true), validate(oauthAuthorizeSchema), async (req: AuthenticatedRequest, res: Response) => {
   try {
+    const pg = (req as AuthenticatedRequest & { db?: Pool }).db ?? (req.app.locals.pg as Pool | undefined);
+    if (!(await isChannelOAuthEnabled(pg, 'twitter'))) {
+      res.status(403).json({
+        error: 'X OAuth has been disabled by the platform admin (Services → OAuth provider active toggle).',
+        code: 'OAUTH_DISABLED',
+      });
+      return;
+    }
     if (!isXConfigured()) {
       res.status(503).json({
         error: 'X OAuth is not configured. X_CLIENT_ID / X_CLIENT_SECRET / X_OAUTH_REDIRECT_URI must be set.',
@@ -68,14 +77,20 @@ xOAuthRouter.post('/x/authorize', authMiddleware(true), validate(oauthAuthorizeS
 });
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
-xOAuthRouter.get('/x/status', authMiddleware(true), (_req: AuthenticatedRequest, res: Response) => {
+xOAuthRouter.get('/x/status', authMiddleware(true), async (req: AuthenticatedRequest, res: Response) => {
+  const pg = (req as AuthenticatedRequest & { db?: Pool }).db ?? (req.app.locals.pg as Pool | undefined);
+  const active = await isChannelOAuthEnabled(pg, 'twitter');
+  const configured = isXConfigured() && active;
   res.json({
     platform: 'twitter',
-    configured: isXConfigured(),
-    status: isXConfigured() ? 'ready' : 'pending',
-    note: isXConfigured()
+    active,
+    configured,
+    status: configured ? 'ready' : 'pending',
+    note: configured
       ? 'X DM adapter ready (pay-per-use billing applies).'
-      : 'X app not configured (X_CLIENT_ID / X_CLIENT_SECRET). Mentions still sync via borrow.',
+      : !active
+        ? 'X OAuth has been disabled by the platform admin.'
+        : 'X app not configured (X_CLIENT_ID / X_CLIENT_SECRET). Mentions still sync via borrow.',
   });
 });
 

@@ -183,3 +183,73 @@ Then in **Apps** workspace admins see:
 - **Paystack/Flutterwave/Monnify/Custom**: Connect webhook-only with no
   keys; optional signature secrets live under Advanced.
 - **RealtimeKit**: Enable, once the admin configured it in Services.
+
+## Admin OAuth activation + Services UI (2026-12-16)
+
+- **Services layout:** page header (title "Services" + subheading "Provider
+  OAuth configuration for admins…") is a full-width top row, never a grid/flex
+  column; below it the two-pane body holds the grouped provider catalogue
+  (left) and provider configuration (right), then the Platform OAuth apps grid.
+- **Provider activation:** every channel OAuth provider (`oauth.<id>.active`)
+  and every platform app (`integration.<id>.active`) has an active toggle.
+  `active: false` is enforced server-side: new OAuth authorize/connect calls
+  return `403 OAUTH_DISABLED` (and status/config endpoints report
+  `configured:false`), even while saved credentials remain intact; remove the
+  restriction by flipping the toggle back on. Missing rows default enabled so
+  env-var deployments keep working; admin settings saves invalidate the OAuth
+  settings cache immediately.
+- **Apps plan gating:** `integrations` is a plan feature (Growth+ defaults,
+  super-admin toggles in Enterprise → Plan features, workspace overrides).
+  `GET /api/integrations` reports `planHasIntegrations`; connect, webhook URL
+  provisioning, event listing, authorize/test/translate/detect endpoints
+  return `403 FEATURE_NOT_INCLUDED` on plans without it. The Apps page shows a
+  lock banner + per-card "Plan locked" badge and links to Billing.
+- **Official logos:** bundled under `public/logos/` and rendered by
+  `src/brand/AppLogo.tsx` on Services nav/provider headers/platform app cards,
+  Apps cards and CRM/thread app-record cards. Monochrome simple-icons glyphs
+  sit on brand-colour tiles; Paystack, Flutterwave, Monnify and Bachs use their
+  official favicon marks. No CDN dependency at runtime.
+- **Bachs + Paddle payments:** both connect webhook-only per workspace in
+  Apps (no platform OAuth app required). `signingSecret` is optional:
+  - Bachs: `X-Bachs-Signature` = hex HMAC-SHA256(secret, `<X-Bachs-Timestamp>.<rawBody>`),
+    or `X-Bachs-Signature-V2: t=…,v1=…` (multiple v1 accepted), 300s tolerance.
+  - Paddle: `Paddle-Signature: ts=…;h1=…` = hex HMAC-SHA256(secret, `<ts>:<rawBody>`),
+    multiple h1 accepted, 5s tolerance.
+  - Flutterwave `verif-hash` is also verified when a secret hash is saved.
+  Events carry `type`/`event_type` into `integration_events.event_type`.
+
+## How a connected app links to the CRM person + conversation (on-the-fly records)
+
+1. **Connect once.** A workspace admin connects the app in Apps; ConvoCX gets
+   a per-workspace connection row with an unguessable webhook URL
+   (`/api/webhooks/integrations/<provider>/<token>`). For OAuth stores
+   (Shopify/WooCommerce/Stripe) webhooks register automatically; for
+   webhook-only providers the URL is pasted into the provider dashboard.
+2. **Event arrives.** The webhook sink verifies the signature, extracts the
+   customer identity for that provider shape (`extractCustomer`: email, phone,
+   name, external ref), and calls `matchOrCreateContact` — matching an existing
+   contact in the workspace by email or normalized phone digits (each predicate
+   guarded for NULL so a missing phone never wildcard-matches) or creating one.
+   The event is stored in `integration_events` with `account_id`,
+   `connection_id`, `contact_id`, `event_type` and the raw payload.
+3. **Same person in the inbox.** `resolveContactForConversation` resolves the
+   conversation participant to the same contact (explicit identity → email →
+   normalized phone → create + link). So a Paystack payment from
+   `ada@example.com`, a WooCommerce order billing `ada@example.com`, and the
+   WhatsApp/website chat from Ada all point at one contact row.
+4. **On-the-fly view.**
+   - **CRM contact card:** `GET /api/contacts/:id/integration-events` returns
+     the contact's events newest-first with a normalized `record` (kind,
+     title, amount/currency, status, reference, detail, line items). Contacts
+     & CRM renders them under *Connected app records* with a Refresh button.
+   - **Conversation thread:** `GET /api/conversations/:id/integration-events`
+     resolves the thread's contact and returns the same events; the thread's
+     **Business context** button/strip opens the side panel (auto-refreshes
+     every 15s and has manual Refresh).
+   - **Examples:** WooCommerce `order.created` payloads expose `line_items`
+     (product name, qty, price) so products are linked to the buyer's contact
+     and shown as item chips; Paystack `charge.success` / Bachs
+     `collection.succeeded` / Paddle `transaction.completed` expose amount,
+     currency, status and reference. Paddle/Bachs/Flutterwave/Monnify/Stripe
+     records are normalized the same way (`services/integrationRecords.ts` +
+     frontend `src/inbox/integrationRecords.ts`).

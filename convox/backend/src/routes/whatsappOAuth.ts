@@ -17,6 +17,7 @@ import {
   initiateWhatsAppCall,
   whatsappCallAction,
 } from '../services/whatsapp';
+import { isChannelOAuthEnabled } from '../services/oauthSettings';
 import { encryptCredentials, decryptCredentials } from '../utils/crypto';
 import { upsertOAuthChannel } from '../services/channelUpsert';
 // LEGAL: native channels only - external inbox provider removed.
@@ -34,9 +35,17 @@ export const whatsappOAuthRouter: Router = Router();
 // render Meta's Embedded Signup widget (app id + version). Mirrors
 // gmailOAuth / metaOAuth status endpoints.
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
-whatsappOAuthRouter.get('/whatsapp/embedded/config', authMiddleware(true), (_req: AuthenticatedRequest, res: Response) => {
+whatsappOAuthRouter.get('/whatsapp/embedded/config', authMiddleware(true), async (req: AuthenticatedRequest, res: Response) => {
+  const pg = (req as AuthenticatedRequest & { db?: Pool }).db ?? (req.app.locals.pg as Pool | undefined);
+  const active = await isChannelOAuthEnabled(pg, 'whatsapp');
   const cfg = getWhatsAppEmbeddedConfig();
-  res.json({ platform: 'whatsapp', ...cfg });
+  res.json({
+    platform: 'whatsapp',
+    ...cfg,
+    active,
+    configured: Boolean(cfg.configured) && active,
+    ...(!active ? { note: 'WhatsApp OAuth has been disabled by the platform admin (Services → OAuth provider active toggle).' } : {}),
+  });
 });
 
 // POST /whatsapp/embedded/connect — accepts the Embedded Signup result and
@@ -46,6 +55,14 @@ whatsappOAuthRouter.get('/whatsapp/embedded/config', authMiddleware(true), (_req
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 whatsappOAuthRouter.post('/whatsapp/embedded/connect', authMiddleware(true), async (req: AuthenticatedRequest, res: Response) => {
   try {
+    const pg = (req as AuthenticatedRequest & { db?: Pool }).db ?? (req.app.locals.pg as Pool | undefined);
+    if (!(await isChannelOAuthEnabled(pg, 'whatsapp'))) {
+      res.status(403).json({
+        error: 'WhatsApp OAuth has been disabled by the platform admin (Services → OAuth provider active toggle).',
+        code: 'OAUTH_DISABLED',
+      });
+      return;
+    }
     if (!isWhatsAppConfigured()) {
       res.status(503).json({
         error: 'WhatsApp Embedded Signup is not configured. FACEBOOK_APP_ID / FACEBOOK_APP_SECRET must be set.',

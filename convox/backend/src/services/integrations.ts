@@ -23,7 +23,7 @@ import crypto from 'crypto';
 import { logger } from '../config/logger';
 
 export const INTEGRATION_PROVIDERS = [
-  'woocommerce', 'shopify', 'paystack', 'flutterwave', 'monnify', 'custom',
+  'woocommerce', 'shopify', 'paystack', 'flutterwave', 'monnify', 'bachs', 'paddle', 'custom',
   'slack', 'wordpress', 'zoho-crm', 'stripe', 'openai', 'google-translate', 'dialogflow', 'realtimekit',
 ] as const;
 export type IntegrationProvider = (typeof INTEGRATION_PROVIDERS)[number];
@@ -53,6 +53,12 @@ export const PROVIDER_FIELDS: Record<IntegrationProvider, ProviderFieldDef[]> = 
   monnify: [
     { key: 'apiKey', label: 'API key (optional)', },
     { key: 'contractCode', label: 'Contract code (optional)', },
+  ],
+  bachs: [
+    { key: 'signingSecret', label: 'Bachs webhook signing secret (optional — verifies X-Bachs-Signature)', secret: true },
+  ],
+  paddle: [
+    { key: 'signingSecret', label: 'Paddle notification secret key (optional — verifies Paddle-Signature)', secret: true },
   ],
   custom: [{ key: 'secret', label: 'Shared secret (optional)', secret: true }],
   slack: [],
@@ -134,13 +140,26 @@ export async function getPlatformIntegrationConfig(
   };
 }
 
-export function shopifyOauthConfigured(cfg: PlatformIntegrationConfig): boolean {
-  return Boolean(cfg.oauthClientId && cfg.oauthClientSecret);
+/**
+ * Super-admin activation: an explicit `active: false` on the platform app
+ * disables workspace connects even when credentials exist (env or DB).
+ * Missing rows / fields stay enabled for backward compatibility.
+ */
+export function platformIntegrationActive(cfg: PlatformIntegrationConfig): boolean {
+  return cfg.active !== false;
 }
 
-/** Generic platform OAuth app presence (Slack/WordPress/Zoho share the fields). */
+export function platformApiKeyConfigured(cfg: PlatformIntegrationConfig): boolean {
+  return Boolean(cfg.apiKey) && platformIntegrationActive(cfg);
+}
+
+export function shopifyOauthConfigured(cfg: PlatformIntegrationConfig): boolean {
+  return Boolean(cfg.oauthClientId && cfg.oauthClientSecret) && platformIntegrationActive(cfg);
+}
+
+/** Generic platform OAuth app presence (Slack/WordPress/Zoho/Stripe share the fields). */
 export function platformOauthConfigured(cfg: PlatformIntegrationConfig): boolean {
-  return Boolean(cfg.oauthClientId && cfg.oauthClientSecret);
+  return Boolean(cfg.oauthClientId && cfg.oauthClientSecret) && platformIntegrationActive(cfg);
 }
 
 // ── One-click authorize URL builders ──────────────────────────────────────
@@ -266,36 +285,57 @@ function obj(v: unknown): Record<string, unknown> {
  */
 export function extractCustomer(provider: string, payload: unknown): ExtractedCustomer {
   const root = obj(payload);
-  const data = obj(root.data);
+  // Monnify puts the transaction under eventData; Bachs/Paddle/Flutterwave
+  // use data; Stripe nests data.object. Merge all known envelopes without
+  // letting an empty object overwrite a real field.
+  const eventData = obj(root.eventData);
+  const data = { ...obj(root.data), ...eventData };
+  const notification = obj(root.notification);
   const customer = obj(root.customer);
   const billing = obj(root.billing);
   const shipping = obj(root.shipping);
   const dataObject = obj(data.object);
   const contactLike = {
     ...customer,
+    ...obj(root.customer_details),
     ...obj(data.customer),
+    ...obj(data.customer_details),
     ...obj(dataObject.customer_details),
     ...(typeof dataObject.customer === 'object' ? obj(dataObject.customer) : {}),
+    ...obj(dataObject.billing_details),
+    ...obj(dataObject.shipping),
+    ...obj(data.billing),
+    ...obj(billing),
+    ...obj(shipping),
     ...obj(root.contact),
     ...obj(root.visitor),
+    ...obj(dataObject.metadata),
+    ...obj(data.metadata),
+    ...obj(root.metadata),
   };
 
   const email =
     str(contactLike.email) ?? str(data.email) ?? str(root.email) ?? str(billing.email) ?? str(shipping.email) ??
-    str(dataObject.customer_email) ?? str(dataObject.email);
+    str(data.customer_email) ?? str(data.email_address) ?? str(dataObject.customer_email) ?? str(dataObject.email) ??
+    str(obj(data.customer_details).email) ?? str(obj(root.data).customer_email);
   const phone =
     str(contactLike.phone) ?? str(contactLike.phone_number) ?? str(data.phone) ?? str(root.phone) ??
-    str(billing.phone) ?? str(obj(billing_addressOf(root)).phone);
+    str(data.phone_number) ?? str(billing.phone) ?? str(obj(billing_addressOf(root)).phone) ??
+    str(obj(dataObject.billing_details).phone);
   const first = str(contactLike.first_name) ?? str(billing.first_name);
   const last = str(contactLike.last_name) ?? str(billing.last_name);
   const name =
     str(contactLike.name) ??
+    str(contactLike.full_name) ??
     ([first, last].filter(Boolean).join(' ') || undefined) ??
-    str(root.name);
+    str(root.name) ?? str(data.name);
   const idStr = (v: unknown): string | undefined =>
     typeof v === 'number' && Number.isFinite(v) ? String(v) : str(v);
   const externalRef =
-    str(data.reference) ?? str(data.flw_ref) ?? str(data.tx_ref) ?? idStr(root.id) ?? idStr(data.id);
+    str(data.reference) ?? str(data.tx_ref) ?? str(data.flw_ref) ?? str(data.transactionReference) ??
+    str(data.paymentReference) ?? str(data.id) ?? str(dataObject.id) ??
+    str(root.id) ?? idStr(root.id) ?? idStr(data.id);
+  void notification;
   void provider;
   return {
     ...(email ? { email: email.toLowerCase() } : {}),
@@ -324,17 +364,22 @@ export async function matchOrCreateContact(
 ): Promise<string | null> {
   const { accountId, workspaceId, provider, customer } = ctx;
   const email = customer.email?.toLowerCase();
+  const phoneDigits = customer.phone ? normalizePhone(customer.phone).replace(/\D/g, '') : undefined;
   const phone = customer.phone ? normalizePhone(customer.phone) : undefined;
-  if (!email && !phone) return null;
+  if (!email && !phoneDigits) return null;
   try {
-    const found = email || phone
-      ? await pg.query<{ id: string; name: string | null }>(
-          `SELECT id, name FROM contacts
-           WHERE account_id = $1 AND (LOWER(email) = $2 OR REPLACE(REPLACE(REPLACE(phone,' ',''),'-',''),'','') = $3)
-           ORDER BY created_at ASC LIMIT 1`,
-          [accountId, email ?? '', phone ?? ''],
-        )
-      : { rows: [] as Array<{ id: string; name: string | null }> };
+    // Match by email OR normalized phone digits. Guard each predicate with
+    // an explicit NULL check so a payload with only an email can never
+    // match a contact whose phone column is empty ('' = '' would collide).
+    const found = await pg.query<{ id: string; name: string | null }>(
+      `SELECT id, name FROM contacts
+       WHERE account_id = $1 AND (
+         ($2::text IS NOT NULL AND LOWER(email) = LOWER($2::text)) OR
+         ($3::text IS NOT NULL AND regexp_replace(COALESCE(phone, ''), '\\D', '', 'g') = $3::text)
+       )
+       ORDER BY created_at ASC LIMIT 1`,
+      [accountId, email ?? null, phoneDigits ?? null],
+    );
     let contactId = found.rows[0]?.id;
     if (!contactId) {
       const ins = await pg.query<{ id: string }>(
@@ -421,6 +466,82 @@ export function verifyWooSignature(rawBody: string, signature: string | undefine
   if (!signature) return false;
   const expected = crypto.createHmac('sha256', secret).update(rawBody, 'utf8').digest('base64');
   return safeEqual(expected, signature);
+}
+
+/**
+ * Bachs webhook signature verification.
+ * Docs: `X-Bachs-Signature` = hex HMAC-SHA256(secret, `${timestamp}.${rawBody}`)
+ * with `X-Bachs-Timestamp` (unix seconds); V2 header
+ * `X-Bachs-Signature-V2: t=…,v1=…[,v1=…]` (rotation window, accept any v1).
+ * Reject timestamps >300s skewed (replay protection).
+ */
+export function verifyBachsSignature(
+  rawBody: string,
+  headers: { timestamp?: string; signature?: string; signatureV2?: string },
+  secret: string,
+  nowSeconds: number = Math.floor(Date.now() / 1000),
+): boolean {
+  if (!secret) return false;
+  const v2 = headers.signatureV2?.trim();
+  if (v2) {
+    let ts: number | null = null;
+    const sigs: string[] = [];
+    for (const part of v2.split(',')) {
+      const i = part.indexOf('=');
+      if (i === -1) continue;
+      const key = part.slice(0, i).trim();
+      const value = part.slice(i + 1).trim();
+      if (key === 't') {
+        if (ts !== null || !/^[0-9]+$/.test(value)) return false;
+        ts = Number(value);
+      } else if (key === 'v1') {
+        if (value) sigs.push(value);
+      }
+    }
+    if (ts === null || sigs.length === 0) return false;
+    if (Math.abs(nowSeconds - ts) > 300) return false;
+    const expected = crypto.createHmac('sha256', secret).update(`${ts}.`).update(rawBody).digest('hex');
+    return sigs.some((s) => safeEqual(expected, s));
+  }
+  const tsRaw = headers.timestamp?.trim() ?? '';
+  const sig = headers.signature?.trim() ?? '';
+  if (!/^[0-9]+$/.test(tsRaw) || !sig) return false;
+  const ts = Number(tsRaw);
+  if (Math.abs(nowSeconds - ts) > 300) return false;
+  const expected = crypto.createHmac('sha256', secret).update(`${ts}.`).update(rawBody).digest('hex');
+  return safeEqual(expected, sig);
+}
+
+/**
+ * Paddle Billing webhook verification: `Paddle-Signature: ts=<unix>;h1=<hex>`
+ * HMAC-SHA256(secret, `${ts}:${rawBody}`), accept any h1, 5s default tol.
+ */
+export function verifyPaddleSignature(
+  rawBody: string,
+  header: string | undefined,
+  secret: string,
+  nowSeconds: number = Math.floor(Date.now() / 1000),
+  toleranceSeconds = 5,
+): boolean {
+  if (!header || !secret) return false;
+  let ts: number | null = null;
+  const sigs: string[] = [];
+  for (const part of header.split(';')) {
+    const i = part.indexOf('=');
+    if (i === -1) continue;
+    const key = part.slice(0, i).trim();
+    const value = part.slice(i + 1).trim();
+    if (key === 'ts') {
+      if (ts !== null || !/^[0-9]+$/.test(value)) return false;
+      ts = Number(value);
+    } else if (key === 'h1') {
+      if (value) sigs.push(value);
+    }
+  }
+  if (ts === null || sigs.length === 0) return false;
+  if (Math.abs(nowSeconds - ts) > toleranceSeconds) return false;
+  const expected = crypto.createHmac('sha256', secret).update(`${ts}:`).update(rawBody).digest('hex');
+  return sigs.some((s) => safeEqual(expected, s));
 }
 
 /** Shopify OAuth callback query HMAC (sorted query string, app secret). */

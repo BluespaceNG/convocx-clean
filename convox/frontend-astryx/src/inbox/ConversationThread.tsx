@@ -21,29 +21,17 @@ import { AiSettingsDialog } from './AiSettingsDialog';
 import { buildRealtimeKitJoinHtml } from '../widget/joinHtml';
 import { approvedTemplates, buildTemplateComponents, substituteTemplateTokens, templateVarCount } from './whatsappTemplates';
 import type { Conversation, ConversationStatus, Message, TeamMember } from './types';
+import { AppLogo } from '../brand/AppLogo';
+import { describeIntegrationRecord, formatRecordAmount } from './integrationRecords';
 
 function summarizeAppEvent(provider: string, eventType: string | null, payload: string | null): string {
-  let details = '';
-  try {
-    const root = payload ? JSON.parse(payload) as Record<string, unknown> : {};
-    const data = (root.data && typeof root.data === 'object' ? root.data : {}) as Record<string, unknown>;
-    const object = (data.object && typeof data.object === 'object' ? data.object : data) as Record<string, unknown>;
-    const amountRaw = object.amount_total ?? object.amount ?? object.total ?? data.amount ?? root.amount ?? root.total;
-    const amount = typeof amountRaw === 'number' ? amountRaw / (object.amount_total !== undefined ? 100 : 1) : null;
-    const currency = String(object.currency ?? data.currency ?? root.currency ?? '').toUpperCase();
-    const orderName = object.name ?? object.order_number ?? object.number ?? object.reference ?? data.reference ?? root.reference ?? object.id ?? data.id;
-    const email = (object.customer_details as { email?: string } | undefined)?.email
-      ?? (object.billing as { email?: string } | undefined)?.email
-      ?? (object.customer as { email?: string } | undefined)?.email
-      ?? object.email;
-    const parts: string[] = [];
-    if (amount !== null && Number.isFinite(amount)) parts.push(`${currency ? currency + ' ' : ''}${amount.toLocaleString()}`);
-    if (orderName) parts.push(`#${String(orderName).slice(0, 24)}`);
-    if (email) parts.push(String(email));
-    details = parts.join(' · ');
-  } catch { /* raw payload unparseable */ }
-  const label = eventType || 'event';
-  return `${provider} · ${label}${details ? ` · ${details}` : ''}`;
+  const rec = describeIntegrationRecord({ provider, event_type: eventType, payload });
+  const parts: string[] = [];
+  const amount = formatRecordAmount(rec);
+  if (amount) parts.push(amount);
+  if (rec.items.length > 0) parts.push(rec.items.map((i) => i.name).slice(0, 2).join(', '));
+  if (rec.detail) parts.push(rec.detail);
+  return `${provider} · ${rec.title}${parts.length ? ` · ${parts.join(' · ')}` : ''}`;
 }
 
 function senderOf(m: Message): 'user' | 'assistant' {
@@ -150,7 +138,7 @@ export function ConversationThread({ conversation, messages, loading, sending, o
   const [aiSettingsOpen, setAiSettingsOpen] = useState(false);
   const [attachments, setAttachments] = useState<Array<{ filename: string; contentType: string; dataBase64: string; fileType: string; dataUrl: string }>>([]);
   const [widgetOptions, setWidgetOptions] = useState({ allowAttachments: false, allowScreenShare: false });
-  const [appEvents, setAppEvents] = useState<Array<{ id: string; provider: string; event_type: string | null; payload: string | null; created_at: string }>>([]);
+  const [appEvents, setAppEvents] = useState<Array<{ id: string; provider: string; event_type: string | null; payload: string | null; created_at: string; record?: Record<string, unknown> }>>([]);
   const [businessOpen, setBusinessOpen] = useState(false);
   const [businessLoading, setBusinessLoading] = useState(false);
 
@@ -711,26 +699,53 @@ export function ConversationThread({ conversation, messages, loading, sending, o
         <div style={{ position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(0,0,0,0.45)', display: 'flex', justifyContent: 'flex-end' }} data-testid="thread-business-panel">
           <div style={{ width: 'min(400px, 94vw)', height: '100%', background: 'var(--color-background-body, #fff)', padding: 16, overflowY: 'auto', boxShadow: '-8px 0 24px rgba(0,0,0,0.18)' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-              <strong>Business context — orders & payments</strong>
+              <strong>Business context — orders, products &amp; payments</strong>
               <span>
                 <Button label="Refresh" variant="ghost" size="sm" onClick={() => void loadAppEvents()} data-testid="thread-business-refresh" />
                 <Button label="Close" variant="ghost" size="sm" onClick={() => setBusinessOpen(false)} data-testid="thread-business-close" />
               </span>
             </div>
             <p className="ccx-channels__cred-desc">
-              Live app events automatically matched to this customer by email/phone across Shopify, WooCommerce, Paystack, Stripe and other connected apps.
+              Live app records automatically matched to this customer’s CRM contact by email/phone across Shopify,
+              WooCommerce (orders &amp; line-item products), Paystack, Flutterwave, Monnify, Bachs, Paddle, Stripe and other connected apps.
             </p>
             {businessLoading && appEvents.length === 0 ? (
               <div className="ccx-channels__state">Loading app activity…</div>
             ) : appEvents.length === 0 ? (
-              <div className="ccx-channels__state" data-testid="thread-business-empty">No orders or payments linked to this customer yet.</div>
+              <div className="ccx-channels__state" data-testid="thread-business-empty">No orders, products or payments linked to this customer yet.</div>
             ) : (
-              appEvents.map((ev) => (
-                <div key={ev.id} className="ccx-notifications__row" data-testid="thread-business-event" style={{ display: 'block', padding: '8px 10px', marginBottom: 6, border: '1px solid var(--color-border-default, #e5e7eb)', borderRadius: 8 }}>
-                  <div style={{ fontWeight: 600, fontSize: 13 }}>{summarizeAppEvent(ev.provider, ev.event_type, ev.payload)}</div>
-                  <div className="ccx-channels__cred-desc">{new Date(ev.created_at).toLocaleString()}</div>
-                </div>
-              ))
+              appEvents.map((ev) => {
+                const rec = describeIntegrationRecord(ev);
+                const amount = formatRecordAmount(rec);
+                return (
+                  <div key={ev.id} className="ccx-app-record" data-testid="thread-business-event">
+                    <div className="ccx-app-record__head">
+                      <AppLogo id={rec.provider} size={26} label={rec.provider} />
+                      <div className="ccx-app-record__titles">
+                        <div className="ccx-app-record__title">{rec.title}</div>
+                        <div className="ccx-app-record__meta">
+                          {amount && <span className="ccx-app-record__amount">{amount}</span>}
+                          {rec.status && <span className={`ccx-app-record__status${/fail|cancel|expire|refund|declin/i.test(rec.status) ? ' is-bad' : /success|paid|complete|settle|deliver/i.test(rec.status) ? ' is-good' : ''}`}>{rec.status}</span>}
+                          {rec.reference && <span>#{rec.reference}</span>}
+                        </div>
+                      </div>
+                    </div>
+                    {rec.detail && <div className="ccx-app-record__detail">{rec.detail}</div>}
+                    {rec.items.length > 0 && (
+                      <ul className="ccx-app-record__items">
+                        {rec.items.map((item, i) => (
+                          <li key={i}>
+                            <span>{item.name}</span>
+                            {(item.quantity ?? 1) > 1 && <span className="ccx-app-record__qty">×{item.quantity}</span>}
+                            {item.price && <span className="ccx-app-record__qty">{item.price}</span>}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    <div className="ccx-channels__cred-desc">{new Date(ev.created_at).toLocaleString()}</div>
+                  </div>
+                );
+              })
             )}
           </div>
         </div>

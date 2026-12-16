@@ -24,6 +24,7 @@ import {
   useToast,
 } from '@astryxdesign/core';
 import { api } from '../../inbox/api';
+import { AppLogo } from '../../brand/AppLogo';
 import './pages.css';
 
 interface FieldDef {
@@ -98,6 +99,24 @@ const INTEGRATIONS: IntegrationDef[] = [
       { key: 'apiKey', label: 'API key (optional)', type: 'text', advanced: true },
       { key: 'contractCode', label: 'Contract code (optional)', type: 'text', advanced: true },
     ],
+    webhook: true,
+  },
+  {
+    id: 'bachs',
+    name: 'Bachs',
+    group: 'Payments',
+    description: 'Checkout, collection, refund and payout events from Bachs. Click Connect (no keys needed), then paste the workspace webhook URL into Bachs Developer Portal → Webhooks. Signature verification with the endpoint signing secret is optional in Advanced.',
+    fields: [{ key: 'signingSecret', label: 'Webhook signing secret (optional — verifies X-Bachs-Signature)', type: 'password', advanced: true }],
+    recommended: true,
+    webhook: true,
+  },
+  {
+    id: 'paddle',
+    name: 'Paddle',
+    group: 'Payments',
+    description: 'Billing transactions, subscriptions, invoices and adjustments from Paddle. Click Connect, then add the workspace webhook URL as a Paddle notification destination. Add its secret key in Advanced to verify Paddle-Signature.',
+    fields: [{ key: 'signingSecret', label: 'Notification destination secret key (optional — verifies Paddle-Signature)', type: 'password', advanced: true }],
+    recommended: true,
     webhook: true,
   },
   {
@@ -203,6 +222,7 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
   const [connections, setConnections] = useState<Connection[]>([]);
   const [planHas, setPlanHas] = useState(true);
   const [platformOauth, setPlatformOauth] = useState<Record<string, boolean>>({});
+  const [platformDisabled, setPlatformDisabled] = useState<Record<string, boolean>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<IntegrationDef | null>(null);
@@ -221,6 +241,7 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
       setConnections(data.connections ?? []);
       setPlanHas(data.planHasIntegrations !== false);
       setPlatformOauth((data.platformOauth as Record<string, boolean> | undefined) ?? {});
+      setPlatformDisabled((data.platformDisabled as Record<string, boolean> | undefined) ?? {});
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to load integrations');
     } finally {
@@ -383,10 +404,14 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
   const conn = sel ? connectionOf(sel.id) : undefined;
   const adminReady = (def: IntegrationDef): boolean => !def.adminKey || platformOauth[def.adminKey] === true;
 
+  const adminDisabled = (def: IntegrationDef): boolean =>
+    Boolean(def.adminKey && platformDisabled[def.adminKey]);
+
   const needsAdmin = (def: IntegrationDef): boolean => {
     if (!def.adminKey) return false;
     // Stripe stays usable without admin OAuth (webhook-only); OpenAI falls back to own key.
     if (def.id === 'stripe' || def.id === 'openai') return false;
+    if (adminDisabled(def)) return true;
     return !adminReady(def);
   };
 
@@ -452,8 +477,14 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
     </p>
 
     {!planHas && (
-      <div className="ccx-channels__state" data-testid="integrations-plan-gate">
-        Apps are included on Growth plans and above. Upgrade to connect Shopify, WooCommerce, Paystack and other apps to this workspace.
+      <div className="ccx-channels__state ccx-integrations__gate" data-testid="integrations-plan-gate">
+        <strong>Apps are a paid plan feature (Growth and above).</strong>
+        <span>
+          Your current plan doesn’t include the <code>integrations</code> feature — connecting Shopify, WooCommerce,
+          Paystack, Bachs, Paddle or other apps is locked until you upgrade (a plan feature toggle or workspace
+          override can also enable it).
+        </span>
+        <Button label="View plans" variant="primary" size="sm" onClick={() => { window.location.hash = '#/billing'; }} data-testid="integrations-plan-upgrade" />
       </div>
     )}
 
@@ -481,10 +512,8 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
                   onClick={() => void open(def)}
                   data-testid={`integrations-card-${def.id}`}
                 >
-                  <span className="ccx-channels__avatar-wrap">
-                    <span className="ccx-channels__avatar" style={{ background: 'var(--color-primary-500)' }}>
-                      {def.name.charAt(0)}
-                    </span>
+                  <span className="ccx-channels__avatar-wrap ccx-integrations__logo">
+                    <AppLogo id={def.id} size={48} label={def.name} />
                   </span>
                   <span className="ccx-channels__name">{def.name}</span>
                   <span className="ccx-templates__body-preview">{def.description}</span>
@@ -492,6 +521,7 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
                     <span className={`ccx-integrations__status${c ? ' ccx-integrations__status--on' : ''}`} data-testid={`integrations-status-${def.id}`}>
                       {c ? 'Connected' : 'Not connected'}
                     </span>
+                    {!planHas && <span className="ccx-integrations__lock" data-testid={`integrations-locked-${def.id}`}>Plan locked</span>}
                     {def.recommended && <span className="ccx-integrations__rec">Recommended</span>}
                   </span>
                 </button>
@@ -510,11 +540,22 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
             <div className="ccx-templates__editor">
               {sel?.description && <p className="ccx-channels__cred-desc">{sel.description}</p>}
 
-              {sel && needsAdmin(sel) && (
+              {sel && needsAdmin(sel) && adminDisabled(sel) && (
+                <div className="ccx-channels__state ccx-integrations__admin-off" data-testid={`integrations-admin-disabled-${sel.id}`}>
+                  {sel.name} has been disabled by your platform admin in Services → Platform OAuth apps. Ask the
+                  admin to reactivate it before connecting.
+                </div>
+              )}
+              {sel && needsAdmin(sel) && !adminDisabled(sel) && (
                 <div className="ccx-channels__state" data-testid={`integrations-needs-admin-${sel.id}`}>
                   One-click {sel.name} isn’t enabled yet — a super admin needs to add the {sel.name} app in
                   {' '}Services → Platform OAuth apps. No keys will be needed here once that’s done.
                 </div>
+              )}
+              {sel && sel.id === 'stripe' && adminDisabled(sel) && (
+                <p className="ccx-channels__cred-desc" data-testid="integrations-stripe-admin-disabled">
+                  Stripe one-click OAuth has been disabled by your platform admin — webhook-only connect is still available below.
+                </p>
               )}
 
               {sel && sel.webhook && (
@@ -574,7 +615,7 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
                 </button>
               )}
 
-              {sel?.id === 'stripe' && platformOauth.stripe !== true && (
+              {sel?.id === 'stripe' && platformOauth.stripe !== true && !adminDisabled(sel) && (
                 <p className="ccx-channels__cred-desc" data-testid="integrations-stripe-admin-hint">
                   Stripe one-click isn’t enabled by your admin yet — you can still connect webhook-only without
                   entering any keys, or ask your admin to configure Stripe in Services.

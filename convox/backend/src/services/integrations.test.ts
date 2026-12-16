@@ -15,6 +15,12 @@ import {
   buildWordpressAuthorizeUrl,
   buildZohoAuthorizeUrl,
   verifyStripeSignature,
+  verifyBachsSignature,
+  verifyPaddleSignature,
+  platformOauthConfigured,
+  platformApiKeyConfigured,
+  platformIntegrationActive,
+  shopifyOauthConfigured,
 } from './integrations';
 
 describe('extractCustomer', () => {
@@ -214,5 +220,79 @@ describe('buildStripeConnectAuthorizeUrl', () => {
     expect(u.searchParams.get('client_id')).toBe('ca_123');
     expect(u.searchParams.get('scope')).toBe('read_only');
     expect(u.searchParams.get('response_type')).toBe('code');
+  });
+});
+
+
+describe('Bachs + Paddle payments', () => {
+  it('connects webhook-only without required keys', () => {
+    expect(validateCredentials('bachs', {})).toBeNull();
+    expect(validateCredentials('paddle', {})).toBeNull();
+    expect(validateCredentials('bachs', { signingSecret: 'whsec_b' })).toBeNull();
+    expect(validateCredentials('paddle', { signingSecret: 'pdl_ntfset_x' })).toBeNull();
+  });
+
+  it('extracts Paddle customer + transaction id', () => {
+    const c = extractCustomer('paddle', {
+      event_id: 'evt_1',
+      event_type: 'transaction.completed',
+      data: {
+        id: 'txn_01',
+        customer: { id: 'ctm_1', email: 'Paddle@Example.com', name: 'Paddle Buyer' },
+        details: { totals: { total: '2500', currency_code: 'USD' } },
+      },
+    });
+    expect(c.email).toBe('paddle@example.com');
+    expect(c.name).toBe('Paddle Buyer');
+    expect(c.externalRef).toBe('txn_01');
+  });
+
+  it('extracts Bachs collection customer + id', () => {
+    const c = extractCustomer('bachs', {
+      id: 'evt_b1',
+      type: 'collection.succeeded',
+      data: { id: 'col_123', amount: '29.00', currency: 'USD', customer: { email: 'B@Bachs.io', name: 'Bachs Buyer' } },
+    });
+    expect(c.email).toBe('b@bachs.io');
+    expect(c.name).toBe('Bachs Buyer');
+    expect(c.externalRef).toBe('col_123');
+  });
+
+  it('verifies Bachs legacy + V2 signatures and rejects stale / tampered', () => {
+    const body = '{"id":"evt_b1","type":"collection.succeeded"}';
+    const secret = 'whsec_bachs';
+    const ts = 1760270400;
+    const sig = crypto.createHmac('sha256', secret).update(`${ts}.${body}`).digest('hex');
+    expect(verifyBachsSignature(body, { timestamp: String(ts), signature: sig }, secret, ts + 10)).toBe(true);
+    expect(verifyBachsSignature(body, { timestamp: String(ts), signature: sig }, secret, ts + 301)).toBe(false);
+    expect(verifyBachsSignature('tampered', { timestamp: String(ts), signature: sig }, secret, ts)).toBe(false);
+    const v2 = `t=${ts},v1=${'0'.repeat(64)},v1=${sig}`;
+    expect(verifyBachsSignature(body, { signatureV2: v2 }, secret, ts + 5)).toBe(true);
+    expect(verifyBachsSignature(body, { signatureV2: v2 }, 'wrong-secret', ts + 5)).toBe(false);
+  });
+
+  it('verifies Paddle signatures with any h1 and 5s tolerance', () => {
+    const body = '{"event_id":"evt_1","event_type":"transaction.completed"}';
+    const secret = 'pdl_ntfset_secret';
+    const ts = 1760270400;
+    const sig = crypto.createHmac('sha256', secret).update(`${ts}:${body}`).digest('hex');
+    expect(verifyPaddleSignature(body, `ts=${ts};h1=${sig}`, secret, ts + 2)).toBe(true);
+    expect(verifyPaddleSignature(body, `ts=${ts};h1=${'0'.repeat(64)};h1=${sig}`, secret, ts + 2)).toBe(true);
+    expect(verifyPaddleSignature(body, `ts=${ts};h1=${sig}`, secret, ts + 10)).toBe(false);
+    expect(verifyPaddleSignature('tampered', `ts=${ts};h1=${sig}`, secret, ts)).toBe(false);
+    expect(verifyPaddleSignature(body, undefined, secret, ts)).toBe(false);
+  });
+});
+
+describe('platform integration activation (super-admin off switch)', () => {
+  it('treats explicit active:false as disabled even with credentials', () => {
+    expect(platformIntegrationActive({})).toBe(true);
+    expect(platformIntegrationActive({ active: true })).toBe(true);
+    expect(platformIntegrationActive({ active: false })).toBe(false);
+    expect(platformOauthConfigured({ oauthClientId: 'id', oauthClientSecret: 'secret' })).toBe(true);
+    expect(platformOauthConfigured({ oauthClientId: 'id', oauthClientSecret: 'secret', active: false })).toBe(false);
+    expect(shopifyOauthConfigured({ oauthClientId: 'id', oauthClientSecret: 'secret', active: false })).toBe(false);
+    expect(platformApiKeyConfigured({ apiKey: 'k' })).toBe(true);
+    expect(platformApiKeyConfigured({ apiKey: 'k', active: false })).toBe(false);
   });
 });

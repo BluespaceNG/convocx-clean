@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import express, { Express } from 'express';
 import request from 'supertest';
 
-const mockConfig = {
+const mockConfig = vi.hoisted(() => ({
   meta: {
     appId: 'META_APP_ID',
     appSecret: 'META_APP_SECRET',
@@ -13,7 +13,7 @@ const mockConfig = {
   },
   jwt: { secret: 'test-secret-at-least-32-chars-long!!' },
   frontendUrl: 'https://app.convocx.com',
-};
+}));
 
 vi.mock('../config', () => ({ config: mockConfig }));
 

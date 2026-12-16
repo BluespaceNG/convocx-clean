@@ -54,6 +54,14 @@ export async function loadRealtimeKitConfig(pg: Pool): Promise<RealtimeKitConfig
       try { raw = JSON.parse(raw); } catch { raw = null; }
     }
     const rec = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+    // Super admin can switch RealtimeKit off in Services without erasing
+    // the saved credentials: active:false disables the platform integration.
+    if (raw && typeof raw === 'object' && rec.active === false) {
+      return {
+        accountId: '', apiToken: '', appId: '',
+        presetHost: envCfg.presetHost, presetParticipant: envCfg.presetParticipant,
+      };
+    }
     const str = (v: unknown): string => (typeof v === 'string' && v.trim() ? v.trim() : '');
     return {
       accountId: str(rec.accountId) || envCfg.accountId,
