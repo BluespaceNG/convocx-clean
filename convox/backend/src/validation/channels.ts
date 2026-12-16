@@ -24,6 +24,12 @@ const widgetConfigSchema = z.object({
   widgetTitle: z.string().max(120).optional(),
   widgetPosition: z.enum(['left', 'right']).optional(),
   widgetLogoVariant: z.enum(['default', 'inverted']).optional(),
+  launcherIcon: z.enum(['chat', 'message', 'help', 'sparkles']).optional(),
+  ai: z.object({
+    enabled: z.boolean().optional(),
+    knowledgeBase: z.boolean().optional(),
+    customerRecords: z.boolean().optional(),
+  }).optional(),
   preChat: z.object({
     enabled: z.boolean().optional(),
     fields: z.array(z.object({

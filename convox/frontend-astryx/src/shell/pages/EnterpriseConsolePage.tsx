@@ -654,7 +654,7 @@ const LIMIT_KEYS_UI: { key: string; label: string }[] = [
   { key: 'csvImportRows', label: 'CSV import rows / month' },
 ];
 
-/** Per-workspace limit overrides (Mixpost WorkspaceLimits parity): plan
+/** Per-workspace limit overrides (AllPost WorkspaceLimits parity): plan
  *  defaults on the left, this workspace's overrides in the middle,
  *  effective values on the right. Blank override = inherit plan. */
 function LimitsPanel({ data, drafts, setDrafts, saving, onSave }: {
@@ -776,10 +776,10 @@ function WorkspaceDrilldown({ id, onBack }: { id: string; onBack: () => void }) 
       const res = await api.enterpriseSetWorkspacePlan(id, planDraft);
       const syncNote = res.mixpostSync
         ? res.mixpostSync.status === 'synced'
-          ? ' · Mixpost plan synced (same subscription)'
+          ? ' · AllPost plan synced (same subscription)'
           : res.mixpostSync.status === 'skipped'
-            ? ` · Mixpost not synced (${res.mixpostSync.detail ?? 'not linked'})`
-            : ' · ⚠ Mixpost sync failed — ConvoCX plan still applied'
+            ? ` · AllPost plan not synced (${res.mixpostSync.detail ?? 'not linked'})`
+            : ' · ⚠ AllPost sync failed — ConvoCX plan still applied'
         : '';
       toast({ body: `Plan set to ${planNames[planDraft] ?? planDraft}${planDraft === 'unlimited' ? ' — granted without subscription' : ''}${syncNote}` });
       await load();
@@ -822,7 +822,7 @@ function WorkspaceDrilldown({ id, onBack }: { id: string; onBack: () => void }) 
           </span>
         </div>
         <div className="ccx-adminconsole__row" data-testid="enterprise-ws-mixpost-plan">
-          <span className="ccx-adminconsole__row-label">Mixpost (AllPost) plan</span>
+          <span className="ccx-adminconsole__row-label">AllPost publishing plan</span>
           <span className="ccx-adminconsole__row-value">
             {data.workspace.mixpostPlan ? (
               <>
@@ -832,7 +832,7 @@ function WorkspaceDrilldown({ id, onBack }: { id: string; onBack: () => void }) 
                 <span className="ccx-channels__cred-desc">Shared subscription: assigning a ConvoCX plan above mirrors it to the linked AllPost workspace.</span>
               </>
             ) : (
-              <span className="ccx-channels__cred-desc">Not linked to an AllPost workspace (or Mixpost DB unreachable).</span>
+              <span className="ccx-channels__cred-desc">Not linked to an AllPost workspace (or AllPost database unreachable).</span>
             )}
           </span>
         </div>
@@ -1149,7 +1149,8 @@ const FEATURE_CATALOG: { key: string; label: string; hint: string }[] = [
   { key: 'ai_assist', label: 'AI assist', hint: 'Reply suggestions, summaries, brand-voice AI (metered by AI credits)' },
   { key: 'integrations', label: 'Integrations', hint: 'Connect Shopify, WooCommerce, Paystack and other business apps per workspace' },
   { key: 'csv_import', label: 'CSV contact import', hint: 'Bulk CSV contact imports (also bounded by CSV import rows / month per workspace)' },
-  { key: 'voice_calls', label: 'Voice & video calling', hint: 'WhatsApp voice calling and inbox video calls (RealtimeKit)' },
+  { key: 'voice_calls', label: 'Voice & video calling (inbox)', hint: 'Inbox video calls and website-chat video calls (Cloudflare RealtimeKit)' },
+  { key: 'whatsapp_calls', label: 'WhatsApp calling (separate billing)', hint: 'WhatsApp voice calling — billed separately from inbox video calls; enable per plan or workspace' },
   { key: 'analytics', label: 'Advanced analytics', hint: 'Reports & dashboards' },
   { key: 'canned_responses', label: 'Canned responses & macros', hint: 'Saved replies and macros' },
   { key: 'knowledge_base', label: 'Knowledge base', hint: 'Help articles for agents/customers' },

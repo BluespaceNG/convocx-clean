@@ -108,7 +108,7 @@ describe('ChannelsPage (AllPost Social Accounts parity)', () => {
     expect(screen.getAllByTestId('channels-card').length).toBe(1);
   });
 
-  it('card menu exposes Update, Edit suffix and Delete (Mixpost parity)', async () => {
+  it('card menu exposes Update, Edit suffix and Delete (AllPost parity)', async () => {
     render(<Harness><ChannelsPage /></Harness>);
     await waitFor(() => expect(screen.getByTestId('channels-grid')).toBeTruthy(), { timeout: 3000 });
     fireEvent.click(screen.getByTestId('channels-card-menu-ch-1').querySelector('button') ?? screen.getByTestId('channels-card-menu-ch-1'));
@@ -118,7 +118,7 @@ describe('ChannelsPage (AllPost Social Accounts parity)', () => {
     expect(screen.queryByRole('menuitem', { name: 'Copy ID' })).toBeNull();
   });
 
-  it('cards show Added line and red-dot unauthorized badge (Mixpost parity)', async () => {
+  it('cards show Added line and red-dot unauthorized badge (AllPost parity)', async () => {
     const withDown = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url === '/api/channels' || url.startsWith('/api/channels?')) {
@@ -248,13 +248,21 @@ describe('ChannelsPage (AllPost Social Accounts parity)', () => {
     // Configuration-first: widget settings dialog, not an immediate create.
     expect(await screen.findByTestId('widget-create-name')).toBeTruthy();
     expect(screen.getByTestId('widget-create-save')).toBeTruthy();
+    fireEvent.change(screen.getByTestId('widget-create-name'), { target: { value: 'Support site' } });
+    fireEvent.change(screen.getByTestId('widget-create-icon'), { target: { value: 'sparkles' } });
+    fireEvent.click(screen.getByTestId('widget-create-ai'));
+    expect(screen.getByTestId('widget-create-ai-kb')).toBeTruthy();
+    expect(screen.getByTestId('widget-create-ai-records')).toBeTruthy();
     fireEvent.click(screen.getByTestId('widget-create-save'));
     await waitFor(() => {
       const posts = fetchMock.mock.calls.filter(([u, i]) => String(u).startsWith('/api/channels') && (i?.method ?? 'GET') === 'POST');
       expect(posts.length).toBe(1);
       const body = JSON.parse(String(posts[0][1]?.body ?? '{}')) as Record<string, unknown>;
       expect(body.platform).toBe('website');
-      expect(body.widgetConfig).toBeTruthy();
+      expect(body.widgetConfig).toMatchObject({
+        launcherIcon: 'sparkles',
+        ai: { enabled: true, knowledgeBase: true, customerRecords: true },
+      });
     });
   });
 
@@ -881,6 +889,14 @@ describe('Notifications / Knowledge / CSAT / Help / API pages', () => {
     expect(toggle.checked).toBe(true);
     fireEvent.click(toggle);
     expect(toggle.checked).toBe(false);
+    // Per-event notification tones: selectable from a list + persisted with prefs.
+    const tone = screen.getByTestId('notifications-tone-select-newMessageTone') as HTMLSelectElement;
+    expect(tone.value).toBe('chime');
+    expect(Array.from(tone.options).map((o) => o.value)).toContain('bell');
+    fireEvent.change(tone, { target: { value: 'bell' } });
+    expect((screen.getByTestId('notifications-tone-select-newMessageTone') as HTMLSelectElement).value).toBe('bell');
+    expect(screen.getByTestId('notifications-tone-select-mentionTone')).toBeTruthy();
+    expect(screen.getByTestId('notifications-tone-preview-newMessageTone')).toBeTruthy();
   });
 
   it('KnowledgePage lists seeded articles and creates a new one', async () => {

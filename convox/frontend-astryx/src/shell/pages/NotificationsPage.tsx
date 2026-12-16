@@ -9,6 +9,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Button } from '@astryxdesign/core';
 import { api } from '../../inbox/api';
 import { pushSupported, getExistingSubscription, enablePush, disablePush } from '../../inbox/pushSubscribe';
+import { NOTIFICATION_TONES, playNotificationTone, type NotificationToneId } from '../../inbox/notificationTones';
 import type { Conversation } from '../../inbox/types';
 import './pages.css';
 
@@ -20,6 +21,10 @@ interface Prefs {
   replies: boolean;
   campaignResults: boolean;
   emailDigest: boolean;
+  newMessageTone: NotificationToneId;
+  mentionTone: NotificationToneId;
+  assignmentTone: NotificationToneId;
+  campaignTone: NotificationToneId;
 }
 
 const DEFAULT_PREFS: Prefs = {
@@ -28,6 +33,10 @@ const DEFAULT_PREFS: Prefs = {
   replies: false,
   campaignResults: true,
   emailDigest: false,
+  newMessageTone: 'chime',
+  mentionTone: 'bell',
+  assignmentTone: 'ding',
+  campaignTone: 'soft',
 };
 
 function readPrefs(): Prefs {
@@ -43,12 +52,22 @@ export interface NotificationsPageProps {
   onToggleMode?: () => void;
 }
 
-const PREF_ROWS: { key: keyof Prefs; label: string; desc: string }[] = [
+type BooleanPrefKey = 'newConversation' | 'assignedToMe' | 'replies' | 'campaignResults' | 'emailDigest';
+type TonePrefKey = 'newMessageTone' | 'mentionTone' | 'assignmentTone' | 'campaignTone';
+
+const PREF_ROWS: { key: BooleanPrefKey; label: string; desc: string }[] = [
   { key: 'newConversation', label: 'New conversations', desc: 'Notify when a new conversation starts on any channel.' },
   { key: 'assignedToMe', label: 'Assigned to me', desc: 'Notify when a conversation is assigned to you.' },
   { key: 'replies', label: 'Customer replies', desc: 'Notify on every inbound reply in conversations you follow.' },
   { key: 'campaignResults', label: 'Campaign results', desc: 'Notify when a broadcast finishes sending.' },
   { key: 'emailDigest', label: 'Daily email digest', desc: 'One email each morning with unread activity.' },
+];
+
+const TONE_ROWS: { key: TonePrefKey; label: string; desc: string }[] = [
+  { key: 'newMessageTone', label: 'New message', desc: 'Plays in the browser when a new inbound message arrives.' },
+  { key: 'mentionTone', label: 'Mention', desc: 'Plays when a teammate @mentions you in a private note.' },
+  { key: 'assignmentTone', label: 'Assignment', desc: 'Plays when a conversation is assigned to you.' },
+  { key: 'campaignTone', label: 'Campaign finished', desc: 'Plays when a broadcast finishes sending.' },
 ];
 
 export function NotificationsPage(_props: NotificationsPageProps) {
@@ -128,17 +147,24 @@ export function NotificationsPage(_props: NotificationsPageProps) {
     }
   };
 
-  const toggle = (key: keyof Prefs) => {
-    setPrefs((prev) => {
-      const next = { ...prev, [key]: !prev[key] };
-      try {
-        localStorage.setItem(PREFS_KEY, JSON.stringify(next));
-      } catch {
-        // storage unavailable
-      }
-      void api.saveNotificationPrefs(next as unknown as Record<string, boolean>).catch(() => {});
-      return next;
-    });
+  const persistPrefs = (next: Prefs) => {
+    setPrefs(next);
+    try {
+      localStorage.setItem(PREFS_KEY, JSON.stringify(next));
+    } catch {
+      // storage unavailable
+    }
+    void api.saveNotificationPrefs(next as unknown as Record<string, unknown>).catch(() => {});
+  };
+
+  const toggle = (key: BooleanPrefKey) => {
+    persistPrefs({ ...prefs, [key]: !prefs[key] });
+  };
+
+  const setTone = (key: TonePrefKey, tone: NotificationToneId) => {
+    const next = { ...prefs, [key]: tone };
+    persistPrefs(next);
+    playNotificationTone(tone);
   };
 
   const relTime = (iso: string): string => {
@@ -220,7 +246,7 @@ export function NotificationsPage(_props: NotificationsPageProps) {
 
       <section className="ccx-notifications__prefs">
         <h2 className="ccx-templates__wa-title">Notification preferences</h2>
-        <p className="ccx-channels__cred-desc">Saved on this device.</p>
+        <p className="ccx-channels__cred-desc">Saved to your account.</p>
         <div data-testid="notifications-prefs">
           {PREF_ROWS.map((row) => (
             <label className="ccx-notifications__pref" key={row.key} data-testid={`notifications-pref-${row.key}`}>
@@ -234,6 +260,39 @@ export function NotificationsPage(_props: NotificationsPageProps) {
                 <span>{row.desc}</span>
               </span>
             </label>
+          ))}
+        </div>
+      </section>
+
+      <section className="ccx-notifications__prefs" data-testid="notifications-tones">
+        <h2 className="ccx-templates__wa-title">Notification sounds</h2>
+        <p className="ccx-channels__cred-desc">Choose a tone for each type of alert. Changing a tone previews it immediately.</p>
+        <div className="ccx-notifications__tones">
+          {TONE_ROWS.map((row) => (
+            <div className="ccx-notifications__tone-row" key={row.key} data-testid={`notifications-tone-${row.key}`}>
+              <span className="ccx-notifications__pref-text">
+                <strong>{row.label}</strong>
+                <span>{row.desc}</span>
+              </span>
+              <select
+                className="ccx-templates__wa-select"
+                value={prefs[row.key]}
+                onChange={(e) => setTone(row.key, e.target.value as NotificationToneId)}
+                aria-label={`${row.label} notification tone`}
+                data-testid={`notifications-tone-select-${row.key}`}
+              >
+                {NOTIFICATION_TONES.map((tone) => (
+                  <option key={tone.id} value={tone.id}>{tone.label}</option>
+                ))}
+              </select>
+              <Button
+                label="Preview"
+                variant="ghost"
+                size="sm"
+                onClick={() => playNotificationTone(prefs[row.key])}
+                data-testid={`notifications-tone-preview-${row.key}`}
+              />
+            </div>
           ))}
         </div>
       </section>

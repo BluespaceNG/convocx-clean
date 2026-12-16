@@ -203,7 +203,7 @@ export const api = {
     return request<PaginatedResponse<Message>>(`/api/conversations/${encodeURIComponent(id)}/messages${before ? `?before=${encodeURIComponent(before)}` : ''}`);
   },
 
-  /** Needs-reply triage toggle on an inbound message (Mixpost Engagement parity). */
+  /** Needs-reply triage toggle on an inbound message (AllPost Engagement parity). */
   setMessageNeedsReply(conversationId: string, messageId: string, needed: boolean): Promise<{ ok: boolean; noReplyNeeded: boolean }> {
     return request(`/api/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/needs-reply`, {
       method: 'POST',
@@ -212,10 +212,14 @@ export const api = {
   },
 
   /** Bulk-by-filter: mark every conversation matching the inbox filters. */
-  bulkConversationStatus(action: 'read' | 'resolved', filters: { search?: string; channel_id?: string[]; status?: string[]; assigned_to?: string; label?: string[] }): Promise<{ updated: number }> {
+  bulkConversationStatus(
+    action: 'read' | 'resolved' | 'open' | 'archive' | 'unarchive',
+    filters: { search?: string; channel_id?: string[]; status?: string[]; assigned_to?: string; label?: string[] },
+    conversationIds?: string[],
+  ): Promise<{ updated: number }> {
     return request('/api/conversations/bulk-status', {
       method: 'POST',
-      body: JSON.stringify({ action, filters }),
+      body: JSON.stringify({ action, filters, ...(conversationIds?.length ? { conversationIds } : {}) }),
     });
   },
 
@@ -1258,11 +1262,11 @@ export const api = {
     return request('/api/auth/me', { method: 'PATCH', body: JSON.stringify(payload) });
   },
 
-  getNotificationPrefs(): Promise<{ prefs: Record<string, boolean> }> {
+  getNotificationPrefs(): Promise<{ prefs: Record<string, unknown> }> {
     return request('/api/auth/me/notification-prefs');
   },
 
-  saveNotificationPrefs(prefs: Record<string, boolean>): Promise<{ prefs: Record<string, boolean> }> {
+  saveNotificationPrefs(prefs: Record<string, unknown>): Promise<{ prefs: Record<string, unknown> }> {
     return request('/api/auth/me/notification-prefs', { method: 'PUT', body: JSON.stringify({ prefs }) });
   },
 

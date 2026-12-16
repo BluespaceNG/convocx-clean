@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from './api';
 import { useInboxSocket } from './socket';
 import type { Conversation, ConversationStatus, Label, Message, TeamMember } from './types';
+import { playNotificationTone } from './notificationTones';
 
 export type ChannelFilter = string | 'all';
 export type StatusFilter = ConversationStatus | 'all' | 'unassigned' | 'assigned-me';
@@ -124,7 +125,7 @@ export function useInbox(token: string | null) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentUserId, loadingMore]);
 
-  /** Bulk-by-filter (Mixpost parity): apply to the whole filtered view. */
+  /** Bulk-by-filter: apply to the whole filtered view. */
   const bulkStatus = useCallback(async (action: 'read' | 'resolved') => {
     const f = filtersRef.current;
     const res = await api.bulkConversationStatus(action, {
@@ -137,6 +138,17 @@ export function useInbox(token: string | null) {
     await fetchConversations();
     return res.updated;
   }, [currentUserId, fetchConversations]);
+
+  /** Bulk actions for explicitly selected conversations (multi-select). */
+  const bulkSelectedStatus = useCallback(async (
+    action: 'read' | 'resolved' | 'open' | 'archive' | 'unarchive',
+    conversationIds: string[],
+  ) => {
+    if (conversationIds.length === 0) return 0;
+    const res = await api.bulkConversationStatus(action, {}, conversationIds);
+    await fetchConversations();
+    return res.updated;
+  }, [fetchConversations]);
 
   /** Load the previous page of messages (cursor = oldest loaded created_at). */
   const loadEarlierMessages = useCallback(async (conversationId: string): Promise<number> => {
@@ -334,6 +346,14 @@ export function useInbox(token: string | null) {
     enabled: !!token,
     onMessage: (msg) => {
       const preview = (msg.body ?? '').slice(0, 120);
+      if (msg.direction === 'inbound') {
+        try {
+          const prefs = JSON.parse(localStorage.getItem('convox.notification-prefs') ?? '{}') as { newMessageTone?: string; newConversation?: boolean };
+          if (prefs.newConversation !== false) playNotificationTone(prefs.newMessageTone ?? 'chime');
+        } catch {
+          playNotificationTone('chime');
+        }
+      }
       if (msg.conversation_id === selectedId) {
         setMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
       } else {
@@ -421,6 +441,7 @@ export function useInbox(token: string | null) {
     loadMoreConversations,
     loadingMore,
     bulkStatus,
+    bulkSelectedStatus,
     setMessageNeedsReply,
     loadEarlierMessages,
     departments,

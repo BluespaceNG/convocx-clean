@@ -78,7 +78,7 @@ export function BillingPage(_props: BillingPageProps) {
   const currentTier = ((account?.plan as { tier?: string } | undefined)?.tier ?? 'starter') as PlanTier;
   const ssoLinked = (account as unknown as { ssoLinked?: boolean } | null)?.ssoLinked === true;
   const mixpostWorkspaceUuid = (account as unknown as { mixpostWorkspaceUuid?: string | null } | null)?.mixpostWorkspaceUuid ?? null;
-  // Mixpost Enterprise billing lives at /in/{workspaceUuid}/billing (NOT /in/billing).
+  // AllPost Enterprise billing lives at /in/{workspaceUuid}/billing (NOT /in/billing).
   const allpostBillingUrl = mixpostWorkspaceUuid
     ? `https://app.allpost.co/in/${mixpostWorkspaceUuid}/billing`
     : 'https://app.allpost.co/in';
@@ -131,7 +131,7 @@ export function BillingPage(_props: BillingPageProps) {
         <section className="ccx-wssettings__card" data-testid="billing-allpost-managed" style={{ margin: '0 24px 16px' }}>
           <h2 className="ccx-templates__wa-title">Managed by AllPost</h2>
           <p className="ccx-channels__cred-desc">
-            This workspace is linked to AllPost, so one subscription covers both Mixpost publishing and this inbox.
+            This workspace is linked to AllPost, so one subscription covers both AllPost publishing and this inbox.
             {mixpostPlan ? <> Current AllPost plan: <strong>{mixpostPlan.planName ?? '—'}</strong>{mixpostPlan.free ? ' (free/comped)' : mixpostPlan.monthlyAmount ? ` · ₦${Number(mixpostPlan.monthlyAmount).toLocaleString()}/mo` : ''}.</> : null}
           </p>
           <div className="ccx-channels__cred-actions">

@@ -540,6 +540,17 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
             <div className="ccx-templates__editor">
               {sel?.description && <p className="ccx-channels__cred-desc">{sel.description}</p>}
 
+              {!planHas && (
+                <div className="ccx-channels__state ccx-integrations__gate" data-testid="integrations-dialog-gate">
+                  <strong>Apps require the Growth plan or higher.</strong>
+                  <span>
+                    Connecting {sel?.name ?? 'apps'} is locked on the current plan. Upgrade in Billing or ask your admin
+                    to enable the <code>integrations</code> feature for this workspace.
+                  </span>
+                  <Button label="View plans" variant="primary" size="sm" onClick={() => { setSelected(null); window.location.hash = '#/billing'; }} data-testid="integrations-dialog-upgrade" />
+                </div>
+              )}
+
               {sel && needsAdmin(sel) && adminDisabled(sel) && (
                 <div className="ccx-channels__state ccx-integrations__admin-off" data-testid={`integrations-admin-disabled-${sel.id}`}>
                   {sel.name} has been disabled by your platform admin in Services → Platform OAuth apps. Ask the

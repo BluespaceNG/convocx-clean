@@ -7,7 +7,7 @@
  * to change the look, edit brand.json and run the sync script.
  *
  *  - Brand primary  : Allpost live theme (#1db954 ramp)
- *  - Accent         : Allpost --color-accent #84e9f5 (Mixpost fg-accent pairing)
+ *  - Accent         : Allpost --color-accent #84e9f5 (AllPost fg-accent pairing)
  *  - Light is the product default (PRD D8); dark is an opt-in override.
  *  - Token mapping follows CONVOX_ASTRYX_INTEGRATION.md §3.
  *
@@ -99,7 +99,7 @@ export const convocx = defineTheme({
   // Brand motion: quick/standard default (design-tokens.css --duration-*).
   motion: { fast: 100, medium: 200, slow: 300, ratio: 0.75 },
   tokens: {
-    // Allpost accent (#84e9f5) + Mixpost fg-accent pairing, both modes.
+    // Allpost accent (#84e9f5) + AllPost fg-accent pairing, both modes.
     '--color-accent': mode(C.accent.base, C.accent.base),
     '--color-accent-muted': mode(C.accent.muted, C.accent.muted),
     '--color-on-accent': mode(C.accent.on, C.accent.on),
@@ -111,7 +111,7 @@ export const convocx = defineTheme({
     '--color-background-surface': mode(C.surface.surface.light, C.surface.surface.dark),
     '--color-background-card': mode(C.surface.surface.light, C.surface.surface.dark),
     '--color-background-popover': mode(C.surface.raised.light, C.surface.raised.dark),
-    // Thread canvas = Mixpost container-neutral-solid (2.5% black over canvas).
+    // Thread canvas = AllPost container-neutral-solid (2.5% black over canvas).
     '--color-background-muted': mode(C.wash.mutedBg.light, C.wash.mutedBg.dark),
     '--color-background-inverted': mode(C.surface.inverted.light, C.surface.inverted.dark),
     '--color-background-error-inverted': mode(C.status.danger.light, C.status.danger.dark),
@@ -138,7 +138,7 @@ export const convocx = defineTheme({
     '--color-tint-hover': mode(C.surface.inverted.light, C.surface.inverted.dark),
     '--color-shadow': mode('rgba(0, 0, 0, 0.08)', 'rgba(0, 0, 0, 0.5)'),
 
-    // Semantic status (Mixpost values; dark uses Mixpost dark fg).
+    // Semantic status (AllPost values; dark uses AllPost dark fg).
     '--color-success': mode(C.status.success.light, C.status.success.dark),
     '--color-success-muted': mode(C.status.success.mutedFormula, C.status.success.mutedFormula),
     '--color-on-success': mode('#ffffff', '#ffffff'),

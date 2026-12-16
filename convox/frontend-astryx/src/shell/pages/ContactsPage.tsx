@@ -11,6 +11,7 @@ import { api } from '../../inbox/api';
 import type { ContactDetail, UnifiedContact } from '../../inbox/types';
 import { platformIcon } from '../../brand/platformIcons';
 import { AppLogo } from '../../brand/AppLogo';
+import { platformLabel } from '../../inbox/platformLabels';
 import { describeIntegrationRecord, formatRecordAmount } from '../../inbox/integrationRecords';
 import { parseContactsCsv, CONTACTS_CSV_TEMPLATE } from '../../inbox/csv';
 import './pages.css';
@@ -410,7 +411,7 @@ export function ContactsPage(_props: ContactsPageProps) {
                     <span className="ccx-contacts__channel-dot" style={{ color: platformIcon(idn.channel_platform ?? idn.provider).color }}>
                       {platformIcon(idn.channel_platform ?? idn.provider).icon}
                     </span>
-                    {idn.channel_platform ?? idn.provider}{idn.handle ? ` · @${idn.handle}` : ''}
+                    {platformLabel(idn.channel_platform ?? idn.provider)}{idn.handle ? ` · @${idn.handle}` : ''}
                   </span>
                 ))}
               </div>
@@ -479,7 +480,7 @@ export function ContactsPage(_props: ContactsPageProps) {
                 >
                   <span className="ccx-contacts__conv-subject">{c.subject || '(no subject)'}</span>
                   <span className="ccx-contacts__conv-meta">
-                    {c.channel_platform || c.channel_name || ''} · {c.status} · {c.last_message_at ? new Date(c.last_message_at).toLocaleDateString() : '—'}
+                    {platformLabel(c.channel_platform || c.channel_name || '')} · {c.status} · {c.last_message_at ? new Date(c.last_message_at).toLocaleDateString() : '—'}
                   </span>
                 </button>
               ))}

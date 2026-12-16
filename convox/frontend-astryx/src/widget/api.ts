@@ -18,6 +18,7 @@ export interface WidgetInitConfig {
   position?: 'right' | 'left';
   /** Chat Bubble mark variant: inverted swaps logo colours (legible when widget colour equals logo colour). */
   logoVariant?: 'default' | 'inverted';
+  launcherIcon?: 'chat' | 'message' | 'help' | 'sparkles';
 }
 
 export interface WidgetConfigResponse {
@@ -31,6 +32,8 @@ export interface WidgetConfigResponse {
     title?: string;
     position?: 'left' | 'right';
     logoVariant?: 'default' | 'inverted';
+    launcherIcon?: 'chat' | 'message' | 'help' | 'sparkles';
+    ai?: { enabled: boolean; knowledgeBase: boolean; customerRecords: boolean };
     preChat?: {
       enabled: boolean;
       fields: Array<{ key: string; label: string; required: boolean; type?: 'text' | 'email' | 'phone' | 'number' }>;

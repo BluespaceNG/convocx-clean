@@ -13,6 +13,8 @@ import { dispatchWebhook } from './outgoingWebhooks';
 import { getWorkspaceSetting } from './workspaceSettings';
 import { getPlanLimits, hasPlanFeature } from '../services/planLimits';
 import { consumeAiCredit } from '../services/aiCredits';
+import { resolveOpenAiKey } from '../services/aiProvider';
+import { buildBrandVoicePrompt } from '../services/brandVoice';
 
 const templatesRouter = Router();
 const campaignsRouter = Router();
@@ -569,24 +571,16 @@ aiRouter.post('/suggest', async (req: AuthenticatedRequest, res) => {
     const lastInbound = [...messages.rows].reverse().find((m) => m.direction === 'inbound');
     const lastText = String(lastInbound?.body ?? '').slice(0, 400);
 
-    const apiKey = process.env.OPENAI_API_KEY;
+    const apiKey = await resolveOpenAiKey(pg, req.auth!.accountId);
     if (apiKey) {
       if (!(await aiGate(req, res, pg, { consume: true }))) return;
       // Brand Voice (workspace setting) shapes the assistant's system prompt.
       const bv = await getWorkspaceSetting<Record<string, unknown> | null>(pg, req.auth!.workspaceId, 'brandvoice', null);
-      const voiceBits: string[] = [];
-      if (bv) {
-        if (bv.businessName) voiceBits.push(`You are replying on behalf of ${bv.businessName}.`);
-        if (bv.mission) voiceBits.push(`Business mission: ${bv.mission}`);
-        if (bv.industry) voiceBits.push(`Industry: ${bv.industry}`);
-        if (bv.personality) voiceBits.push(`Brand personality: ${bv.personality}`);
-        if (bv.targetAudience) voiceBits.push(`Audience: ${bv.targetAudience}`);
-        if (bv.toneFormality) voiceBits.push(`Formality (0-10): ${bv.toneFormality}`);
-        if (bv.tonePlayfulness) voiceBits.push(`Playfulness (0-10): ${bv.tonePlayfulness}`);
-        if (bv.toneDepth) voiceBits.push(`Technical depth (0-10): ${bv.toneDepth}`);
-      }
-      const systemPrompt = voiceBits.length > 0
-        ? `You are a customer-support assistant. Suggest a short, helpful reply to the latest inbound message. Reply with the reply text only. ${voiceBits.join(' ')}`
+      const voicePrompt = buildBrandVoicePrompt(bv);
+      const systemPrompt = voicePrompt
+        ? `You are a customer-support assistant. Suggest a short, helpful reply to the latest inbound message. Reply with the reply text only.
+
+${voicePrompt}`
         : 'You are a customer-support assistant. Suggest a short, helpful reply to the latest inbound message. Reply with the reply text only.';
       const aiRes = await fetch('https://api.openai.com/v1/chat/completions', {
         method: 'POST',
@@ -629,15 +623,16 @@ aiRouter.post('/suggest', async (req: AuthenticatedRequest, res) => {
 aiRouter.post('/summarise', async (req: AuthenticatedRequest, res) => {
   const pg: Pool = (req.db ?? (req.app.locals.pg as Pool)) as Pool;
   const { conversationId } = req.body as { conversationId?: string };
-  if (!(await aiGate(req, res, pg, { consume: true }))) return;
+  if (!(await aiGate(req, res, pg, { consume: false }))) return;
   try {
     const messages = await pg.query('SELECT direction, body FROM messages WHERE conversation_id = $1 ORDER BY created_at ASC LIMIT 50', [conversationId]);
     const transcript = messages.rows.map((m) => `${m.direction === 'inbound' ? 'Customer' : 'Agent'}: ${m.body}`).join('\n');
-    const apiKey = process.env.OPENAI_API_KEY;
+    const apiKey = await resolveOpenAiKey(pg, req.auth!.accountId);
     if (!apiKey) {
-      res.status(501).json({ error: 'AI summarisation requires OPENAI_API_KEY on the server', code: 'AI_NOT_CONFIGURED' });
+      res.status(501).json({ error: 'AI summarisation requires a configured OpenAI key (Services → OpenAI or workspace OpenAI integration)', code: 'AI_NOT_CONFIGURED' });
       return;
     }
+    if (!(await aiGate(req, res, pg, { consume: true }))) return;
     const aiRes = await fetch('https://api.openai.com/v1/chat/completions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
@@ -669,13 +664,14 @@ aiRouter.post('/summarise', async (req: AuthenticatedRequest, res) => {
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 aiRouter.post('/brandvoice/autocomplete', async (req: AuthenticatedRequest, res) => {
   const pg: Pool = (req.db ?? (req.app.locals.pg as Pool)) as Pool;
-  if (!(await aiGate(req, res, pg, { consume: true }))) return;
   const { businessName, industry, mission } = req.body as { businessName?: string; industry?: string; mission?: string };
-  const apiKey = process.env.OPENAI_API_KEY;
+  if (!(await aiGate(req, res, pg, { consume: false }))) return;
+  const apiKey = await resolveOpenAiKey(pg, req.auth!.accountId);
   if (!apiKey) {
-    res.status(501).json({ error: 'AI autocomplete requires OPENAI_API_KEY on the server', code: 'AI_NOT_CONFIGURED' });
+    res.status(501).json({ error: 'AI autocomplete requires a configured OpenAI key (Services → OpenAI or workspace OpenAI integration)', code: 'AI_NOT_CONFIGURED' });
     return;
   }
+  if (!(await aiGate(req, res, pg, { consume: true }))) return;
   try {
     const aiRes = await fetch('https://api.openai.com/v1/chat/completions', {
       method: 'POST',
@@ -709,36 +705,25 @@ aiRouter.post('/brandvoice/autocomplete', async (req: AuthenticatedRequest, res)
 aiRouter.post('/brandvoice/test', async (req: AuthenticatedRequest, res) => {
   const pg: Pool = (req.db ?? (req.app.locals.pg as Pool)) as Pool;
   const { prompt } = req.body as { prompt?: string };
-  const apiKey = process.env.OPENAI_API_KEY;
+  if (!(await aiGate(req, res, pg, { consume: false }))) return;
+  const apiKey = await resolveOpenAiKey(pg, req.auth!.accountId);
   if (!apiKey) {
-    res.status(501).json({ error: 'AI generation requires OPENAI_API_KEY on the server', code: 'AI_NOT_CONFIGURED' });
+    res.status(501).json({ error: 'AI generation requires a configured OpenAI key (Services → OpenAI or workspace OpenAI integration)', code: 'AI_NOT_CONFIGURED' });
     return;
   }
   if (!(await aiGate(req, res, pg, { consume: true }))) return;
   try {
     const bv = await getWorkspaceSetting<Record<string, unknown> | null>(pg, req.auth!.workspaceId, 'brandvoice', null);
-    const bits: string[] = [];
-    if (bv) {
-      if (bv.businessName) bits.push(`Business: ${bv.businessName}`);
-      if (bv.mission) bits.push(`Mission: ${bv.mission}`);
-      if (bv.industry) bits.push(`Industry: ${bv.industry}`);
-      if (bv.personality) bits.push(`Personality: ${bv.personality}`);
-      if (bv.toneFormality != null) bits.push(`Formality (0-10): ${bv.toneFormality}`);
-      if (bv.tonePlayfulness != null) bits.push(`Playfulness (0-10): ${bv.tonePlayfulness}`);
-      if (bv.toneDepth != null) bits.push(`Technical depth (0-10): ${bv.toneDepth}`);
-      if (bv.emojiUsage) bits.push(`Emoji usage: ${bv.emojiUsage}`);
-      if (bv.hashtagStrategy) bits.push(`Hashtag strategy: ${bv.hashtagStrategy}`);
-      if (Array.isArray(bv.wordsToAvoid) && bv.wordsToAvoid.length) bits.push(`Words to avoid: ${(bv.wordsToAvoid as string[]).join(', ')}`);
-      if (Array.isArray(bv.preferredCtas) && bv.preferredCtas.length) bits.push(`Preferred CTAs: ${(bv.preferredCtas as string[]).join(', ')}`);
-      if (Array.isArray(bv.examplePosts) && bv.examplePosts.length) bits.push(`Example posts for voice reference:\n${(bv.examplePosts as string[]).slice(0, 3).join('\n---\n')}`);
-    }
+    const voicePrompt = buildBrandVoicePrompt(bv);
     const aiRes = await fetch('https://api.openai.com/v1/chat/completions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
       body: JSON.stringify({
         model: process.env.OPENAI_MODEL ?? 'gpt-4o-mini',
         messages: [
-          { role: 'system', content: `Write a customer message in this brand's voice. Reply with the message text only. ${bits.join(' ')}` },
+          { role: 'system', content: `Write a customer response in this brand's voice. Reply with the response text only.${voicePrompt ? `
+
+${voicePrompt}` : ''}` },
           { role: 'user', content: prompt || 'Write a friendly check-in message to a customer.' },
         ],
         max_tokens: 200,

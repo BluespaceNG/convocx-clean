@@ -232,10 +232,13 @@ async function whatsappChannelCreds(req: AuthenticatedRequest, res: Response, ch
 // is recorded in the thread.
 async function voiceFeatureGate(req: AuthenticatedRequest, res: Response): Promise<boolean> {
   const limits = await getPlanLimits(req.app.locals.pg as Pool, req.auth!.plan.tier, req.auth!.accountId);
-  if (hasPlanFeature(limits, 'voice_calls')) return true;
+  // WhatsApp calling is billed as its own plan feature/add-on (separate from
+  // inbox video calls gated by `voice_calls`). Super admins enable
+  // `whatsapp_calls` per plan or via a workspace feature override.
+  if (hasPlanFeature(limits, 'whatsapp_calls')) return true;
   res.status(402).json({
-    error: "Voice calling is not included in your current plan. Upgrade your plan to enable WhatsApp voice calls.",
-    code: 'FEATURE_NOT_INCLUDED', feature: 'voice_calls',
+    error: "WhatsApp calling is a separate plan add-on and isn't included in this workspace's current plan. Ask your admin to enable it (Enterprise → Plans / workspace override) or upgrade.",
+    code: 'FEATURE_NOT_INCLUDED', feature: 'whatsapp_calls',
   });
   return false;
 }

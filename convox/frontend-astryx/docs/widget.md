@@ -53,12 +53,44 @@ When the visitor's browser is offline (or a send fails), outbound messages are
 queued in `localStorage` (keyed per site key) and auto-flushed in order when
 connectivity returns. The status bar shows the queue state.
 
+## Website channel configuration (Channels → Website → Widget setup)
+
+Opening a Website channel from the Channels page (or creating one via **Add
+account → Web chat**) opens the widget setup dialog with:
+
+- **Branding**: header title, greeting, launcher color, position, launcher
+  logo style and **chat icon** (`chat` bubble, `message`, `help`, `sparkles`).
+- **Pre-chat form**: enable/disable, required toggles for name/email/phone and
+  arbitrary custom fields (e.g. Customer ID, Order number) — required fields
+  are enforced server-side on first message.
+- **Embed script**: copy the full `<script>` snippet with this channel's
+  **real siteKey** (also opened automatically right after creating the
+  channel); live preview iframe included.
+- **AI responses** (opt-in, consumes `ai_assist` plan credits; needs a
+  workspace OpenAI key, platform fallback key or `OPENAI_API_KEY`):
+  - `ai.knowledgeBase` — ground replies in the workspace Knowledge Base
+    (articles are also browsable in-widget under **Help articles** regardless
+    of AI).
+  - `ai.customerRecords` — match the pre-chat PII (email/phone/name/custom
+    fields) to the unified CRM contact and include that customer's connected
+    app records (WooCommerce products/orders, Paystack/Bachs/Paddle/Stripe
+    payments, etc.) in the AI answer.
+  - Replies are inserted as outbound messages (sender **AI Assistant**) and
+    surface through the normal widget poll. Saved Brand Voice shapes the tone.
+
+Config lives in `channels.platform_metadata` (`widgetTitle`, `greeting`,
+`primaryColor`, `widgetPosition`, `widgetLogoVariant`, `launcherIcon`,
+`preChat`, `ai`) and is returned by `GET /api/widget/config`.
+
 ## Backend API
 
 | Endpoint | Purpose |
 |---|---|
 | `POST /api/widget/messages` | Ingest a visitor message (site key in body). |
-| `GET /api/widget/config?siteKey=...` | Public branding config (title/greeting/accent). |
+| `GET /api/widget/config?siteKey=...` | Public branding + pre-chat + icon + AI flags config. |
+| `GET /api/widget/conversation` | Poll visitor conversation (Bearer visitor token). |
+| `GET /api/widget/articles?siteKey=...` | Workspace Knowledge Base articles for the widget. |
+| `POST /api/widget/messages` | Ingest a visitor message; may trigger an async AI reply when enabled. |
 
 Both are public and CORS-permissive (the widget is embeddable anywhere); the
 site key scopes writes to the owning workspace only.

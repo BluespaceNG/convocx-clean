@@ -35,6 +35,7 @@ import { getCsatConfig } from '../services/csat';
 import { evaluateAutomation } from '../services/automation';
 import { maybeAutoReply } from '../services/autoReply';
 import { notifyNewInboundMessage } from '../services/push';
+import { maybeWidgetAiReply } from '../services/widgetAi';
 
 export const widgetRouter: Router = Router();
 
@@ -369,6 +370,19 @@ widgetRouter.post('/messages', validate(widgetMessageSchema), async (req: Reques
         [ingest.conversation_id, JSON.stringify(customFields)],
       ).catch(() => undefined);
     }
+
+    // Optional AI assistant reply (website channel opted in + ai_assist plan
+    // + credits + configured OpenAI key). Fire-and-forget so the visitor's
+    // message is acknowledged immediately; the reply appears via the normal
+    // conversation poll.
+    void maybeWidgetAiReply(pg, redis, {
+      siteKey,
+      conversationId: ingest.conversation_id,
+      accountId: ingest.account_id,
+      workspaceId: ingest.workspace_id,
+      visitor: visitor ?? {},
+      message: body,
+    }).catch((err) => logger.warn({ err }, 'Widget AI reply failed'));
 
     res.status(201).json({
       ok: true,
