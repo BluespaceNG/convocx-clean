@@ -23,6 +23,7 @@ const widgetConfigSchema = z.object({
   primaryColor: z.string().max(32).optional(),
   widgetTitle: z.string().max(120).optional(),
   widgetPosition: z.enum(['left', 'right']).optional(),
+  widgetLogoVariant: z.enum(['default', 'inverted']).optional(),
   preChat: z.object({
     enabled: z.boolean().optional(),
     fields: z.array(z.object({

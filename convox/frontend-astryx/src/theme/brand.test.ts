@@ -12,7 +12,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import brand from './brand.json';
 import { CONVOX_BRAND, convocx } from './convocx';
-import { WIDGET_CSS, CHAT_BUBBLE_SVG } from '../widget/styles';
+import { WIDGET_CSS, CHAT_BUBBLE_SVG, CHAT_BUBBLE_SVG_INVERTED } from '../widget/styles';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const css = readFileSync(path.join(__dirname, 'design-tokens.css'), 'utf8');
@@ -89,7 +89,11 @@ describe('theme consistency (single source: brand.json)', () => {
     for (const legacy of ['#f7f7fb', '#e4e4ee', '#0a0a14', '#6b6b80']) {
       expect(WIDGET_CSS.toLowerCase()).not.toContain(legacy);
     }
-    expect(CHAT_BUBBLE_SVG).toContain(`stroke="${C.primary['500']}"`);
+    // Logo colours are var-driven from brand.json (--ccx-primary is defined above from C.primary['500']),
+    // so a workspace colour customisation recolours the mark; inverted swaps the roles.
+    expect(CHAT_BUBBLE_SVG).toContain('stroke:var(--ccx-primary)');
+    expect(CHAT_BUBBLE_SVG_INVERTED).toContain('stroke:var(--ccx-surface)');
+    expect(CHAT_BUBBLE_SVG_INVERTED).toContain('fill:var(--ccx-primary)');
   });
 
   it('no raw brand hexes remain in component CSS outside the generated tokens', () => {

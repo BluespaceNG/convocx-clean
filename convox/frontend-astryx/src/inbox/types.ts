@@ -279,6 +279,7 @@ export interface ContactNote {
 }
 
 export interface ContactDetail extends Omit<UnifiedContact, 'identities' | 'conversations'> {
+  geoCountryCode?: string | null;
   identities: ContactIdentity[];
   conversations: ContactConversationRef[];
   notes: ContactNote[];

@@ -27,6 +27,27 @@ function normalizeSocial(value: string, base: string): string {
   return `https://${base}/${v.replace(/^@/, '')}`;
 }
 
+const COUNTRY_NAME_CODES: Record<string, string> = {
+  nigeria: 'NG', ghana: 'GH', kenya: 'KE', 'south africa': 'ZA', egypt: 'EG', morocco: 'MA', algeria: 'DZ',
+  'united kingdom': 'GB', 'united states': 'US', canada: 'CA', germany: 'DE', france: 'FR', netherlands: 'NL',
+  india: 'IN', china: 'CN', 'united arab emirates': 'AE', 'saudi arabia': 'SA', pakistan: 'PK', bangladesh: 'BD',
+  philippines: 'PH', indonesia: 'ID', brazil: 'BR', australia: 'AU', ireland: 'IE', italy: 'IT', spain: 'ES',
+  portugal: 'PT', sweden: 'SE', norway: 'NO', denmark: 'DK', finland: 'FI', poland: 'PL', turkiye: 'TR', turkey: 'TR',
+  'south korea': 'KR', japan: 'JP', ethiopia: 'ET', tanzania: 'TZ', uganda: 'UG', cameroon: 'CM', senegal: 'SN',
+  'ivory coast': 'CI', 'cote d ivoire': 'CI',
+};
+
+/** Flag emoji from an ISO country code, or from a trailing country name in a free-text location. */
+export function countryFlag(countryCode: string | null | undefined, location?: string | null): string {
+  let cc: string | undefined = countryCode?.toUpperCase();
+  if (!cc && location) {
+    const last = location.split(',').pop()?.trim().toLowerCase();
+    if (last) cc = COUNTRY_NAME_CODES[last];
+  }
+  if (!cc || !/^[A-Z]{2}$/.test(cc)) return '';
+  return cc.split('').map((c) => String.fromCodePoint(127397 + c.charCodeAt(0))).join('');
+}
+
 export function ContactPanel({ conversationId, onGoConversation }: ContactPanelProps) {
   const toast = useToast();
   const [detail, setDetail] = useState<ContactDetail | null>(null);
@@ -72,6 +93,7 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
         title: (attrs.title as string | undefined) ?? null,
         company: (attrs.company as string | undefined) ?? null,
         location: ((res.contact as unknown as { location?: string | null }).location ?? (attrs.location as string | undefined)) ?? null,
+        geoCountryCode: ((attrs.geo as { countryCode?: string } | undefined)?.countryCode ?? null) as string | null,
         social,
         identities: res.identities,
         conversations: res.conversations,
@@ -420,7 +442,10 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
               {detail.location && (
                 <div className="ccx-contact__fact">
                   <span className="ccx-contact__fact-icon">{uiIcon('location', 15)}</span>
-                  <span className="ccx-contact__fact-value">{detail.location}</span>
+                  <span className="ccx-contact__fact-value">
+                    {countryFlag(detail.geoCountryCode, detail.location) && <span aria-hidden="true">{countryFlag(detail.geoCountryCode, detail.location)} </span>}
+                    {detail.location}
+                  </span>
                 </div>
               )}
               {detail.created_at && (

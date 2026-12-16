@@ -10,8 +10,6 @@
  */
 import { logger } from '../config/logger';
 
-const cache = new Map<string, string | null>();
-
 function isPrivateOrLocal(ip: string): boolean {
   return (
     ip === '::1' ||
@@ -27,36 +25,60 @@ function isPrivateOrLocal(ip: string): boolean {
   );
 }
 
-export async function lookupIpLocation(ip: string | null | undefined): Promise<string | null> {
+export interface IpGeo {
+  label: string;
+  city: string | null;
+  region: string | null;
+  country: string | null;
+  countryCode: string | null;
+}
+
+const geoCache = new Map<string, IpGeo | null>();
+
+/** Structured IP geolocation (label + countryCode for flag rendering). */
+export async function lookupIpGeo(ip: string | null | undefined): Promise<IpGeo | null> {
   const clean = (ip ?? '').trim();
   if (!clean || isPrivateOrLocal(clean)) return null;
-  const cached = cache.get(clean);
+  const cached = geoCache.get(clean);
   if (cached !== undefined) return cached;
   try {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 2500);
-    const res = await fetch(`http://ip-api.com/json/${encodeURIComponent(clean)}?fields=status,city,regionName,country`, {
+    const res = await fetch(`http://ip-api.com/json/${encodeURIComponent(clean)}?fields=status,city,regionName,country,countryCode`, {
       signal: ctrl.signal,
     });
     clearTimeout(timer);
     if (!res.ok) {
-      cache.set(clean, null);
+      geoCache.set(clean, null);
       return null;
     }
     const data = (await res.json().catch(() => null)) as
-      | { status?: string; city?: string; regionName?: string; country?: string }
+      | { status?: string; city?: string; regionName?: string; country?: string; countryCode?: string }
       | null;
     if (!data || data.status !== 'success') {
-      cache.set(clean, null);
+      geoCache.set(clean, null);
       return null;
     }
-    const loc = [data.city, data.regionName, data.country].map((s) => s?.trim()).filter(Boolean).join(', ');
-    const out = loc || null;
-    if (cache.size > 500) cache.clear();
-    cache.set(clean, out);
+    const label = [data.city, data.regionName, data.country].map((s) => s?.trim()).filter(Boolean).join(', ');
+    const out: IpGeo | null = label
+      ? {
+          label,
+          city: data.city?.trim() || null,
+          region: data.regionName?.trim() || null,
+          country: data.country?.trim() || null,
+          countryCode: data.countryCode?.trim().toUpperCase() || null,
+        }
+      : null;
+    if (geoCache.size > 500) geoCache.clear();
+    geoCache.set(clean, out);
     return out;
   } catch (err) {
     logger.debug({ err, ip: clean }, 'IP location lookup failed');
     return null;
   }
+}
+
+export async function lookupIpLocation(ip: string | null | undefined): Promise<string | null> {
+  const geo = await lookupIpGeo(ip);
+  return geo?.label ?? null;
 }

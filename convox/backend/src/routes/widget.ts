@@ -29,7 +29,8 @@ import {
 import { scanAttachment } from '../services/attachmentScanner';
 import { realtimeKitConfigured, getRealtimeKitConfig, addRealtimeKitParticipant } from '../services/realtimeKit';
 import { storeAttachmentBestEffort } from '../services/objectStore';
-import { lookupIpLocation } from '../services/geoIp';
+import { lookupIpGeo } from '../services/geoIp';
+import { getCsatConfig } from '../services/csat';
 import { evaluateAutomation } from '../services/automation';
 import { maybeAutoReply } from '../services/autoReply';
 import { notifyNewInboundMessage } from '../services/push';
@@ -236,23 +237,32 @@ widgetRouter.post('/messages', validate(widgetMessageSchema), async (req: Reques
           );
         }
         const ip = visitorIp;
-        const location = await lookupIpLocation(ip ?? null);
-        if (!location) return;
+        const geo = await lookupIpGeo(ip ?? null);
+        if (!geo) return;
         await pg.query(
           `UPDATE conversations
            SET participant_data = COALESCE(participant_data, '{}'::jsonb) || $2::jsonb
            WHERE id = $1`,
-          [ingest.conversation_id, JSON.stringify({ geoLocation: location, ...(ip ? { ipAddress: ip } : {}) })],
+          [ingest.conversation_id, JSON.stringify({ geoLocation: geo, ...(ip ? { ipAddress: ip } : {}) })],
         );
+        // Contact profile location: identity-join first, then fallback by
+        // account+email (widget identities may have no channel_id link).
+        const email = String(visitor.email ?? '').toLowerCase();
         await pg.query(
-          `UPDATE contacts SET location = $2, updated_at = NOW()
-           WHERE (location IS NULL OR location = '')
-             AND id IN (
-               SELECT ci.contact_id FROM contact_identities ci
-               JOIN conversations c ON c.channel_id = ci.channel_id
-               WHERE c.id = $1
+          `UPDATE contacts
+           SET location = CASE WHEN (location IS NULL OR location = '') THEN $2::text ELSE location END,
+               custom_attributes = COALESCE(custom_attributes, '{}'::jsonb) || jsonb_build_object('geo', $3::jsonb),
+               updated_at = NOW()
+           WHERE (location IS NULL OR location = '' OR NOT (COALESCE(custom_attributes, '{}'::jsonb) ? 'geo'))
+             AND (
+               id IN (
+                 SELECT ci.contact_id FROM contact_identities ci
+                 JOIN conversations c ON c.channel_id = ci.channel_id
+                 WHERE c.id = $1
+               )
+               OR ($4::text <> '' AND account_id = $5 AND LOWER(email) = $4::text)
              )`,
-          [ingest.conversation_id, location],
+          [ingest.conversation_id, geo.label, JSON.stringify(geo), email, ingest.account_id],
         );
       } catch (err) {
         logger.warn({ err }, 'Widget IP location enrichment failed');
@@ -393,14 +403,17 @@ widgetRouter.post('/end', async (req: Request, res: Response) => {
     );
     await pg.query("UPDATE conversations SET status = 'resolved', updated_at = NOW() WHERE id = $1", [payload.cid]);
     const redis = req.app.locals.redis as RedisClientType;
+    const csatCfg = await getCsatConfig(pg, conv.rows[0]?.workspace_id ?? null);
     await insertWidgetSystemNote(pg, redis, {
       conversationId: payload.cid,
       accountId: conv.rows[0]?.account_id ?? '',
       workspaceId: conv.rows[0]?.workspace_id ?? null,
-      body: 'Chat ended by the customer from the website widget. No CSAT survey was sent for widget-ended chats.',
+      body: csatCfg.enabled
+        ? 'Chat ended by the customer from the website widget. A CSAT rating was invited in the widget.'
+        : 'Chat ended by the customer from the website widget. CSAT is disabled for this workspace, so no rating was invited.',
       kind: 'chat-ended',
     }).catch((err) => logger.warn({ err }, 'End-chat system note failed'));
-    res.json({ ended: true });
+    res.json({ ended: true, csatAvailable: csatCfg.enabled });
   } catch (err) {
     logger.error({ err }, 'Widget end-chat failed');
     res.status(500).json({ error: 'Failed to end chat' });
@@ -534,5 +547,48 @@ widgetRouter.post('/join-video', async (req: Request, res: Response) => {
   } catch (err) {
     logger.error({ err }, 'Widget join-video failed');
     res.status(502).json({ error: err instanceof Error ? err.message : 'Could not join the video call', code: 'REALTIMEKIT_FAILED' });
+  }
+});
+
+// CSAT rating from the widget (customer-ended chats invite a rating in-widget).
+const widgetCsatSchema = z.object({
+  rating: z.number().int().min(1).max(5),
+  feedback: z.string().max(1000).optional(),
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+widgetRouter.post('/csat', validate(widgetCsatSchema), async (req: Request, res: Response) => {
+  const payload = bearerVisitor(req);
+  if (!payload) {
+    res.status(401).json({ error: 'Invalid or missing visitor token' });
+    return;
+  }
+  const pg = req.app.locals.pg as Pool;
+  const { rating, feedback } = req.body as { rating: number; feedback?: string };
+  try {
+    const { rows } = await pg.query<{ account_id: string; workspace_id: string | null }>(
+      'SELECT account_id, workspace_id FROM conversations WHERE id = $1 LIMIT 1',
+      [payload.cid],
+    );
+    const conv = rows[0];
+    if (!conv) {
+      res.status(404).json({ error: 'Conversation not found' });
+      return;
+    }
+    const csatCfg = await getCsatConfig(pg, conv.workspace_id);
+    if (!csatCfg.enabled) {
+      res.status(403).json({ error: 'CSAT is disabled for this workspace', code: 'CSAT_DISABLED' });
+      return;
+    }
+    await pg.query(
+      `INSERT INTO csat_responses (conversation_id, account_id, workspace_id, rating, feedback)
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (conversation_id) DO UPDATE SET rating = $4, feedback = $5`,
+      [payload.cid, conv.account_id, conv.workspace_id, rating, feedback?.trim() || null],
+    );
+    res.json({ recorded: true });
+  } catch (err) {
+    logger.error({ err }, 'Widget CSAT submit failed');
+    res.status(500).json({ error: 'Failed to record rating' });
   }
 });

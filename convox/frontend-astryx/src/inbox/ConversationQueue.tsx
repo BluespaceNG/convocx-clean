@@ -107,7 +107,7 @@ function formatTime(iso: string | null | undefined): string {
   return date.toLocaleDateString();
 }
 
-function participantName(c: Conversation): string {
+function participantNameRaw(c: Conversation): string {
   const p = (c.participant_data ?? {}) as { name?: string; email?: string; phone?: string; contactName?: string };
   // Known CRM contact wins; a purely numeric platform id is not a name.
   if (p.contactName) return p.contactName;
@@ -119,6 +119,14 @@ function participantName(c: Conversation): string {
   if (platform === 'facebook') return 'Facebook user';
   if (platform === 'whatsapp') return 'WhatsApp user';
   return c.subject || `Conversation #${c.id.slice(0, 6)}`;
+}
+
+function participantName(c: Conversation): string {
+  const base = participantNameRaw(c);
+  if ((c.channel_platform ?? '') === 'website' && base && base !== 'Website visitor' && !base.startsWith('Website (')) {
+    return `Website (${base})`;
+  }
+  return base;
 }
 
 interface QueueProps {

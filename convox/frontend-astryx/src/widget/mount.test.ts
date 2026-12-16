@@ -107,6 +107,21 @@ describe('widget mount (jsdom smoke)', () => {
     expect(WIDGET_CSS).toContain('align-self: flex-start');
   });
 
+  it('shows the greeting as header subtitle (not the title again)', async () => {
+    init({ siteKey: SITE_KEY, apiBase: '/api', title: 'Acme Support', greeting: 'Hello there, how can we help?' });
+    const shadow = document.getElementById('convocx-widget')?.shadowRoot;
+    expect(shadow?.querySelector('.ccx-header-title')?.textContent).toBe('Acme Support');
+    expect(shadow?.querySelector('.ccx-header-sub')?.textContent).toBe('Hello there, how can we help?');
+  });
+
+  it('swaps logo colours for the inverted variant', () => {
+    init({ siteKey: SITE_KEY, apiBase: '/api', logoVariant: 'inverted' });
+    const shadow = document.getElementById('convocx-widget')?.shadowRoot;
+    const logoHtml = shadow?.querySelector('.ccx-logo')?.innerHTML ?? '';
+    expect(logoHtml).toContain('stroke:var(--ccx-surface)');
+    expect(logoHtml).toContain('fill:var(--ccx-primary)');
+  });
+
   it('throws when siteKey is missing', () => {
     expect(() => init({} as never)).toThrow(/siteKey/);
   });

@@ -144,6 +144,7 @@ export function ChannelsPage(_props: ChannelsPageProps) {
   const [widgetColor, setWidgetColor] = useState('#1db954');
   const [widgetPreEnabled, setWidgetPreEnabled] = useState(true);
   const [widgetPosition, setWidgetPosition] = useState<'left' | 'right'>('right');
+  const [widgetLogoVariant, setWidgetLogoVariant] = useState<'default' | 'inverted'>('default');
   const [widgetCustomFields, setWidgetCustomFields] = useState<Array<{ key: string; label: string; type: 'text' | 'email' | 'phone' | 'number'; required: boolean }>>([]);
   const [widgetFields, setWidgetFields] = useState<Array<{ key: 'name' | 'email' | 'phone'; label: string; required: boolean }>>([
     { key: 'name', label: 'Your name', required: false },
@@ -341,6 +342,7 @@ export function ChannelsPage(_props: ChannelsPageProps) {
     const pc = (meta.preChat ?? {}) as { enabled?: unknown; fields?: unknown; customFields?: unknown };
     setWidgetPreEnabled(pc.enabled !== false);
     setWidgetPosition(meta.widgetPosition === 'left' ? 'left' : 'right');
+    setWidgetLogoVariant(meta.widgetLogoVariant === 'inverted' ? 'inverted' : 'default');
     setWidgetCustomFields(
       Array.isArray(pc.customFields)
         ? (pc.customFields as Array<Record<string, unknown>>)
@@ -376,6 +378,7 @@ export function ChannelsPage(_props: ChannelsPageProps) {
           greeting: widgetGreeting.trim() || undefined,
           primaryColor: widgetColor,
           widgetPosition,
+          widgetLogoVariant,
           preChat: { enabled: widgetPreEnabled, fields: widgetFields, customFields: widgetCustomFields },
         },
       });
@@ -1218,6 +1221,7 @@ export function ChannelsPage(_props: ChannelsPageProps) {
                           greeting: widgetGreeting.trim() || undefined,
                           primaryColor: widgetColor,
                           widgetPosition,
+                          widgetLogoVariant,
                           preChat: { enabled: widgetPreEnabled, fields: widgetFields, customFields: widgetCustomFields },
                         },
                       });
@@ -1256,6 +1260,13 @@ export function ChannelsPage(_props: ChannelsPageProps) {
                   <select className="ccx-templates__wa-select" value={widgetPosition} onChange={(e) => setWidgetPosition(e.target.value === 'left' ? 'left' : 'right')} data-testid="widget-position-select">
                     <option value="right">Bottom right</option>
                     <option value="left">Bottom left</option>
+                  </select>
+                </label>
+                <label className="ccx-templates__field">
+                  <span className="ccx-templates__field-label">Launcher logo</span>
+                  <select className="ccx-templates__wa-select" value={widgetLogoVariant} onChange={(e) => setWidgetLogoVariant(e.target.value === 'inverted' ? 'inverted' : 'default')} data-testid="widget-logo-select">
+                    <option value="default">ConvoCX logo (default)</option>
+                    <option value="inverted">Inverted (colours swapped — use when your colour matches the logo)</option>
                   </select>
                 </label>
                 <label className="ccx-notifications__pref">
@@ -1322,7 +1333,7 @@ export function ChannelsPage(_props: ChannelsPageProps) {
                     title="Widget preview"
                     data-testid="widget-preview"
                     style={{ width: '100%', height: 440, border: '1px solid var(--color-border, #e5e7eb)', borderRadius: 12, background: '#f3f4f6' }}
-                    srcDoc={`<!doctype html><html><body style="margin:0;font-family:sans-serif;background:#f3f4f6"><p style="padding:16px;color:#6b7280">Your website preview — the chat bubble sits where visitors will see it.</p><script src="${window.location.origin}/widget/widget.js?v=4" defer><\/script><script>(function(){function go(){if(window.ConvoCXWidget)window.ConvoCXWidget.init({siteKey:'preview',apiBase:${JSON.stringify(`${window.location.origin}/api`)},primaryColor:${JSON.stringify(widgetColor)},title:${JSON.stringify(widgetTitle || undefined)},greeting:${JSON.stringify(widgetGreeting || undefined)},position:${JSON.stringify(widgetPosition)}});}if(document.readyState!=='loading')go();else document.addEventListener('DOMContentLoaded',go);})();<\/script></body></html>`}
+                    srcDoc={`<!doctype html><html><body style="margin:0;font-family:sans-serif;background:#f3f4f6"><p style="padding:16px;color:#6b7280">Your website preview — the chat bubble sits where visitors will see it.</p><script src="${window.location.origin}/widget/widget.js?v=4" defer><\/script><script>(function(){function go(){if(window.ConvoCXWidget)window.ConvoCXWidget.init({siteKey:'preview',apiBase:${JSON.stringify(`${window.location.origin}/api`)},primaryColor:${JSON.stringify(widgetColor)},title:${JSON.stringify(widgetTitle || undefined)},greeting:${JSON.stringify(widgetGreeting || undefined)},position:${JSON.stringify(widgetPosition)},logoVariant:${JSON.stringify(widgetLogoVariant)}});}if(document.readyState!=='loading')go();else document.addEventListener('DOMContentLoaded',go);})();<\/script></body></html>`}
                   />
                 </label>
                 <div className="ccx-channels__cred-actions">

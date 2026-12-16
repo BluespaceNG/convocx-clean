@@ -15,7 +15,7 @@
 // form (name + email), message thread, offline capture with automatic retry,
 // and optional JWT identity forwarding. All styles are isolated in a shadow
 // root so the widget never collides with the host page.
-import { WIDGET_CSS, CHAT_BUBBLE_SVG } from './styles';
+import { WIDGET_CSS, CHAT_BUBBLE_SVG, CHAT_BUBBLE_SVG_INVERTED } from './styles';
 import {
   fetchWidgetConfig,
   postWidgetMessage,
@@ -24,6 +24,7 @@ import {
   endWidgetChat,
   transferWidgetEmail,
   joinWidgetVideoCall,
+  rateWidgetChat,
   WidgetApiError,
   normalizeApiBase,
   type WidgetInitConfig,
@@ -57,6 +58,8 @@ interface WidgetElements {
   emailBtn: HTMLButtonElement;
   endBtn: HTMLButtonElement;
   videoBtn: HTMLButtonElement;
+  logoSpan: HTMLElement;
+  headerMark: HTMLElement;
   attachLabel: HTMLElement;
   attachInput: HTMLInputElement;
   attachChips: HTMLElement;
@@ -84,6 +87,8 @@ interface RenderCtx {
   options: { allowAttachments: boolean; allowScreenShare: boolean };
   greeting: string;
   position: 'left' | 'right';
+  logoVariant: 'default' | 'inverted';
+  csatAvailable: boolean;
   pendingFiles: File[];
   articles: WidgetArticle[] | null;
   view: 'main' | 'articles' | 'article' | 'email' | 'ended';
@@ -113,7 +118,7 @@ export function init(cfg: WidgetInitConfig): void {
   container.className = 'ccx-root';
   container.innerHTML = `
     <button class="ccx-launcher" type="button" aria-label="Open chat">
-      ${CHAT_BUBBLE_SVG}
+      <span class="ccx-logo">${CHAT_BUBBLE_SVG}</span>
       <span class="ccx-badge ccx-hidden">0</span>
     </button>
     <div class="ccx-window ccx-hidden">
@@ -121,7 +126,7 @@ export function init(cfg: WidgetInitConfig): void {
         <span class="ccx-header-mark">${CHAT_BUBBLE_SVG}</span>
         <div>
           <div class="ccx-header-title">ConvoCX</div>
-          <div class="ccx-header-sub">${cfg.title || 'We typically reply in minutes'}</div>
+          <div class="ccx-header-sub">${cfg.greeting || 'We typically reply in minutes'}</div>
         </div>
         <button class="ccx-header-close" type="button" aria-label="Close chat">&times;</button>
       </div>
@@ -164,6 +169,8 @@ export function init(cfg: WidgetInitConfig): void {
       emailBtn: container.querySelector('[data-act="email"]') as HTMLButtonElement,
       endBtn: container.querySelector('[data-act="end"]') as HTMLButtonElement,
       videoBtn: container.querySelector('[data-act="video"]') as HTMLButtonElement,
+      logoSpan: container.querySelector('.ccx-logo') as HTMLElement,
+      headerMark: container.querySelector('.ccx-header-mark') as HTMLElement,
       attachLabel: container.querySelector('.ccx-attach') as HTMLElement,
       attachInput: container.querySelector('.ccx-attach input') as HTMLInputElement,
       attachChips: container.querySelector('.ccx-attach-chips') as HTMLElement,
@@ -182,6 +189,8 @@ export function init(cfg: WidgetInitConfig): void {
     options: { allowAttachments: false, allowScreenShare: false },
     greeting: cfg.greeting || 'Hi there! How can we help?',
     position: cfg.position === 'left' ? 'left' : 'right',
+    logoVariant: cfg.logoVariant === 'inverted' ? 'inverted' : 'default',
+    csatAvailable: false,
     pendingFiles: [],
     articles: null,
     view: 'main',
@@ -192,7 +201,11 @@ export function init(cfg: WidgetInitConfig): void {
   if (ctx.cfg.primaryColor) {
     host.style.setProperty('--ccx-primary', ctx.cfg.primaryColor);
   }
+  if (ctx.cfg.title) {
+    ctx.el.title.textContent = ctx.cfg.title;
+  }
   applyPosition(ctx);
+  applyLogoVariant(ctx);
 
   document.body.appendChild(host);
   wire(ctx);
@@ -207,7 +220,7 @@ function storageKey(cfg: WidgetInitConfig): string {
 
 function restoreSession(ctx: RenderCtx): void {
   try {
-    const raw = localStorage.getItem(storageKey(ctx.cfg));
+    const raw = localStorage.getItem(storageKey(ctx.cfg)) ?? sessionStorage.getItem(storageKey(ctx.cfg));
     if (!raw) return;
     const saved = JSON.parse(raw) as { conversationId?: string; visitorToken?: string; visitor?: Record<string, string> };
     if (saved.conversationId) ctx.conversationId = saved.conversationId;
@@ -220,19 +233,24 @@ function restoreSession(ctx: RenderCtx): void {
 }
 
 function persistSession(ctx: RenderCtx): void {
-  try {
-    localStorage.setItem(storageKey(ctx.cfg), JSON.stringify({
-      conversationId: ctx.conversationId,
-      visitorToken: ctx.visitorToken,
-      visitor: ctx.visitor,
-    }));
-  } catch {
-    /* private mode — in-memory only */
-  }
+  const payload = JSON.stringify({
+    conversationId: ctx.conversationId,
+    visitorToken: ctx.visitorToken,
+    visitor: ctx.visitor,
+  });
+  try { localStorage.setItem(storageKey(ctx.cfg), payload); } catch { /* private mode */ }
+  try { sessionStorage.setItem(storageKey(ctx.cfg), payload); } catch { /* private mode */ }
 }
 
 function clearSession(ctx: RenderCtx): void {
   try { localStorage.removeItem(storageKey(ctx.cfg)); } catch { /* ignore */ }
+  try { sessionStorage.removeItem(storageKey(ctx.cfg)); } catch { /* ignore */ }
+}
+
+function applyLogoVariant(ctx: RenderCtx): void {
+  const svg = ctx.logoVariant === 'inverted' ? CHAT_BUBBLE_SVG_INVERTED : CHAT_BUBBLE_SVG;
+  ctx.el.logoSpan.innerHTML = svg;
+  ctx.el.headerMark.innerHTML = svg;
 }
 
 function applyPosition(ctx: RenderCtx): void {
@@ -287,8 +305,12 @@ async function applyBranding(ctx: RenderCtx): Promise<void> {
       applyPosition(ctx);
     }
     if (cfg.config.greeting) ctx.greeting = cfg.config.greeting;
+    if (cfg.config.logoVariant) {
+      ctx.logoVariant = cfg.config.logoVariant;
+      applyLogoVariant(ctx);
+    }
     ctx.el.title.textContent = cfg.config.title || cfg.config.name || 'ConvoCX';
-    ctx.el.sub.textContent = ctx.cfg.title || cfg.config.greeting || 'We typically reply in minutes';
+    ctx.el.sub.textContent = ctx.greeting || 'We typically reply in minutes';
   } catch {
     // Branding is best-effort; the default theme still renders.
   }
@@ -413,6 +435,22 @@ function renderFormError(ctx: RenderCtx, message: string): void {
   ctx.el.body.appendChild(err);
 }
 
+function appendBodyWithLinks(node: HTMLElement, body: string): void {
+  const parts = body.split(/(https?:\/\/[^\s<]+)/g);
+  for (const part of parts) {
+    if (/^https?:\/\//.test(part)) {
+      const a = document.createElement('a');
+      a.href = part;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.textContent = part;
+      node.appendChild(a);
+    } else if (part) {
+      node.appendChild(document.createTextNode(part));
+    }
+  }
+}
+
 function renderThread(ctx: RenderCtx): void {
   const list = document.createElement('div');
   list.className = 'ccx-messages';
@@ -425,7 +463,7 @@ function renderThread(ctx: RenderCtx): void {
   for (const m of ctx.messages) {
     const node = document.createElement('div');
     node.className = `ccx-msg ${m.direction}${m.queued ? ' ccx-queued' : ''}`;
-    node.textContent = m.body;
+    appendBodyWithLinks(node, m.body);
     const meta = document.createElement('div');
     meta.className = 'ccx-msg-meta';
     meta.textContent = `${m.queued ? 'Queued · ' : ''}${formatTime(m.at)}`;
@@ -555,6 +593,19 @@ function startPolling(ctx: RenderCtx): void {
   const tick = async () => {
     if (!ctx.visitorToken || ctx.destroyed) return;
     const state = await fetchConversationState(ctx.cfg, ctx.visitorToken);
+    if (state === 'invalid') {
+      // Token expired/revoked: reset to a fresh pre-chat (visitor identity
+      // stays prefilled from the restored session).
+      clearSession(ctx);
+      ctx.visitorToken = null;
+      ctx.conversationId = null;
+      ctx.started = false;
+      ctx.messages = [];
+      ctx.seenIds.clear();
+      ctx.view = 'main';
+      if (ctx.opened) render(ctx);
+      return;
+    }
     if (!state || ctx.destroyed) return;
     ctx.options = state.options;
     ctx.el.videoBtn.classList.toggle('ccx-hidden', !state.videoMeetingId);
@@ -717,7 +768,10 @@ function renderEmailView(ctx: RenderCtx): void {
 }
 
 async function endChat(ctx: RenderCtx): Promise<void> {
-  if (ctx.visitorToken) await endWidgetChat(ctx.cfg, ctx.visitorToken);
+  if (ctx.visitorToken) {
+    const res = await endWidgetChat(ctx.cfg, ctx.visitorToken);
+    ctx.csatAvailable = res.csatAvailable === true;
+  }
   ctx.ended = true;
   ctx.view = 'ended';
   renderEndedView(ctx, 'This chat has ended. Thanks for reaching out — start a new chat any time.');
@@ -751,6 +805,52 @@ function renderEndedView(ctx: RenderCtx, message: string): void {
     renderAttachChips(ctx);
     render(ctx);
   });
+  if (ctx.csatAvailable && ctx.visitorToken) {
+    const csatWrap = document.createElement('div');
+    const csatLabel = document.createElement('div');
+    csatLabel.className = 'ccx-form-sub';
+    csatLabel.textContent = 'How did we do? Tap a star to rate this chat.';
+    const stars = document.createElement('div');
+    stars.className = 'ccx-csat-stars';
+    let chosen = 0;
+    const starBtns: HTMLButtonElement[] = [];
+    for (let n = 1; n <= 5; n += 1) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'ccx-csat-star';
+      b.textContent = '★';
+      b.setAttribute('aria-label', `Rate ${n} of 5`);
+      b.addEventListener('click', () => {
+        chosen = n;
+        starBtns.forEach((x, i) => x.classList.toggle('ccx-on', i < n));
+      });
+      starBtns.push(b);
+      stars.appendChild(b);
+    }
+    const feedback = document.createElement('input');
+    feedback.className = 'ccx-input';
+    feedback.type = 'text';
+    feedback.setAttribute('autocomplete', 'off');
+    feedback.placeholder = 'Anything we should know? (optional)';
+    const submit = document.createElement('button');
+    submit.type = 'button';
+    submit.className = 'ccx-send';
+    submit.style.width = '100%';
+    submit.textContent = 'Submit rating';
+    submit.addEventListener('click', () => {
+      void (async () => {
+        if (!chosen) { csatLabel.textContent = 'Pick a star rating first.'; return; }
+        const ok = await rateWidgetChat(ctx.cfg, ctx.visitorToken!, chosen, feedback.value.trim() || undefined);
+        csatWrap.replaceChildren();
+        const done = document.createElement('div');
+        done.className = 'ccx-form-sub';
+        done.textContent = ok ? 'Thanks for your rating!' : 'Could not save rating — please try again.';
+        csatWrap.appendChild(done);
+      })();
+    });
+    csatWrap.append(csatLabel, stars, feedback, document.createElement('br'), submit, document.createElement('br'));
+    wrap.appendChild(csatWrap);
+  }
   wrap.append(text, document.createElement('br'), again);
   ctx.el.body.replaceChildren(wrap);
   ctx.el.composer.classList.add('ccx-hidden');
