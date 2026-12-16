@@ -701,26 +701,28 @@ export const api = {
   // reports configured:false until its app credentials are set; the UI
   // always keeps the manual-credential path as fallback.
   oauthStatus(
-    kind: 'meta' | 'gmail' | 'x' | 'tiktok',
-  ): Promise<{ platform: string; configured: boolean; status?: string; note?: string }> {
+    kind: 'meta' | 'gmail' | 'x' | 'tiktok' | 'instagram',
+  ): Promise<{ platform: string; configured: boolean; active?: boolean; status?: string; note?: string; connectionMethod?: string }> {
     const path =
       kind === 'meta' ? '/api/channels/oauth/status'
       : kind === 'gmail' ? '/api/channels/oauth/gmail/status'
       : kind === 'x' ? '/api/channels/oauth/x/status'
+      : kind === 'instagram' ? '/api/channels/oauth/instagram/status'
       : '/api/channels/oauth/tiktok/status';
-    return request<{ platform: string; configured: boolean; status?: string; note?: string }>(path);
+    return request<{ platform: string; configured: boolean; active?: boolean; status?: string; note?: string; connectionMethod?: string }>(path);
   },
 
   oauthAuthorize(
-    kind: 'meta' | 'gmail' | 'x' | 'tiktok',
+    kind: 'meta' | 'gmail' | 'x' | 'tiktok' | 'instagram',
     platform: string,
-  ): Promise<{ url: string; state?: string; platform?: string }> {
+  ): Promise<{ url: string; state?: string; platform?: string; connectionMethod?: string }> {
     const path =
       kind === 'meta' ? '/api/channels/oauth/authorize'
       : kind === 'gmail' ? '/api/channels/oauth/gmail/authorize'
       : kind === 'x' ? '/api/channels/oauth/x/authorize'
+      : kind === 'instagram' ? '/api/channels/oauth/instagram/authorize'
       : '/api/channels/oauth/tiktok/authorize';
-    return request<{ url: string; state?: string; platform?: string }>(path, {
+    return request<{ url: string; state?: string; platform?: string; connectionMethod?: string }>(path, {
       method: 'POST',
       body: JSON.stringify({ platform }),
     });

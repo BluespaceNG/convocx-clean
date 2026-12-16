@@ -138,8 +138,9 @@ export async function sendCsatSurvey(pg: Pool, redis: RedisClientType | undefine
         ? (ctx.platformMetadata?.instagramAccountId as string ?? ctx.platformMetadata?.pageId as string ?? '')
         : (ctx.platformMetadata?.pageId as string ?? '');
       if (creds.pageAccessToken && recipientId) {
+        const standalone = creds.instagramLogin === 'true' || creds.connectionMethod === 'instagram_login';
         const r = ctx.platform === 'instagram'
-          ? await sendInstagramMessage(pageId, creds.pageAccessToken, recipientId, text)
+          ? await sendInstagramMessage(pageId, creds.pageAccessToken, recipientId, text, { standalone })
           : await sendMessengerMessage(creds.pageAccessToken, recipientId, text);
         delivered = !r.error;
       }

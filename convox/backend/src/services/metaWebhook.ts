@@ -14,6 +14,7 @@ import { config } from '../config';
 import { verifyMetaWebhookSignature, metaGraphUrl } from './metaGraph';
 import { decryptCredentials } from '../utils/crypto';
 import { storeAttachmentBestEffort, kindForContentType } from './objectStore';
+import { instagramLoginApiVersion } from './instagramLogin';
 
 export interface MetaMessagingEvent {
   kind: 'message';
@@ -193,6 +194,10 @@ export async function findMetaChannel(
      FROM channels
      WHERE is_active = true AND platform IN ('facebook', 'instagram')`,
   );
+  // Prefer an exact pageId credential match (Messenger Page, or a
+  // standalone Instagram Login channel whose pageId IS the IG professional
+  // account id), then fall back to an Instagram account linked to a Page.
+  let igFallback: MetaChannelRow | null = null;
   for (const row of rows) {
     let creds: Record<string, unknown>;
     try {
@@ -202,9 +207,10 @@ export async function findMetaChannel(
     }
     const credPageId = typeof creds.pageId === 'string' ? creds.pageId : null;
     const igId = typeof creds.instagramPageId === 'string' ? creds.instagramPageId : null;
-    if (credPageId === pageId || igId === pageId) return row;
+    if (credPageId === pageId) return row;
+    if (igId === pageId && !igFallback) igFallback = row;
   }
-  return null;
+  return igFallback;
 }
 
 export interface MetaIngestResult {
@@ -521,18 +527,24 @@ export async function enrichInstagramSender(
   event: MetaMessagingEvent,
 ): Promise<void> {
   let pageToken: string | undefined;
+  let standalone = false;
   try {
     const decrypted = decryptCredentials(channel.credentials ?? {}) as Record<string, unknown>;
-    pageToken = typeof decrypted.pageAccessToken === 'string' ? decrypted.pageAccessToken : undefined;
+    pageToken = typeof decrypted.pageAccessToken === 'string'
+      ? decrypted.pageAccessToken
+      : (typeof decrypted.accessToken === 'string' ? decrypted.accessToken : undefined);
+    standalone = decrypted.instagramLogin === 'true' || decrypted.connectionMethod === 'instagram_login';
   } catch {
     return;
   }
   if (!pageToken) return;
-  const url = metaGraphUrl(config.meta.apiVersion, `/${event.senderId}`, {
-    fields: 'username,name,profile_picture_url',
-    access_token: pageToken,
-  });
-  const res = await fetch(url).catch(() => null);
+  const url = standalone
+    ? `https://graph.instagram.com/${instagramLoginApiVersion()}/${encodeURIComponent(event.senderId)}?fields=username,name,profile_picture_url`
+    : metaGraphUrl(config.meta.apiVersion, `/${event.senderId}`, {
+        fields: 'username,name,profile_picture_url',
+        access_token: pageToken,
+      });
+  const res = await fetch(url, standalone ? { headers: { Authorization: `Bearer ${pageToken}` } } : undefined).catch(() => null);
   if (!res || !res.ok) return;
   const profile = (await res.json().catch(() => null)) as
     | { username?: string; name?: string; profile_picture_url?: string }

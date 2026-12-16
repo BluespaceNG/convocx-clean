@@ -36,6 +36,7 @@ const platforms = [
   { id: 'whatsapp', name: 'WhatsApp', description: 'WhatsApp Business messages', icon: 'chat', fields: [{ key: 'botToken', label: 'Bot Token', type: 'password', required: true }] },
   { id: 'website', name: 'Web chat', description: 'Website live chat widget', icon: 'globe', fields: [{ key: 'domain', label: 'Domain', type: 'text', required: true, default: 'example.com' }] },
   { id: 'facebook', name: 'Facebook', description: 'Facebook Page messages', icon: 'facebook', fields: [] },
+  { id: 'instagram', name: 'Instagram', description: 'Instagram Direct Messages', icon: 'instagram', fields: [] },
   { id: 'email', name: 'Email', description: 'Email inbox', icon: 'email', fields: [{ key: 'imapHost', label: 'IMAP host', type: 'text', required: true }] },
 ];
 
@@ -194,6 +195,30 @@ describe('ChannelsPage (AllPost Social Accounts parity)', () => {
     expect(calls[0][0]).toContain('/api/channels/oauth/authorize');
     expect(JSON.parse(String(calls[0][1]?.body ?? '{}')).platform).toBe('facebook');
     expect(screen.queryByTestId('channels-field-botToken')).toBeNull();
+  });
+
+  it('offers both Instagram via Facebook and standalone Instagram Login tiles', async () => {
+    const calls: Array<[string, RequestInit?]> = [];
+    const withIg = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/api/channels/oauth/instagram/authorize')) {
+        calls.push([url, init]);
+        return new Response(JSON.stringify({ url: 'https://www.instagram.com/oauth/authorize?client_id=IG' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return (fetchMock as ReturnType<typeof vi.fn>)(input, init);
+    });
+    vi.stubGlobal('fetch', withIg);
+    render(<Harness><ChannelsPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('channels-grid')).toBeTruthy(), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('channels-connect'));
+    expect(await screen.findByTestId('channels-platform-instagram')).toBeTruthy();
+    expect(screen.getByTestId('channels-platform-instagram').textContent).toContain('Instagram (via Facebook)');
+    const standalone = screen.getByTestId('channels-platform-instagram_standalone');
+    expect(standalone.textContent).toContain('Instagram (standalone)');
+    fireEvent.click(standalone);
+    await waitFor(() => expect(calls.length).toBe(1));
+    expect(calls[0][0]).toContain('/api/channels/oauth/instagram/authorize');
+    expect(JSON.parse(String(calls[0][1]?.body ?? '{}')).platform).toBe('instagram');
   });
 
   it('OAuth tile falls back to an honest note when the provider is not configured', async () => {
@@ -438,6 +463,24 @@ describe('ServicesPage (admin OAuth services)', () => {
     fireEvent.click(screen.getByTestId('services-whatsapp-save'));
     await waitFor(() => expect(patchedSettings).not.toBeNull());
     expect(patchedSettings?.['oauth.whatsapp']).toMatchObject({ appId: '123', active: false });
+  });
+
+  it('shows standalone Instagram Login as its own provider with separate credentials', async () => {
+    render(<Harness><ServicesPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('services-panel')).toBeTruthy(), { timeout: 3000 });
+    const item = screen.getByTestId('services-item-instagram_standalone');
+    expect(item.textContent).toContain('Instagram (standalone)');
+    expect(item.querySelector('img')?.getAttribute('src')).toContain('/logos/instagram.svg');
+    fireEvent.click(item);
+    expect(await screen.findByTestId('services-capability-instagram_standalone')).toBeTruthy();
+    expect(screen.getByTestId('services-capability-note-instagram_standalone').textContent).toContain('no Facebook Page required');
+    fireEvent.change(screen.getByTestId('services-instagram_standalone-appid'), { target: { value: 'IG_APP' } });
+    fireEvent.change(screen.getByTestId('services-instagram_standalone-secret'), { target: { value: 'IG_SECRET' } });
+    fireEvent.click(screen.getByTestId('services-instagram_standalone-save'));
+    await waitFor(() => expect(patchedSettings).not.toBeNull());
+    expect(patchedSettings?.['oauth.instagram_standalone']).toMatchObject({ appId: 'IG_APP', appSecret: 'IG_SECRET', active: true });
+    const cb = screen.getByTestId('services-instagram_standalone-callback') as HTMLInputElement;
+    expect(cb.value).toContain('/api/channels/oauth/instagram/callback');
   });
 
   it('lets a super admin activate/deactivate each platform OAuth app', async () => {

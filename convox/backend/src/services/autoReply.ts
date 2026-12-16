@@ -69,7 +69,7 @@ async function deliverAutoReply(
     }
     if (platform === 'facebook' || platform === 'instagram') {
       const creds = decryptCredentials(channel.credentials ?? {}) as Record<string, string>;
-      const token = creds.pageAccessToken ?? '';
+      const token = creds.pageAccessToken ?? creds.accessToken ?? '';
       const recipientId = String(conversation.external_id ?? '').split(':')[2] ?? '';
       if (!token || !recipientId) return false;
       const { sendMessengerMessage, sendInstagramMessage } = await import('./metaGraph');
@@ -80,7 +80,8 @@ async function deliverAutoReply(
       const meta = (channel.platform_metadata ?? {}) as Record<string, unknown>;
       const pageId = String(meta.instagramAccountId ?? meta.pageId ?? '');
       if (!pageId) return false;
-      const r = await sendInstagramMessage(pageId, token, recipientId, message);
+      const standalone = creds.instagramLogin === 'true' || creds.connectionMethod === 'instagram_login';
+      const r = await sendInstagramMessage(pageId, token, recipientId, message, { standalone });
       return !r.error;
     }
     if (platform === 'email') {

@@ -455,9 +455,11 @@ conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (re
       if (channel.rows[0].platform === 'facebook' || channel.rows[0].platform === 'instagram') {
         const meta = channel.rows[0].platform_metadata as { pageId?: string; instagramAccountId?: string | null } | null;
         let pageAccessToken: string | undefined;
+        let instagramStandalone = false;
         try {
           const decrypted = decryptCredentials(channel.rows[0].credentials as Record<string, unknown>) as Record<string, string | undefined>;
           pageAccessToken = typeof decrypted.pageAccessToken === 'string' ? decrypted.pageAccessToken : undefined;
+          instagramStandalone = decrypted.instagramLogin === 'true' || decrypted.connectionMethod === 'instagram_login';
         } catch {
           pageAccessToken = undefined;
         }
@@ -487,7 +489,7 @@ conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (re
             buffer: Buffer.from(raw.dataBase64, 'base64'),
             contentType: raw.contentType ?? 'application/octet-stream',
             filename: raw.filename ?? `attachment-${ai}`,
-          });
+          }, { standalone: instagramStandalone });
           if (sent.error) {
             res.status(502).json({ error: sent.error, code: 'META_SEND_FAILED' });
             return;
@@ -495,7 +497,7 @@ conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (re
         }
         if (messageBody) {
           sent = channel.rows[0].platform === 'instagram'
-            ? await sendInstagramMessage(metaPageId, pageAccessToken, recipientId, messageBody)
+            ? await sendInstagramMessage(metaPageId, pageAccessToken, recipientId, messageBody, { standalone: instagramStandalone })
             : await sendMessengerMessage(pageAccessToken, recipientId, messageBody);
           if (sent.error) {
             res.status(502).json({ error: sent.error, code: 'META_SEND_FAILED' });
@@ -1091,7 +1093,8 @@ conversationsRouter.post('/:id/messages/:messageId/reaction', async (req: Authen
             const pageId = ch.rows[0].platform === 'instagram'
               ? (ch.rows[0].platform_metadata?.instagramAccountId as string ?? ch.rows[0].platform_metadata?.pageId as string ?? '')
               : (ch.rows[0].platform_metadata?.pageId as string ?? '');
-            const r = await sendMetaReaction(pageId, decrypted.pageAccessToken, recipientId, providerMid, emoji ? String(emoji) : '');
+            const instagramStandalone = decrypted.instagramLogin === 'true' || decrypted.connectionMethod === 'instagram_login';
+            const r = await sendMetaReaction(pageId, decrypted.pageAccessToken, recipientId, providerMid, emoji ? String(emoji) : '', { standalone: instagramStandalone });
             if (!r.ok) logger.warn({ err: r.error }, 'Provider reaction failed (stored locally)');
           }
         } catch (err) {

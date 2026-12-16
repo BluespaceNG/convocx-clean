@@ -98,6 +98,13 @@ describe('findMetaChannel', () => {
     const pg = pgWithChannels([{ creds: { pageId: 'other', pageAccessToken: 't' } }]);
     expect(await findMetaChannel(pg, 'unknown-page')).toBeNull();
   });
+  it('prefers the standalone channel exact pageId over a Facebook-linked Instagram fallback', async () => {
+    const pg = pgWithChannels([
+      { id: 'fb-linked', creds: { pageId: 'page-1', instagramPageId: 'ig-7', pageAccessToken: 't' } },
+      { id: 'standalone', creds: { pageId: 'ig-7', instagramPageId: 'ig-7', pageAccessToken: 't2', instagramLogin: 'true' } },
+    ]);
+    expect((await findMetaChannel(pg, 'ig-7'))?.id).toBe('standalone');
+  });
 });
 
 describe('ingestMetaEvent', () => {

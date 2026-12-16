@@ -114,12 +114,20 @@ export async function loadServiceSettings(pg: Pool): Promise<ServiceSettings> {
  */
 type Writable<T> = { -readonly [K in keyof T]: T[K] };
 
+interface InstagramLoginConfig {
+  appId: string;
+  appSecret: string;
+  apiVersion: string;
+  redirectUri: string;
+}
+
 export async function hydrateOAuthConfig(pg: Pool): Promise<void> {
   const services = await loadServiceSettings(pg);
   const meta = config.meta as Writable<typeof config.meta>;
   const gmail = config.gmail as Writable<typeof config.gmail>;
   const x = config.x as Writable<typeof config.x>;
   const tiktok = config.tiktok as Writable<typeof config.tiktok>;
+  const instagram = (config as unknown as { instagram?: InstagramLoginConfig }).instagram;
 
   const metaSrc = services.facebook ?? services.instagram ?? services.whatsapp;
   if (metaSrc?.appId && metaSrc.appSecret) {
@@ -144,5 +152,14 @@ export async function hydrateOAuthConfig(pg: Pool): Promise<void> {
   if (ttSrc?.appId && ttSrc.appSecret) {
     tiktok.clientKey = ttSrc.appId;
     tiktok.clientSecret = ttSrc.appSecret;
+  }
+
+  // Standalone Instagram (Instagram API with Instagram Login) uses its own
+  // Instagram App ID / Secret, separate from the Meta/Facebook app above.
+  const igLoginSrc = services.instagram_standalone;
+  if (instagram && igLoginSrc?.appId && igLoginSrc.appSecret) {
+    instagram.appId = igLoginSrc.appId;
+    instagram.appSecret = igLoginSrc.appSecret;
+    if (igLoginSrc.apiVersion) instagram.apiVersion = igLoginSrc.apiVersion;
   }
 }
