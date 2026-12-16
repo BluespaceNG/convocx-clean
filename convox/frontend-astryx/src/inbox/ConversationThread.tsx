@@ -572,6 +572,58 @@ export function ConversationThread({ conversation, messages, loading, sending, o
               {(conversation.unread_count ?? 0) > 0 && <span className="ccx-thread__chip ccx-thread__chip--unread">{conversation.unread_count} unread</span>}
             </div>
           </div>
+        </div>
+        <div className="ccx-thread__toolbar" data-testid="thread-toolbar">
+          <Button
+            label={`Business context${appEvents.length ? ` (${appEvents.length})` : ''}`}
+            variant={appEvents.length ? 'primary' : 'ghost'}
+            size="sm"
+            icon={uiIcon('building', 15)}
+            onClick={() => { setBusinessOpen(true); void loadAppEvents(); }}
+            data-testid="thread-business-context"
+          />
+          {conversation?.channel_platform === 'website' && (
+            <>
+              <Button
+                label={widgetOptions.allowAttachments ? 'Customer attachments enabled' : 'Allow customer attachments'}
+                isIconOnly
+                variant={widgetOptions.allowAttachments ? 'primary' : 'ghost'}
+                size="sm"
+                icon={uiIcon('paperclip', 16)}
+                onClick={() => void toggleWidgetOption('allowAttachments')}
+                data-testid="thread-widget-attach-toggle"
+                aria-pressed={widgetOptions.allowAttachments}
+              />
+              <Button
+                label={widgetOptions.allowScreenShare ? 'Screen sharing on' : 'Allow screen sharing'}
+                variant={widgetOptions.allowScreenShare ? 'primary' : 'ghost'}
+                size="sm"
+                onClick={() => void toggleWidgetOption('allowScreenShare')}
+                data-testid="thread-widget-screenshare-toggle"
+                aria-pressed={widgetOptions.allowScreenShare}
+              />
+              <Button
+                label={videoBusy ? 'Starting…' : 'Video call'}
+                variant="ghost"
+                size="sm"
+                isDisabled={videoBusy}
+                onClick={() => void startVideoCall()}
+                data-testid="thread-video-call"
+              />
+            </>
+          )}
+          {conversation?.channel_platform === 'whatsapp' && conversation.channel_id && (
+            <Button
+              label="Call customer on WhatsApp"
+              isIconOnly
+              variant="ghost"
+              size="sm"
+              icon={uiIcon('phone', 16)}
+              isDisabled={callBusy}
+              onClick={() => void startCall()}
+              data-testid="thread-call"
+            />
+          )}
           <div className="ccx-thread__actions">
             {onToggleDetails && (
               <Button
@@ -628,58 +680,6 @@ export function ConversationThread({ conversation, messages, loading, sending, o
               />
             )}
           </div>
-        </div>
-        <div className="ccx-thread__toolbar" data-testid="thread-toolbar">
-          <Button
-            label={`Business context${appEvents.length ? ` (${appEvents.length})` : ''}`}
-            variant={appEvents.length ? 'primary' : 'ghost'}
-            size="sm"
-            icon={uiIcon('building', 15)}
-            onClick={() => { setBusinessOpen(true); void loadAppEvents(); }}
-            data-testid="thread-business-context"
-          />
-          {conversation?.channel_platform === 'website' && (
-            <>
-              <Button
-                label={widgetOptions.allowAttachments ? 'Customer attachments enabled' : 'Allow customer attachments'}
-                isIconOnly
-                variant={widgetOptions.allowAttachments ? 'primary' : 'ghost'}
-                size="sm"
-                icon={uiIcon('paperclip', 16)}
-                onClick={() => void toggleWidgetOption('allowAttachments')}
-                data-testid="thread-widget-attach-toggle"
-                aria-pressed={widgetOptions.allowAttachments}
-              />
-              <Button
-                label={widgetOptions.allowScreenShare ? 'Screen sharing on' : 'Allow screen sharing'}
-                variant={widgetOptions.allowScreenShare ? 'primary' : 'ghost'}
-                size="sm"
-                onClick={() => void toggleWidgetOption('allowScreenShare')}
-                data-testid="thread-widget-screenshare-toggle"
-                aria-pressed={widgetOptions.allowScreenShare}
-              />
-              <Button
-                label={videoBusy ? 'Starting…' : 'Video call'}
-                variant="ghost"
-                size="sm"
-                isDisabled={videoBusy}
-                onClick={() => void startVideoCall()}
-                data-testid="thread-video-call"
-              />
-            </>
-          )}
-          {conversation?.channel_platform === 'whatsapp' && conversation.channel_id && (
-            <Button
-              label="Call customer on WhatsApp"
-              isIconOnly
-              variant="ghost"
-              size="sm"
-              icon={uiIcon('phone', 16)}
-              isDisabled={callBusy}
-              onClick={() => void startCall()}
-              data-testid="thread-call"
-            />
-          )}
         </div>
       </div>
 
