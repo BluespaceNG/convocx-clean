@@ -18,12 +18,13 @@ export function buildRealtimeKitJoinHtml(authToken: string): string {
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>ConvoCX video call</title>
 <style>html,body{margin:0;height:100%;background:#111827}rtk-meeting{display:block;height:100%}</style>
+<!-- browser.js is an IIFE that defines the global RealtimeKitClient (not an ES module) -->
+<script src="https://cdn.jsdelivr.net/npm/@cloudflare/realtimekit@latest/dist/browser.js"></script>
 <script type="module">
   import { defineCustomElements } from 'https://cdn.jsdelivr.net/npm/@cloudflare/realtimekit-ui@latest/loader/index.es2017.js';
-  import RealtimeKitClient from 'https://cdn.jsdelivr.net/npm/@cloudflare/realtimekit@latest/dist/browser.js';
   defineCustomElements();
   const authToken = ${tokenJson};
-  const meeting = await RealtimeKitClient.init({ authToken, defaults: { audio: true, video: true } });
+  const meeting = await window.RealtimeKitClient.init({ authToken, defaults: { audio: true, video: true } });
   const el = document.getElementById('rtk-meeting');
   el.meeting = meeting;
   el.showSetupScreen = true;

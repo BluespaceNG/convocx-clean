@@ -126,7 +126,7 @@ export function init(cfg: WidgetInitConfig): void {
         <span class="ccx-header-mark">${CHAT_BUBBLE_SVG}</span>
         <div>
           <div class="ccx-header-title">ConvoCX</div>
-          <div class="ccx-header-sub">${cfg.greeting || 'We typically reply in minutes'}</div>
+          <div class="ccx-header-sub">${escapeHtml(cfg.greeting || 'We typically reply in minutes')}</div>
         </div>
         <button class="ccx-header-close" type="button" aria-label="Close chat">&times;</button>
       </div>
@@ -369,12 +369,13 @@ function renderPreChat(ctx: RenderCtx): void {
     updateAttachVisibility(ctx);
     return;
   }
-  const fields = preChat?.fields?.length
+  const fields = (preChat?.fields?.length
     ? preChat.fields
     : [
         { key: 'name', label: 'Your name', required: false, type: 'text' as const },
         { key: 'email', label: 'Email address', required: true, type: 'email' as const },
-      ];
+      ]
+  ).map((f) => ({ ...f, key: String(f.key).replace(/[^a-zA-Z0-9_]/g, '_') || 'field' }));
   const inputType = (tp?: string): string => (tp === 'email' ? 'email' : tp === 'phone' ? 'tel' : tp === 'number' ? 'number' : 'text');
   const inputFor = (f: { key: string; type?: string }) =>
     `<input class="ccx-input" id="ccx-${f.key}" type="${inputType(f.type)}" autocomplete="off" placeholder="${f.key === 'email' ? 'jane@example.com' : f.key === 'phone' ? '+234 ...' : ''}" value="${escapeAttr(ctx.visitor[f.key] ?? '')}" />`;
@@ -525,10 +526,7 @@ function renderAttachChips(ctx: RenderCtx): void {
 async function sendCurrent(ctx: RenderCtx): Promise<void> {
   const body = ctx.el.input.value.trim();
   if (!body && ctx.pendingFiles.length === 0) return;
-  if (ctx.ended) {
-    ctx.el.status.textContent = 'This chat has ended — start a new chat to message us again.';
-    return;
-  }
+  if (ctx.ended && ctx.view === 'ended') return;
   ctx.el.input.value = '';
   ctx.el.send.disabled = true;
 
@@ -610,9 +608,15 @@ function startPolling(ctx: RenderCtx): void {
     ctx.options = state.options;
     ctx.el.videoBtn.classList.toggle('ccx-hidden', !state.videoMeetingId);
     mergePolledMessages(ctx, state.messages);
-    if (state.status === 'resolved' && !ctx.ended && state.options) {
-      // Agent resolved in the inbox — reflect politely without yanking views.
-      ctx.ended = true;
+    if (ctx.view === 'main') {
+      // Agent resolved => show "resolved" state, but the visitor can type a
+      // message to reopen (the server flips status back to open); if the
+      // agent reopens, reflect that too.
+      const resolvedNow = state.status === 'resolved';
+      if (resolvedNow !== ctx.ended) {
+        ctx.ended = resolvedNow;
+        ctx.el.input.placeholder = ctx.ended ? 'Conversation resolved — send a message to reopen' : 'Type your message…';
+      }
     }
     updateAttachVisibility(ctx);
     if (ctx.view === 'main' && ctx.started) renderThread(ctx);

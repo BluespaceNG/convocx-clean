@@ -499,7 +499,20 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
                     <Button label="Disconnect" variant="ghost" onClick={() => void disconnect()} data-testid="integrations-disconnect" />
                   ) : null}
                   <Button label="Cancel" variant="ghost" onClick={() => setSelected(null)} />
-                  <Button label={connectionOf(selected?.id ?? '') ? 'Save' : 'Connect'} variant="primary" isDisabled={saving || !planHas} onClick={() => void save()} data-testid="integrations-save" />
+                  {!(
+                    selected && (
+                      ['slack', 'wordpress', 'zoho-crm'].includes(selected.id) ||
+                      (selected.id === 'shopify' && shopifyOneClick)
+                    )
+                  ) && (
+                    <Button
+                      label={connectionOf(selected?.id ?? '') ? 'Save' : selected?.id === 'realtimekit' ? 'Enable video calls' : 'Connect'}
+                      variant="primary"
+                      isDisabled={saving || !planHas}
+                      onClick={() => void save()}
+                      data-testid="integrations-save"
+                    />
+                  )}
                 </div>
             </div>
           </LayoutContent>

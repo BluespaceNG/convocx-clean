@@ -7,7 +7,8 @@ describe('buildRealtimeKitJoinHtml', () => {
     expect(html).toContain('tok-abc-123');
     expect(html).toContain('rtk-meeting');
     expect(html).toContain('@cloudflare/realtimekit-ui');
-    expect(html).toContain('RealtimeKitClient.init');
+    expect(html).toContain('window.RealtimeKitClient.init');
+    expect(html).toContain('dist/browser.js');
   });
 
   it('escapes token quotes', () => {

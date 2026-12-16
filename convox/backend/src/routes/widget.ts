@@ -99,6 +99,16 @@ async function insertWidgetSystemNote(
   redis: RedisClientType,
   ctx: { conversationId: string; accountId: string; workspaceId: string | null; body: string; kind: string },
 ): Promise<void> {
+  // Dedupe: repeated End / transfer clicks must not stack identical notes.
+  const dup = await pg
+    .query(
+      `SELECT 1 FROM messages
+       WHERE conversation_id = $1 AND is_private = true
+         AND metadata->>'kind' = $2 AND body = $3 LIMIT 1`,
+      [ctx.conversationId, ctx.kind, ctx.body],
+    )
+    .catch(() => ({ rows: [] as unknown[] }));
+  if (dup.rows.length > 0) return;
   const { rows } = await pg.query(
     `INSERT INTO messages (conversation_id, direction, body, sender_data, metadata, workspace_id, is_private)
      VALUES ($1, 'outbound', $2, $3::jsonb, $4::jsonb, $5, true)
@@ -245,25 +255,26 @@ widgetRouter.post('/messages', validate(widgetMessageSchema), async (req: Reques
            WHERE id = $1`,
           [ingest.conversation_id, JSON.stringify({ geoLocation: geo, ...(ip ? { ipAddress: ip } : {}) })],
         );
-        // Contact profile location: identity-join first, then fallback by
-        // account+email (widget identities may have no channel_id link).
-        const email = String(visitor.email ?? '').toLowerCase();
-        await pg.query(
-          `UPDATE contacts
-           SET location = CASE WHEN (location IS NULL OR location = '') THEN $2::text ELSE location END,
-               custom_attributes = COALESCE(custom_attributes, '{}'::jsonb) || jsonb_build_object('geo', $3::jsonb),
-               updated_at = NOW()
-           WHERE (location IS NULL OR location = '' OR NOT (COALESCE(custom_attributes, '{}'::jsonb) ? 'geo'))
-             AND (
-               id IN (
-                 SELECT ci.contact_id FROM contact_identities ci
-                 JOIN conversations c ON c.channel_id = ci.channel_id
-                 WHERE c.id = $1
-               )
-               OR ($4::text <> '' AND account_id = $5 AND LOWER(email) = $4::text)
-             )`,
-          [ingest.conversation_id, geo.label, JSON.stringify(geo), email, ingest.account_id],
-        );
+        // Contact profile location lives in additional_attributes (the only
+        // place ContactPanel/CRM reads location + geo; contacts has NO
+        // location column). Ensure the contact exists first — resolveContact
+        // creates it from participant identity/email when missing — then
+        // merge geo (country flag) + location (only fills a blank value).
+        const { resolveContactForConversation } = await import('../services/contacts');
+        const contact = await resolveContactForConversation(pg, ingest.account_id, ingest.workspace_id, ingest.conversation_id)
+          .catch(() => null);
+        if (contact?.id) {
+          await pg.query(
+            `UPDATE contacts
+             SET additional_attributes = COALESCE(additional_attributes, '{}'::jsonb)
+                   || jsonb_build_object('geo', $2::jsonb)
+                   || CASE WHEN COALESCE(additional_attributes->>'location', '') = ''
+                           THEN jsonb_build_object('location', $3::text) ELSE '{}'::jsonb END,
+                 updated_at = NOW()
+             WHERE id = $1`,
+            [contact.id, JSON.stringify(geo), geo.label],
+          );
+        }
       } catch (err) {
         logger.warn({ err }, 'Widget IP location enrichment failed');
       }
@@ -305,12 +316,23 @@ widgetRouter.post('/messages', validate(widgetMessageSchema), async (req: Reques
         created_at: new Date().toISOString(),
       },
     });
+    // A visitor message on a resolved conversation reopens it so agents see
+    // it in the open queue (widget ingest otherwise leaves status untouched).
+    let reopened = false;
+    try {
+      const reopenedRow = await pg.query<{ id: string }>(
+        "UPDATE conversations SET status = 'open', updated_at = NOW() WHERE id = $1 AND status = 'resolved' RETURNING id",
+        [ingest.conversation_id],
+      );
+      reopened = reopenedRow.rows.length > 0;
+    } catch { /* status reopen is best-effort */ }
     const convoEvent = JSON.stringify({
       type: 'conversation_updated',
       conversation: {
         id: ingest.conversation_id,
         last_message_preview: body.slice(0, 120),
         last_message_at: new Date().toISOString(),
+        ...(reopened ? { status: 'open' } : {}),
       },
     });
 
@@ -462,6 +484,26 @@ widgetRouter.post('/transfer-email', validate(transferEmailSchema), async (req: 
       body: `Customer ended the chat and asked to continue by email (${email}). Reply by email from the contact record, or reopen the chat here.`,
       kind: 'email-transfer',
     }).catch((err) => logger.warn({ err }, 'Transfer system note failed'));
+    // Keep the CRM contact email in sync when the visitor supplies one at transfer.
+    try {
+      const { resolveContactForConversation } = await import('../services/contacts');
+      const contact = await resolveContactForConversation(
+        pg,
+        convRow.rows[0]?.account_id ?? '',
+        convRow.rows[0]?.workspace_id ?? null,
+        payload.cid,
+      );
+      if (contact?.id) {
+        await pg.query(
+          `UPDATE contacts
+           SET email = COALESCE(NULLIF(email, ''), $2::text),
+               name = CASE WHEN COALESCE(name, '') IN ('', 'Unknown contact', 'Website visitor') AND $3::text <> '' THEN $3::text ELSE name END,
+               updated_at = NOW()
+           WHERE id = $1`,
+          [contact.id, email.toLowerCase(), name ?? ''],
+        );
+      }
+    } catch { /* CRM sync is best-effort */ }
     // Best-effort confirmation email via platform SMTP (when configured).
     let emailSent = false;
     if (process.env.SMTP_HOST) {

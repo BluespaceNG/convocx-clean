@@ -43,7 +43,7 @@ export const PROVIDER_FIELDS: Record<IntegrationProvider, ProviderFieldDef[]> = 
   ],
   shopify: [
     { key: 'storeDomain', label: 'Store domain (xxx.myshopify.com)', required: true },
-    { key: 'accessToken', label: 'Admin API access token', secret: true },
+    { key: 'accessToken', label: 'Admin API access token', secret: true, required: true },
   ],
   paystack: [
     { key: 'signingSecret', label: 'Webhook signing secret (whsec_… — recommended)', secret: true },
