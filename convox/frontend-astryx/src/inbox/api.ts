@@ -932,7 +932,7 @@ export const api = {
   listIntegrations(): Promise<{
     providers: Record<string, { key: string; label: string; secret?: boolean; required?: boolean }[]>;
     connections: Array<{ id: string; provider: string; status: string; config: Record<string, unknown>; webhookUrl: string; createdAt: string }>;
-    platformOauth: { shopify: boolean };
+    platformOauth: Record<string, boolean>;
     planHasIntegrations: boolean;
   }> {
     return request('/api/integrations');

@@ -104,14 +104,38 @@ const SETTINGS_PREFIX = 'oauth.';
  *  `integration.<id>`, DB wins over env vars like SHOPIFY_CLIENT_ID /
  *  SLACK_CLIENT_ID / GOOGLE_TRANSLATE_API_KEY); each workspace then connects
  *  its own account one-click and keeps its own token. */
-const PLATFORM_APPS: Array<{ id: string; label: string; kind: 'oauth' | 'apiKey'; redirectPath?: string }> = [
+type PlatformAppDef = {
+  id: string;
+  label: string;
+  kind: 'oauth' | 'apiKey' | 'realtimekit';
+  redirectPath?: string;
+  fields?: Array<{ key: string; label: string; secret?: boolean }>;
+};
+
+const REALTIMEKIT_FIELDS = [
+  { key: 'accountId', label: 'Cloudflare Account ID' },
+  { key: 'apiToken', label: 'Cloudflare API token (Realtime permission)', secret: true },
+  { key: 'appId', label: 'RealtimeKit App ID' },
+  { key: 'presetHost', label: 'Host preset name (default group_call_host)' },
+  { key: 'presetParticipant', label: 'Participant preset name (default group_call_participant)' },
+];
+
+const PLATFORM_APPS: PlatformAppDef[] = [
   { id: 'shopify', label: 'Shopify', kind: 'oauth', redirectPath: '/api/integrations/shopify/callback' },
   { id: 'slack', label: 'Slack', kind: 'oauth', redirectPath: '/api/integrations/slack/callback' },
   { id: 'wordpress', label: 'WordPress.com', kind: 'oauth', redirectPath: '/api/integrations/wordpress/callback' },
   { id: 'zoho-crm', label: 'Zoho CRM', kind: 'oauth', redirectPath: '/api/integrations/zoho-crm/callback' },
+  { id: 'stripe', label: 'Stripe (Connect OAuth)', kind: 'oauth', redirectPath: '/api/integrations/stripe/callback' },
   { id: 'google-translate', label: 'Google Translate', kind: 'apiKey' },
   { id: 'openai', label: 'OpenAI (platform fallback key)', kind: 'apiKey' },
+  { id: 'realtimekit', label: 'Cloudflare RealtimeKit (video calls + screen sharing)', kind: 'realtimekit', fields: REALTIMEKIT_FIELDS },
 ];
+
+function appFieldKeys(app: PlatformAppDef): string[] {
+  if (app.kind === 'oauth') return ['oauthClientId', 'oauthClientSecret'];
+  if (app.kind === 'apiKey') return ['apiKey'];
+  return (app.fields ?? REALTIMEKIT_FIELDS).map((f) => f.key);
+}
 const CHANNEL_PREFIX = 'channel.';
 
 export interface ServicesPageProps {
@@ -127,7 +151,7 @@ export function ServicesPage(_props: ServicesPageProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [intApps, setIntApps] = useState<Record<string, { oauthClientId: string; oauthClientSecret: string; apiKey: string }>>({});
+  const [intApps, setIntApps] = useState<Record<string, Record<string, string>>>({});
   const [savingApp, setSavingApp] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -160,14 +184,12 @@ export function ServicesPage(_props: ServicesPageProps) {
         next[provider.id] = d;
       }
       setDrafts(next);
-      const intNext: Record<string, { oauthClientId: string; oauthClientSecret: string; apiKey: string }> = {};
+      const intNext: Record<string, Record<string, string>> = {};
       for (const app of PLATFORM_APPS) {
         const raw = settings[`integration.${app.id}`] as Record<string, unknown> | undefined;
-        intNext[app.id] = {
-          oauthClientId: String(raw?.oauthClientId ?? ''),
-          oauthClientSecret: String(raw?.oauthClientSecret ?? ''),
-          apiKey: String(raw?.apiKey ?? ''),
-        };
+        const entry: Record<string, string> = {};
+        for (const key of appFieldKeys(app)) entry[key] = String(raw?.[key] ?? '');
+        intNext[app.id] = entry;
       }
       setIntApps(intNext);
     } catch (err: unknown) {
@@ -210,25 +232,20 @@ export function ServicesPage(_props: ServicesPageProps) {
     }
   };
 
-  const setIntApp = (id: string, patch: Partial<{ oauthClientId: string; oauthClientSecret: string; apiKey: string }>) =>
-    setIntApps((prev) => {
-      const cur = prev[id] ?? { oauthClientId: '', oauthClientSecret: '', apiKey: '' };
-      return { ...prev, [id]: { ...cur, ...patch } };
-    });
+  const setIntApp = (id: string, patch: Record<string, string>) =>
+    setIntApps((prev) => ({ ...prev, [id]: { ...(prev[id] ?? {}), ...patch } }));
 
-  const saveIntApp = async (id: string, label: string) => {
-    const v = intApps[id] ?? { oauthClientId: '', oauthClientSecret: '', apiKey: '' };
-    setSavingApp(id);
+  const saveIntApp = async (app: PlatformAppDef) => {
+    const v = intApps[app.id] ?? {};
+    setSavingApp(app.id);
     try {
-      await api.updateAdminSettings({
-        [`integration.${id}`]: {
-          oauthClientId: v.oauthClientId.trim(),
-          oauthClientSecret: v.oauthClientSecret.trim(),
-          apiKey: v.apiKey.trim(),
-          active: Boolean(v.oauthClientId.trim() || v.apiKey.trim()),
-        },
-      });
-      toast({ body: `${label} platform app saved — workspaces can now one-click connect` });
+      const value: Record<string, unknown> = {};
+      for (const key of appFieldKeys(app)) value[key] = String(v[key] ?? '').trim();
+      value.active = app.kind === 'realtimekit'
+        ? Boolean(value.accountId && value.apiToken && value.appId)
+        : Boolean(value.oauthClientId || value.apiKey);
+      await api.updateAdminSettings({ [`integration.${app.id}`]: value });
+      toast({ body: `${app.label} platform app saved — workspaces can now connect with one click` });
       void load();
     } catch (err: unknown) {
       toast({ body: err instanceof Error ? err.message : 'Save failed', type: 'error' });
@@ -501,27 +518,28 @@ export function ServicesPage(_props: ServicesPageProps) {
           <h4 className="ccx-services__card-title">Platform OAuth apps (Apps integrations)</h4>
           <p className="ccx-services__guide">
             Register each app ONCE here — stored in platform settings (DB wins over env vars such as
-            SHOPIFY_CLIENT_ID, SLACK_CLIENT_ID or GOOGLE_TRANSLATE_API_KEY, so UI saves need no server
-            restart). Workspace admins then connect their own accounts from <a href="#/integrations">Apps</a> with
-            one click and never see these credentials.
+            SHOPIFY_CLIENT_ID, SLACK_CLIENT_ID, STRIPE_CLIENT_ID or GOOGLE_TRANSLATE_API_KEY, so UI saves
+            need no server restart). Workspace admins then see just a one-click Connect in{' '}
+            <a href="#/integrations">Apps</a> and never enter keys or secrets. Redirect URIs to register in each
+            provider console are shown under its fields.
           </p>
           {PLATFORM_APPS.map((app) => {
-            const v = intApps[app.id] ?? { oauthClientId: '', oauthClientSecret: '', apiKey: '' };
+            const v = intApps[app.id] ?? {};
             return (
               <div key={app.id} data-testid={`services-platform-${app.id}`}>
                 <h5>{app.label}</h5>
-                {app.kind === 'oauth' ? (
+                {app.kind === 'oauth' && (
                   <>
                     <div className="ccx-services__field-row">
                       <label className="ccx-services__label" htmlFor={`svc-int-${app.id}-appid`}>{app.label} Client ID</label>
                       <div className="ccx-services__field">
-                        <input id={`svc-int-${app.id}-appid`} className="ccx-input" autoComplete="off" value={v.oauthClientId} onChange={(e) => setIntApp(app.id, { oauthClientId: e.target.value })} data-testid={`services-platform-${app.id}-clientid`} />
+                        <input id={`svc-int-${app.id}-appid`} className="ccx-input" autoComplete="off" value={v.oauthClientId ?? ''} onChange={(e) => setIntApp(app.id, { oauthClientId: e.target.value })} data-testid={`services-platform-${app.id}-clientid`} />
                       </div>
                     </div>
                     <div className="ccx-services__field-row">
                       <label className="ccx-services__label" htmlFor={`svc-int-${app.id}-secret`}>{app.label} Client secret</label>
                       <div className="ccx-services__field">
-                        <input id={`svc-int-${app.id}-secret`} className="ccx-input" type={showSecret ? 'text' : 'password'} autoComplete="new-password" value={v.oauthClientSecret} onChange={(e) => setIntApp(app.id, { oauthClientSecret: e.target.value })} data-testid={`services-platform-${app.id}-secret`} />
+                        <input id={`svc-int-${app.id}-secret`} className="ccx-input" type={showSecret ? 'text' : 'password'} autoComplete="new-password" value={v.oauthClientSecret ?? ''} onChange={(e) => setIntApp(app.id, { oauthClientSecret: e.target.value })} data-testid={`services-platform-${app.id}-secret`} />
                       </div>
                     </div>
                     {app.redirectPath && (
@@ -533,15 +551,24 @@ export function ServicesPage(_props: ServicesPageProps) {
                       </div>
                     )}
                   </>
-                ) : (
+                )}
+                {app.kind === 'apiKey' && (
                   <div className="ccx-services__field-row">
                     <label className="ccx-services__label" htmlFor={`svc-int-${app.id}-apikey`}>{app.label} API key</label>
                     <div className="ccx-services__field">
-                      <input id={`svc-int-${app.id}-apikey`} className="ccx-input" type={showSecret ? 'text' : 'password'} autoComplete="new-password" value={v.apiKey} onChange={(e) => setIntApp(app.id, { apiKey: e.target.value })} data-testid={`services-platform-${app.id}-apikey`} />
+                      <input id={`svc-int-${app.id}-apikey`} className="ccx-input" type={showSecret ? 'text' : 'password'} autoComplete="new-password" value={v.apiKey ?? ''} onChange={(e) => setIntApp(app.id, { apiKey: e.target.value })} data-testid={`services-platform-${app.id}-apikey`} />
                     </div>
                   </div>
                 )}
-                <Button label={`Save ${app.label} platform app`} variant="primary" size="sm" isDisabled={savingApp === app.id} onClick={() => void saveIntApp(app.id, app.label)} data-testid={`services-platform-${app.id}-save`} />
+                {app.kind === 'realtimekit' && (app.fields ?? REALTIMEKIT_FIELDS).map((f) => (
+                  <div className="ccx-services__field-row" key={f.key}>
+                    <label className="ccx-services__label" htmlFor={`svc-int-${app.id}-${f.key}`}>{f.label}</label>
+                    <div className="ccx-services__field">
+                      <input id={`svc-int-${app.id}-${f.key}`} className="ccx-input" type={f.secret && !showSecret ? 'password' : 'text'} autoComplete={f.secret ? 'new-password' : 'off'} value={v[f.key] ?? ''} onChange={(e) => setIntApp(app.id, { [f.key]: e.target.value })} data-testid={`services-platform-${app.id}-${f.key}`} />
+                    </div>
+                  </div>
+                ))}
+                <Button label={`Save ${app.label} platform app`} variant="primary" size="sm" isDisabled={savingApp === app.id} onClick={() => void saveIntApp(app)} data-testid={`services-platform-${app.id}-save`} />
               </div>
             );
           })}

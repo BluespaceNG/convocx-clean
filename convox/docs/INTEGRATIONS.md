@@ -150,3 +150,36 @@ redirect URL), Zoho client (api-console.zoho.com → Server-based app,
 multi-DC, redirect URL), Google Translate API key (Google Cloud →
 Translation API enabled), Stripe nothing (webhook-only), Dialogflow nothing
 platform-side (workspace SA), OpenAI nothing platform-side (workspace key).
+
+## Admin-configured one-click (2026-12-16)
+
+Workspace users should not configure provider keys. Super admins register
+each OAuth app ONCE under **Services → Platform OAuth apps** (already:
+Shopify, Slack, WordPress.com, Zoho CRM, **Stripe Connect**, plus platform
+keys Google Translate / OpenAI and **Cloudflare RealtimeKit** config —
+account id, API token, app id, preset names). Saves land in
+`platform_settings.integration.<id>` (DB wins over env vars:
+`SHOPIFY_CLIENT_ID`, `SLACK_CLIENT_ID`, `WORDPRESS_CLIENT_ID`,
+`ZOHO_CLIENT_ID`, `STRIPE_CLIENT_ID`, `GOOGLE_TRANSLATE_API_KEY`,
+`OPENAI_API_KEY`, `CLOUDFLARE_ACCOUNT_ID`/`CLOUDFLARE_API_TOKEN`/
+`REALTIMEKIT_APP_ID`).
+
+Then in **Apps** workspace admins see:
+- **OAuth providers** (Shopify, Slack, WordPress, Zoho, Stripe): just a
+  one-click Connect button. If the admin hasn't configured the platform
+  app yet, the dialog shows an honest "ask your admin" notice instead of
+  key fields. No secrets are ever requested for these.
+- **Stripe Connect OAuth**: scope `read_only`; the callback auto-registers
+  the workspace webhook endpoint via the Stripe API and stores the
+  returned `whsec_` secret — zero manual setup (webhook-only connect
+  remains as a fallback without linking a Stripe account).
+- **WooCommerce**: one-click store authorization (store URL only); manual
+  key pair hidden under "Advanced — optional verification / manual
+  fallback".
+- **OpenAI**: if the admin set the platform key, just Enable (no key
+  field); otherwise the workspace's own key (OpenAI has no OAuth here).
+- **Google Translate**: target language + Enable only (platform key used).
+- **Dialogflow**: service-account JSON per workspace (no one-click OAuth).
+- **Paystack/Flutterwave/Monnify/Custom**: Connect webhook-only with no
+  keys; optional signature secrets live under Advanced.
+- **RealtimeKit**: Enable, once the admin configured it in Services.

@@ -94,6 +94,7 @@ const PLATFORM_ENV_MAP: Record<string, { id?: string; secret?: string; apiKey?: 
   slack: { id: 'SLACK_CLIENT_ID', secret: 'SLACK_CLIENT_SECRET' },
   wordpress: { id: 'WORDPRESS_CLIENT_ID', secret: 'WORDPRESS_CLIENT_SECRET' },
   'zoho-crm': { id: 'ZOHO_CLIENT_ID', secret: 'ZOHO_CLIENT_SECRET' },
+  stripe: { id: 'STRIPE_CLIENT_ID', secret: 'STRIPE_CLIENT_SECRET' },
   'google-translate': { apiKey: 'GOOGLE_TRANSLATE_API_KEY' },
   openai: { apiKey: 'OPENAI_API_KEY' },
 };
@@ -143,6 +144,17 @@ export function platformOauthConfigured(cfg: PlatformIntegrationConfig): boolean
 }
 
 // ── One-click authorize URL builders ──────────────────────────────────────
+
+export function buildStripeConnectAuthorizeUrl(clientId: string, redirectUri: string, state: string): string {
+  const params = new URLSearchParams({
+    response_type: 'code',
+    client_id: clientId,
+    scope: 'read_only',
+    redirect_uri: redirectUri,
+    state,
+  });
+  return `https://connect.stripe.com/oauth/authorize?${params.toString()}`;
+}
 
 export function buildSlackAuthorizeUrl(clientId: string, redirectUri: string, state: string): string {
   const params = new URLSearchParams({
