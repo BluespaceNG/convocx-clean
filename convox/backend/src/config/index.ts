@@ -51,8 +51,8 @@ export const config = {
     // the vault once the ConvoCX Meta app is registered (CON-836 runbook §2).
     // Empty until then, which degrades Meta channel connect to manual
     // page-token entry.
-    appId: process.env.FACEBOOK_APP_ID || process.env.INSTAGRAM_APP_ID || '',
-    appSecret: process.env.FACEBOOK_APP_SECRET || process.env.INSTAGRAM_APP_SECRET || '',
+    appId: process.env.FACEBOOK_APP_ID || '',
+    appSecret: process.env.FACEBOOK_APP_SECRET || '',
     apiVersion: process.env.META_GRAPH_API_VERSION || 'v21.0',
     redirectUri: process.env.META_OAUTH_REDIRECT_URI || '',
     allowedHosts: (process.env.META_ALLOWED_HOSTS || 'staging.convocx.com,inbox.allpost.co')
@@ -61,6 +61,23 @@ export const config = {
       .filter(Boolean),
     webhookVerifyToken: process.env.META_WEBHOOK_VERIFY_TOKEN || '',
     appVerificationStatus: process.env.META_APP_VERIFICATION_STATUS || 'pending',
+  },
+
+  instagram: {
+    // Instagram API with Instagram Login ("standalone" Instagram — no
+    // Facebook Page required). Credentials are the Instagram App ID/Secret
+    // from App Dashboard → Instagram → API setup with Instagram login
+    // (distinct from the Facebook app id/secret above). Services UI saves
+    // `oauth.instagram_standalone` into platform_settings and hydration
+    // overrides these env fallbacks at request time.
+    appId: process.env.INSTAGRAM_APP_ID || '',
+    appSecret: process.env.INSTAGRAM_APP_SECRET || '',
+    apiVersion: process.env.INSTAGRAM_GRAPH_API_VERSION || process.env.META_GRAPH_API_VERSION || 'v21.0',
+    redirectUri: process.env.INSTAGRAM_OAUTH_REDIRECT_URI || '',
+    allowedHosts: (process.env.INSTAGRAM_ALLOWED_HOSTS || process.env.META_ALLOWED_HOSTS || 'staging.convocx.com,inbox.allpost.co')
+      .split(',')
+      .map((h) => h.trim().toLowerCase())
+      .filter(Boolean),
   },
 
   gmail: {

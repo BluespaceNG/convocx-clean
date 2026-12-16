@@ -237,18 +237,33 @@ export interface PageTokenValidation {
 }
 
 export function verifyMetaWebhookSignature(rawBody: Buffer, signatureHeader: string | undefined): boolean {
-  if (!config.meta.appSecret) return false;
   if (!signatureHeader) return false;
+  const metaSecret = (config.meta as { appSecret?: string } | undefined)?.appSecret;
+  const igSecret = (config as unknown as { instagram?: { appSecret?: string } }).instagram?.appSecret;
+  // Webhooks from the Facebook/Messenger app are signed with the Meta app
+  // secret; Instagram API with Instagram Login webhooks are signed with the
+  // Instagram app secret. Accept either configured secret (timing-safe).
+  const secrets = [metaSecret, igSecret].filter((s): s is string => Boolean(s));
+  if (secrets.length === 0) return false;
+  const provided = Buffer.from(signatureHeader);
+  for (const secret of secrets) {
+    const expected = Buffer.from(`sha256=${crypto
+      .createHmac('sha256', secret)
+      .update(rawBody)
+      .digest('hex')}`);
+    if (provided.length === expected.length && crypto.timingSafeEqual(provided, expected)) return true;
+  }
+  return false;
+}
 
-  const expected = `sha256=${crypto
-    .createHmac('sha256', config.meta.appSecret)
-    .update(rawBody)
-    .digest('hex')}`;
+interface InstagramSendOpts {
+  /** True for Instagram API with Instagram Login (graph.instagram.com + Bearer). */
+  standalone?: boolean;
+}
 
-  const a = Buffer.from(expected);
-  const b = Buffer.from(signatureHeader);
-  if (a.length !== b.length) return false;
-  return crypto.timingSafeEqual(a, b);
+function instagramGraphVersion(): string {
+  const igVersion = (config as unknown as { instagram?: { apiVersion?: string } }).instagram?.apiVersion;
+  return igVersion || config.meta.apiVersion;
 }
 
 export async function sendInstagramMessage(
@@ -256,15 +271,20 @@ export async function sendInstagramMessage(
   pageAccessToken: string,
   recipientId: string,
   message: string,
+  opts?: InstagramSendOpts,
 ): Promise<{ messageId?: string; error?: string }> {
-  const url = metaGraphUrl(config.meta.apiVersion, `/${pageId}/messages`, {
-    access_token: pageAccessToken,
-  });
+  const url = opts?.standalone
+    ? `https://graph.instagram.com/${instagramGraphVersion()}/${encodeURIComponent(pageId || 'me')}/messages`
+    : metaGraphUrl(config.meta.apiVersion, `/${pageId}/messages`, {
+        access_token: pageAccessToken,
+      });
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (opts?.standalone) headers.Authorization = `Bearer ${pageAccessToken}`;
   const body = { recipient: { id: recipientId }, message: { text: message } };
 
   const res = await fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(30_000),
   });
@@ -378,23 +398,32 @@ export async function sendMetaAttachment(
   pageAccessToken: string,
   recipientId: string,
   file: { buffer: Buffer; contentType: string; filename: string },
+  opts?: InstagramSendOpts,
 ): Promise<{ messageId?: string; error?: string }> {
-  const uploadUrl = metaGraphUrl(config.meta.apiVersion, `/${pageId}/message_attachments`, {
-    access_token: pageAccessToken,
-  });
+  const uploadUrl = opts?.standalone
+    ? `https://graph.instagram.com/${instagramGraphVersion()}/${encodeURIComponent(pageId || 'me')}/message_attachments`
+    : metaGraphUrl(config.meta.apiVersion, `/${pageId}/message_attachments`, {
+        access_token: pageAccessToken,
+      });
+  const uploadHeaders: Record<string, string> = {};
+  if (opts?.standalone) uploadHeaders.Authorization = `Bearer ${pageAccessToken}`;
   const form = new FormData();
   form.append(
     'message',
     JSON.stringify({ attachment: { type: file.contentType.startsWith('image/') ? 'image' : file.contentType.startsWith('audio/') ? 'audio' : file.contentType.startsWith('video/') ? 'video' : 'file', is_reusable: true } }),
   );
   form.append('filedata', new Blob([new Uint8Array(file.buffer)], { type: file.contentType }), file.filename);
-  const uploadRes = await fetch(uploadUrl, { method: 'POST', body: form, signal: AbortSignal.timeout(60_000) });
+  const uploadRes = await fetch(uploadUrl, { method: 'POST', headers: uploadHeaders, body: form, signal: AbortSignal.timeout(60_000) });
   const uploadJson = (await uploadRes.json().catch(() => ({}))) as { attachment_id?: string; error?: { message?: string } };
   if (!uploadRes.ok || uploadJson.error?.message || !uploadJson.attachment_id) {
     return { error: uploadJson.error?.message || `Meta attachment upload failed: ${uploadRes.status}` };
   }
 
-  const sendUrl = metaGraphUrl(config.meta.apiVersion, `/${pageId}/messages`, { access_token: pageAccessToken });
+  const sendUrl = opts?.standalone
+    ? `https://graph.instagram.com/${instagramGraphVersion()}/${encodeURIComponent(pageId || 'me')}/messages`
+    : metaGraphUrl(config.meta.apiVersion, `/${pageId}/messages`, { access_token: pageAccessToken });
+  const sendHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (opts?.standalone) sendHeaders.Authorization = `Bearer ${pageAccessToken}`;
   const sendBody = {
     recipient: { id: recipientId },
     message: {
@@ -406,7 +435,7 @@ export async function sendMetaAttachment(
   };
   const sendRes = await fetch(sendUrl, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: sendHeaders,
     body: JSON.stringify(sendBody),
     signal: AbortSignal.timeout(30_000),
   });
@@ -424,16 +453,29 @@ export async function sendMetaReaction(
   recipientId: string,
   mid: string,
   emoji: string,
+  opts?: InstagramSendOpts,
 ): Promise<{ ok: boolean; error?: string }> {
-  const url = metaGraphUrl(config.meta.apiVersion, `/${pageId}/messages`, { access_token: pageAccessToken });
+  const url = opts?.standalone
+    ? `https://graph.instagram.com/${instagramGraphVersion()}/${encodeURIComponent(pageId || 'me')}/messages`
+    : metaGraphUrl(config.meta.apiVersion, `/${pageId}/messages`, { access_token: pageAccessToken });
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (opts?.standalone) headers.Authorization = `Bearer ${pageAccessToken}`;
+  // Instagram Login reaction payload: sender_action react/unreact with
+  // payload.message_id (+ reaction); Facebook Page Messenger uses the
+  // reaction object shape.
+  const body = opts?.standalone
+    ? (emoji
+        ? { recipient: { id: recipientId }, sender_action: 'react', payload: { message_id: mid, reaction: emoji } }
+        : { recipient: { id: recipientId }, sender_action: 'unreact', payload: { message_id: mid } })
+    : {
+        recipient: { id: recipientId },
+        sender_action: 'reaction',
+        reaction: { mid, action: 'react', emoji },
+      };
   const res = await fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      recipient: { id: recipientId },
-      sender_action: 'reaction',
-      reaction: { mid, action: 'react', emoji },
-    }),
+    headers,
+    body: JSON.stringify(body),
   });
   const json = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
   if (!res.ok || json.error?.message) {

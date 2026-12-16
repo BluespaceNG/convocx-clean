@@ -54,7 +54,7 @@ interface ProviderDef {
   comments: boolean;
   capabilityNote: string;
   /** OAuth app-level: config panel with app id/secret + callback URLs. */
-  oauth?: { kind: 'meta' | 'gmail' | 'x' | 'tiktok'; callbackPath: string; callbackLabel: string; apiVersions?: string[]; appIdLabel?: string; appSecretLabel?: string; tierOptions?: string[] };
+  oauth?: { kind: 'meta' | 'gmail' | 'x' | 'tiktok' | 'instagram'; callbackPath: string; callbackLabel: string; apiVersions?: string[]; appIdLabel?: string; appSecretLabel?: string; tierOptions?: string[] };
   /** Manual/credential-per-channel platforms: no app-level config. */
   docsUrl?: string;
 }
@@ -63,7 +63,8 @@ const PROVIDERS: ProviderDef[] = [
   { id: 'whatsapp', name: 'WhatsApp', group: 'Social Platforms', messaging: true, comments: false, capabilityNote: 'Cloud API DMs', oauth: { kind: 'meta', callbackPath: '/api/channels/oauth/whatsapp/embedded/connect', callbackLabel: 'Embedded signup domain', apiVersions: ['v21.0', 'v20.0'], appIdLabel: 'App ID (same Meta app)', appSecretLabel: 'App secret' }, docsUrl: 'https://developers.facebook.com/docs/whatsapp/embedded-signup' },
   { id: 'facebook', name: 'Facebook', group: 'Social Platforms', messaging: true, comments: true, capabilityNote: 'Messenger + post comments', oauth: { kind: 'meta', callbackPath: '/api/channels/oauth/callback', callbackLabel: 'OAuth callback URL', apiVersions: ['v21.0', 'v20.0'], appIdLabel: 'App ID', appSecretLabel: 'App secret' }, docsUrl: 'https://developers.facebook.com/apps' },
   { id: 'facebook_group', name: 'Facebook Group', group: 'Social Platforms', messaging: false, comments: false, capabilityNote: 'Publishing only' },
-  { id: 'instagram', name: 'Instagram', group: 'Social Platforms', messaging: true, comments: true, capabilityNote: 'DMs via Messenger Platform + comments', oauth: { kind: 'meta', callbackPath: '/api/channels/oauth/callback', callbackLabel: 'OAuth callback URL', apiVersions: ['v21.0', 'v20.0'], appIdLabel: 'App ID', appSecretLabel: 'App secret' }, docsUrl: 'https://developers.facebook.com/docs/instagram-platform' },
+  { id: 'instagram', name: 'Instagram (via Facebook)', group: 'Social Platforms', messaging: true, comments: true, capabilityNote: 'DMs via a linked Facebook Page + comments', oauth: { kind: 'meta', callbackPath: '/api/channels/oauth/callback', callbackLabel: 'OAuth callback URL', apiVersions: ['v21.0', 'v20.0'], appIdLabel: 'Meta App ID', appSecretLabel: 'Meta App secret' }, docsUrl: 'https://developers.facebook.com/docs/instagram-platform/instagram-api-with-facebook-login' },
+  { id: 'instagram_standalone', name: 'Instagram (standalone)', group: 'Social Platforms', messaging: true, comments: true, capabilityNote: 'Instagram Login DMs + comments — no Facebook Page required', oauth: { kind: 'instagram', callbackPath: '/api/channels/oauth/instagram/callback', callbackLabel: 'OAuth callback URL', appIdLabel: 'Instagram App ID', appSecretLabel: 'Instagram App Secret' }, docsUrl: 'https://developers.facebook.com/docs/instagram-platform/instagram-api-with-instagram-login' },
   { id: 'threads', name: 'Threads', group: 'Social Platforms', messaging: false, comments: true, capabilityNote: 'Replies via reply API (no DMs)' },
   { id: 'mastodon', name: 'Mastodon', group: 'Social Platforms', messaging: false, comments: false, capabilityNote: 'Publishing only' },
   { id: 'bluesky', name: 'Bluesky', group: 'Social Platforms', messaging: true, comments: false, capabilityNote: 'chat.bsky DMs via poller (roadmap)' },
@@ -101,6 +102,10 @@ const emptyDraft = (): ProviderDraft => ({ appId: '', appSecret: '', apiVersion:
 
 const SETTINGS_PREFIX = 'oauth.';
 const CHANNEL_PREFIX = 'channel.';
+/** Standalone Instagram is a second OAuth setup for the same channel
+ *  platform, so its inbox-availability gate shares `channel.instagram.enabled`. */
+const channelGateId = (providerId: string): string =>
+  providerId === 'instagram_standalone' ? 'instagram' : providerId;
 
 /** Platform OAuth apps for workspace-facing Apps integrations. Registered
  *  ONCE by a super admin here (stored in platform_settings as
@@ -180,7 +185,7 @@ export function ServicesPage(_props: ServicesPageProps) {
           d.webhooks = rec.webhooks === true;
         }
         // Enterprise gate never defaults OFF: missing key or unparseable = enabled.
-        const gateRaw = settings[`${CHANNEL_PREFIX}${provider.id}.enabled`];
+        const gateRaw = settings[`${CHANNEL_PREFIX}${channelGateId(provider.id)}.enabled`];
         d.inboxEnabled = gateRaw === undefined || gateRaw === null ? true : gateRaw === true || gateRaw === 'true';
         try {
           if (typeof gateRaw === 'string') d.inboxEnabled = JSON.parse(gateRaw) as boolean;
@@ -238,7 +243,7 @@ export function ServicesPage(_props: ServicesPageProps) {
           active: draft.active,
           webhooks: draft.webhooks,
         },
-        [`${CHANNEL_PREFIX}${provider.id}.enabled`]: draft.inboxEnabled,
+        [`${CHANNEL_PREFIX}${channelGateId(provider.id)}.enabled`]: draft.inboxEnabled,
       });
       toast({ body: `${provider.name} saved` });
     } catch (err: unknown) {

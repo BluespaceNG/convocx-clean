@@ -596,11 +596,16 @@ channelsRouter.post('/:id/reconnect', async (req: AuthenticatedRequest, res: Res
       try {
         const creds = decryptCredentials(row.credentials as Record<string, unknown>) as Record<string, string | undefined>;
         if (creds.pageId && creds.pageAccessToken) {
-          const { subscribePageToApp } = await import('../services/metaWebhook');
-          void subscribePageToApp(creds.pageId, creds.pageAccessToken);
+          if (creds.instagramLogin === 'true' || creds.connectionMethod === 'instagram_login') {
+            const { subscribeInstagramAccountToApp } = await import('../services/instagramLogin');
+            void subscribeInstagramAccountToApp(creds.pageId, creds.pageAccessToken);
+          } else {
+            const { subscribePageToApp } = await import('../services/metaWebhook');
+            void subscribePageToApp(creds.pageId, creds.pageAccessToken);
+          }
         }
       } catch (err) {
-        logger.warn({ err }, 'Page re-subscription on reconnect failed');
+        logger.warn({ err }, 'Meta re-subscription on reconnect failed');
       }
     }
 
@@ -740,7 +745,7 @@ channelsRouter.get('/platforms/list', async (_req: AuthenticatedRequest, res: Re
       {
         id: 'instagram',
         name: 'Instagram',
-        description: 'Instagram Direct Messages (via Facebook)',
+        description: 'Instagram Direct Messages — via a linked Facebook Page or standalone Instagram Login',
         icon: 'instagram',
         fields: [
           { key: 'pageAccessToken', label: 'Facebook Page Access Token', type: 'password', required: true },

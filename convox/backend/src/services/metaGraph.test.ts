@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import crypto from 'crypto';
 
 const mockConfig = {
   meta: {
@@ -9,6 +10,7 @@ const mockConfig = {
     webhookVerifyToken: '',
     appVerificationStatus: 'pending',
   },
+  instagram: { appId: 'IG_APP_ID', appSecret: 'IG_APP_SECRET', apiVersion: 'v21.0', redirectUri: '' },
   jwt: { secret: 'test-secret-at-least-32-chars-long!!' },
 };
 
@@ -279,6 +281,52 @@ describe('metaGraph', () => {
       expect(s.status).toBe('pending');
       expect(s.configured).toBe(true);
       expect(s.note).toContain('pending');
+    });
+  });
+});
+describe('webhook signature accepts Meta and standalone Instagram secrets', () => {
+  beforeEach(() => vi.clearAllMocks());
+  it('accepts signatures from either app secret', async () => {
+    const mod = await import('./metaGraph');
+    const body = Buffer.from('{"object":"instagram"}');
+    const metaSig = `sha256=${crypto.createHmac('sha256', 'META_APP_SECRET').update(body).digest('hex')}`;
+    const igSig = `sha256=${crypto.createHmac('sha256', 'IG_APP_SECRET').update(body).digest('hex')}`;
+    expect(mod.verifyMetaWebhookSignature(body, metaSig)).toBe(true);
+    expect(mod.verifyMetaWebhookSignature(body, igSig)).toBe(true);
+    expect(mod.verifyMetaWebhookSignature(body, 'sha256=bad')).toBe(false);
+  });
+});
+
+describe('standalone Instagram Login send helpers', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    global.fetch = vi.fn();
+  });
+
+  it('sends text via graph.instagram.com with a Bearer token', async () => {
+    vi.mocked(global.fetch).mockResolvedValueOnce({
+      ok: true, json: () => Promise.resolve({ message_id: 'm_1' }),
+    } as never);
+    const mod = await import('./metaGraph');
+    const res = await mod.sendInstagramMessage('1784', 'ig-token', 'igsid-9', 'Hello', { standalone: true });
+    expect(res).toEqual({ messageId: 'm_1' });
+    const [url, init] = vi.mocked(global.fetch).mock.calls[0];
+    expect(String(url)).toBe('https://graph.instagram.com/v21.0/1784/messages');
+    expect((init?.headers as Record<string, string>).Authorization).toBe('Bearer ig-token');
+    expect(JSON.parse(String(init?.body))).toMatchObject({ recipient: { id: 'igsid-9' }, message: { text: 'Hello' } });
+  });
+
+  it('sends standalone reactions with the Instagram Login payload shape', async () => {
+    vi.mocked(global.fetch).mockResolvedValueOnce({ ok: true, json: () => Promise.resolve({}) } as never);
+    const mod = await import('./metaGraph');
+    const res = await mod.sendMetaReaction('1784', 'ig-token', 'igsid-9', 'mid-1', '❤️', { standalone: true });
+    expect(res.ok).toBe(true);
+    const [url, init] = vi.mocked(global.fetch).mock.calls[0];
+    expect(String(url)).toBe('https://graph.instagram.com/v21.0/1784/messages');
+    expect(JSON.parse(String(init?.body))).toEqual({
+      recipient: { id: 'igsid-9' },
+      sender_action: 'react',
+      payload: { message_id: 'mid-1', reaction: '❤️' },
     });
   });
 });

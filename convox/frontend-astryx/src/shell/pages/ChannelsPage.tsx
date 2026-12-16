@@ -28,9 +28,10 @@ import type { Channel, ChannelPlatform } from '../../inbox/types';
  *  *display-tile* ids — tiles are split by connect method, not vendor:
  *  Gmail OAuth (`gmail`) vs custom IMAP/SMTP (`email_custom`). WhatsApp
  *  uses Embedded Signup directly (single step). */
-const OAUTH_KINDS: Record<string, { kind: 'meta' | 'gmail' | 'x' | 'tiktok'; platform: string; label: string }> = {
+const OAUTH_KINDS: Record<string, { kind: 'meta' | 'gmail' | 'x' | 'tiktok' | 'instagram'; platform: string; label: string }> = {
   facebook: { kind: 'meta', platform: 'facebook', label: 'Facebook' },
   instagram: { kind: 'meta', platform: 'instagram', label: 'Instagram' },
+  instagram_standalone: { kind: 'instagram', platform: 'instagram', label: 'Instagram' },
   gmail: { kind: 'gmail', platform: 'email', label: 'Google' },
   twitter: { kind: 'x', platform: 'twitter', label: 'X' },
   tiktok: { kind: 'tiktok', platform: 'tiktok', label: 'TikTok' },
@@ -41,7 +42,7 @@ const OAUTH_KINDS: Record<string, { kind: 'meta' | 'gmail' | 'x' | 'tiktok'; pla
  *  (direct launch — single step, no intermediate dialog).
  *  `email_custom` is the manual IMAP/SMTP tile. WhatsApp Voice was removed
  *  per user request — voice is negotiated inside the WhatsApp flow. */
-const OAUTH_ONLY_TILES = new Set(['facebook', 'instagram', 'gmail', 'whatsapp', 'twitter', 'tiktok']);
+const OAUTH_ONLY_TILES = new Set(['facebook', 'instagram', 'instagram_standalone', 'gmail', 'whatsapp', 'twitter', 'tiktok']);
 
 /** WhatsApp Embedded Signup (Meta) — loads the FB SDK and launches Meta's
  *  signup widget (the same flow AllPost uses); the result is provisioned
@@ -72,7 +73,7 @@ interface DisplayTile {
   name: string;
   description?: string;
   fields: ChannelPlatform['fields'];
-  oauthKind?: 'meta' | 'gmail' | 'x' | 'tiktok';
+  oauthKind?: 'meta' | 'gmail' | 'x' | 'tiktok' | 'instagram';
   oauthLabel?: string;
   embeddedVoice?: boolean;
 }
@@ -490,6 +491,23 @@ export function ChannelsPage(_props: ChannelsPageProps) {
         fields: [], oauthKind: 'meta', oauthLabel: 'WhatsApp',
       });
     }
+    // Instagram has two official Meta API setups — offer both as separate
+    // tiles: via a linked Facebook Page (Meta OAuth) and standalone Instagram
+    // Login (no Facebook Page required). Both create platform 'instagram'
+    // channels and are distinguished by credentials/metadata.
+    const ig = byId.get('instagram');
+    if (ig) {
+      out.push({
+        syntheticId: 'instagram', backendId: 'instagram', name: 'Instagram (via Facebook)',
+        description: 'Instagram DMs + comments through a linked Facebook Page — one click.',
+        fields: [], oauthKind: 'meta', oauthLabel: 'Instagram', iconId: 'instagram',
+      });
+      out.push({
+        syntheticId: 'instagram_standalone', backendId: 'instagram', name: 'Instagram (standalone)',
+        description: 'Instagram professional account via Instagram Login — no Facebook Page needed.',
+        fields: [], oauthKind: 'instagram', oauthLabel: 'Instagram', iconId: 'instagram',
+      });
+    }
     // Add Account lists only platforms with a working messaging inbox in
     // ConvoCX (send + receive adapters). Publishing-only networks from the
     // shared catalogue (Facebook Group, Threads, YouTube, Pinterest,
@@ -497,7 +515,7 @@ export function ChannelsPage(_props: ChannelsPageProps) {
     // Mixpost — they are not message channels here.
     const MESSAGING_PLATFORM_IDS = new Set(['facebook', 'instagram', 'twitter', 'tiktok', 'telegram', 'website']);
     for (const p of platforms) {
-      if (p.id === 'email' || p.id === 'whatsapp') continue;
+      if (p.id === 'email' || p.id === 'whatsapp' || p.id === 'instagram') continue;
       if (!MESSAGING_PLATFORM_IDS.has(p.id)) continue;
       const kind = OAUTH_KINDS[p.id];
       out.push({
@@ -911,6 +929,13 @@ export function ChannelsPage(_props: ChannelsPageProps) {
                 )}
               </div>
               <div className="ccx-channels__name" title={channel.name}>{channel.name}</div>
+              {channel.platform === 'instagram' && (
+                <div className="ccx-channels__chip" data-testid={`channels-connection-method-${channel.id}`}>
+                  {channel.platformMetadata?.connectionMethod === 'instagram_login'
+                    ? 'Standalone (Instagram Login)'
+                    : 'Via Facebook Page'}
+                </div>
+              )}
               <div className="ccx-channels__added">
                 Added {channel.createdAt ? new Date(channel.createdAt).toLocaleDateString() : 'recently'}
               </div>

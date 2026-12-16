@@ -20,6 +20,7 @@ import { adminConsoleRouter } from './routes/adminConsole';
 import { enterpriseRouter } from './routes/enterprise';
 import { channelsRouter } from './routes/channels';
 import { metaOAuthRouter } from './routes/metaOAuth';
+import { instagramOAuthRouter } from './routes/instagramOAuth';
 import { gmailOAuthRouter } from './routes/gmailOAuth';
 import { whatsappOAuthRouter } from './routes/whatsappOAuth';
 import { xOAuthRouter } from './routes/xOAuth';
@@ -135,6 +136,7 @@ app.use('/api/enterprise', enterpriseRouter);
 // authorize/status endpoints keep their own authMiddleware, so they stay
 // protected; only the provider callback is public (signed state JWT).
 app.use('/api/channels/oauth', metaOAuthRouter);
+app.use('/api/channels/oauth', instagramOAuthRouter);
 app.use('/api/channels/oauth', gmailOAuthRouter);
 app.use('/api/channels/oauth', whatsappOAuthRouter);
 app.use('/api/channels/oauth', xOAuthRouter);

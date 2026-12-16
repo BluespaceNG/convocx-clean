@@ -25,6 +25,7 @@ const { configMock } = vi.hoisted(() => ({
     },
     x: { clientId: 'env-x-id', clientSecret: 'env-x-secret', redirectUri: '', allowedHosts: [] },
     tiktok: { clientKey: 'env-tt-key', clientSecret: 'env-tt-secret', redirectUri: '' },
+    instagram: { appId: 'env-ig-id', appSecret: 'env-ig-secret', apiVersion: 'v21.0', redirectUri: '' },
     bluesky: {},
     encryptionKey: 'k',
     allpost: {},
@@ -52,6 +53,8 @@ describe('hydrateOAuthConfig', () => {
     configMock.x.clientSecret = 'env-x-secret';
     configMock.tiktok.clientKey = 'env-tt-key';
     configMock.tiktok.clientSecret = 'env-tt-secret';
+    configMock.instagram.appId = 'env-ig-id';
+    configMock.instagram.appSecret = 'env-ig-secret';
   });
 
   it('no settings rows: env credentials stay', async () => {
@@ -93,6 +96,14 @@ describe('hydrateOAuthConfig', () => {
     ]));
     expect(configMock.gmail.clientId).toBe('google-id');
     expect(configMock.gmail.clientSecret).toBe('google-secret');
+  });
+
+  it('hydrates standalone Instagram Login credentials from oauth.instagram_standalone', async () => {
+    await hydrateOAuthConfig(pg([
+      { key: 'oauth.instagram_standalone', value: JSON.stringify({ appId: 'ig-db-id', appSecret: 'ig-db-secret', active: true }) },
+    ]));
+    expect(configMock.instagram.appId).toBe('ig-db-id');
+    expect(configMock.instagram.appSecret).toBe('ig-db-secret');
   });
 
   it('string jsonb values are parsed', async () => {

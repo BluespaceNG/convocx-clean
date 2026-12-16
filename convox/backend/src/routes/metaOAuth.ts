@@ -228,6 +228,7 @@ metaOAuthRouter.get('/callback', async (req: AuthenticatedRequest, res: Response
       const channelMetadata = {
         oauth: true,
         platform: oauth.platform,
+        connectionMethod: 'facebook_page',
         grantedScopes,
         grantedAt: new Date().toISOString(),
         // Profile identity (Mixpost parity) — card shows the granted

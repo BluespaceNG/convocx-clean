@@ -22,6 +22,7 @@ const LOGOS: Record<string, LogoDef> = {
   facebook: { file: '/logos/facebook.svg', bg: '#1877F2' },
   facebook_group: { file: '/logos/facebook.svg', bg: '#1877F2' },
   instagram: { file: '/logos/instagram.svg', bg: '#E4405F' },
+  instagram_standalone: { file: '/logos/instagram.svg', bg: '#E4405F' },
   threads: { file: '/logos/threads.svg', bg: '#111111' },
   mastodon: { file: '/logos/mastodon.svg', bg: '#6364FF' },
   bluesky: { file: '/logos/bluesky.svg', bg: '#0285FF' },
