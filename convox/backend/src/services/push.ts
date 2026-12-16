@@ -75,10 +75,13 @@ export async function notifyNewInboundMessage(
 ): Promise<number> {
   try {
     const { rows } = await pg.query<{ id: string }>(
-      `SELECT u.id FROM users u
-       WHERE u.account_id = $1 AND COALESCE(u.status, 'active') = 'active'
+      `SELECT DISTINCT u.id FROM users u
+       LEFT JOIN workspace_members wm
+         ON wm.user_id = u.id AND wm.status = 'active' AND wm.workspace_id = $2::uuid
+       WHERE (u.account_id = $1 OR wm.user_id IS NOT NULL)
+         AND COALESCE(u.status, 'active') = 'active'
          AND COALESCE((SELECT p.prefs->>'newConversation' FROM user_prefs p WHERE p.user_id = u.id), 'true') <> 'false'`,
-      [ctx.accountId],
+      [ctx.accountId, ctx.workspaceId],
     );
     const userIds = rows.map((r) => r.id);
     if (userIds.length === 0) return 0;

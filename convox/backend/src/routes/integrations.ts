@@ -41,6 +41,26 @@ import { parseServiceAccountJson, exchangeServiceAccountToken, detectDialogflowI
 import { translateText } from '../services/googleTranslate';
 import { realtimeKitConfigured } from '../services/realtimeKit';
 
+/**
+ * Host for OAuth redirect URIs and post-auth redirects: validated against
+ * the same allowlist model as channel OAuth (configured frontend host +
+ * META_ALLOWED_HOSTS / INTEGRATION_ALLOWED_HOSTS). Never echoes an
+ * arbitrary Host header (open-redirect / redirect_uri injection guard).
+ */
+function integrationHost(req: AuthenticatedRequest): string {
+  let fallback = 'app.convocx.com';
+  try { fallback = new URL(config.frontendUrl).host.toLowerCase(); } catch { /* keep default */ }
+  const raw = (req.get('host') ?? '').split(',')[0].trim().toLowerCase().split(':')[0];
+  const allowed = new Set<string>([fallback]);
+  for (const key of ['INTEGRATION_ALLOWED_HOSTS', 'META_ALLOWED_HOSTS']) {
+    for (const h of (process.env[key] || '').split(',')) {
+      const clean = h.trim().toLowerCase().split(':')[0];
+      if (clean) allowed.add(clean);
+    }
+  }
+  return allowed.has(raw) ? raw : fallback;
+}
+
 export const integrationsRouter: Router = Router();
 const encCreds = encryptCredentials;
 
@@ -74,7 +94,7 @@ async function planAllowsIntegrations(req: AuthenticatedRequest, res: Response):
 }
 
 function webhookUrlFor(req: AuthenticatedRequest, provider: string, token: string): string {
-  const host = req.get('host') ?? 'app.convocx.com';
+  const host = integrationHost(req);
   return `https://${host}/api/webhooks/integrations/${provider}/${token}`;
 }
 
@@ -184,6 +204,20 @@ integrationsRouter.post('/:provider/connect', async (req: AuthenticatedRequest, 
   }
   if (!adminGate(req, res)) return;
   if (!(await planAllowsIntegrations(req, res))) return;
+  if (['slack', 'wordpress', 'zoho-crm'].includes(provider)) {
+    res.status(422).json({
+      error: `${provider} connects with one-click OAuth — use its Connect with one-click button.`,
+      code: 'USE_ONE_CLICK',
+    });
+    return;
+  }
+  if (provider === 'realtimekit' && !realtimeKitConfigured()) {
+    res.status(503).json({
+      error: 'Video calls are not configured on this server yet (Cloudflare RealtimeKit platform credentials missing).',
+      code: 'REALTIMEKIT_NOT_CONFIGURED',
+    });
+    return;
+  }
   const pg = req.app.locals.pg as Pool;
   const body = (req.body ?? {}) as { credentials?: Record<string, unknown>; config?: Record<string, unknown> };
   const credentials = body.credentials ?? {};
@@ -345,21 +379,21 @@ async function oneClickAuthorize(
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 integrationsRouter.post('/slack/authorize', async (req: AuthenticatedRequest, res: Response) => {
-  const host = req.get('host') ?? 'app.convocx.com';
+  const host = integrationHost(req);
   return oneClickAuthorize(req, res, 'slack', (cfg, state) =>
     buildSlackAuthorizeUrl(cfg.oauthClientId, `https://${host}/api/integrations/slack/callback`, state));
 });
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 integrationsRouter.post('/wordpress/authorize', async (req: AuthenticatedRequest, res: Response) => {
-  const host = req.get('host') ?? 'app.convocx.com';
+  const host = integrationHost(req);
   return oneClickAuthorize(req, res, 'wordpress', (cfg, state) =>
     buildWordpressAuthorizeUrl(cfg.oauthClientId, `https://${host}/api/integrations/wordpress/callback`, state));
 });
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 integrationsRouter.post('/zoho-crm/authorize', async (req: AuthenticatedRequest, res: Response) => {
-  const host = req.get('host') ?? 'app.convocx.com';
+  const host = integrationHost(req);
   const dc = String((req.body as { dataCenter?: string } | undefined)?.dataCenter ?? 'com').toLowerCase();
   // Re-sign per-request with dataCenter baked into state (oneClickAuthorize
   // signs generically, so do the Zoho variant inline).
@@ -380,7 +414,7 @@ integrationsRouter.post('/zoho-crm/authorize', async (req: AuthenticatedRequest,
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 integrationsRouter.get('/slack/callback', async (req: AuthenticatedRequest, res: Response) => {
   const pg = req.app.locals.pg as Pool;
-  const host = req.get('host') ?? 'app.convocx.com';
+  const host = integrationHost(req);
   const finish = (suffix: string) => res.redirect(`https://${host}/#/integrations?${suffix}`);
   try {
     const { code, state } = req.query as Record<string, string | undefined>;
@@ -444,7 +478,7 @@ integrationsRouter.post('/slack/test', async (req: AuthenticatedRequest, res: Re
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 integrationsRouter.get('/wordpress/callback', async (req: AuthenticatedRequest, res: Response) => {
   const pg = req.app.locals.pg as Pool;
-  const host = req.get('host') ?? 'app.convocx.com';
+  const host = integrationHost(req);
   const finish = (suffix: string) => res.redirect(`https://${host}/#/integrations?${suffix}`);
   try {
     const { code, state } = req.query as Record<string, string | undefined>;
@@ -491,7 +525,7 @@ integrationsRouter.get('/wordpress/callback', async (req: AuthenticatedRequest, 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 integrationsRouter.get('/zoho-crm/callback', async (req: AuthenticatedRequest, res: Response) => {
   const pg = req.app.locals.pg as Pool;
-  const host = req.get('host') ?? 'app.convocx.com';
+  const host = integrationHost(req);
   const finish = (suffix: string) => res.redirect(`https://${host}/#/integrations?${suffix}`);
   try {
     const { code, state, location } = req.query as Record<string, string | undefined>;
@@ -637,7 +671,7 @@ integrationsRouter.post('/shopify/authorize', async (req: AuthenticatedRequest, 
     config.jwt.secret,
     { expiresIn: '10m' },
   );
-  const host = req.get('host') ?? 'app.convocx.com';
+  const host = integrationHost(req);
   const redirectUri = `https://${host}/api/integrations/shopify/callback`;
   const url = `https://${shop}/admin/oauth/authorize?client_id=${encodeURIComponent(cfg.oauthClientId!)}&scope=${encodeURIComponent(SHOPIFY_SCOPES)}&redirect_uri=${encodeURIComponent(redirectUri)}&state=${encodeURIComponent(state)}`;
   res.json({ url, shop });
@@ -671,7 +705,7 @@ integrationsRouter.post('/woocommerce/authorize', async (req: AuthenticatedReque
     config.jwt.secret,
     { expiresIn: '30m' },
   );
-  const host = req.get('host') ?? 'app.convocx.com';
+  const host = integrationHost(req);
   const url = buildWooAuthorizeUrl(storeUrl, {
     state,
     returnUrl: `https://${host}/#/integrations?woocommerce=connected`,
@@ -730,7 +764,7 @@ integrationsRouter.post('/woocommerce/callback', async (req: AuthenticatedReques
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 integrationsRouter.get('/shopify/callback', async (req: AuthenticatedRequest, res: Response) => {
   const pg = req.app.locals.pg as Pool;
-  const host = req.get('host') ?? 'app.convocx.com';
+  const host = integrationHost(req);
   const finish = (suffix: string) => res.redirect(`https://${host}/#/integrations?${suffix}`);
   try {
     const { code, shop, state } = req.query as Record<string, string | undefined>;

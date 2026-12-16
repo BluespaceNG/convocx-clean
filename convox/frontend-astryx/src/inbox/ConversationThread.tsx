@@ -955,7 +955,7 @@ export function ConversationThread({ conversation, messages, loading, sending, o
                 style={{ flex: 1, border: 'none', width: '100%' }}
                 allow="camera; microphone; display-capture; fullscreen"
                 allowFullScreen
-                sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
+                sandbox="allow-scripts allow-forms allow-popups"
                 srcDoc={buildRealtimeKitJoinHtml(videoJoin.authToken)}
               />
             </div>

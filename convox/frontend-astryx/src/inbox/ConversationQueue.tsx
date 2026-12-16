@@ -292,7 +292,8 @@ export function ConversationQueue({
           const unread = c.unread_count ?? 0;
           const subject = (c.subject ?? '').trim();
           const preview = (c.last_message_preview ?? '').trim();
-          const showSubject = subject !== '' && subject !== preview;
+          // Website chats already show "Website (Name)" — their subject is the raw visitor name, so hide the duplicate line.
+          const showSubject = subject !== '' && subject !== preview && c.channel_platform !== 'website';
           return (
             <div
               key={c.id}

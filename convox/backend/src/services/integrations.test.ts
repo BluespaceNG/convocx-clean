@@ -77,8 +77,9 @@ describe('validateCredentials', () => {
     expect(validateCredentials('woocommerce', { storeUrl: 'https://x.co', consumerKey: 'ck', consumerSecret: 'cs' })).toBeNull();
   });
 
-  it('shopify token connect needs only the domain (one-click fills the token)', () => {
-    expect(validateCredentials('shopify', { storeDomain: 'x.myshopify.com' })).toBeNull();
+  it('shopify manual connect requires both store domain and access token', () => {
+    expect(validateCredentials('shopify', { storeDomain: 'x.myshopify.com' })).toMatch(/access token/i);
+    expect(validateCredentials('shopify', { storeDomain: 'x.myshopify.com', accessToken: 'shpat_x' })).toBeNull();
   });
 
   it('rejects unknown providers', () => {
