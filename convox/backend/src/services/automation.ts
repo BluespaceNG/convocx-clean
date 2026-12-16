@@ -41,11 +41,24 @@ export function classifyTone(body: string): Tone {
   return 'neutral';
 }
 
+export interface AutomationClause {
+  type: 'keyword' | 'tone' | 'channel';
+  operator?: 'contains' | 'not_contains' | 'is' | 'is_not';
+  value?: string;
+}
+
 export interface AutomationRule {
   id: string;
   name: string;
   channel_id: string | null;
-  conditions: { keywords?: string[]; tone?: string | null };
+  conditions: {
+    keywords?: string[];
+    tone?: string | null;
+    /** Combinator for clauses/legacy conditions: ALL (AND, default) or ANY (OR). */
+    match?: 'all' | 'any';
+    /** Multi-condition list: each clause is ANDed/ORed via `match`. */
+    clauses?: AutomationClause[];
+  };
   actions: Array<Record<string, unknown>>;
 }
 
@@ -75,10 +88,42 @@ export async function evaluateAutomation(pg: Pool, ctx: AutomationContext): Prom
 
     for (const rule of rows) {
       if (rule.channel_id && ctx.channelId && rule.channel_id !== ctx.channelId) continue;
-      const keywords = (rule.conditions?.keywords ?? []).filter((k) => typeof k === 'string' && k.trim());
-      if (keywords.length > 0 && !keywords.some((k) => lowerBody.includes(k.toLowerCase()))) continue;
-      const wantedTone = rule.conditions?.tone;
-      if (wantedTone && ['negative', 'positive', 'neutral'].includes(wantedTone) && wantedTone !== tone) continue;
+      const conditions = rule.conditions ?? {};
+      const matchMode: 'all' | 'any' = conditions.match === 'any' ? 'any' : 'all';
+
+      const clauseMatches = (clause: AutomationClause): boolean => {
+        const value = String(clause.value ?? '').trim();
+        if (!value && clause.type !== 'tone') return true;
+        if (clause.type === 'keyword') {
+          const hit = lowerBody.includes(value.toLowerCase());
+          return clause.operator === 'not_contains' ? !hit : hit;
+        }
+        if (clause.type === 'tone') {
+          const hit = value === tone;
+          return clause.operator === 'is_not' ? !hit : hit;
+        }
+        if (clause.type === 'channel') {
+          const hit = (ctx.channelId ?? '') === value;
+          return clause.operator === 'is_not' ? !hit : hit;
+        }
+        return true;
+      };
+
+      const clauses = (conditions.clauses ?? []).filter((c) => c && (c.type === 'keyword' || c.type === 'tone' || c.type === 'channel'));
+      let conditionOk: boolean;
+      if (clauses.length > 0) {
+        const results = clauses.map(clauseMatches);
+        conditionOk = matchMode === 'any' ? results.some(Boolean) : results.every(Boolean);
+      } else {
+        // Legacy shape: keyword group + tone combined by `match` (default ALL).
+        const legacy: boolean[] = [];
+        const keywords = (conditions.keywords ?? []).filter((k) => typeof k === 'string' && k.trim());
+        if (keywords.length > 0) legacy.push(keywords.some((k) => lowerBody.includes(k.toLowerCase())));
+        const wantedTone = conditions.tone;
+        if (wantedTone && ['negative', 'positive', 'neutral'].includes(wantedTone)) legacy.push(wantedTone === tone);
+        conditionOk = legacy.length === 0 ? true : matchMode === 'any' ? legacy.some(Boolean) : legacy.every(Boolean);
+      }
+      if (!conditionOk) continue;
 
       matched.push(rule.id);
       for (const action of rule.actions ?? []) {

@@ -388,8 +388,8 @@ function ProfileMenu() {
       {/* My Settings = USER settings (profile + password), not workspace */}
       <DropdownMenuItem label="My Settings" icon={<CogIcon />} onClick={() => navigate('/my-settings')} data-testid="shell-menu-my-settings" />
       <DropdownMenuItem label="API" icon={<DocSearchIcon />} onClick={() => navigate('/api')} data-testid="shell-menu-api" />
-      {(isSuperAdmin || isAdminRole(user?.role)) && (
-        <DropdownMenuItem label="Apps" icon={<PuzzleIcon />} onClick={() => navigate('/integrations')} data-testid="shell-menu-integrations" />
+      {isSuperAdmin && (
+        <DropdownMenuItem label="Services (OAuth apps)" icon={<CogIcon />} onClick={() => navigate('/services')} data-testid="shell-menu-services" />
       )}
       {impersonation.email && (
         <DropdownMenuItem label="Stop impersonating" icon={<SignOutIcon />} onClick={impersonation.exit} data-testid="shell-menu-stop-impersonation" />

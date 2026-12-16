@@ -3,6 +3,7 @@ import type { Pool } from 'pg';
 import { authMiddleware } from '../middleware/auth';
 import { AuthenticatedRequest } from '../middleware/types';
 import { logger } from '../config/logger';
+import { getPlanLimits, hasPlanFeature } from '../services/planLimits';
 import { validate } from '../validation';
 import { z } from 'zod';
 import { resolveContactForConversation, mergeContacts } from '../services/contacts';
@@ -92,7 +93,29 @@ contactsRouter.post('/import', validate(z.object({
   const pg: Pool = req.app.locals.pg as Pool;
   const auth = req.auth!;
   const rows = (req.body as { contacts: Array<{ name?: string; email?: string; phone?: string }> }).contacts;
+  const limits = await getPlanLimits(pg, auth.plan.tier, auth.accountId);
+  if (!hasPlanFeature(limits, 'csv_import')) {
+    res.status(402).json({
+      error: "CSV contact import is not included in your current plan. Upgrade your plan to import contacts in bulk.",
+      code: 'FEATURE_NOT_INCLUDED', feature: 'csv_import',
+    });
+    return;
+  }
   try {
+    const monthUsed = await pg.query<{ used: number }>(
+      `SELECT COALESCE(SUM(row_count), 0)::int AS used FROM csv_import_usage
+       WHERE workspace_id IS NOT DISTINCT FROM $2::uuid AND account_id = $1
+         AND created_at >= date_trunc('month', NOW())`,
+      [auth.accountId, auth.workspaceId ?? null],
+    ).catch(() => ({ rows: [{ used: 0 }] }));
+    const usedRows = monthUsed.rows[0]?.used ?? 0;
+    if (limits.csvImportRows !== Infinity && usedRows + rows.length > limits.csvImportRows) {
+      res.status(402).json({
+        error: `Your plan allows ${limits.csvImportRows.toLocaleString()} CSV-imported rows per workspace each month (${usedRows.toLocaleString()} used; this file has ${rows.length.toLocaleString()}). Upgrade your plan or split the file.`,
+        code: 'PLAN_CSV_IMPORT_LIMIT', limit: limits.csvImportRows, used: usedRows, requested: rows.length,
+      });
+      return;
+    }
     let imported = 0;
     let skipped = 0;
     const wsId = auth.workspaceId ?? null;
@@ -117,8 +140,16 @@ contactsRouter.post('/import', validate(z.object({
       );
       imported += 1;
     }
+    await pg.query(
+      `INSERT INTO csv_import_usage (account_id, workspace_id, row_count, imported_count, created_by)
+       VALUES ($1, $2, $3, $4, $5)`,
+      [auth.accountId, auth.workspaceId ?? null, rows.length, imported, auth.userId],
+    ).catch(() => undefined);
     logger.info({ actor: auth.userId, imported, skipped }, 'Contacts CSV import completed');
-    res.status(201).json({ imported, skipped, total: rows.length });
+    res.status(201).json({
+      imported, skipped, total: rows.length,
+      ...(limits.csvImportRows !== Infinity ? { remaining: Math.max(0, limits.csvImportRows - usedRows - rows.length), limit: limits.csvImportRows } : {}),
+    });
   } catch (err) {
     logger.error({ err }, 'Contacts CSV import failed');
     res.status(500).json({ error: 'Failed to import contacts' });

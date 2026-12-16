@@ -15,7 +15,7 @@ import { storeAttachmentBestEffort } from '../services/objectStore';
 import { scanAttachment } from '../services/attachmentScanner';
 import { realtimeKitConfigured, loadRealtimeKitConfig, createRealtimeKitMeeting, addRealtimeKitParticipant } from '../services/realtimeKit';
 import { getStorageUsedBytes } from '../services/storageUsage';
-import { getPlanLimits } from '../services/planLimits';
+import { getPlanLimits, hasPlanFeature } from '../services/planLimits';
 import { sendInstagramMessage, sendMessengerMessage, sendMetaAttachment, sendMetaReaction } from '../services/metaGraph';
 import { decryptCredentials } from '../utils/crypto';
 import type { Conversation } from '../models/conversations';
@@ -845,6 +845,16 @@ conversationsRouter.post('/:id/widget-options', async (req: AuthenticatedRequest
 // visitor's screen-share option, and returns the agent's participant token.
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 conversationsRouter.post('/:id/video', async (req: AuthenticatedRequest, res: Response) => {
+  {
+    const limits = await getPlanLimits(req.app.locals.pg as Pool, req.auth!.plan.tier, req.auth!.accountId);
+    if (!hasPlanFeature(limits, 'voice_calls')) {
+      res.status(402).json({
+        error: "Video and voice calls are not included in your current plan. Upgrade your plan to enable calling.",
+        code: 'FEATURE_NOT_INCLUDED', feature: 'voice_calls',
+      });
+      return;
+    }
+  }
   const rkCfg = await loadRealtimeKitConfig(req.app.locals.pg as Pool);
   if (!realtimeKitConfigured(rkCfg)) {
     res.status(503).json({

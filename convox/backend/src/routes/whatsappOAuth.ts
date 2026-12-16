@@ -3,6 +3,7 @@ import type { Pool } from 'pg';
 import { authMiddleware } from '../middleware/auth';
 import { AuthenticatedRequest } from '../middleware/types';
 import { logger } from '../config/logger';
+import { getPlanLimits, hasPlanFeature } from '../services/planLimits';
 import type { Db } from '../services/conversations';
 import {
   getWhatsAppEmbeddedConfig,
@@ -212,8 +213,19 @@ async function whatsappChannelCreds(req: AuthenticatedRequest, res: Response, ch
 // Requires Meta's WhatsApp Calling permission on the app/WABA; Graph errors
 // surface honestly. When conversationId is given, an outbound call message
 // is recorded in the thread.
+async function voiceFeatureGate(req: AuthenticatedRequest, res: Response): Promise<boolean> {
+  const limits = await getPlanLimits(req.app.locals.pg as Pool, req.auth!.plan.tier, req.auth!.accountId);
+  if (hasPlanFeature(limits, 'voice_calls')) return true;
+  res.status(402).json({
+    error: "Voice calling is not included in your current plan. Upgrade your plan to enable WhatsApp voice calls.",
+    code: 'FEATURE_NOT_INCLUDED', feature: 'voice_calls',
+  });
+  return false;
+}
+
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 whatsappOAuthRouter.post('/whatsapp/:channelId/calls', authMiddleware(true), async (req: AuthenticatedRequest, res: Response) => {
+  if (!(await voiceFeatureGate(req, res))) return;
   try {
     const found = await whatsappChannelCreds(req, res, req.params.channelId);
     if (!found) return;
@@ -254,6 +266,7 @@ whatsappOAuthRouter.post('/whatsapp/:channelId/calls', authMiddleware(true), asy
 // POST /whatsapp/:channelId/calls/action — answer/reject/mute/unmute/terminate.
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 whatsappOAuthRouter.post('/whatsapp/:channelId/calls/action', authMiddleware(true), async (req: AuthenticatedRequest, res: Response) => {
+  if (!(await voiceFeatureGate(req, res))) return;
   try {
     const found = await whatsappChannelCreds(req, res, req.params.channelId);
     if (!found) return;

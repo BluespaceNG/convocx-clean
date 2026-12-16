@@ -88,6 +88,7 @@ accountRouter.get('/', async (req: AuthenticatedRequest, res: Response): Promise
       templates: limits.templates,
       aiCredits: limits.aiCredits,
       storageMb: limits.storageMb,
+      csvImportRows: limits.csvImportRows,
       features: limits.features,
     },
     trial: isTrial ? { endsAt: trialEndsAt, daysLeft: trialDaysLeft } : null,

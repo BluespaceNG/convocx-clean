@@ -116,10 +116,33 @@ export async function maybeAutoReply(
     );
     const channel = chRes.rows[0];
     if (!channel) return { sent: false, reason: 'channel-missing' };
-    const autoReply = (channel.platform_metadata?.autoReply ?? null) as { enabled?: unknown; message?: unknown } | null;
-    if (!autoReply?.enabled || typeof autoReply.message !== 'string' || !autoReply.message.trim()) {
-      return { sent: false, reason: 'disabled' };
+    // Effective out-of-hours message:
+    //  - channel exception mode 'disabled'  → no auto-reply on this channel
+    //  - channel exception mode 'custom'    → this channel's own message
+    //  - default (no mode / 'default')      → workspace-wide out-of-hours
+    //    auto-reply (applies to every channel uniformly)
+    // Legacy per-channel { enabled: true, message } (no mode) stays a custom
+    // override for backward compatibility.
+    const chCfg = (channel.platform_metadata?.autoReply ?? null) as {
+      mode?: unknown; enabled?: unknown; message?: unknown;
+    } | null;
+    let message = '';
+    if (chCfg?.mode === 'disabled') return { sent: false, reason: 'channel-disabled' };
+    if (chCfg?.mode === 'custom' || (!chCfg?.mode && chCfg?.enabled === true)) {
+      message = typeof chCfg?.message === 'string' ? chCfg.message.trim() : '';
+    } else {
+      try {
+        const globalRow = await pg.query<{ value: unknown }>(
+          "SELECT value FROM workspace_settings WHERE workspace_id = $1 AND key = 'outOfHoursReply' LIMIT 1",
+          [ctx.workspaceId],
+        );
+        let raw: unknown = globalRow.rows[0]?.value;
+        if (typeof raw === 'string') { try { raw = JSON.parse(raw); } catch { raw = null; } }
+        const globalCfg = (raw && typeof raw === 'object' ? raw : {}) as { enabled?: unknown; message?: unknown };
+        if (globalCfg.enabled === true && typeof globalCfg.message === 'string') message = globalCfg.message.trim();
+      } catch { /* no workspace default */ }
     }
+    if (!message) return { sent: false, reason: 'disabled' };
     const hours = officeHoursState(await getOfficeHours(pg, ctx.workspaceId));
     if (!hours.configured) return { sent: false, reason: 'no-office-hours' };
     if (hours.within) return { sent: false, reason: 'within-hours' };
@@ -140,7 +163,6 @@ export async function maybeAutoReply(
     );
     if (parseInt(recent.rows[0]?.count ?? '0', 10) > 0) return { sent: false, reason: 'throttled' };
 
-    const message = autoReply.message.trim();
     const delivered = await deliverAutoReply(pg, channel, conversation, message);
     if (!delivered) return { sent: false, reason: 'delivery-failed' };
 
