@@ -176,7 +176,7 @@
   box-sizing: content-box;
 }
 
-/* Provider-glyph badge (Mixpost: icon chip overlapping avatar corner). */
+/* Provider-glyph badge (AllPost: icon chip overlapping avatar corner). */
 .ccx-channels__badge--provider {
   background: var(--color-background-card);
 }
@@ -205,7 +205,7 @@
   padding: 2px 8px;
 }
 
-/* Mixpost Account.vue parity: white ring avatar + red-dot unauthorized
+/* AllPost Account.vue parity: white ring avatar + red-dot unauthorized
  * top-left (not a bottom status line). Name + Added line underneath. */
 .ccx-channels__avatar {
   border: 2px solid var(--color-background-card);
@@ -2894,7 +2894,7 @@ select.ccx-services__field .ccx-input,
 }
 
 /* Admin/Enterprise console shell: nav + content side-by-side on desktop,
-   stacked with horizontal nav on mobile (Mixpost panel parity). */
+   stacked with horizontal nav on mobile (AllPost panel parity). */
 .ccx-adminconsole__body {
   display: grid;
   grid-template-columns: 220px minmax(0, 1fr);
@@ -2902,7 +2902,7 @@ select.ccx-services__field .ccx-input,
   align-items: start;
 }
 
-/* Impersonating marker in the profile menu (Mixpost warning Badge parity). */
+/* Impersonating marker in the profile menu (AllPost warning Badge parity). */
 .ccx-shell__impersonating {
   display: flex;
   align-items: center;
@@ -2945,7 +2945,7 @@ select.ccx-services__field .ccx-input,
   }
 }
 
-/* Page header rhythm (Mixpost PageHeader: title + description, actions right). */
+/* Page header rhythm (AllPost PageHeader: title + description, actions right). */
 .ccx-page__header {
   display: flex;
   justify-content: space-between;
@@ -2985,7 +2985,7 @@ select.ccx-services__field .ccx-input,
   flex-shrink: 0;
 }
 
-/* Channel action buttons (Mixpost parity: uppercase micro-labels). */
+/* Channel action buttons (AllPost parity: uppercase micro-labels). */
 .ccx-channels__dialog-body .ccx-channels__cred-actions .astryx-btn,
 .ccx-page__actions .astryx-btn {
   text-transform: uppercase;
@@ -3314,7 +3314,7 @@ select.ccx-services__field .ccx-input,
   flex-wrap: wrap;
 }
 
-/* Webhook deliveries master-detail (Mixpost WebhookDeliveries parity) */
+/* Webhook deliveries master-detail (AllPost WebhookDeliveries parity) */
 .ccx-deliveries {
   display: grid;
   grid-template-columns: 240px minmax(0, 1fr);

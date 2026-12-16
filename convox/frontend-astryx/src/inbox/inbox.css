@@ -99,11 +99,11 @@
 
 /* ── Queue rows (LibreDesk row grammar) ──────────────────────────────
    avatar | name + relative time | bold subject | muted preview | unread pill */
-/* ── Queue rows: Mixpost flat list-row language ──────────────────────
-   Mixpost ConversationCard is NOT a rounded card: full-bleed rows divided by
+/* ── Queue rows: AllPost flat list-row language ──────────────────────
+   AllPost ConversationCard is NOT a rounded card: full-bleed rows divided by
    hairlines, active = primary-50 wash + 3px green bar, unread = 8px dot +
    semibold name. Dense 12px/16px padding keeps the 340px queue usable
-   (Mixpost runs full-width at 24px/18px). */
+   (AllPost runs full-width at 24px/18px). */
 .ccx-queue__row {
   display: flex;
   align-items: center;
@@ -241,7 +241,7 @@
 }
 
 /* ── Thread ─────────────────────────────────────────────── */
-/* ── Thread (Mixpost ConversationThreadHeader language) ───────────
+/* ── Thread (AllPost ConversationThreadHeader language) ───────────
    Verified 2026-12-07: 52px bar (h-nav), 24px gutters, white surface,
    hairline bottom border, 16px/600 name, 12px secondary meta, sm actions
    with 8px gaps. Inbox-native extras kept: status pill, channel, unread. */
@@ -289,7 +289,7 @@
   background: var(--color-background-canvas);
 }
 
-/* Message rhythm matches Mixpost space-y-m (18px). role=log is the stable
+/* Message rhythm matches AllPost space-y-m (18px). role=log is the stable
    ChatMessageList container hook (core class names are obfuscated). */
 .ccx-thread__body [role="log"] {
   gap: 18px;
@@ -320,7 +320,7 @@
 }
 
 /* ── Composer ───────────────────────────────────────────── */
-/* ── Composer (Mixpost ConversationComposer: border-t, surface, 24/18).
+/* ── Composer (AllPost ConversationComposer: border-t, surface, 24/18).
    Narrow-safe: padding shrinks, tools wrap, never overflows the thread. */
 .ccx-thread__composer {
   padding: 10px 24px 18px;
@@ -778,12 +778,12 @@
   text-decoration: underline;
 }
 
-/* ── Thread messages: Mixpost MessageCard treatment ─────────────────
+/* ── Thread messages: AllPost MessageCard treatment ─────────────────
    Verified 2026-12-07 against vendor MessageCard.vue + live theme.
    - Inbound: ghost row — avatar + name + text, NO panel, NO radius.
      (Ghost keeps core alignment padding; zeroed here.)
    - Outbound: square primary-50 wash panel (p-m = 18px), full column
-     width, NO radius. Mixpost: `rounded-default bg-primary-50 p-m`.
+     width, NO radius. AllPost: `rounded-default bg-primary-50 p-m`.
    Doubled class for specificity: core atomic classes load later and
    would otherwise win ties. Never reference core class names. */
 .ccx-msg-inbound.ccx-msg-inbound {
@@ -798,7 +798,7 @@
   padding: 18px;
 }
 
-/* ── AllPost input parity (Mixpost Input md, verified 2026-12-07) ──────
+/* ── AllPost input parity (AllPost Input md, verified 2026-12-07) ──────
    h-9 (36px), px-s (12px), rounded-default (live: square), transition-all
    200ms. Container-scoped so Astryx core class names can evolve freely. */
 .ccx-queue__search input,
