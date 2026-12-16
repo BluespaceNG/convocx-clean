@@ -24,7 +24,7 @@ const out = [];
 /* ── helpers ──────────────────────────────────────────────────────────── */
 const w = (...lines) => out.push(...lines);
 /** Two-line declaration list for a property that has a literal fallback and
- *  a color-mix formula (Mixpost pattern: fallback first, formula wins where
+ *  a color-mix formula (AllPost pattern: fallback first, formula wins where
  *  supported). */
 const pairDecl = (name, fallback, formula) => [`${name}: ${fallback};`, `${name}: ${formula};`];
 const pushPair = (arr, name, fallback, formula) => arr.push(...pairDecl(name, fallback, formula));
@@ -58,7 +58,7 @@ for (const [stop, value] of entries(C.primary)) {
 prim.push(`--color-primary-hover: ${C.primary.hoverFormula};`);
 prim.push(`--color-primary-active: ${C.primary.activeFormula};`);
 prim.push('');
-prim.push('/* Allpost accent (#84e9f5) — fg pairs text with accent surfaces (Mixpost fg-accent) */');
+prim.push('/* Allpost accent (#84e9f5) — fg pairs text with accent surfaces (AllPost fg-accent) */');
 prim.push(`--color-accent: ${C.accent.base};`);
 pushPair(prim, '--color-accent-fg', C.accent.fgLightFallback, C.accent.fgLight);
 pushPair(prim, '--color-accent-muted', C.accent.mutedFallback, C.accent.muted);
@@ -81,7 +81,7 @@ for (const [name, value] of entries(C.channel)) {
   prim.push(`--color-channel-${name}: ${value};`);
 }
 prim.push('');
-prim.push('/* Links (Mixpost link blue) */');
+prim.push('/* Links (AllPost link blue) */');
 prim.push(`--color-link: ${C.link.light};`);
 pushPair(prim, '--color-link-hover', C.link.hoverFallback, C.link.hoverFormula);
 prim.push('');
@@ -305,7 +305,7 @@ dark.push('--interactive-primary-active: var(--color-primary-300);');
 dark.push('--interactive-primary-subtle: color-mix(in srgb, var(--color-primary-500) 16%, transparent);');
 dark.push('--interactive-primary-subtle-hover: color-mix(in srgb, var(--color-primary-500) 24%, transparent);');
 dark.push('');
-dark.push('/* Status — dark fg uses Mixpost dark shades */');
+dark.push('/* Status — dark fg uses AllPost dark shades */');
 dark.push(`--color-success: ${C.status.success.dark};`);
 dark.push(`--color-warning: ${C.status.warning.dark};`);
 dark.push(`--color-danger: ${C.status.danger.dark};`);
@@ -387,7 +387,7 @@ darkRun.push('--color-accent-strong: var(--color-primary-400);');
 rule('[data-theme="dark"]', darkRun);
 
 /* ── Buttons: AllPost convention (structural, token-driven) ───────────── */
-w('/* ---- Buttons: AllPost convention (Mixpost ButtonCore) ------------------');
+w('/* ---- Buttons: AllPost convention (AllPost ButtonCore) ------------------');
 w('   The Astryx core fills solid buttons with --color-accent. AllPost fills');
 w('   them with the BRAND primary (#1db954) + white text, hover/active via');
 w('   color-mix toward black — pin buttons to the interactive-primary token');
@@ -409,7 +409,7 @@ w('.astryx-button[data-variant="primary"]:active {');
 w('  background-color: var(--control-primary-active);');
 w('}');
 w('');
-w('/* ---- AllPost control parity (Mixpost live theme) ----------------------');
+w('/* ---- AllPost control parity (AllPost live theme) ----------------------');
 w('   Values come from brand.control / brand.radius — change them there. */');
 const ctrl = [];
 ctrl.push(`--control-radius: ${brand.radius.control};`);

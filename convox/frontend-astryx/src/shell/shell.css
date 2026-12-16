@@ -15,7 +15,7 @@
   margin: 0 0 4px;
 }
 
-/* Page header: title block left, primary action right (Mixpost PageHeader:
+/* Page header: title block left, primary action right (AllPost PageHeader:
    title left, actions right). Wraps on narrow viewports. */
 .ccx-page__head {
   display: flex;
@@ -55,12 +55,12 @@
   padding: 4px 4px 10px;
 }
 
-/* ── AllPost chrome parity (Mixpost Default layout, verified 2026-12-08) ──
+/* ── AllPost chrome parity (AllPost Default layout, verified 2026-12-08) ──
    Structure: the bar's LEFT cell (240px = the sidebar column) holds
    [logo / workspace name ▾]; the page name is the bar's true centre; the
    right is the profile cluster. The left cell carries the divider on its
    inline end so the SAME 1px line continues into the sidebar divider
-   below — one straight vertical line at x=240 (Mixpost: `border-e
+   below — one straight vertical line at x=240 (AllPost: `border-e
    border-border xl:aside`). The bar's border-b runs the full width and
    meets the vertical line at the corner. The sidebar itself starts
    directly with its content (no duplicated brand row). */
@@ -89,7 +89,7 @@
   margin: 0;
 }
 
-/* The workspace name never stretches outside the 240px cell: Mixpost
+/* The workspace name never stretches outside the 240px cell: AllPost
    truncates (`truncate font-semibold text-xs`) with the chevron-up-down
    pinned after it. */
 [data-testid="shell-topnav"] .ccx-shell__top-left [data-testid="shell-workspace-switcher"] {
@@ -188,11 +188,11 @@
   }
 }
 
-/* ── AllPost sidebar parity (Mixpost MenuItem/MenuGroupHeader) ─────────
+/* ── AllPost sidebar parity (AllPost MenuItem/MenuGroupHeader) ─────────
    Verified 2026-12-07 against vendor sources + live Custom theme.
    - Item: 8px padding, -8px horizontal margin, 12px icon gap, square,
      14px/500 primary label, 20px secondary icon, 200ms bg transition.
-   - Hover: neutral wash; selected: neutral-strong wash (Mixpost uses
+   - Hover: neutral wash; selected: neutral-strong wash (AllPost uses
      black-alpha neutrals, NOT the green tint). aria-current="page" is the
      stable selected hook (core sets it; atomic classes are obfuscated).
    - Group header: 12px/500/secondary, 12px below, 24px above non-first.
@@ -300,7 +300,7 @@
   white-space: nowrap;
 }
 
-/* ── Mobile bottom tab bar (Mixpost MobileTabBar parity) ─────────────── */
+/* ── Mobile bottom tab bar (AllPost MobileTabBar parity) ─────────────── */
 .ccx-mobile-tabs {
   display: none;
 }
