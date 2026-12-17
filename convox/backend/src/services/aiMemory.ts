@@ -88,7 +88,10 @@ export function heuristicMemories(text: string, max = 4): Array<{ kind: MemoryKi
     .split(/\r?\n/)
     .map((line) => line.replace(/^\s*(customer|agent|visitor|assistant|user)\s*:\s*/i, '').trim())
     .filter((line) => line.length >= 14 && line.length <= 500);
-  const sentences = cleaned.flatMap((line) => line.split(/(?<=[.!?])\s+/).map((s) => s.trim())).filter(Boolean);
+  const BOILERPLATE = /^(?:here's what i found in our help centre|if this doesn'?t fully answer|teammate will follow up|next steps\s*:|call summary\s*:)/i;
+  const sentences = cleaned
+    .flatMap((line) => line.split(/(?<=[.!?])\s+/).map((s) => s.trim()))
+    .filter((s) => Boolean(s) && !BOILERPLATE.test(s));
   const seen = new Set<string>();
   const out: Array<{ kind: MemoryKind; content: string; confidence: number }> = [];
   const scored = sentences.map((s) => {

@@ -25,6 +25,10 @@ describe('AI memory service', () => {
     expect(mem.length).toBeGreaterThanOrEqual(2);
     expect(mem.some((m) => m.kind === 'preference')).toBe(true);
     expect(mem.some((m) => m.content.toLowerCase().includes('prefer email'))).toBe(true);
+    const noisy = heuristicMemories("Here's what I found in our help centre — Policy: details.\nIf this doesn't fully answer your question, a teammate will follow up.\nNext steps: send invoice.\nCustomer: I prefer WhatsApp updates.", 5);
+    expect(noisy.map((m) => m.content).join(' ')).not.toContain('help centre');
+    expect(noisy.map((m) => m.content).join(' ')).not.toContain('Next steps');
+    expect(noisy.some((m) => m.content.includes('prefer WhatsApp'))).toBe(true);
   });
 
   it('dedupes + updates existing memory and inserts new ones', async () => {
