@@ -283,7 +283,7 @@ describe('ChannelsPage (AllPost Social Accounts parity)', () => {
     expect((screen.getByTestId('widget-logo-select') as HTMLSelectElement).value).toBe('inverted');
     fireEvent.click(screen.getByTestId('widget-embed-copy'));
     await waitFor(() => expect(writeText).toHaveBeenCalled());
-    expect(String(writeText.mock.calls[0][0])).toContain('/widget/widget.js?v=7');
+    expect(String(writeText.mock.calls[0][0])).toContain('/widget/widget.js?v=8');
     delete (navigator as unknown as { clipboard?: unknown }).clipboard;
   });
 
@@ -1151,6 +1151,68 @@ describe('ContactsPage app records linking (CRM ↔ apps)', () => {
     expect(text).toContain('ConvoCX Pro Plan');
     expect(text).toContain('Paystack payment — success');
     expect(text).toContain('#ref_abc');
+  });
+});
+
+describe('ContactsPage companies CRM', () => {
+  const acme = {
+    id: 'co-1', name: 'Acme Ltd', domain: 'acme.test', website: 'https://acme.test', email: 'hello@acme.test',
+    phone: null, industry: 'Retail', address: null, notes: 'Key account', contacts: 2, staff_count: 1, customer_count: 1,
+    created_at: '2026-12-01T00:00:00Z', updated_at: '2026-12-01T00:00:00Z',
+  };
+  beforeEach(() => {
+    fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? 'GET').toUpperCase();
+      const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+      if (url.startsWith('/api/contacts/duplicates')) return json({ duplicates: [] });
+      if (url.startsWith('/api/contacts')) return json({ contacts: [] });
+      if (url === '/api/companies' && method === 'POST') {
+        const body = JSON.parse(String(init?.body ?? '{}'));
+        return json({ company: { ...acme, ...body, id: 'co-new', contacts: 0, staff_count: 0, customer_count: 0 } }, 201);
+      }
+      if (url.startsWith('/api/companies/co-new')) return json({ company: { ...acme, name: 'NewCo', id: 'co-new', contacts: 0, staff_count: 0, customer_count: 0 }, contacts: [] });
+      if (url.startsWith('/api/companies/co-1')) {
+        return json({
+          company: acme,
+          contacts: [
+            { id: 'ct-1', name: 'Ada Lovelace', email: 'ada@acme.test', phone: null, company_role: 'staff', title: 'CTO', conversations: 2 },
+            { id: 'ct-2', name: 'Grace Hopper', email: 'grace@acme.test', phone: null, company_role: 'customer', title: null, conversations: 1 },
+          ],
+        });
+      }
+      if (url.startsWith('/api/companies')) return json({ companies: [acme] });
+      return json({ error: 'Not found' }, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('lists companies and shows linked staff/customer records with roles', async () => {
+    render(<Harness><ContactsPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('contacts-tab-companies')).toBeTruthy(), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('contacts-tab-companies'));
+    expect(await screen.findByTestId('companies-row-co-1')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('companies-row-co-1'));
+    await waitFor(() => expect(screen.getByTestId('company-contact-ct-1')).toBeTruthy(), { timeout: 3000 });
+    expect(screen.getByTestId('company-contact-ct-1').textContent).toContain('Staff');
+    expect(screen.getByTestId('company-contact-ct-2').textContent).toContain('Customer');
+    expect(screen.getByTestId('company-role-counts').textContent).toContain('1 staff');
+    expect(screen.getByTestId('company-contact-ct-1').textContent).toContain('Ada Lovelace');
+  });
+
+  it('creates a company from the Companies tab dialog', async () => {
+    render(<Harness><ContactsPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('contacts-tab-companies')).toBeTruthy(), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('contacts-tab-companies'));
+    fireEvent.click(screen.getByTestId('companies-add'));
+    fireEvent.change(screen.getByTestId('company-form-name'), { target: { value: 'NewCo' } });
+    fireEvent.click(screen.getByTestId('company-form-save'));
+    await waitFor(() => {
+      const posts = fetchMock.mock.calls.filter(([u, i]) => String(u) === '/api/companies' && (i?.method ?? 'GET') === 'POST');
+      expect(posts.length).toBe(1);
+      expect(JSON.parse(String(posts[0][1]?.body)).name).toBe('NewCo');
+    });
   });
 });
 

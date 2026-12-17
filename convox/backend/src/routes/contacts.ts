@@ -11,6 +11,33 @@ import { describeIntegrationEvent } from '../services/integrationRecords';
 
 export const contactsRouter: Router = Router();
 
+async function resolveCompanyByName(
+  pg: Pool,
+  accountId: string,
+  workspaceId: string | null,
+  name: string,
+): Promise<{ id: string; name: string } | null> {
+  const trimmed = name.trim().slice(0, 255);
+  if (!trimmed) return null;
+  const existing = await pg.query<{ id: string; name: string }>(
+    `SELECT id, name FROM companies
+     WHERE account_id = $1 AND workspace_id IS NOT DISTINCT FROM $2::uuid AND lower(name) = lower($3)
+     LIMIT 1`,
+    [accountId, workspaceId, trimmed],
+  );
+  if (existing.rows[0]) return existing.rows[0];
+  try {
+    const created = await pg.query<{ id: string; name: string }>(
+      `INSERT INTO companies (account_id, workspace_id, name)
+       VALUES ($1, $2, $3) RETURNING id, name`,
+      [accountId, workspaceId, trimmed],
+    );
+    return created.rows[0] ?? null;
+  } catch {
+    return null;
+  }
+}
+
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 contactsRouter.use(authMiddleware(true));
 
@@ -29,6 +56,8 @@ const contactPatchSchema = z.object({
    *  links ride in additional_attributes (no dedicated columns). */
   title: z.string().max(255).nullable().optional(),
   company: z.string().max(255).nullable().optional(),
+  companyId: z.string().uuid().nullable().optional(),
+  companyRole: z.enum(['staff', 'customer']).optional(),
   location: z.string().max(255).nullable().optional(),
   avatarUrl: z.string().url().max(2048).nullable().optional(),
   socialLinks: z
@@ -55,17 +84,20 @@ contactsRouter.get('/', async (req: AuthenticatedRequest, res: Response) => {
       channels: string[]; identities: number; conversations: number; last_activity_at: string | null;
     }>(
       `SELECT ct.id, ct.name, ct.email, ct.phone, ct.avatar_url,
+        COALESCE(co.name, ct.additional_attributes->>'company') AS company,
+        ct.company_id, ct.company_role,
         COALESCE(array_agg(DISTINCT ch.platform) FILTER (WHERE ch.platform IS NOT NULL), '{}') AS channels,
         COUNT(DISTINCT ci.id)::int AS identities,
         COUNT(DISTINCT c.id)::int AS conversations,
         MAX(c.last_message_at) AS last_activity_at
        FROM contacts ct
+       LEFT JOIN companies co ON co.id = ct.company_id
        LEFT JOIN contact_identities ci ON ci.contact_id = ct.id
        LEFT JOIN channels ch ON ch.id = ci.channel_id
        LEFT JOIN conversations c ON c.channel_id = ci.channel_id
          AND (c.external_id LIKE 'mixpost:%' OR c.external_id LIKE 'meta:%' OR c.external_id LIKE 'whatsapp:%' OR c.external_id LIKE 'x:%')
        WHERE (ct.workspace_id IS NOT DISTINCT FROM $2::uuid OR ct.account_id = $1)
-       GROUP BY ct.id
+       GROUP BY ct.id, co.name
        ORDER BY MAX(c.last_message_at) DESC NULLS LAST, ct.name ASC
        LIMIT 200`,
       [auth.accountId, auth.workspaceId ?? null],
@@ -306,15 +338,36 @@ contactsRouter.post('/', validate(z.object({
   name: z.string().min(1).max(255),
   email: z.string().email().max(320).optional(),
   phone: z.string().max(60).optional(),
+  title: z.string().max(255).optional(),
+  company: z.string().max(255).optional(),
+  companyRole: z.enum(['staff', 'customer']).optional(),
+  location: z.string().max(255).optional(),
 })), async (req: AuthenticatedRequest, res: Response) => {
   const auth = req.auth!;
   const pg: Pool = req.app.locals.pg as Pool;
-  const { name, email, phone } = req.body as { name: string; email?: string; phone?: string };
+  const { name, email, phone, title, company, companyRole, location } = req.body as {
+    name: string; email?: string; phone?: string; title?: string; company?: string; companyRole?: 'staff' | 'customer'; location?: string;
+  };
   try {
+    const companyRecord = company?.trim() ? await resolveCompanyByName(pg, auth.accountId, auth.workspaceId ?? null, company) : null;
+    const attrs: Record<string, unknown> = {};
+    if (title?.trim()) attrs.title = title.trim();
+    if (location?.trim()) attrs.location = location.trim();
+    if (companyRecord) attrs.company = companyRecord.name;
+    else if (company?.trim()) attrs.company = company.trim().slice(0, 255);
     const { rows } = await pg.query(
-      `INSERT INTO contacts (account_id, workspace_id, name, email, phone)
-       VALUES ($1, $2, $3, $4, $5) RETURNING *`,
-      [auth.accountId, auth.workspaceId ?? null, name.trim().slice(0, 255), email?.toLowerCase().trim() || null, phone?.trim() || null],
+      `INSERT INTO contacts (account_id, workspace_id, name, email, phone, company_id, company_role, additional_attributes)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb) RETURNING *`,
+      [
+        auth.accountId,
+        auth.workspaceId ?? null,
+        name.trim().slice(0, 255),
+        email?.toLowerCase().trim() || null,
+        phone?.trim() || null,
+        companyRecord?.id ?? null,
+        companyRole ?? 'customer',
+        JSON.stringify(attrs),
+      ],
     );
     res.status(201).json({ contact: rows[0] });
   } catch (err) {
@@ -342,6 +395,8 @@ contactsRouter.get('/:id', async (req: AuthenticatedRequest, res: Response) => {
         `SELECT ci.channel_id, ci.source_id, ci.provider, ch.name AS channel_name, ch.platform AS channel_platform,
                 (SELECT c.participant_data->>'username' FROM conversations c
                  WHERE c.account_id = $2 AND c.channel_id = ci.channel_id
+                   AND c.participant_data ? 'username'
+                   AND (c.participant_data->>'providerId' = ci.source_id OR c.external_id LIKE '%:' || ci.source_id)
                  ORDER BY c.last_message_at DESC NULLS LAST LIMIT 1) AS handle
          FROM contact_identities ci LEFT JOIN channels ch ON ch.id = ci.channel_id
          WHERE ci.contact_id = $1 ORDER BY ch.name NULLS LAST`,
@@ -393,9 +448,10 @@ contactsRouter.patch('/:id', validate(contactPatchSchema), async (req: Authentic
   const auth = req.auth!;
   const pg: Pool = req.app.locals.pg as Pool;
   try {
-    const { name, email, phone, title, company, location, avatarUrl, socialLinks } = req.body as {
+    const { name, email, phone, title, company, companyId, companyRole, location, avatarUrl, socialLinks } = req.body as {
       name?: string; email?: string | null; phone?: string | null;
-      title?: string | null; company?: string | null; location?: string | null;
+      title?: string | null; company?: string | null; companyId?: string | null;
+      companyRole?: 'staff' | 'customer'; location?: string | null;
       avatarUrl?: string | null; socialLinks?: Record<string, string | undefined>;
     };
     const sets: string[] = ['updated_at = NOW()'];
@@ -406,15 +462,46 @@ contactsRouter.patch('/:id', validate(contactPatchSchema), async (req: Authentic
     if (email !== undefined) { sets.push(`email = $${i++}`); values.push(email); }
     if (phone !== undefined) { sets.push(`phone = $${i++}`); values.push(phone); }
     if (avatarUrl !== undefined) { sets.push(`avatar_url = $${i++}`); values.push(avatarUrl); }
-    if (title !== undefined || company !== undefined || location !== undefined || socialLinks !== undefined) {
+    const attrPatch: Record<string, unknown> = {};
+    if (title !== undefined) attrPatch.title = title;
+    if (location !== undefined) attrPatch.location = location;
+    if (socialLinks !== undefined) attrPatch.social = socialLinks;
+    let companyIdToSet: string | null | undefined = companyId;
+    if (company !== undefined) {
+      const trimmed = String(company ?? '').trim();
+      if (!trimmed) {
+        companyIdToSet = null;
+        attrPatch.company = null;
+      } else if (companyId === undefined) {
+        const record = await resolveCompanyByName(pg, auth.accountId, auth.workspaceId ?? null, trimmed);
+        companyIdToSet = record?.id ?? null;
+        attrPatch.company = record?.name ?? trimmed.slice(0, 255);
+      } else {
+        attrPatch.company = trimmed.slice(0, 255);
+      }
+    } else if (companyId !== undefined) {
+      if (companyId === null) {
+        attrPatch.company = null;
+      } else {
+        const co = await pg.query<{ name: string }>(
+          `SELECT name FROM companies WHERE id = $1::uuid AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $3::uuid LIMIT 1`,
+          [companyId, auth.accountId, auth.workspaceId ?? null],
+        ).catch(() => ({ rows: [] as Array<{ name: string }> }));
+        if (co.rows[0]) attrPatch.company = co.rows[0].name;
+      }
+    }
+    if (companyIdToSet !== undefined) {
+      sets.push(`company_id = $${i++}`);
+      values.push(companyIdToSet);
+    }
+    if (companyRole !== undefined) {
+      sets.push(`company_role = $${i++}`);
+      values.push(companyRole);
+    }
+    if (Object.keys(attrPatch).length > 0) {
       // Merge into additional_attributes (jsonb || keeps unrelated keys).
-      sets.push(`additional_attributes = additional_attributes || $${i++}::jsonb`);
-      values.push(JSON.stringify({
-        ...(title !== undefined ? { title } : {}),
-        ...(company !== undefined ? { company } : {}),
-        ...(location !== undefined ? { location } : {}),
-        ...(socialLinks !== undefined ? { social: socialLinks } : {}),
-      }));
+      sets.push(`additional_attributes = COALESCE(additional_attributes, '{}'::jsonb) || $${i++}::jsonb`);
+      values.push(JSON.stringify(attrPatch));
     }
     const { rows } = await pg.query(
       `UPDATE contacts SET ${sets.join(', ')} WHERE id = $1 AND (workspace_id IS NOT DISTINCT FROM $3::uuid OR account_id = $2) RETURNING *`,

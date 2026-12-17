@@ -534,44 +534,46 @@ export function ConversationThread({ conversation, messages, loading, sending, o
   return (
     <div className="ccx-inbox__thread" data-testid="inbox-thread">
       <div className="ccx-thread__head">
-        {onBack && (
-          <span className="ccx-thread__back">
-            <Button label="Back to inbox" variant="ghost" size="sm" onClick={onBack} />
-          </span>
-        )}
-        <AvatarCircle name={displayName} size={36} tone="customer" src={participantAvatar(conversation)} />
-        <div style={{ minWidth: 0 }}>
-          <div className="ccx-thread__name">{displayName}</div>
-          <div className="ccx-thread__meta">
-            {typingUsers.length > 0 && (
-              <span className="ccx-thread__typing" data-testid="thread-typing">
-                {typingUsers.map((u) => u.displayName.split(' ')[0]).join(', ')} {typingUsers.length === 1 ? 'is' : 'are'} typing…
-              </span>
-            )}
-            {onStatusChange ? (
-              <Selector
-                label="Status"
-                isLabelHidden
-                value={conversation.status}
-                onChange={(v) => onStatusChange(v as ConversationStatus)}
-                options={[
-                  { value: 'open', label: 'Open' },
-                  { value: 'pending', label: 'Pending' },
-                  { value: 'resolved', label: 'Resolved' },
-                ]}
-                size="sm"
-                data-testid="thread-status-selector"
-              />
-            ) : (
-              <span className={`ccx-status ccx-status--${conversation.status}`}>{conversation.status}</span>
-            )}
-            {conversation.channel_platform && (
-              <span title={conversation.channel_name || undefined}>{platformLabel(conversation.channel_platform)}</span>
-            )}
-            {(conversation.unread_count ?? 0) > 0 && <span>{conversation.unread_count} unread</span>}
+        <div className="ccx-thread__identity">
+          {onBack && (
+            <span className="ccx-thread__back">
+              <Button label="Back to inbox" variant="ghost" size="sm" onClick={onBack} />
+            </span>
+          )}
+          <AvatarCircle name={displayName} size={36} tone="customer" src={participantAvatar(conversation)} />
+          <div className="ccx-thread__who">
+            <div className="ccx-thread__name" title={displayName}>{displayName}</div>
+            <div className="ccx-thread__meta">
+              {typingUsers.length > 0 && (
+                <span className="ccx-thread__typing" data-testid="thread-typing">
+                  {typingUsers.map((u) => u.displayName.split(' ')[0]).join(', ')} {typingUsers.length === 1 ? 'is' : 'are'} typing…
+                </span>
+              )}
+              {onStatusChange ? (
+                <Selector
+                  label="Status"
+                  isLabelHidden
+                  value={conversation.status}
+                  onChange={(v) => onStatusChange(v as ConversationStatus)}
+                  options={[
+                    { value: 'open', label: 'Open' },
+                    { value: 'pending', label: 'Pending' },
+                    { value: 'resolved', label: 'Resolved' },
+                  ]}
+                  size="sm"
+                  data-testid="thread-status-selector"
+                />
+              ) : (
+                <span className={`ccx-status ccx-status--${conversation.status}`}>{conversation.status}</span>
+              )}
+              {conversation.channel_platform && (
+                <span className="ccx-thread__chip" title={conversation.channel_name || undefined}>{platformLabel(conversation.channel_platform)}</span>
+              )}
+              {(conversation.unread_count ?? 0) > 0 && <span className="ccx-thread__chip ccx-thread__chip--unread">{conversation.unread_count} unread</span>}
+            </div>
           </div>
         </div>
-        <div className="ccx-thread__actions">
+        <div className="ccx-thread__toolbar" data-testid="thread-toolbar">
           <Button
             label={`Business context${appEvents.length ? ` (${appEvents.length})` : ''}`}
             variant={appEvents.length ? 'primary' : 'ghost'}
@@ -622,60 +624,62 @@ export function ConversationThread({ conversation, messages, loading, sending, o
               data-testid="thread-call"
             />
           )}
-          {onToggleDetails && (
+          <div className="ccx-thread__actions">
+            {onToggleDetails && (
+              <Button
+                label="Customer profile"
+                isIconOnly
+                variant="ghost"
+                size="sm"
+                icon={uiIcon('user', 17)}
+                onClick={onToggleDetails}
+                className="ccx-thread__profile-btn"
+                data-testid="thread-profile-toggle"
+              />
+            )}
             <Button
-              label="Customer profile"
+              label={summarising ? 'Summarising…' : 'Summarise conversation'}
+              isIconOnly
+              variant={summary ? 'primary' : 'ghost'}
+              size="sm"
+              icon={<SparkIcon />}
+              onClick={() => void summarise()}
+              data-testid="thread-summarise"
+            />
+            <Button
+              label="AI settings"
               isIconOnly
               variant="ghost"
               size="sm"
-              icon={uiIcon('user', 17)}
-              onClick={onToggleDetails}
-              className="ccx-thread__profile-btn"
-              data-testid="thread-profile-toggle"
+              icon={<CogIcon />}
+              onClick={() => setAiSettingsOpen(true)}
+              data-testid="thread-ai-settings"
             />
-          )}
-          <Button
-            label={summarising ? 'Summarising…' : 'Summarise conversation'}
-            isIconOnly
-            variant={summary ? 'primary' : 'ghost'}
-            size="sm"
-            icon={<SparkIcon />}
-            onClick={() => void summarise()}
-            data-testid="thread-summarise"
-          />
-          <Button
-            label="AI settings"
-            isIconOnly
-            variant="ghost"
-            size="sm"
-            icon={<CogIcon />}
-            onClick={() => setAiSettingsOpen(true)}
-            data-testid="thread-ai-settings"
-          />
-          {onToggleStar && (
-            <Button
-              label={conversation.is_starred ? 'Unstar conversation' : 'Star conversation'}
-              icon={<StarIcon />}
-              isIconOnly
-              variant={conversation.is_starred ? 'primary' : 'ghost'}
-              size="sm"
-              onClick={onToggleStar}
-              data-testid="thread-star"
-              aria-pressed={conversation.is_starred}
-            />
-          )}
-          {onToggleArchive && (
-            <Button
-              label={conversation.is_archived ? 'Unarchive conversation' : 'Archive conversation'}
-              icon={<ArchiveIcon />}
-              isIconOnly
-              variant="ghost"
-              size="sm"
-              onClick={onToggleArchive}
-              data-testid="thread-archive"
-              aria-pressed={conversation.is_archived}
-            />
-          )}
+            {onToggleStar && (
+              <Button
+                label={conversation.is_starred ? 'Unstar conversation' : 'Star conversation'}
+                icon={<StarIcon />}
+                isIconOnly
+                variant={conversation.is_starred ? 'primary' : 'ghost'}
+                size="sm"
+                onClick={onToggleStar}
+                data-testid="thread-star"
+                aria-pressed={conversation.is_starred}
+              />
+            )}
+            {onToggleArchive && (
+              <Button
+                label={conversation.is_archived ? 'Unarchive conversation' : 'Archive conversation'}
+                icon={<ArchiveIcon />}
+                isIconOnly
+                variant="ghost"
+                size="sm"
+                onClick={onToggleArchive}
+                data-testid="thread-archive"
+                aria-pressed={conversation.is_archived}
+              />
+            )}
+          </div>
         </div>
       </div>
 

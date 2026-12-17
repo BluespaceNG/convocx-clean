@@ -53,12 +53,15 @@ describe('widget mount (jsdom smoke)', () => {
     expect(document.querySelectorAll('#convocx-widget')).toHaveLength(1);
   });
 
-  it('shows Powered by AllPost × ConvoCX linking to allpost.co', () => {
+  it('shows Powered by AllPost × ConvoCX with both small logos and a two-line composer', () => {
     init({ siteKey: SITE_KEY, apiBase: '/api' });
     const shadow = document.getElementById('convocx-widget')?.shadowRoot;
     const link = shadow?.querySelector('.ccx-powered a') as HTMLAnchorElement | null;
     expect(link?.getAttribute('href')).toBe('https://allpost.co');
     expect(link?.textContent).toContain('AllPost');
+    expect(shadow?.querySelector('.ccx-powered img')?.getAttribute('src')).toContain('data:image/png;base64,');
+    expect(shadow?.querySelector('.ccx-powered__logo--mark svg')).not.toBeNull();
+    expect(shadow?.querySelector('.ccx-composer textarea')?.getAttribute('rows')).toBe('2');
   });
 
   it('places the launcher on the left when position=left', () => {
@@ -232,6 +235,116 @@ describe('widget mount (jsdom smoke)', () => {
     await new Promise((r) => setTimeout(r, 30));
     expect(setIntervalSpy.mock.calls.some(([, ms]) => ms === 2000)).toBe(true);
     setIntervalSpy.mockRestore();
+  });
+
+  it('uses the pre-chat email for Continue by email and asks only to verify it', async () => {
+    localStorage.setItem(`convocx-widget:${SITE_KEY}`, JSON.stringify({
+      conversationId: 'c-email', visitorToken: 'tok-email', visitor: { email: 'jane@example.com', name: 'Jane' },
+    }));
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/widget/conversation')) {
+        return { ok: true, status: 200, json: async () => ({ status: 'open', options: { allowAttachments: false, allowScreenShare: false }, messages: [] }) } as Response;
+      }
+      return { ok: false, status: 404, json: async () => ({}) } as Response;
+    }));
+    init({ siteKey: SITE_KEY, apiBase: '/api' });
+    await new Promise((r) => setTimeout(r, 50));
+    const shadow = document.getElementById('convocx-widget')?.shadowRoot;
+    (shadow?.querySelector('.ccx-launcher') as HTMLElement).click();
+    (shadow?.querySelector('[data-act="email"]') as HTMLElement).click();
+    const verify = shadow?.querySelector('[data-testid="transfer-email-verify"]');
+    expect(verify?.textContent).toContain('jane@example.com');
+    expect(shadow?.querySelector('#ccx-transfer-email')).toBeNull();
+    expect(shadow?.querySelector('.ccx-prechat .ccx-send')?.textContent).toContain('Verify');
+  });
+
+  it('shows an in-widget CSAT textarea and moves Start new chat to the bottom when an agent resolves', async () => {
+    localStorage.setItem(`convocx-widget:${SITE_KEY}`, JSON.stringify({
+      conversationId: 'c-resolved', visitorToken: 'tok-resolved', visitor: { email: 'jane@example.com' },
+    }));
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/widget/config')) {
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            config: {
+              enabled: true, name: 'Acme', greeting: 'Hi', primaryColor: '#1db954', chatBubble: '', siteKey: SITE_KEY,
+              preChat: { enabled: true, fields: [{ key: 'email', label: 'Email address', required: true }] },
+            },
+          }),
+        } as Response;
+      }
+      if (url.includes('/widget/conversation')) {
+        return {
+          ok: true, status: 200,
+          json: async () => ({
+            status: 'resolved',
+            options: { allowAttachments: false, allowScreenShare: false },
+            csatAvailable: true,
+            csatSubmitted: false,
+            csatMessage: 'How did we do? Rate this conversation from 1 to 5',
+            messages: [],
+          }),
+        } as Response;
+      }
+      return { ok: false, status: 404, json: async () => ({}) } as Response;
+    }));
+    init({ siteKey: SITE_KEY, apiBase: '/api' });
+    await new Promise((r) => setTimeout(r, 80));
+    const shadow = document.getElementById('convocx-widget')?.shadowRoot;
+    const feedback = shadow?.querySelector('.ccx-csat-feedback') as HTMLTextAreaElement | null;
+    expect(feedback).not.toBeNull();
+    expect(feedback?.tagName).toBe('TEXTAREA');
+    const ended = shadow?.querySelector('.ccx-ended');
+    const children = ended ? [...ended.children] : [];
+    const last = children[children.length - 1] as HTMLElement | undefined;
+    expect(last?.textContent).toContain('Start a new chat');
+    expect(ended?.textContent).toContain('How did we do');
+  });
+
+  it('plays the customer chime even when the widget is open and visible', async () => {
+    localStorage.setItem(`convocx-widget:${SITE_KEY}`, JSON.stringify({
+      conversationId: 'c-visible', visitorToken: 'tok-visible', visitor: { email: 'jane@example.com' },
+    }));
+    let polls = 0;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/widget/config')) {
+        return { ok: true, status: 200, json: async () => ({ config: { enabled: true, name: 'Acme', greeting: 'Hi', primaryColor: '#1db954', chatBubble: '', siteKey: SITE_KEY, preChat: { enabled: true, fields: [{ key: 'email', label: 'Email', required: true }] } } }) } as Response;
+      }
+      if (url.includes('/widget/conversation')) {
+        polls += 1;
+        return { ok: true, status: 200, json: async () => ({
+          status: 'open', options: { allowAttachments: false, allowScreenShare: false },
+          messages: polls > 1 ? [{ id: 'agent-visible', direction: 'in', body: 'Ping', at: new Date().toISOString() }] : [],
+        }) } as Response;
+      }
+      return { ok: false, status: 404, json: async () => ({}) } as Response;
+    }));
+    const setIntervalSpy = vi.spyOn(window, 'setInterval');
+    let audioStarts = 0;
+    class FakeOsc { frequency = { value: 0 }; connect() {} start() { audioStarts += 1; } stop() {} }
+    class FakeGain { gain = { setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} }; connect() {} }
+    class FakeAudioContext {
+      state = 'running'; currentTime = 0; destination = {};
+      createOscillator() { return new FakeOsc(); }
+      createGain() { return new FakeGain(); }
+      resume() { return Promise.resolve(); }
+    }
+    vi.stubGlobal('AudioContext', FakeAudioContext);
+    init({ siteKey: SITE_KEY, apiBase: '/api' });
+    await new Promise((r) => setTimeout(r, 50));
+    const shadow = document.getElementById('convocx-widget')?.shadowRoot;
+    (shadow?.querySelector('.ccx-launcher') as HTMLElement).click();
+    const callbacks = setIntervalSpy.mock.calls.filter(([, ms]) => ms === 2000).map(([fn]) => fn as () => void);
+    // Trigger one poll tick that receives the new agent message while visible/open.
+    for (const cb of callbacks) cb();
+    await new Promise((r) => setTimeout(r, 60));
+    expect(audioStarts).toBeGreaterThan(0);
+    setIntervalSpy.mockRestore();
+    vi.unstubAllGlobals();
   });
 
   it('throws when siteKey is missing', () => {

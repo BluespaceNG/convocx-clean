@@ -16,7 +16,6 @@ import { config } from '../config';
 import { decryptCredentials } from '../utils/crypto';
 import { sendMessengerMessage, sendInstagramMessage } from './metaGraph';
 import { sendWhatsAppMessage } from './whatsapp';
-import { sendMessage } from './conversations';
 
 const SURVEY_TEXT = 'How did we do? Rate this conversation from 1 to 5';
 
@@ -111,20 +110,41 @@ export async function sendCsatSurvey(pg: Pool, redis: RedisClientType | undefine
   const link = csatSurveyLink(ctx.conversationId);
   const text = `${cfg.message}: ${link}`;
 
-  // Local survey message first — always visible in the thread.
-  const message = await sendMessage(pg as never, ctx.conversationId, ctx.accountId, ctx.workspaceId, {
-    body: text,
-    isPrivate: false,
-  }, 'system').catch(() => null);
-  if (message) {
-    await pg.query('UPDATE messages SET metadata = $2 WHERE id = $1', [
-      message.id,
+  // Local survey message first — always visible in the thread. Insert
+  // directly (previous sendMessage(..., 'system') failed the UUID lookup for
+  // sender 'system' and silently dropped the survey).
+  const inserted = await pg.query<{ id: string; created_at: string }>(
+    `INSERT INTO messages (conversation_id, direction, body, sender_data, metadata, workspace_id, delivered_at)
+     VALUES ($1, 'outbound', $2, $3::jsonb, $4::jsonb, $5, NOW())
+     RETURNING id, created_at`,
+    [
+      ctx.conversationId,
+      text,
+      JSON.stringify({ name: 'System', source: 'csat' }),
       JSON.stringify({ csat: { survey: true } }),
-    ]);
+      ctx.workspaceId,
+    ],
+  ).catch(() => null);
+  const row = inserted?.rows[0];
+  if (row) {
+    await pg.query('UPDATE conversations SET last_message_at = NOW(), updated_at = NOW() WHERE id = $1', [ctx.conversationId])
+      .catch(() => undefined);
     if (redis) {
-      await redis.publish(`conversation:${ctx.conversationId}:messages`, JSON.stringify({
-        type: 'new_message', message: { ...message, metadata: { csat: { survey: true } } },
-      })).catch(() => undefined);
+      const message = {
+        id: row.id,
+        conversation_id: ctx.conversationId,
+        external_id: null,
+        direction: 'outbound',
+        body: text,
+        html_body: null,
+        metadata: { csat: { survey: true } },
+        sender_data: { name: 'System', source: 'csat' },
+        delivered_at: row.created_at,
+        created_at: row.created_at,
+        is_private: false,
+      };
+      await redis.publish(`conversation:${ctx.conversationId}:messages`, JSON.stringify({ type: 'new_message', message }))
+        .catch(() => undefined);
     }
   }
 

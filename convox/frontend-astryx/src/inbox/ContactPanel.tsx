@@ -10,6 +10,7 @@ import { AvatarCircle } from '../brand/AvatarCircle';
 import { api } from './api';
 import { platformIcon } from '../brand/platformIcons';
 import { platformLabel } from './platformLabels';
+import { formatLocation } from './location';
 import { uiIcon } from '../brand/uiIcons';
 import type { ContactDetail, Macro } from './types';
 
@@ -104,7 +105,7 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
         ...res.contact,
         title: (attrs.title as string | undefined) ?? null,
         company: (attrs.company as string | undefined) ?? null,
-        location: ((res.contact as unknown as { location?: string | null }).location ?? (attrs.location as string | undefined)) ?? null,
+        location: formatLocation(((res.contact as unknown as { location?: string | null }).location ?? (attrs.location as string | undefined)) ?? null) || null,
         geoCountryCode: ((attrs.geo as { countryCode?: string } | undefined)?.countryCode ?? null) as string | null,
         social,
         identities: res.identities,
@@ -116,7 +117,7 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
       setEditPhone(res.contact.phone ?? '');
       setEditTitle((attrs.title as string | undefined) ?? '');
       setEditCompany((attrs.company as string | undefined) ?? '');
-      setEditLocation((attrs.location as string | undefined) ?? '');
+      setEditLocation(formatLocation(attrs.location as string | undefined));
       // Auto-fill known social handles: stored links first, then values
       // derived from channel identities (handles / numeric ids / IG @name).
       const fromIdentity = (key: string): string => {
@@ -174,7 +175,7 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
         phone: editPhone.trim() || null,
         title: editTitle.trim() || null,
         company: editCompany.trim() || null,
-        location: editLocation.trim() || null,
+        location: formatLocation(editLocation) || null,
         socialLinks: {
           facebook: (/^\d+$/.test(editSocial.facebook.trim())
             ? `https://www.facebook.com/profile.php?id=${editSocial.facebook.trim()}`
@@ -197,7 +198,7 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
           ...(rest as Partial<typeof d>),
           title: (attrs.title as string | undefined) ?? null,
           company: (attrs.company as string | undefined) ?? null,
-          location: (attrs.location as string | undefined) ?? null,
+          location: formatLocation(attrs.location as string | undefined) || null,
           social: (attrs.social ?? {}) as typeof d.social,
         };
       });
@@ -465,7 +466,7 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
                   <span className="ccx-contact__fact-icon">{uiIcon('location', 15)}</span>
                   <span className="ccx-contact__fact-value">
                     {countryFlag(detail.geoCountryCode, detail.location) && <span aria-hidden="true">{countryFlag(detail.geoCountryCode, detail.location)} </span>}
-                    {detail.location}
+                    {formatLocation(detail.location)}
                   </span>
                 </div>
               )}
