@@ -76,8 +76,13 @@ export const PLATFORM_ICONS: Record<string, { icon: ReactNode; color: string }> 
     icon: svg(<path d="M24 5.457v13.909c0 .904-.732 1.636-1.636 1.636h-3.819V11.73L12 16.64l-6.545-4.91v9.273H1.636A1.636 1.636 0 0 1 0 19.366V5.457c0-2.023 2.309-3.178 3.927-1.964L5.455 4.64 12 9.548l6.545-4.91 1.528-1.145C23.691 2.28 24 3.434 24 5.457z" />),
   },
   outlook: {
-    color: '#0F6CBD',
-    icon: svg(<><rect x="2.5" y="2.5" width="19" height="19" rx="3.5" fill="#0F6CBD" /><circle cx="10.2" cy="12" r="4.6" fill="none" stroke="#fff" strokeWidth="2.4" /><path d="M14.5 8.2 20 5.6v3.9l-5.5-1.3z" fill="#fff" opacity="0.85" /></>),
+    color: '#0078D4',
+    icon: svg(<>
+      <path fill="#28A8EA" d="M10.5 4.6h10.3c1.2 0 2.2 1 2.2 2.2v10.4c0 1.2-1 2.2-2.2 2.2H10.5V4.6Z" />
+      <path fill="#50D9FF" d="m10.5 12 12.5-7.4v14.8L10.5 12Z" opacity="0.9" />
+      <path fill="#0078D4" d="M1 6.4C1 5.3 1.9 4.4 3 4.4h7.5v15.2H3c-1.1 0-2-.9-2-2V6.4Z" />
+      <path fill="#fff" d="M4.2 8.4h2.1l1.5 4.4 1.5-4.4h2.1v7.2H9.7v-4.1l-1.4 4.1H7.1L5.7 11.5v4.1H4.2V8.4Z" />
+    </>),
   },
   github: {
     color: '#181717',

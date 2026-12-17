@@ -86,3 +86,122 @@ describe('ConversationThread folding', () => {
     expect(screen.getByText('Yesterday message')).toBeTruthy();
   });
 });
+
+describe('ConversationThread Cloudflare RealtimeKit call requests', () => {
+  function websiteConvoWithRequest() {
+    const convo = { ...conversation, id: 'conv-rtk', channel_platform: 'website', channel_name: 'Website widget' } as unknown as Conversation;
+    const requestMsg = {
+      id: 'm-req', conversation_id: 'conv-rtk', external_id: 'callrequest:cr-1', direction: 'inbound',
+      body: '📞 Customer requested a voice/video call',
+      metadata: { callRequest: { callRequestId: 'cr-1', status: 'ringing', meetingId: 'meet-1' } },
+      sender_data: { name: 'Jane Visitor' }, is_private: false, delivered_at: null, created_at: now.toISOString(),
+    } as unknown as Message;
+    return { convo, requestMsg };
+  }
+
+  it('shows an incoming call request and answers with RealtimeKit join', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).includes('/api/conversations/conv-rtk/video')) {
+        return new Response(JSON.stringify({ meetingId: 'meet-1', authToken: 'rtk-token-1' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({ data: [], total: 0 }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const { convo, requestMsg } = websiteConvoWithRequest();
+    render(
+      <Harness>
+        <ConversationThread conversation={convo} messages={[requestMsg]} loading={false} sending={false} onSend={() => {}} canSend privateNote={false} onPrivateNoteChange={() => {}} />
+      </Harness>,
+    );
+    expect(await screen.findByTestId('thread-incoming-rtk-call')).toBeTruthy();
+    expect(screen.getByTestId('thread-incoming-rtk-call').textContent).toContain('Incoming RealtimeKit call request');
+    fireEvent.click(screen.getByTestId('thread-rtk-answer'));
+    await waitFor(() => expect(screen.getByTestId('thread-video-dialog')).toBeTruthy(), { timeout: 3000 });
+    expect(screen.getByTestId('thread-video-dialog').querySelector('iframe')?.getAttribute('srcDoc')).toContain('rtk-token-1');
+    expect(screen.queryByTestId('thread-incoming-rtk-call')).toBeNull();
+  });
+
+  it('declines an incoming call request through the API', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+      if (String(input).includes('/api/conversations/conv-rtk/call-request')) {
+        return new Response(JSON.stringify({ ok: true, action: 'decline', updated: 1 }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({ data: [], total: 0 }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const { convo, requestMsg } = websiteConvoWithRequest();
+    render(
+      <Harness>
+        <ConversationThread conversation={convo} messages={[requestMsg]} loading={false} sending={false} onSend={() => {}} canSend privateNote={false} onPrivateNoteChange={() => {}} />
+      </Harness>,
+    );
+    fireEvent.click(await screen.findByTestId('thread-rtk-decline'));
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(([u]) => String(u).includes('/api/conversations/conv-rtk/call-request'));
+      expect(call).toBeTruthy();
+      expect(JSON.parse(String((call![1] as RequestInit | undefined)?.body))).toEqual({ action: 'decline' });
+    });
+    await waitFor(() => expect(screen.queryByTestId('thread-incoming-rtk-call')).toBeNull());
+  });
+});
+
+describe('ConversationThread WhatsApp calling UI', () => {
+  it('answers an incoming call, shows the live call dock with mute and ends it', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/calls/action')) return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      if (url.includes('/templates')) return new Response(JSON.stringify({ templates: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      if (url.includes('/integration-events')) return new Response(JSON.stringify({ events: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      return new Response(JSON.stringify({ data: [], total: 0 }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const waConvo = {
+      ...conversation,
+      id: 'conv-wa', channel_id: 'ch-wa', channel_platform: 'whatsapp', channel_name: 'Support WhatsApp',
+      participant_data: { name: 'Ada Lovelace', phone: '+2348005559999' },
+    } as unknown as Conversation;
+    const callMsg = {
+      id: 'm-call', conversation_id: 'conv-wa', external_id: 'call:wa-1', direction: 'inbound',
+      body: '📞 Incoming voice call',
+      metadata: { call: { callId: 'wa-1', status: 'ringing', direction: 'inbound', from: '+2348005559999' } },
+      sender_data: { name: 'Ada Lovelace' }, is_private: false, delivered_at: null, created_at: now.toISOString(),
+    } as unknown as Message;
+    render(
+      <Harness>
+        <ConversationThread
+          conversation={waConvo}
+          messages={[callMsg]}
+          loading={false}
+          sending={false}
+          onSend={() => {}}
+          canSend
+          privateNote={false}
+          onPrivateNoteChange={() => {}}
+        />
+      </Harness>,
+    );
+    expect(await screen.findByTestId('composer-call-banner')).toBeTruthy();
+    expect(screen.getByTestId('composer-call-banner').textContent).toContain('Incoming WhatsApp voice call');
+    fireEvent.click(screen.getByTestId('composer-call-answer'));
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(([u]) => String(u).includes('/api/channels/oauth/whatsapp/ch-wa/calls/action'));
+      expect(call).toBeTruthy();
+      expect(JSON.parse(String((call![1] as RequestInit | undefined)?.body))).toEqual({ callId: 'wa-1', action: 'answer' });
+    });
+    await waitFor(() => expect(screen.getByTestId('thread-call-dock')).toBeTruthy());
+    expect(screen.getByTestId('thread-call-dock').textContent).toContain('Ongoing');
+    expect(screen.getByTestId('thread-call-timer').textContent).toMatch(/\d\d:\d\d/);
+    fireEvent.click(screen.getByTestId('thread-call-mute'));
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(([u, i]) => String(u).includes('/calls/action') && JSON.parse(String(i?.body ?? '{}')).action === 'mute');
+      expect(call).toBeTruthy();
+    });
+    expect(screen.getByTestId('thread-call-dock').textContent).toContain('muted');
+    fireEvent.click(screen.getByTestId('thread-call-end'));
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(([u, i]) => String(u).includes('/calls/action') && JSON.parse(String(i?.body ?? '{}')).action === 'terminate');
+      expect(call).toBeTruthy();
+    });
+    await waitFor(() => expect(screen.queryByTestId('thread-call-dock')).toBeNull());
+  });
+});

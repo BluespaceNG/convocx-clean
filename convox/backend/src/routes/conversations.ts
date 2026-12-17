@@ -921,6 +921,47 @@ conversationsRouter.post('/:id/widget-options', async (req: AuthenticatedRequest
   }
 });
 
+// POST /:id/call-request — agent answers/declines an inbound RealtimeKit call
+// request created by the website widget (POST /api/widget/request-call).
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+conversationsRouter.post('/:id/call-request', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const pg = req.db ?? (req.app.locals.pg as Pool);
+    const auth = req.auth!;
+    const action = String((req.body as { action?: string })?.action ?? '');
+    if (!['decline', 'answer'].includes(action)) {
+      res.status(422).json({ error: 'action must be answer or decline' });
+      return;
+    }
+    const convo = await pg.query<{ id: string; account_id: string }>(
+      "SELECT id, account_id FROM conversations WHERE id = $1 AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $3::uuid LIMIT 1",
+      [req.params.id, auth.accountId, auth.workspaceId ?? null],
+    );
+    if (!convo.rows[0]) { res.status(404).json({ error: 'Conversation not found' }); return; }
+    const next = action === 'decline' ? 'declined' : 'answered';
+    const updated = await pg.query<{ id: string }>(
+      `UPDATE messages
+       SET metadata = jsonb_set(metadata, '{callRequest,status}', to_jsonb($2::text), true)
+       WHERE conversation_id = $1
+         AND metadata->'callRequest'->>'status' = 'ringing'
+       RETURNING id`,
+      [req.params.id, next],
+    ).catch(() => ({ rows: [] as Array<{ id: string }> }));
+    const redis: RedisClientType = req.app.locals.redis;
+    for (const row of updated.rows) {
+      const evt = JSON.stringify({ type: 'message_updated', message: { id: row.id, conversation_id: req.params.id, metadata: { callRequest: { status: next } } } });
+      await Promise.all([
+        redis?.publish(`conversation:${req.params.id}:messages`, evt).catch(() => undefined),
+        redis?.publish(`account:${auth.accountId}:updates`, evt).catch(() => undefined),
+      ]);
+    }
+    res.json({ ok: true, action, updated: updated.rows.length });
+  } catch (err) {
+    logger.error({ err }, 'Call request action failed');
+    res.status(500).json({ error: 'Failed to update call request' });
+  }
+});
+
 // POST /:id/video — agent starts/joins a Cloudflare RealtimeKit call for a
 // website-chat conversation (video + screen sharing inside the meeting UI).
 // Creates the meeting once (stored on conversation metadata), enables the
@@ -984,6 +1025,13 @@ conversationsRouter.post('/:id/video', async (req: AuthenticatedRequest, res: Re
       name: req.auth!.userEmail || 'Support agent',
       presetName: rkCfg.presetHost,
     }, rkCfg);
+    // Any ringing widget call request is answered once the agent joins.
+    await pg.query(
+      `UPDATE messages
+       SET metadata = jsonb_set(metadata, '{callRequest,status}', '"answered"'::jsonb, true)
+       WHERE conversation_id = $1 AND metadata->'callRequest'->>'status' = 'ringing'`,
+      [convo.id],
+    ).catch(() => undefined);
     // System message so the customer (and transcript) see the call started.
     await pg.query(
       `INSERT INTO messages (conversation_id, direction, body, sender_data, metadata, workspace_id)

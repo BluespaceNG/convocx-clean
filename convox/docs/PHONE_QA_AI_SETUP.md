@@ -127,6 +127,24 @@ working.
   calls or transfer live calls. Only admins (or `phone.manage` custom roles)
   can mutate business numbers.
 
+## 4b. Calling UX (WhatsApp, RealtimeKit, dialpad)
+
+- **WhatsApp calling** — in any WhatsApp conversation, the **WhatsApp call**
+  action initiates an outbound call (`POST /api/channels/oauth/whatsapp/:id/calls`).
+  Incoming ringing calls show a rich Answer/Reject banner; active/outgoing calls
+  show a live call dock with a running timer, Mute/Unmute and End call controls.
+  Requires the `whatsapp_calls` plan add-on and Meta calling approval.
+- **Cloudflare RealtimeKit** — website widget visitors can **📞 Request a call**;
+  agents get an incoming call-request banner with **Answer call** (joins the
+  meeting with camera/mic/screen sharing) and **Decline**. The Phone & QA
+  **Dialpad** supports both business-phone outbound calls and instant
+  RealtimeKit outbound meetings. Configure RealtimeKit under
+  **Services → Platform apps → Cloudflare RealtimeKit** (see
+  [REALTIMEKIT.md](./REALTIMEKIT.md)).
+- **Lead platforms** — see [LEADS_INTEGRATIONS.md](./LEADS_INTEGRATIONS.md) for
+  Facebook/Instagram Lead Ads, LinkedIn, Google Ads, TikTok and website lead
+  capture webhooks.
+
 ## 5. Channels & WhatsApp calling
 
 - **Add channel** always lists **WhatsApp** and **Phone / Voice** tiles.

@@ -51,6 +51,23 @@ and the agent button explains why.
 5. Restart backend. Test: open any website-chat conversation → Video call →
    allow camera/mic → share screen from the meeting controls.
 
+## Incoming call requests + dialpad
+
+- **Visitor** can click **📞 Request a call** in the widget
+  (`POST /api/widget/request-call`). ConvoCX creates/reuses the RealtimeKit
+  meeting, records a ringing `callRequest` message and notifies the inbox live.
+- **Agent** sees an **Incoming RealtimeKit call request** banner in the website
+  conversation with **Answer call** (joins the RealtimeKit meeting) and
+  **Decline** (`POST /api/conversations/:id/call-request`).
+- **Phone & QA → Dialpad** offers two modes:
+  - **Business phone** — outbound PSTN call through Twilio
+    (`POST /api/phone/calls/outbound`).
+  - **Cloudflare RealtimeKit** — creates an instant outbound meeting
+    (`POST /api/phone/realtimekit/dial`) and opens the RealtimeKit join UI with
+    camera, microphone and screen sharing.
+- Both RealtimeKit flows reuse the prebuilt `rtk-meeting` join HTML and the
+  same account/app credentials configured in Services → Platform apps.
+
 ## Workspace gating
 
 Video endpoints are workspace-scoped and authenticated; the visitor side is

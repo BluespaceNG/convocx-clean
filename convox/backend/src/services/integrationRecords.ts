@@ -13,7 +13,7 @@
 
 export type IntegrationRecordKind =
   | 'payment' | 'order' | 'refund' | 'product' | 'customer'
-  | 'subscription' | 'payout' | 'invoice' | 'event';
+  | 'subscription' | 'payout' | 'invoice' | 'lead' | 'deal' | 'event';
 
 export interface IntegrationRecordItem {
   name: string;
@@ -58,6 +58,8 @@ function num(v: unknown): number | null {
 function kindOf(eventType: string, hint?: IntegrationRecordKind): IntegrationRecordKind {
   if (hint) return hint;
   const e = eventType.toLowerCase();
+  if (/lead/.test(e)) return 'lead';
+  if (/deal|opportunit/.test(e)) return 'deal';
   if (/refund|dispute|chargeback/.test(e)) return 'refund';
   if (/payout|withdraw|transfer/.test(e)) return 'payout';
   if (/product/.test(e)) return 'product';
@@ -253,6 +255,79 @@ export function describeIntegrationEvent(
       amount, currency, status, reference, email,
       customerName: customerNameOf(details, customer),
       items,
+    });
+  }
+
+  if (provider === 'zoho-crm' || provider === 'zoho') {
+    const arrFirst = (v: unknown): Record<string, unknown> => {
+      if (Array.isArray(v) && v.length) return obj(v[0]);
+      return obj(v);
+    };
+    const leadObj = arrFirst(root.Leads ?? root.leads ?? root.Deals ?? root.deals ?? root.Contacts ?? root.contacts);
+    const src = Object.keys(leadObj).length ? leadObj : (Object.keys(txn).length ? txn : root);
+    const fullName = str(src.Full_Name) ?? str(src.name) ?? [str(src.First_Name), str(src.Last_Name)].filter(Boolean).join(' ');
+    const email = str(src.Email) ?? str(src.email) ?? str(src.Secondary_Email);
+    const phone = str(src.Phone) ?? str(src.Mobile) ?? str(src.phone);
+    const company = str(src.Company) ?? str(obj(src.Account_Name).name) ?? str(src.Account_Name) ?? str(src.Company_Name);
+    const owner = str(src.Owner) ?? str(obj(src.Owner).name) ?? str(src.owner);
+    const stage = str(src.Deal_Stage) ?? str(src.Lead_Status) ?? str(src.Stage) ?? str(src.Status) ?? str(src.status);
+    const nextStep = str(src.Next_Step) ?? str(src.next_step);
+    const isDeal = /deal|opportunit/i.test(`${provider} ${eventType}`) || Boolean(src.Deal_Stage) || Number.isFinite(num(src.Amount)) && Boolean(src.Closing_Date);
+    const isLead = /lead/i.test(`${provider} ${eventType}`) || Boolean(src.Lead_Status) || Boolean(src.Lead_Source);
+    const kind: IntegrationRecordKind = isDeal ? 'deal' : isLead ? 'lead' : 'customer';
+    const label = kind === 'deal' ? 'deal' : kind === 'lead' ? 'lead' : 'contact';
+    const reference = str(src.id) ?? str(src.Id) ?? str(src.record_id);
+    return build(provider, eventType, payload, {
+      kind,
+      title: `Zoho CRM ${label}${fullName ? ` — ${fullName}` : reference ? ` #${reference}` : ''}`,
+      detail: [
+        stage ? `Stage: ${stage}` : null,
+        owner ? `Owner: ${owner}` : null,
+        company ? `Company: ${company}` : null,
+        email,
+        phone,
+        nextStep ? `Next step: ${nextStep}` : null,
+      ].filter(Boolean).join(' · '),
+      amount: num(src.Amount) ?? num(src.Expected_Revenue),
+      currency: str(src.Currency) ?? 'USD',
+      status: stage,
+      reference,
+      email,
+      customerName: fullName || null,
+    });
+  }
+
+  if (['facebook-leads', 'instagram-leads', 'linkedin-leads', 'google-ads', 'tiktok-leads', 'webhook-leads'].includes(provider)) {
+    const lead = obj(txn.lead ?? data.lead ?? root.lead);
+    const pick = (...vals: unknown[]) => vals.find((v) => typeof v === 'string' && v.trim()) as string | undefined;
+    const fullName = pick(lead.name, root.name, txn.name, data.name)
+      ?? [pick(lead.firstName, root.firstName), pick(lead.lastName, root.lastName)].filter(Boolean).join(' ');
+    const email = pick(lead.email, root.email, txn.email, data.email)?.toLowerCase();
+    const phone = pick(lead.phone, root.phone, txn.phone, data.phone);
+    const company = pick(lead.company, root.company, txn.company, data.company);
+    const form = pick(lead.formName, root.formName, txn.formName, data.formName);
+    const campaign = pick(lead.campaignName, root.campaignName, txn.campaignName, data.campaignName);
+    const status = pick(lead.status, root.status, txn.status) ?? 'new';
+    const providerLabel = provider === 'facebook-leads' ? 'Facebook Lead Ads'
+      : provider === 'instagram-leads' ? 'Instagram Lead Ads'
+      : provider === 'linkedin-leads' ? 'LinkedIn Lead Gen'
+      : provider === 'google-ads' ? 'Google Ads Lead Form'
+      : provider === 'tiktok-leads' ? 'TikTok Lead Gen'
+      : 'Web Lead';
+    return build(provider, eventType, payload, {
+      kind: 'lead',
+      title: `${providerLabel} — ${fullName || email || phone || 'New lead'}`,
+      detail: [
+        company ? `Company: ${company}` : null,
+        form ? `Form: ${form}` : null,
+        campaign ? `Campaign: ${campaign}` : null,
+        email,
+        phone,
+      ].filter(Boolean).join(' · '),
+      status,
+      reference: str(lead.id) ?? str(root.leadId) ?? str(root.id) ?? str(txn.leadId),
+      email: email ?? null,
+      customerName: fullName || null,
     });
   }
 

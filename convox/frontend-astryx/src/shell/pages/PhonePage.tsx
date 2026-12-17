@@ -8,6 +8,8 @@ import { api } from '../../inbox/api';
 import type { CallBusinessContext, CallRecording, CallSummary, CallTranscript, PhoneActiveCall, PhoneCall, PhoneNumber, QaReview, QaScorecard } from '../../inbox/types';
 import { useAuth } from '../../inbox/auth';
 import { canReviewQa } from '../navigation';
+import { BusinessContextSummary } from '../../inbox/BusinessContextSummary';
+import { buildRealtimeKitJoinHtml } from '../../widget/joinHtml';
 import { PageHeader, EmptyBlock } from '../ui';
 import './pages.css';
 
@@ -185,8 +187,8 @@ function BusinessContextPanel({ call }: { call: PhoneActiveCall }) {
         </div>
 
         <div className="ccx-phone-ctx__block">
-          <h4>Open tasks &amp; records</h4>
-          {ctx.openTasks.length === 0 && ctx.recentRecords.length === 0 ? (
+          <h4>Open tasks</h4>
+          {ctx.openTasks.length === 0 ? (
             <p className="ccx-phone-detail-note">Nothing open for this contact.</p>
           ) : (
             <ul className="ccx-phone-ctx__list">
@@ -196,15 +198,6 @@ function BusinessContextPanel({ call }: { call: PhoneActiveCall }) {
                   <span className="ccx-phone-ctx__list-main">
                     <strong>{t.title}</strong>
                     <small>{t.priority || 'normal'} priority{t.due_at ? ` · due ${relativeWhen(t.due_at)}` : ''}{t.assigned_name ? ` · ${t.assigned_name}` : ''}</small>
-                  </span>
-                </li>
-              ))}
-              {ctx.recentRecords.slice(0, 2).map((rec) => (
-                <li key={`rec-${rec.id}`}>
-                  <span className="ccx-phone-ctx__channel">{rec.provider || 'app'}</span>
-                  <span className="ccx-phone-ctx__list-main">
-                    <strong>{rec.title || 'Business record'}{rec.amount != null ? ` · ${rec.currency || ''} ${Number(rec.amount).toLocaleString()}` : ''}</strong>
-                    <small>{[rec.status, rec.reference, rec.detail].filter(Boolean).join(' · ') || relativeWhen(rec.created_at)}</small>
                   </span>
                 </li>
               ))}
@@ -226,6 +219,34 @@ function BusinessContextPanel({ call }: { call: PhoneActiveCall }) {
             </div>
           )}
         </div>
+
+        {ctx.recentRecords.length > 0 && (
+          <div className="ccx-phone-ctx__block ccx-phone-ctx__block--full" data-testid={`phone-active-apps-${call.id}`}>
+            <h4>Connected business context</h4>
+            <BusinessContextSummary
+              compact
+              showEvents={false}
+              events={ctx.recentRecords.map((rec) => ({
+                provider: rec.provider || 'custom',
+                created_at: rec.created_at || undefined,
+                record: {
+                  provider: rec.provider || 'custom',
+                  eventType: rec.kind || 'event',
+                  kind: (rec.kind as never) || 'event',
+                  title: rec.title || 'Business record',
+                  detail: rec.detail || '',
+                  amount: rec.amount ?? null,
+                  currency: rec.currency ?? null,
+                  status: rec.status ?? null,
+                  reference: rec.reference ?? null,
+                  items: [],
+                  email: null,
+                  customerName: null,
+                },
+              }))}
+            />
+          </div>
+        )}
       </div>
     </div>
   );
@@ -268,6 +289,13 @@ export function PhonePage(_props: PhonePageProps) {
   const [reviewScores, setReviewScores] = useState<Record<string, number>>({});
   const [reviewNotes, setReviewNotes] = useState('');
   const [reviewSaving, setReviewSaving] = useState(false);
+  const [dialpadOpen, setDialpadOpen] = useState(false);
+  const [dialMode, setDialMode] = useState<'phone' | 'realtimekit'>('phone');
+  const [dialNumber, setDialNumber] = useState('');
+  const [dialLabel, setDialLabel] = useState('');
+  const [dialBusy, setDialBusy] = useState(false);
+  const [dialError, setDialError] = useState<string | null>(null);
+  const [rtkJoin, setRtkJoin] = useState<{ meetingId: string; authToken: string; to: string } | null>(null);
   const [numberDialogOpen, setNumberDialogOpen] = useState(false);
   const [numberForm, setNumberForm] = useState({ provider: 'twilio', phoneNumber: '', friendlyName: '', forwardingTo: '' });
   const [savingNumber, setSavingNumber] = useState(false);
@@ -561,6 +589,37 @@ export function PhonePage(_props: PhonePageProps) {
 
   const applyFilters = () => { void loadCalls(filters); };
 
+  const dialPress = (key: string) => {
+    setDialNumber((v) => (v.length < 48 ? v + key : v));
+  };
+  const startDialCall = async () => {
+    const to = dialNumber.trim();
+    if (!to || dialBusy) return;
+    setDialError(null);
+    setDialBusy(true);
+    try {
+      if (dialMode === 'realtimekit') {
+        const res = await api.phoneRealtimeKitDial({ to, name: dialLabel.trim() || undefined });
+        setRtkJoin(res);
+        setDialpadOpen(false);
+        setDialNumber('');
+        setDialLabel('');
+      } else {
+        const res = await api.startOutboundCall({ to });
+        toast({ body: `Calling ${res.call?.to_number || to} via business phone…` });
+        setDialpadOpen(false);
+        setDialNumber('');
+        void loadCalls();
+        void loadOverview();
+        void loadActiveCalls();
+      }
+    } catch (err: unknown) {
+      setDialError(err instanceof Error ? err.message : 'Could not start the call');
+    } finally {
+      setDialBusy(false);
+    }
+  };
+
   const renderCallRow = (call: PhoneCall, testIdPrefix = 'phone-call') => (
     <button
       key={call.id}
@@ -600,6 +659,7 @@ export function PhonePage(_props: PhonePageProps) {
         testId="ccx-phone-page-header"
         actions={
           <>
+            <Button label="Dialpad" variant="primary" size="sm" onClick={() => { setDialpadOpen(true); setDialError(null); }} data-testid="phone-dialpad-open" />
             <Button label={overviewLoading ? 'Refreshing…' : 'Refresh'} variant="ghost" size="sm" isDisabled={overviewLoading} onClick={() => { void loadOverview(); void loadCalls(); void loadActiveCalls(); }} data-testid="phone-refresh" />
             {canManage && <Button label="Add number" variant="primary" onClick={() => setNumberDialogOpen(true)} data-testid="phone-add-number" />}
           </>
@@ -1147,6 +1207,144 @@ export function PhonePage(_props: PhonePageProps) {
               </section>
             </>
           )}
+        </div>
+      )}
+
+      {dialpadOpen && (
+        <div className="ccx-phone-modal ccx-dialpad-modal" role="dialog" aria-modal="true" aria-label="Call dialpad" data-testid="phone-dialpad">
+          <div className="ccx-phone-modal__panel ccx-dialpad">
+            <div className="ccx-phone-modal__head">
+              <div>
+                <h2>Call dialpad</h2>
+                <p className="ccx-phone-detail-note">Place an outbound call from your business phone or start a Cloudflare RealtimeKit meeting.</p>
+              </div>
+              <button type="button" className="ccx-phone-modal__close" onClick={() => setDialpadOpen(false)} aria-label="Close">×</button>
+            </div>
+            <div className="ccx-dialpad__modes" role="tablist" aria-label="Call type">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={dialMode === 'phone'}
+                className={`ccx-dialpad__mode${dialMode === 'phone' ? ' is-active' : ''}`}
+                onClick={() => { setDialMode('phone'); setDialError(null); }}
+                data-testid="phone-dialpad-mode-phone"
+              >
+                Business phone
+                <small>{canManage ? 'Twilio PSTN outbound' : 'Admin role required'}</small>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={dialMode === 'realtimekit'}
+                className={`ccx-dialpad__mode${dialMode === 'realtimekit' ? ' is-active' : ''}`}
+                onClick={() => { setDialMode('realtimekit'); setDialError(null); }}
+                data-testid="phone-dialpad-mode-realtimekit"
+              >
+                Cloudflare RealtimeKit
+                <small>Video, voice &amp; screen share</small>
+              </button>
+            </div>
+            <input
+              className="ccx-dialpad__display"
+              value={dialNumber}
+              onChange={(e) => setDialNumber(e.target.value)}
+              placeholder={dialMode === 'phone' ? 'Phone number e.g. +234 800 000 0000' : 'Name or number to call'}
+              aria-label="Number or name to call"
+              data-testid="phone-dialpad-number"
+            />
+            {dialMode === 'realtimekit' && (
+              <input
+                className="ccx-dialpad__name"
+                value={dialLabel}
+                onChange={(e) => setDialLabel(e.target.value)}
+                placeholder="Contact name (optional)"
+                aria-label="Contact name"
+                data-testid="phone-dialpad-name"
+              />
+            )}
+            {dialMode === 'phone' && !canManage && (
+              <div className="ccx-dialpad__note">Business phone outbound calls require a Workspace Admin or a role with the <code>phone.manage</code> permission.</div>
+            )}
+            {dialMode === 'realtimekit' && (
+              <div className="ccx-dialpad__note">
+                Opens a Cloudflare RealtimeKit meeting for this outbound call — answer with camera, microphone and screen sharing.
+              </div>
+            )}
+            {activeCalls.length > 0 && (
+              <div className="ccx-dialpad__recents">
+                <span>Quick dial from live calls</span>
+                <div>
+                  {activeCalls.filter((c) => c.contact_name).slice(0, 3).map((c) => {
+                    const num = c.direction === 'inbound' ? (c.from_number || '') : (c.to_number || '');
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        className="ccx-dialpad__quick"
+                        onClick={() => { setDialNumber(num); setDialLabel(c.contact_name || ''); }}
+                        data-testid={`phone-dialpad-quick-${c.id}`}
+                      >
+                        {c.contact_name} <span>{num}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+            <div className="ccx-dialpad__keys" data-testid="phone-dialpad-keys">
+              {[
+                ['1', ''], ['2', 'ABC'], ['3', 'DEF'],
+                ['4', 'GHI'], ['5', 'JKL'], ['6', 'MNO'],
+                ['7', 'PQRS'], ['8', 'TUV'], ['9', 'WXYZ'],
+                ['*', ''], ['0', '+'], ['#', ''],
+              ].map(([key, letters]) => (
+                <button
+                  key={key}
+                  type="button"
+                  className="ccx-dialpad__key"
+                  onClick={() => dialPress(key)}
+                  data-testid={`phone-dialpad-key-${key === '*' ? 'star' : key === '#' ? 'hash' : key}`}
+                >
+                  <strong>{key}</strong>
+                  {letters && <small>{letters}</small>}
+                </button>
+              ))}
+              <button type="button" className="ccx-dialpad__key ccx-dialpad__key--action" onClick={() => setDialNumber((v) => v.slice(0, -1))} data-testid="phone-dialpad-backspace" aria-label="Backspace">⌫</button>
+            </div>
+            {dialError && <div className="ccx-dialpad__error" role="alert" data-testid="phone-dialpad-error">{dialError}</div>}
+            <div className="ccx-dialpad__actions">
+              <Button label="Clear" variant="ghost" onClick={() => setDialNumber('')} data-testid="phone-dialpad-clear" />
+              <Button
+                label={dialBusy ? 'Calling…' : dialMode === 'realtimekit' ? 'Start RealtimeKit call' : 'Call via business phone'}
+                variant="primary"
+                isDisabled={dialBusy || !dialNumber.trim() || (dialMode === 'phone' && !canManage)}
+                onClick={() => void startDialCall()}
+                data-testid="phone-dialpad-call"
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {rtkJoin && (
+        <div className="ccx-rtk-modal" data-testid="phone-rtk-join-dialog">
+          <div className="ccx-rtk-modal__panel">
+            <div className="ccx-rtk-modal__head">
+              <div>
+                <strong>Cloudflare RealtimeKit call</strong>
+                <span>Outbound call to {rtkJoin.to} · camera, mic and screen sharing are in the meeting controls</span>
+              </div>
+              <button type="button" className="ccx-rtk-modal__leave" onClick={() => setRtkJoin(null)} data-testid="phone-rtk-leave">Leave call</button>
+            </div>
+            <iframe
+              title="RealtimeKit outbound call"
+              className="ccx-rtk-modal__frame"
+              allow="camera; microphone; display-capture; fullscreen"
+              allowFullScreen
+              sandbox="allow-scripts allow-forms allow-popups"
+              srcDoc={buildRealtimeKitJoinHtml(rtkJoin.authToken)}
+            />
+          </div>
         </div>
       )}
 

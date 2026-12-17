@@ -512,8 +512,16 @@ describe('ServicesPage (admin OAuth services)', () => {
     const item = screen.getByTestId('services-item-whatsapp');
     const img = item.querySelector('img');
     expect(img?.getAttribute('src')).toContain('/logos/whatsapp.svg');
+    // Platform apps are standalone nav items, not appended under providers.
+    for (const appId of ['shopify', 'slack', 'wordpress', 'zoho-crm', 'stripe', 'google-translate', 'openai', 'realtimekit']) {
+      expect(screen.getByTestId(`services-item-platform-${appId}`)).toBeTruthy();
+    }
+    fireEvent.click(screen.getByTestId('services-item-platform-shopify'));
     await waitFor(() => expect(screen.getByTestId('services-platform-shopify')).toBeTruthy(), { timeout: 3000 });
     expect(screen.getByTestId('services-platform-shopify').querySelector('img')?.getAttribute('src')).toContain('/logos/shopify.svg');
+    expect(screen.queryByTestId('services-capability-whatsapp')).toBeNull();
+    fireEvent.click(screen.getByTestId('services-item-platform-stripe'));
+    await waitFor(() => expect(screen.getByTestId('services-platform-stripe')).toBeTruthy(), { timeout: 3000 });
     expect(screen.getByTestId('services-platform-stripe').querySelector('img')?.getAttribute('src')).toContain('/logos/stripe.svg');
   });
 
@@ -546,6 +554,8 @@ describe('ServicesPage (admin OAuth services)', () => {
 
   it('lets a super admin activate/deactivate each platform OAuth app', async () => {
     render(<Harness><ServicesPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('services-item-platform-shopify')).toBeTruthy(), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('services-item-platform-shopify'));
     await waitFor(() => expect(screen.getByTestId('services-platform-shopify')).toBeTruthy(), { timeout: 3000 });
     const toggle = screen.getByTestId('services-platform-shopify-active') as HTMLInputElement;
     expect(toggle.checked).toBe(true);
@@ -1111,6 +1121,37 @@ describe('IntegrationsPage (per-workspace e-commerce / payments / custom webhook
     expect(screen.getByTestId('integrations-card-bachs').querySelector('img')?.getAttribute('src')).toContain('/logos/bachs.png');
     expect(screen.getByTestId('integrations-card-paddle').querySelector('img')?.getAttribute('src')).toContain('/logos/paddle.svg');
     expect(screen.getByTestId('integrations-card-paystack').querySelector('img')?.getAttribute('src')).toContain('/logos/paystack.png');
+  });
+
+  it('lists lead-generation platforms and sends a test lead', async () => {
+    const leadFetch = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/api/integrations') {
+        return new Response(JSON.stringify({
+          providers: {},
+          connections: [{ id: 'conn-fb', provider: 'facebook-leads', status: 'connected', config: {}, webhookUrl: 'https://app.convocx.com/api/webhooks/integrations/facebook-leads/tok-fb', createdAt: '2026-12-17T10:00:00Z' }],
+          platformOauth: {}, planHasIntegrations: true,
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url === '/api/integrations/facebook-leads/events') {
+        return new Response(JSON.stringify({ events: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url === '/api/integrations/facebook-leads/test-lead') {
+        return new Response(JSON.stringify({ ok: true, provider: 'facebook-leads', contactId: 'ct-lead', taskId: 'task-lead', eventId: 'ev-lead', lead: { name: 'Ada Lead', email: 'lead@example.com' } }), { status: 201, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({ error: 'nf' }), { status: 404, headers: { 'Content-Type': 'application/json' } });
+    });
+    vi.stubGlobal('fetch', leadFetch);
+    render(<Harness><IntegrationsPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('integrations-group-Lead Generation')).toBeTruthy(), { timeout: 3000 });
+    for (const id of ['facebook-leads', 'instagram-leads', 'linkedin-leads', 'google-ads', 'tiktok-leads', 'webhook-leads']) {
+      expect(screen.getByTestId(`integrations-card-${id}`)).toBeTruthy();
+    }
+    fireEvent.click(screen.getByTestId('integrations-card-facebook-leads'));
+    expect(await screen.findByTestId('integrations-webhook')).toBeTruthy();
+    expect(screen.getByTestId('integrations-webhook').textContent).toContain('/api/webhooks/integrations/facebook-leads/tok-fb');
+    fireEvent.click(await screen.findByTestId('integrations-test-lead'));
+    await waitFor(() => expect(leadFetch.mock.calls.some(([u]) => String(u) === '/api/integrations/facebook-leads/test-lead')).toBe(true), { timeout: 3000 });
   });
 
   it('shows plan gating and admin-disabled state from the integration API', async () => {

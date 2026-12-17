@@ -11,9 +11,8 @@ import { api } from '../../inbox/api';
 import type { AiMemory, Company, CompanyContact, ContactDetail, ContactTimelineEvent, CrmTask, TeamMember, UnifiedContact } from '../../inbox/types';
 import { useAuth } from '../../inbox/auth';
 import { platformIcon } from '../../brand/platformIcons';
-import { AppLogo } from '../../brand/AppLogo';
+import { BusinessContextSummary } from '../../inbox/BusinessContextSummary';
 import { platformLabel } from '../../inbox/platformLabels';
-import { describeIntegrationRecord, formatRecordAmount } from '../../inbox/integrationRecords';
 import { parseContactsCsv, CONTACTS_CSV_TEMPLATE } from '../../inbox/csv';
 import { formatLocation } from '../../inbox/location';
 import { uiIcon } from '../../brand/uiIcons';
@@ -1458,40 +1457,7 @@ export function ContactsPage(_props: ContactsPageProps) {
               ) : appEvents.length === 0 ? (
                 <div className="ccx-contact-preview__empty" data-testid="contacts-app-empty">No connected-app records linked to this contact yet.</div>
               ) : (
-                <div className="ccx-contact-preview__stack">
-                  {appEvents.map((ev) => {
-                    const rec = describeIntegrationRecord(ev);
-                    const amount = formatRecordAmount(rec);
-                    return (
-                      <div key={ev.id} className="ccx-app-record" data-testid="contacts-app-record">
-                        <div className="ccx-app-record__head">
-                          <AppLogo id={rec.provider} size={26} label={rec.provider} />
-                          <div className="ccx-app-record__titles">
-                            <div className="ccx-app-record__title">{rec.title}</div>
-                            <div className="ccx-app-record__meta">
-                              {amount && <span className="ccx-app-record__amount">{amount}</span>}
-                              {rec.status && <span className={`ccx-app-record__status${/fail|cancel|expire|refund|declin/i.test(rec.status) ? ' is-bad' : /success|paid|complete|settle|deliver/i.test(rec.status) ? ' is-good' : ''}`}>{rec.status}</span>}
-                              {rec.reference && <span>#{rec.reference}</span>}
-                            </div>
-                          </div>
-                        </div>
-                        {rec.detail && <div className="ccx-app-record__detail">{rec.detail}</div>}
-                        {rec.items.length > 0 && (
-                          <ul className="ccx-app-record__items">
-                            {rec.items.map((item, i) => (
-                              <li key={i}>
-                                <span>{item.name}</span>
-                                {(item.quantity ?? 1) > 1 && <span className="ccx-app-record__qty">×{item.quantity}</span>}
-                                {item.price && <span className="ccx-app-record__qty">{item.price}</span>}
-                              </li>
-                            ))}
-                          </ul>
-                        )}
-                        <div className="ccx-contact-preview__record-time">{new Date(ev.created_at).toLocaleString()}</div>
-                      </div>
-                    );
-                  })}
-                </div>
+                <BusinessContextSummary events={appEvents} eventTestId="contacts-app-record" />
               )}
             </PreviewCard>
 
