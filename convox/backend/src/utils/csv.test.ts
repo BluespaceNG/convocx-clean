@@ -9,6 +9,7 @@ describe('csv export helpers', () => {
     expect(csvEscape('line\nbreak')).toBe('"line\nbreak"');
     expect(csvEscape(null)).toBe('');
     expect(csvEscape({ a: 1 })).toBe('"{""a"":1}"');
+    expect(csvEscape(new Date('2026-12-17T01:35:30.000Z'))).toBe('2026-12-17T01:35:30.000Z');
   });
 
   it('writes a header row and CRLF line endings', () => {

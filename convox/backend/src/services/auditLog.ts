@@ -42,7 +42,9 @@ export async function writeAuditLog(
   if (!pg || !auth?.accountId) return;
   try {
     const ua = String(req.headers?.['user-agent'] ?? '').slice(0, 500);
-    const ip = String(req.ip ?? req.headers?.['x-forwarded-for'] ?? '').split(',')[0].trim().slice(0, 120) || null;
+    const forwarded = req.headers?.['x-forwarded-for'];
+    const forwardedIp = Array.isArray(forwarded) ? forwarded[0] : forwarded;
+    const ip = String(forwardedIp || req.ip || '').split(',')[0].trim().slice(0, 120) || null;
     await pg.query(
       `INSERT INTO audit_logs (
          account_id, workspace_id, actor_user_id, actor_email, actor_role, impersonated_by,
