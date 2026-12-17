@@ -5431,3 +5431,198 @@ select.ccx-services__field .ccx-input,
 .ccx-tasks-page__link:hover {
   text-decoration: underline;
 }
+
+
+/* ── AI memories (contact preview + AI Assistant page) ────────────────── */
+.ccx-contact-timeline__dot--call { background: var(--color-primary-600); }
+.ccx-ai-memory-composer {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-background-muted);
+}
+.ccx-ai-memory-composer .ccx-contact-tasks__input { flex: 1 1 180px; }
+.ccx-ai-memory-composer__kind { flex: 0 1 130px; }
+.ccx-ai-memory-list { display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-3); }
+.ccx-ai-memory {
+  padding: var(--space-2p5) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-background-card);
+}
+.ccx-ai-memory__head { display: flex; align-items: center; gap: var(--space-2); }
+.ccx-ai-memory__kind {
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  background: var(--color-background-muted);
+  color: var(--color-text-secondary);
+}
+.ccx-ai-memory__kind--preference { background: color-mix(in srgb, var(--color-primary-500) 14%, transparent); color: var(--color-primary-700); }
+.ccx-ai-memory__kind--objection { background: color-mix(in srgb, var(--color-danger) 13%, transparent); color: var(--color-danger); }
+.ccx-ai-memory__kind--commitment { background: color-mix(in srgb, var(--color-warning) 18%, transparent); color: var(--color-warning); }
+.ccx-ai-memory__kind--identity { background: color-mix(in srgb, var(--color-link) 14%, transparent); color: var(--color-link); }
+.ccx-ai-memory__source { font-size: 11px; color: var(--color-text-muted); }
+.ccx-ai-memory__head .ccx-contact-task__remove { margin-left: auto; }
+.ccx-ai-memory__content { margin: var(--space-1p5) 0 0; font-size: 13px; line-height: 1.5; color: var(--color-text-primary); overflow-wrap: anywhere; }
+
+.ccx-ai-page { max-width: 1060px; }
+.ccx-ai-page__card {
+  padding: var(--space-4) var(--space-5);
+  margin-bottom: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-background-card);
+  box-shadow: var(--shadow-xs);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.ccx-ai-page__card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-4); flex-wrap: wrap; }
+.ccx-ai-page__card-title { margin: 0; font-size: 16px; font-weight: 650; color: var(--color-text-primary); display: flex; align-items: center; gap: var(--space-2); }
+.ccx-ai-page__card-desc { margin: var(--space-1) 0 0; font-size: 12.5px; line-height: 1.5; color: var(--color-text-secondary); max-width: 720px; }
+.ccx-ai-page__settings { display: flex; flex-direction: column; gap: var(--space-4); }
+.ccx-ai-page__toggle { display: flex; align-items: flex-start; gap: var(--space-2p5); font-size: 13px; color: var(--color-text-primary); cursor: pointer; }
+.ccx-ai-page__toggle input { margin-top: 3px; accent-color: var(--color-primary-500); }
+.ccx-ai-page__toggle span { display: flex; flex-direction: column; gap: 2px; }
+.ccx-ai-page__toggle small { font-size: 11.5px; color: var(--color-text-secondary); font-weight: 400; }
+.ccx-ai-page__toggle--compact { flex: 1 1 240px; padding: var(--space-2p5) var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-background-muted); }
+.ccx-ai-page__label { font-size: 11px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--color-text-muted); }
+.ccx-ai-page__channel-grid { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-2); }
+.ccx-ai-page__channel { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--color-border); border-radius: var(--radius-pill); background: var(--color-background-card); font-size: 12px; cursor: pointer; }
+.ccx-ai-page__channel input { accent-color: var(--color-primary-500); }
+.ccx-ai-page__grounding { display: flex; flex-wrap: wrap; gap: var(--space-3); }
+.ccx-ai-page__actions { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+.ccx-ai-page__stats { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); }
+.ccx-ai-page__stat { padding: 4px 10px; border-radius: var(--radius-pill); background: var(--color-background-muted); border: 1px solid var(--color-border); font-size: 11.5px; color: var(--color-text-secondary); }
+.ccx-ai-page__stat strong { color: var(--color-text-primary); }
+.ccx-ai-page__composer .ccx-ai-page__composer-contact { flex: 0 1 210px; }
+.ccx-ai-page__filters { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
+.ccx-ai-page__filters .ccx-channels__search { flex: 1 1 220px; }
+.ccx-ai-page__filters .ccx-channels__search input { width: 100%; box-sizing: border-box; }
+.ccx-ai-page__filters .ccx-channels__search svg { left: 10px; position: absolute; color: var(--color-text-muted); }
+
+/* ── Phone & QA ───────────────────────────────────────────────────────── */
+.ccx-phone-page { max-width: 1240px; }
+.ccx-phone-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--color-border); margin-bottom: var(--space-4); }
+.ccx-phone-tab {
+  border: 0; background: transparent; color: var(--color-text-secondary);
+  border-bottom: 2px solid transparent; margin-bottom: -1px; padding: 8px 12px;
+  font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+}
+.ccx-phone-tab:hover { color: var(--color-text-primary); }
+.ccx-phone-tab.is-active { color: var(--color-text-primary); border-bottom-color: var(--color-primary-500); }
+.ccx-phone-dashboard, .ccx-phone-calls, .ccx-phone-qa { display: flex; flex-direction: column; gap: var(--space-4); }
+.ccx-phone-card {
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-background-card);
+  box-shadow: var(--shadow-xs);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.ccx-phone-card h2 { margin: 0; font-size: 15px; font-weight: 650; color: var(--color-text-primary); }
+.ccx-phone-card__head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
+.ccx-phone-card__desc { font-size: 12px; color: var(--color-text-secondary); }
+.ccx-phone-phonecard__title { display: flex; align-items: center; gap: var(--space-2p5); }
+.ccx-phone-phonecard__title > div { display: flex; flex-direction: column; gap: 2px; }
+.ccx-phone-phonecard__icon { width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--radius-md); background: color-mix(in srgb, var(--color-primary-500) 14%, transparent); color: var(--color-primary-700); }
+.ccx-phone-status { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: var(--radius-pill); background: var(--color-background-muted); border: 1px solid var(--color-border); font-size: 10px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--color-text-secondary); white-space: nowrap; }
+.ccx-phone-status.is-good { background: color-mix(in srgb, var(--color-success) 16%, transparent); color: var(--color-success); border-color: transparent; }
+.ccx-phone-status.is-bad { background: color-mix(in srgb, var(--color-danger) 13%, transparent); color: var(--color-danger); border-color: transparent; }
+.ccx-phone-status.is-live { background: color-mix(in srgb, var(--color-primary-500) 14%, transparent); color: var(--color-primary-700); border-color: transparent; }
+.ccx-phone-numbers { display: flex; flex-direction: column; gap: var(--space-2p5); margin-top: var(--space-2); }
+.ccx-phone-number { padding: var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-background-muted); display: flex; flex-direction: column; gap: var(--space-2); }
+.ccx-phone-number__main { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2p5); }
+.ccx-phone-number__main strong { font-size: 20px; letter-spacing: -0.01em; }
+.ccx-phone-number__name { font-size: 12.5px; color: var(--color-text-secondary); }
+.ccx-phone-forward { padding: 3px 9px; border-radius: var(--radius-pill); background: color-mix(in srgb, var(--color-primary-500) 10%, transparent); color: var(--color-primary-700); font-size: 11.5px; font-weight: 600; }
+.ccx-phone-number__hooks summary { cursor: pointer; font-size: 11.5px; color: var(--color-text-secondary); }
+.ccx-phone-number__hooks code { display: block; margin-top: 4px; font-size: 11px; color: var(--color-text-secondary); overflow-wrap: anywhere; }
+.ccx-phone-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-3); }
+.ccx-phone-stat { padding: var(--space-3) var(--space-4); border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-background-card); display: flex; flex-direction: column; gap: 4px; box-shadow: var(--shadow-xs); }
+.ccx-phone-stat span { font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--color-text-muted); }
+.ccx-phone-stat strong { font-size: 23px; font-weight: 700; letter-spacing: -0.02em; color: var(--color-text-primary); }
+.ccx-phone-empty { padding: var(--space-5) var(--space-4); border: 1px dashed var(--color-border); border-radius: var(--radius-md); background: var(--color-background-muted); color: var(--color-text-secondary); font-size: 12.5px; line-height: 1.5; text-align: center; }
+.ccx-phone-call-list { display: flex; flex-direction: column; gap: 2px; }
+.ccx-phone-call-row {
+  display: flex; align-items: center; gap: var(--space-2p5);
+  width: 100%; padding: var(--space-2p5) var(--space-3);
+  border: 1px solid transparent; border-radius: var(--radius-md);
+  background: transparent; color: var(--color-text-primary); font: inherit; text-align: left; cursor: pointer;
+}
+.ccx-phone-call-row:hover { background: var(--color-background-muted); }
+.ccx-phone-call-row.is-active { background: color-mix(in srgb, var(--color-primary-500) 8%, var(--color-background-card)); border-color: color-mix(in srgb, var(--color-primary-500) 28%, var(--color-border)); }
+.ccx-phone-call-row__dir { width: 26px; height: 26px; flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; font-size: 13px; font-weight: 700; background: var(--color-background-muted); color: var(--color-text-secondary); }
+.ccx-phone-call-row__dir--inbound { background: color-mix(in srgb, var(--color-primary-500) 12%, transparent); color: var(--color-primary-700); }
+.ccx-phone-call-row__dir--outbound { background: color-mix(in srgb, var(--color-link) 12%, transparent); color: var(--color-link); }
+.ccx-phone-call-row__body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.ccx-phone-call-row__who { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ccx-phone-call-row__meta { font-size: 11.5px; color: var(--color-text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ccx-phone-call-row__badges { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+.ccx-phone-call-row__right { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; flex: 0 0 auto; }
+.ccx-phone-call-row__dur { font-size: 11px; color: var(--color-text-muted); }
+.ccx-phone-badge { padding: 1px 6px; border-radius: var(--radius-pill); background: var(--color-background-muted); border: 1px solid var(--color-border); font-size: 9.5px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--color-text-secondary); }
+.ccx-phone-badge--rec { background: color-mix(in srgb, var(--color-danger) 12%, transparent); color: var(--color-danger); border-color: transparent; }
+.ccx-phone-badge--ai { background: color-mix(in srgb, var(--color-primary-500) 14%, transparent); color: var(--color-primary-700); border-color: transparent; }
+.ccx-phone-badge--score { background: color-mix(in srgb, var(--color-success) 15%, transparent); color: var(--color-success); border-color: transparent; }
+.ccx-phone-filters { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+.ccx-phone-filters .ccx-contact-tasks__input { flex: 1 1 220px; }
+.ccx-phone-filters .ccx-ui-select { flex: 0 1 150px; }
+.ccx-phone-call-layout { display: grid; grid-template-columns: minmax(320px, 0.95fr) minmax(0, 1.2fr); gap: var(--space-4); align-items: start; }
+.ccx-phone-call-detail { gap: var(--space-3); }
+.ccx-phone-call-detail__head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
+.ccx-phone-call-detail__head h2 { margin: 0 0 2px; }
+.ccx-phone-detail-section { padding-top: var(--space-3); border-top: 1px solid var(--color-border); display: flex; flex-direction: column; gap: var(--space-2); }
+.ccx-phone-detail-section h3 { margin: 0; font-size: 13px; font-weight: 650; color: var(--color-text-primary); }
+.ccx-phone-detail-section__head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.ccx-phone-inline-form { display: flex; gap: var(--space-2); flex-wrap: wrap; align-items: center; }
+.ccx-phone-inline-form .ccx-contact-tasks__input { flex: 1 1 180px; }
+.ccx-phone-inline-actions { display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap; }
+.ccx-phone-detail-note { margin: 0; font-size: 11.5px; color: var(--color-text-muted); line-height: 1.45; }
+.ccx-phone-recording { display: flex; flex-direction: column; gap: var(--space-2); align-items: flex-start; }
+.ccx-phone-recording audio { width: 100%; max-width: 520px; }
+.ccx-phone-summary { border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-background-muted); padding: var(--space-3); display: flex; flex-direction: column; gap: var(--space-2); }
+.ccx-phone-summary__meta { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
+.ccx-phone-badge--sentiment-positive { background: color-mix(in srgb, var(--color-success) 15%, transparent); color: var(--color-success); border-color: transparent; }
+.ccx-phone-badge--sentiment-negative { background: color-mix(in srgb, var(--color-danger) 13%, transparent); color: var(--color-danger); border-color: transparent; }
+.ccx-phone-summary__text { margin: 0; font-size: 13px; line-height: 1.55; color: var(--color-text-primary); }
+.ccx-phone-summary__steps { margin: 0; padding-left: 18px; font-size: 12.5px; line-height: 1.5; color: var(--color-text-secondary); }
+.ccx-phone-qa-form { display: flex; flex-direction: column; gap: var(--space-3); }
+.ccx-phone-field { display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; font-weight: 600; color: var(--color-text-secondary); }
+.ccx-phone-qa-criteria { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--space-2); }
+.ccx-phone-qa-criterion { display: flex; align-items: center; gap: 6px; padding: var(--space-2) var(--space-2p5); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-background-muted); font-size: 12px; color: var(--color-text-primary); }
+.ccx-phone-qa-criterion span { flex: 1; min-width: 0; }
+.ccx-phone-qa-criterion input { width: 58px; min-height: 30px; padding: 0 6px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-background-card); color: var(--color-text-primary); font: inherit; }
+.ccx-phone-qa-criterion small { color: var(--color-text-muted); font-size: 11px; }
+.ccx-phone-qa-reviews { display: flex; flex-direction: column; gap: var(--space-2); }
+.ccx-phone-qa-review { padding: var(--space-2p5) var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-background-muted); font-size: 12.5px; display: flex; flex-direction: column; gap: 2px; }
+.ccx-phone-qa-review__head { display: flex; justify-content: space-between; gap: var(--space-2); align-items: center; }
+.ccx-phone-qa-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); align-items: start; }
+.ccx-phone-scorecards { display: flex; flex-direction: column; gap: var(--space-2p5); margin-top: var(--space-2); }
+.ccx-phone-scorecard { padding: var(--space-2p5) var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-background-muted); font-size: 12.5px; }
+.ccx-phone-scorecard__criteria { display: flex; flex-wrap: wrap; gap: 6px; margin-top: var(--space-2); }
+.ccx-phone-scorecard__criteria span { padding: 2px 7px; border-radius: var(--radius-pill); background: var(--color-background-card); border: 1px solid var(--color-border); font-size: 10.5px; color: var(--color-text-secondary); }
+.ccx-phone-scorecard__criteria em { font-style: normal; color: var(--color-text-primary); font-weight: 700; }
+.ccx-phone-linkbtn { border: 0; background: none; padding: 0; color: var(--color-primary-600); font: inherit; font-weight: 600; cursor: pointer; text-align: left; }
+.ccx-phone-linkbtn:hover { text-decoration: underline; }
+.ccx-phone-modal { position: fixed; inset: 0; z-index: 1400; background: var(--color-overlay); display: flex; align-items: center; justify-content: center; padding: var(--space-4); }
+.ccx-phone-modal__panel { width: min(480px, 94vw); max-height: 88vh; overflow-y: auto; background: var(--color-background-popover); border: 1px solid var(--color-border); border-radius: var(--radius-lg); box-shadow: var(--shadow-xl); padding: var(--space-5); display: flex; flex-direction: column; gap: var(--space-3); }
+.ccx-phone-modal__head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.ccx-phone-modal__head h2 { margin: 0; font-size: 16px; }
+.ccx-phone-modal__close { border: 0; background: none; color: var(--color-text-muted); font-size: 20px; cursor: pointer; }
+.ccx-phone-modal__actions { display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-2); }
+@media (max-width: 960px) {
+  .ccx-phone-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ccx-phone-call-layout, .ccx-phone-qa-grid { grid-template-columns: minmax(0, 1fr); }
+}

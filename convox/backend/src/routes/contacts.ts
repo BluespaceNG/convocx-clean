@@ -697,7 +697,7 @@ contactsRouter.get('/:id/timeline', async (req: AuthenticatedRequest, res: Respo
       return;
     }
     const limit = Math.max(1, Math.min(100, parseInt(String(req.query.limit ?? '50'), 10) || 50));
-    const [notes, tasks, convos, appEvents] = await Promise.all([
+    const [notes, tasks, convos, appEvents, calls] = await Promise.all([
       pg.query<{ id: string; body: string; author_id: string | null; created_at: string }>(
         'SELECT id, body, author_id, created_at FROM contact_notes WHERE contact_id = $1::uuid ORDER BY created_at DESC LIMIT 50',
         [req.params.id],
@@ -725,9 +725,14 @@ contactsRouter.get('/:id/timeline', async (req: AuthenticatedRequest, res: Respo
          WHERE account_id = $1 AND contact_id = $2::uuid ORDER BY created_at DESC LIMIT 30`,
         [auth.accountId, req.params.id],
       ).catch(() => ({ rows: [] as Array<{ id: string; provider: string; event_type: string | null; payload: string | null; created_at: string }> })),
+      pg.query<{ id: string; direction: string; status: string; from_number: string | null; to_number: string | null; started_at: string; duration_seconds: number; recording_available: boolean }>(
+        `SELECT id, direction, status, from_number, to_number, started_at, duration_seconds, recording_available
+         FROM calls WHERE contact_id = $1::uuid AND account_id = $2 ORDER BY started_at DESC LIMIT 30`,
+        [req.params.id, auth.accountId],
+      ).catch(() => ({ rows: [] as Array<{ id: string; direction: string; status: string; from_number: string | null; to_number: string | null; started_at: string; duration_seconds: number; recording_available: boolean }> })),
     ]);
     const events: Array<{
-      id: string; type: 'conversation' | 'note' | 'task' | 'app'; title: string;
+      id: string; type: 'conversation' | 'note' | 'task' | 'app' | 'call'; title: string;
       description: string; at: string; meta: Record<string, unknown>;
     }> = [];
     for (const n of notes.rows) {
@@ -762,6 +767,21 @@ contactsRouter.get('/:id/timeline', async (req: AuthenticatedRequest, res: Respo
         id: `app:${ev.id}`, type: 'app', title: rec.title,
         description: bits.join(' · '), at: ev.created_at,
         meta: { provider: ev.provider, kind: rec.kind, status: rec.status, reference: rec.reference, amount: rec.amount, currency: rec.currency },
+      });
+    }
+    for (const c of calls.rows) {
+      const peer = c.direction === 'inbound' ? c.from_number : c.to_number;
+      const bits = [
+        c.direction === 'inbound' ? 'Inbound call' : 'Outbound call',
+        c.status,
+        c.duration_seconds ? `${c.duration_seconds}s` : null,
+        c.recording_available ? 'recording available' : null,
+      ].filter(Boolean);
+      events.push({
+        id: `call:${c.id}`, type: 'call',
+        title: `Call ${c.direction === 'inbound' ? 'from' : 'to'} ${peer || 'unknown number'}`,
+        description: bits.join(' · '), at: c.started_at,
+        meta: { callId: c.id, status: c.status, direction: c.direction, recordingAvailable: c.recording_available },
       });
     }
     events.sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime());

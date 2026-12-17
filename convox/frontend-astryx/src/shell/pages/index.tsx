@@ -10,6 +10,8 @@ import { LabelsPage, type LabelsPageProps } from './LabelsPage';
 import { TeamsPage, type TeamsPageProps } from './TeamsPage';
 import { ContactsPage, type ContactsPageProps } from './ContactsPage';
 import { TasksPage, type TasksPageProps } from './TasksPage';
+import { PhonePage, type PhonePageProps } from './PhonePage';
+import { AiAssistantPage, type AiAssistantPageProps } from './AiAssistantPage';
 import { ReportsPage, type ReportsPageProps } from './ReportsPage';
 import { BillingPage, type BillingPageProps } from './BillingPage';
 import { TemplatesPage, type TemplatesPageProps } from './TemplatesPage';
@@ -43,6 +45,8 @@ export const PAGES: PageMap = {
   services: (props: RoutedPageProps) => <ServicesPage {...(props as ServicesPageProps)} />,
   contacts: (props: RoutedPageProps) => <ContactsPage {...(props as ContactsPageProps)} />,
   tasks: (props: RoutedPageProps) => <TasksPage {...(props as TasksPageProps)} />,
+  phone: (props: RoutedPageProps) => <PhonePage {...(props as PhonePageProps)} />,
+  'ai-assistant': (props: RoutedPageProps) => <AiAssistantPage {...(props as AiAssistantPageProps)} />,
   teams: (props: RoutedPageProps) => <TeamsPage {...(props as TeamsPageProps)} />,
   reports: (props: RoutedPageProps) => <ReportsPage {...(props as ReportsPageProps)} />,
   templates: (props: RoutedPageProps) => <TemplatesPage {...(props as TemplatesPageProps)} />,
