@@ -992,11 +992,13 @@
 
 /* ── 4th pane: unified contact (Chatwoot ContactPanel parity) ───────── */
 .ccx-inbox__contact {
-  width: 300px;
-  flex-shrink: 0;
-  border-left: 1px solid var(--color-border);
-  background: var(--color-background-card);
-  overflow-y: auto;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  flex: 1 1 auto;
+  border-left: none;
+  background: transparent;
+  overflow: visible;
   min-height: 0;
   display: flex;
   flex-direction: column;
@@ -3391,4 +3393,93 @@
   .ccx-thread__identity { gap: 6px; padding-left: 8px; padding-right: 8px; }
   .ccx-thread__back button { padding-left: 3px; padding-right: 5px; font-size: 12px; }
   .ccx-thread__profile-btn { padding-left: 7px; padding-right: 7px; font-size: 12px; }
+}
+
+/* ── Compact mobile conversation header (thread top) ─────────────────── */
+.ccx-thread__back-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-primary);
+  border-radius: 8px;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0 6px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.ccx-thread__back-btn:hover { background: var(--color-background-muted); }
+.ccx-thread__back-btn svg { flex-shrink: 0; }
+
+@media (max-width: 768px) {
+  .ccx-thread__head { position: sticky; top: 0; }
+  .ccx-thread__identity {
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 6px;
+    min-height: 44px;
+    padding: 4px 8px;
+  }
+  .ccx-thread__back { flex-shrink: 0; }
+  .ccx-thread__back-label { display: none; }
+  .ccx-thread__back-btn {
+    min-width: 32px;
+    width: 32px;
+    min-height: 32px;
+    height: 32px;
+    padding: 0;
+  }
+  .ccx-thread__identity > .ccx-avatar-circle {
+    width: 30px !important;
+    height: 30px !important;
+    font-size: 11px !important;
+    flex-shrink: 0;
+  }
+  .ccx-thread__who { flex: 1 1 0; min-width: 0; gap: 0; }
+  .ccx-thread__name { font-size: 14px; line-height: 17px; font-weight: 650; }
+  .ccx-thread__meta { font-size: 11px; gap: 2px 5px; flex-wrap: nowrap; overflow: hidden; }
+  .ccx-thread__meta > * { flex-shrink: 0; }
+  .ccx-thread__chip { padding: 0 5px; font-size: 10px; line-height: 1.5; }
+  .ccx-thread__profile-btn {
+    margin-left: auto;
+    flex-shrink: 0;
+    min-height: 32px;
+    height: 32px;
+    padding: 0 7px;
+    font-size: 12px;
+    gap: 4px;
+  }
+  .ccx-thread__profile-btn svg { width: 15px; height: 15px; }
+  .ccx-thread__toolbar {
+    padding: 3px 8px 4px;
+    gap: 5px;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    scrollbar-width: none;
+  }
+  .ccx-thread__toolbar::-webkit-scrollbar { display: none; }
+  .ccx-thread__toolbar > * { flex-shrink: 0; }
+  .ccx-thread__toolbar .astryx-button {
+    min-height: 30px !important;
+    height: 30px;
+    padding: 0 9px;
+    font-size: 12px;
+    gap: 5px;
+  }
+  .ccx-thread__toolbar .astryx-button svg { width: 14px; height: 14px; }
+  .ccx-thread__actions button { min-width: 30px; min-height: 30px; }
+  /* Business context button already surfaces the app-event count; keep the
+     separate activity strip for desktop so the mobile chat gets more height. */
+  .ccx-thread__context-strip { display: none !important; }
+  /* Slightly tighter composer call banner spacing on small phones. */
+  .ccx-composer__call-banner { margin-top: 6px; padding: 8px 10px; }
+}
+@media (max-width: 420px) {
+  .ccx-thread__identity { gap: 5px; padding: 4px 6px; }
+  .ccx-thread__profile-btn { padding: 0 6px; }
 }
