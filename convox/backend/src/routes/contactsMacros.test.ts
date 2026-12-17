@@ -114,6 +114,22 @@ describe('contactsRouter', () => {
     });
   });
 
+  it('loads a contact CRM detail without leaving an untyped unused SQL parameter', async () => {
+    const queryMock = vi.fn(async (sql: string) => {
+      if (sql.includes('FROM contacts WHERE id = $1::uuid')) return { rows: [{ id: 'ct-1', name: 'Ada', email: 'ada@example.com' }] };
+      if (sql.includes('FROM conversations c')) return { rows: [] };
+      return { rows: [] };
+    });
+    const app = await contactsApp(queryMock);
+    injectAuth();
+    const res = await request(app).get('/api/contacts/ct-1');
+    expect(res.status).toBe(200);
+    expect(res.body.contact.name).toBe('Ada');
+    const convoCall = queryMock.mock.calls.find((c) => String(c[0]).includes('LEFT JOIN channels ch ON ch.id = c.channel_id')) as unknown as [string, unknown[]];
+    expect(convoCall[0]).toContain('c.workspace_id IS NOT DISTINCT FROM $2::uuid');
+    expect(convoCall[1]).toEqual(['acct-1', null, 'ct-1']);
+  });
+
   it('returns 404 for app records when contact is not owned', async () => {
     const queryMock = vi.fn(async () => ({ rows: [] }));
     const app = await contactsApp(queryMock);

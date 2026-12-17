@@ -164,7 +164,7 @@ export function init(cfg: WidgetInitConfig): void {
           <span>AllPost</span>
         </a>
         <span class="ccx-powered__sep" aria-hidden="true">×</span>
-        <a class="ccx-powered__brand" href="https://app.convocx.com" target="_blank" rel="noopener noreferrer">
+        <a class="ccx-powered__brand" href="https://allpost.co" target="_blank" rel="noopener noreferrer">
           <span class="ccx-powered__logo ccx-powered__logo--mark">${CHAT_BUBBLE_SVG}</span>
           <span>ConvoCX</span>
         </a>

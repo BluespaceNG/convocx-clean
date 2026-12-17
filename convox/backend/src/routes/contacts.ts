@@ -405,7 +405,7 @@ contactsRouter.get('/:id', async (req: AuthenticatedRequest, res: Response) => {
       pg.query<{ id: string; subject: string | null; channel_name: string | null; channel_platform: string | null; last_message_at: string | null; status: string }>(
         `SELECT c.id, c.subject, ch.name AS channel_name, ch.platform AS channel_platform, c.last_message_at, c.status
          FROM conversations c LEFT JOIN channels ch ON ch.id = c.channel_id
-         WHERE c.account_id = $1 AND EXISTS (
+         WHERE c.account_id = $1 AND c.workspace_id IS NOT DISTINCT FROM $2::uuid AND EXISTS (
            SELECT 1 FROM contact_identities ci WHERE ci.contact_id = $3 AND ci.channel_id = c.channel_id
          )
          ORDER BY c.last_message_at DESC NULLS LAST LIMIT 20`,
