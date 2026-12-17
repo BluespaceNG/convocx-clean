@@ -59,6 +59,9 @@ describe('widget mount (jsdom smoke)', () => {
     const link = shadow?.querySelector('.ccx-powered a') as HTMLAnchorElement | null;
     expect(link?.getAttribute('href')).toBe('https://allpost.co');
     expect(link?.textContent).toContain('AllPost');
+    const brandLinks = [...(shadow?.querySelectorAll('.ccx-powered a') ?? [])] as HTMLAnchorElement[];
+    expect(brandLinks).toHaveLength(2);
+    expect(brandLinks.every((a) => a.getAttribute('href') === 'https://allpost.co')).toBe(true);
     expect(shadow?.querySelector('.ccx-powered img')?.getAttribute('src')).toContain('data:image/png;base64,');
     expect(shadow?.querySelector('.ccx-powered__logo--mark svg')).not.toBeNull();
     expect(shadow?.querySelector('.ccx-composer textarea')?.getAttribute('rows')).toBe('2');
