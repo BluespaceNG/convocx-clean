@@ -255,6 +255,43 @@ export interface UnifiedContact {
   company_role?: 'staff' | 'customer' | string | null;
   location?: string | null;
   social?: { facebook?: string; twitter?: string; linkedin?: string; github?: string; instagram?: string; website?: string };
+  lifecycle_stage?: 'lead' | 'qualified' | 'customer' | 'churned' | string | null;
+  owner_id?: string | null;
+  owner_name?: string | null;
+  lead_source?: string | null;
+}
+
+export type CrmTaskStatus = 'open' | 'done';
+export type CrmTaskPriority = 'low' | 'normal' | 'high' | 'urgent';
+
+export interface CrmTask {
+  id: string;
+  account_id?: string;
+  workspace_id?: string | null;
+  contact_id?: string | null;
+  company_id?: string | null;
+  title: string;
+  notes?: string | null;
+  due_at?: string | null;
+  status: CrmTaskStatus | string;
+  priority: CrmTaskPriority | string;
+  assigned_to?: string | null;
+  assigned_to_name?: string | null;
+  created_by?: string | null;
+  completed_at?: string | null;
+  created_at: string;
+  updated_at?: string;
+  contact_name?: string | null;
+  company_name?: string | null;
+}
+
+export interface ContactTimelineEvent {
+  id: string;
+  type: 'conversation' | 'note' | 'task' | 'app';
+  title: string;
+  description?: string;
+  at: string;
+  meta?: Record<string, unknown>;
 }
 
 export interface Company {

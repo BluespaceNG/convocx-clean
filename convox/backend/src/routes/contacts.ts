@@ -48,6 +48,8 @@ const linkSchema = z.object({
 });
 
 const noteSchema = z.object({ body: z.string().min(1).max(5000) });
+const LIFECYCLE_STAGES = ['lead', 'qualified', 'customer', 'churned'] as const;
+const lifecycleSchema = z.enum(LIFECYCLE_STAGES);
 
 const contactPatchSchema = z.object({
   name: z.string().min(1).max(255).optional(),
@@ -60,6 +62,9 @@ const contactPatchSchema = z.object({
   companyId: z.string().uuid().nullable().optional(),
   companyRole: z.enum(['staff', 'customer']).optional(),
   location: z.string().max(255).nullable().optional(),
+  lifecycleStage: lifecycleSchema.optional(),
+  ownerId: z.string().uuid().nullable().optional(),
+  leadSource: z.string().max(120).nullable().optional(),
   avatarUrl: z.string().url().max(2048).nullable().optional(),
   socialLinks: z
     .object({
@@ -80,33 +85,46 @@ contactsRouter.get('/', async (req: AuthenticatedRequest, res: Response) => {
   const pg: Pool = req.app.locals.pg as Pool;
   try {
     const search = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
+    const lifecycle = typeof req.query.lifecycle_stage === 'string' ? req.query.lifecycle_stage.trim() : '';
+    const ownerRaw = typeof req.query.owner_id === 'string' ? req.query.owner_id.trim() : '';
+    const ownerFilter = ownerRaw === 'me' ? auth.userId : ownerRaw;
+    const companyId = typeof req.query.company_id === 'string' ? req.query.company_id.trim() : '';
     const { rows } = await pg.query<{
       id: string; name: string; email: string | null; phone: string | null; avatar_url: string | null;
       channels: string[]; identities: number; conversations: number; last_activity_at: string | null;
+      lifecycle_stage: string; owner_id: string | null; owner_name: string | null; lead_source: string | null;
+      company_id: string | null; company: string | null;
     }>(
       `SELECT ct.id, ct.name, ct.email, ct.phone, ct.avatar_url,
         COALESCE(co.name, ct.additional_attributes->>'company') AS company,
-        ct.company_id, ct.company_role,
+        ct.company_id, ct.company_role, ct.lifecycle_stage, ct.owner_id, ct.lead_source,
+        u.display_name AS owner_name,
         COALESCE(array_agg(DISTINCT ch.platform) FILTER (WHERE ch.platform IS NOT NULL), '{}') AS channels,
         COUNT(DISTINCT ci.id)::int AS identities,
         COUNT(DISTINCT c.id)::int AS conversations,
         MAX(c.last_message_at) AS last_activity_at
        FROM contacts ct
        LEFT JOIN companies co ON co.id = ct.company_id
+       LEFT JOIN users u ON u.id = ct.owner_id
        LEFT JOIN contact_identities ci ON ci.contact_id = ct.id
        LEFT JOIN channels ch ON ch.id = ci.channel_id
        LEFT JOIN conversations c ON c.channel_id = ci.channel_id
          AND (c.external_id LIKE 'mixpost:%' OR c.external_id LIKE 'meta:%' OR c.external_id LIKE 'whatsapp:%' OR c.external_id LIKE 'x:%')
        WHERE (ct.workspace_id IS NOT DISTINCT FROM $2::uuid OR ct.account_id = $1)
-       GROUP BY ct.id, co.name
+       GROUP BY ct.id, co.name, u.display_name
        ORDER BY MAX(c.last_message_at) DESC NULLS LAST, ct.name ASC
        LIMIT 200`,
       [auth.accountId, auth.workspaceId ?? null],
     );
     const q = search;
-    const filtered = q
-      ? rows.filter((r) => [r.name, r.email ?? '', r.phone ?? ''].some((v) => v.toLowerCase().includes(q)))
-      : rows;
+    const filtered = rows.filter((r) => {
+      if (q && ![r.name, r.email ?? '', r.phone ?? '', r.company ?? ''].some((v) => v.toLowerCase().includes(q))) return false;
+      if (lifecycle && r.lifecycle_stage !== lifecycle) return false;
+      if (ownerFilter === 'unassigned' && r.owner_id) return false;
+      if (ownerFilter && ownerFilter !== 'unassigned' && r.owner_id !== ownerFilter) return false;
+      if (companyId && r.company_id !== companyId) return false;
+      return true;
+    });
     res.json({ contacts: filtered });
   } catch (err) {
     logger.error({ err }, 'Failed to list contacts');
@@ -202,12 +220,15 @@ contactsRouter.get('/export', async (req: AuthenticatedRequest, res: Response) =
     const { rows } = await pg.query<Record<string, unknown>>(
       `SELECT ct.id, ct.name, ct.email, ct.phone,
               COALESCE(co.name, ct.additional_attributes->>'company') AS company,
-              ct.company_role,
+              ct.company_role, ct.lifecycle_stage, ct.owner_id,
+              u.display_name AS owner_name, ct.lead_source,
               ct.additional_attributes->>'title' AS title,
               ct.additional_attributes->>'location' AS location,
               ct.additional_attributes->>'social' AS social,
               ct.created_at
-       FROM contacts ct LEFT JOIN companies co ON co.id = ct.company_id
+       FROM contacts ct
+       LEFT JOIN companies co ON co.id = ct.company_id
+       LEFT JOIN users u ON u.id = ct.owner_id
        WHERE (ct.workspace_id IS NOT DISTINCT FROM $2::uuid OR ct.account_id = $1)
          AND ($3::text = '' OR ct.name ILIKE '%' || $3 || '%' OR COALESCE(ct.email, '') ILIKE '%' || $3 || '%'
               OR COALESCE(ct.phone, '') ILIKE '%' || $3 || '%')
@@ -217,7 +238,9 @@ contactsRouter.get('/export', async (req: AuthenticatedRequest, res: Response) =
     const csv = toCsv([
       { key: 'id', label: 'id' }, { key: 'name', label: 'name' }, { key: 'email', label: 'email' },
       { key: 'phone', label: 'phone' }, { key: 'company', label: 'company' },
-      { key: 'company_role', label: 'company_role' }, { key: 'title', label: 'title' },
+      { key: 'company_role', label: 'company_role' }, { key: 'lifecycle_stage', label: 'lifecycle_stage' },
+      { key: 'owner_id', label: 'owner_id' }, { key: 'owner_name', label: 'owner_name' },
+      { key: 'lead_source', label: 'lead_source' }, { key: 'title', label: 'title' },
       { key: 'location', label: 'location' }, { key: 'social', label: 'social_links' },
       { key: 'created_at', label: 'created_at' },
     ], rows);
@@ -381,11 +404,15 @@ contactsRouter.post('/', validate(z.object({
   company: z.string().max(255).optional(),
   companyRole: z.enum(['staff', 'customer']).optional(),
   location: z.string().max(255).optional(),
+  lifecycleStage: lifecycleSchema.optional(),
+  ownerId: z.string().uuid().nullable().optional(),
+  leadSource: z.string().max(120).nullable().optional(),
 })), async (req: AuthenticatedRequest, res: Response) => {
   const auth = req.auth!;
   const pg: Pool = req.app.locals.pg as Pool;
-  const { name, email, phone, title, company, companyRole, location } = req.body as {
+  const { name, email, phone, title, company, companyRole, location, lifecycleStage, ownerId, leadSource } = req.body as {
     name: string; email?: string; phone?: string; title?: string; company?: string; companyRole?: 'staff' | 'customer'; location?: string;
+    lifecycleStage?: string; ownerId?: string | null; leadSource?: string | null;
   };
   try {
     const companyRecord = company?.trim() ? await resolveCompanyByName(pg, auth.accountId, auth.workspaceId ?? null, company) : null;
@@ -395,8 +422,10 @@ contactsRouter.post('/', validate(z.object({
     if (companyRecord) attrs.company = companyRecord.name;
     else if (company?.trim()) attrs.company = company.trim().slice(0, 255);
     const { rows } = await pg.query(
-      `INSERT INTO contacts (account_id, workspace_id, name, email, phone, company_id, company_role, additional_attributes)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb) RETURNING *`,
+      `INSERT INTO contacts (
+         account_id, workspace_id, name, email, phone, company_id, company_role,
+         lifecycle_stage, owner_id, lead_source, additional_attributes
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::uuid, $10, $11::jsonb) RETURNING *`,
       [
         auth.accountId,
         auth.workspaceId ?? null,
@@ -405,6 +434,9 @@ contactsRouter.post('/', validate(z.object({
         phone?.trim() || null,
         companyRecord?.id ?? null,
         companyRole ?? 'customer',
+        lifecycleStage ?? 'lead',
+        ownerId ?? null,
+        leadSource?.trim() || null,
         JSON.stringify(attrs),
       ],
     );
@@ -462,6 +494,62 @@ contactsRouter.get('/:id', async (req: AuthenticatedRequest, res: Response) => {
   }
 });
 
+// POST /api/contacts/bulk — bulk update lifecycle/owner/source or delete.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+contactsRouter.post('/bulk', validate(z.object({
+  contactIds: z.array(z.string().uuid()).min(1).max(500),
+  action: z.enum(['update', 'delete']).optional(),
+  lifecycleStage: lifecycleSchema.optional(),
+  ownerId: z.string().uuid().nullable().optional(),
+  leadSource: z.string().max(120).nullable().optional(),
+  companyRole: z.enum(['staff', 'customer']).optional(),
+})), async (req: AuthenticatedRequest, res: Response) => {
+  const auth = req.auth!;
+  const pg: Pool = req.app.locals.pg as Pool;
+  const body = req.body as {
+    contactIds: string[]; action?: 'update' | 'delete';
+    lifecycleStage?: string; ownerId?: string | null; leadSource?: string | null;
+    companyRole?: 'staff' | 'customer';
+  };
+  const wsId = auth.workspaceId ?? null;
+  try {
+    if (body.action === 'delete') {
+      const { rowCount } = await pg.query(
+        `DELETE FROM contacts
+         WHERE id = ANY($1::uuid[]) AND (workspace_id IS NOT DISTINCT FROM $3::uuid OR account_id = $2)`,
+        [body.contactIds, auth.accountId, wsId],
+      );
+      res.json({ deleted: rowCount ?? 0 });
+      return;
+    }
+    const hasOwner = body.ownerId !== undefined;
+    const hasLead = body.leadSource !== undefined;
+    if (body.lifecycleStage === undefined && !hasOwner && !hasLead && body.companyRole === undefined) {
+      res.status(422).json({ error: 'Choose a field to update' });
+      return;
+    }
+    const { rows } = await pg.query(
+      `UPDATE contacts SET
+         lifecycle_stage = COALESCE($4::text, lifecycle_stage),
+         owner_id = CASE WHEN $5::boolean THEN $6::uuid ELSE owner_id END,
+         lead_source = CASE WHEN $7::boolean THEN $8::text ELSE lead_source END,
+         company_role = COALESCE($9::text, company_role),
+         updated_at = NOW()
+       WHERE id = ANY($1::uuid[]) AND (workspace_id IS NOT DISTINCT FROM $3::uuid OR account_id = $2)
+       RETURNING id, name, lifecycle_stage, owner_id, lead_source, company_role`,
+      [
+        body.contactIds, auth.accountId, wsId,
+        body.lifecycleStage ?? null, hasOwner, hasOwner ? body.ownerId ?? null : null,
+        hasLead, hasLead ? body.leadSource ?? null : null, body.companyRole ?? null,
+      ],
+    );
+    res.json({ updated: rows.length, contacts: rows });
+  } catch (err) {
+    logger.error({ err }, 'Failed to bulk update contacts');
+    res.status(500).json({ error: 'Failed to update contacts' });
+  }
+});
+
 // POST /api/contacts/link — manual merge (Chatwoot merge parity).
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 contactsRouter.post('/link', validate(linkSchema), async (req: AuthenticatedRequest, res: Response) => {
@@ -487,10 +575,11 @@ contactsRouter.patch('/:id', validate(contactPatchSchema), async (req: Authentic
   const auth = req.auth!;
   const pg: Pool = req.app.locals.pg as Pool;
   try {
-    const { name, email, phone, title, company, companyId, companyRole, location, avatarUrl, socialLinks } = req.body as {
+    const { name, email, phone, title, company, companyId, companyRole, location, avatarUrl, socialLinks, lifecycleStage, ownerId, leadSource } = req.body as {
       name?: string; email?: string | null; phone?: string | null;
       title?: string | null; company?: string | null; companyId?: string | null;
       companyRole?: 'staff' | 'customer'; location?: string | null;
+      lifecycleStage?: string; ownerId?: string | null; leadSource?: string | null;
       avatarUrl?: string | null; socialLinks?: Record<string, string | undefined>;
     };
     const sets: string[] = ['updated_at = NOW()'];
@@ -537,6 +626,18 @@ contactsRouter.patch('/:id', validate(contactPatchSchema), async (req: Authentic
       sets.push(`company_role = $${i++}`);
       values.push(companyRole);
     }
+    if (lifecycleStage !== undefined) {
+      sets.push(`lifecycle_stage = $${i++}`);
+      values.push(lifecycleStage);
+    }
+    if (ownerId !== undefined) {
+      sets.push(`owner_id = $${i++}::uuid`);
+      values.push(ownerId);
+    }
+    if (leadSource !== undefined) {
+      sets.push(`lead_source = $${i++}`);
+      values.push(leadSource?.trim() || null);
+    }
     if (Object.keys(attrPatch).length > 0) {
       // Merge into additional_attributes (jsonb || keeps unrelated keys).
       sets.push(`additional_attributes = COALESCE(additional_attributes, '{}'::jsonb) || $${i++}::jsonb`);
@@ -577,6 +678,97 @@ contactsRouter.delete('/:id', async (req: AuthenticatedRequest, res: Response) =
   } catch (err) {
     logger.error({ err }, 'Failed to delete contact');
     res.status(500).json({ error: 'Failed to delete contact' });
+  }
+});
+
+// GET /api/contacts/:id/timeline — unified customer activity timeline
+// (conversations, notes, tasks and connected-app order/payment records).
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+contactsRouter.get('/:id/timeline', async (req: AuthenticatedRequest, res: Response) => {
+  const auth = req.auth!;
+  const pg: Pool = req.app.locals.pg as Pool;
+  try {
+    const own = await pg.query<{ id: string }>(
+      'SELECT id FROM contacts WHERE id = $1::uuid AND (workspace_id IS NOT DISTINCT FROM $3::uuid OR account_id = $2) LIMIT 1',
+      [req.params.id, auth.accountId, auth.workspaceId ?? null],
+    );
+    if (!own.rows[0]) {
+      res.status(404).json({ error: 'Contact not found' });
+      return;
+    }
+    const limit = Math.max(1, Math.min(100, parseInt(String(req.query.limit ?? '50'), 10) || 50));
+    const [notes, tasks, convos, appEvents] = await Promise.all([
+      pg.query<{ id: string; body: string; author_id: string | null; created_at: string }>(
+        'SELECT id, body, author_id, created_at FROM contact_notes WHERE contact_id = $1::uuid ORDER BY created_at DESC LIMIT 50',
+        [req.params.id],
+      ).catch(() => ({ rows: [] as Array<{ id: string; body: string; author_id: string | null; created_at: string }> })),
+      pg.query<{ id: string; title: string; notes: string | null; due_at: string | null; status: string; priority: string; assigned_to: string | null; assigned_to_name: string | null; created_at: string; completed_at: string | null }>(
+        `SELECT t.id, t.title, t.notes, t.due_at, t.status, t.priority, t.assigned_to,
+                u.display_name AS assigned_to_name, t.created_at, t.completed_at
+         FROM crm_tasks t LEFT JOIN users u ON u.id = t.assigned_to
+         WHERE t.contact_id = $1::uuid AND t.account_id = $2
+         ORDER BY t.created_at DESC LIMIT 50`,
+        [req.params.id, auth.accountId],
+      ).catch(() => ({ rows: [] as Array<{ id: string; title: string; notes: string | null; due_at: string | null; status: string; priority: string; assigned_to: string | null; assigned_to_name: string | null; created_at: string; completed_at: string | null }> })),
+      pg.query<{ id: string; subject: string | null; channel_name: string | null; channel_platform: string | null; last_message_at: string | null; created_at: string; status: string }>(
+        `SELECT c.id, c.subject, ch.name AS channel_name, ch.platform AS channel_platform,
+                c.last_message_at, c.created_at, c.status
+         FROM conversations c LEFT JOIN channels ch ON ch.id = c.channel_id
+         WHERE c.account_id = $1 AND c.workspace_id IS NOT DISTINCT FROM $2::uuid AND EXISTS (
+           SELECT 1 FROM contact_identities ci WHERE ci.contact_id = $3::uuid AND ci.channel_id = c.channel_id
+         )
+         ORDER BY c.last_message_at DESC NULLS LAST, c.created_at DESC LIMIT 30`,
+        [auth.accountId, auth.workspaceId ?? null, req.params.id],
+      ).catch(() => ({ rows: [] as Array<{ id: string; subject: string | null; channel_name: string | null; channel_platform: string | null; last_message_at: string | null; created_at: string; status: string }> })),
+      pg.query<{ id: string; provider: string; event_type: string | null; payload: string | null; created_at: string }>(
+        `SELECT id, provider, event_type, payload, created_at FROM integration_events
+         WHERE account_id = $1 AND contact_id = $2::uuid ORDER BY created_at DESC LIMIT 30`,
+        [auth.accountId, req.params.id],
+      ).catch(() => ({ rows: [] as Array<{ id: string; provider: string; event_type: string | null; payload: string | null; created_at: string }> })),
+    ]);
+    const events: Array<{
+      id: string; type: 'conversation' | 'note' | 'task' | 'app'; title: string;
+      description: string; at: string; meta: Record<string, unknown>;
+    }> = [];
+    for (const n of notes.rows) {
+      events.push({
+        id: `note:${n.id}`, type: 'note', title: 'Internal note',
+        description: String(n.body ?? '').slice(0, 1000), at: n.created_at,
+        meta: { noteId: n.id },
+      });
+    }
+    for (const tsk of tasks.rows) {
+      const done = tsk.status === 'done';
+      const bits = [done ? 'Completed' : 'Open', tsk.priority !== 'normal' ? tsk.priority : '', tsk.assigned_to_name ?? '', tsk.due_at ? `Due ${new Date(tsk.due_at).toLocaleString()}` : ''].filter(Boolean);
+      events.push({
+        id: `task:${tsk.id}`, type: 'task', title: tsk.title,
+        description: [tsk.notes, bits.join(' · ')].filter(Boolean).join(' — '),
+        at: (done ? tsk.completed_at : null) ?? tsk.created_at,
+        meta: { taskId: tsk.id, status: tsk.status, priority: tsk.priority, dueAt: tsk.due_at, assignedToName: tsk.assigned_to_name },
+      });
+    }
+    for (const c of convos.rows) {
+      events.push({
+        id: `conversation:${c.id}`, type: 'conversation', title: c.subject || 'Conversation',
+        description: `${c.channel_name || c.channel_platform || 'Chat'} · ${c.status}`,
+        at: c.last_message_at || c.created_at,
+        meta: { conversationId: c.id, status: c.status, platform: c.channel_platform, channelName: c.channel_name },
+      });
+    }
+    for (const ev of appEvents.rows) {
+      const rec = describeIntegrationEvent(ev.provider, ev.event_type, ev.payload);
+      const bits = [rec.provider, rec.status, rec.detail].filter(Boolean);
+      events.push({
+        id: `app:${ev.id}`, type: 'app', title: rec.title,
+        description: bits.join(' · '), at: ev.created_at,
+        meta: { provider: ev.provider, kind: rec.kind, status: rec.status, reference: rec.reference, amount: rec.amount, currency: rec.currency },
+      });
+    }
+    events.sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime());
+    res.json({ events: events.slice(0, limit), total: events.length });
+  } catch (err) {
+    logger.error({ err }, 'Failed to load contact timeline');
+    res.status(500).json({ error: 'Failed to load contact timeline' });
   }
 });
 
