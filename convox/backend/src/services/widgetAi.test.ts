@@ -107,6 +107,20 @@ describe('maybeWidgetAiReply', () => {
     expect(global.fetch).not.toHaveBeenCalled();
   });
 
+  it('uses a knowledge-base grounded rules reply when no AI key is configured', async () => {
+    mockResolveOpenAiKey.mockResolvedValue('');
+    const { pg, queries } = makePg();
+    const res = await maybeWidgetAiReply(pg as never, undefined, {
+      siteKey: 'sitekey-1234', conversationId: 'conv-1', accountId: 'acct-1', workspaceId: 'ws-1',
+      visitor: {}, message: 'What is your returns policy for orders?',
+    });
+    expect(res).toEqual({ replied: true });
+    expect(global.fetch).not.toHaveBeenCalled();
+    const insert = queries.find((q) => q.sql.includes('INSERT INTO messages'));
+    expect(String(insert?.params[1])).toContain('Returns policy');
+    expect(String(insert?.params[3])).toContain('"mode":"rules"');
+  });
+
   it('skips when ai_assist is not in the plan or key is missing', async () => {
     mockGetPlanLimits.mockResolvedValue({ features: [], aiCredits: 0 });
     const { pg } = makePg();

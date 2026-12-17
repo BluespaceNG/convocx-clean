@@ -287,7 +287,7 @@ export interface CrmTask {
 
 export interface ContactTimelineEvent {
   id: string;
-  type: 'conversation' | 'note' | 'task' | 'app';
+  type: 'conversation' | 'note' | 'task' | 'app' | 'call';
   title: string;
   description?: string;
   at: string;
@@ -360,4 +360,154 @@ export interface Macro {
   name: string;
   replyBody: string;
   actions: Array<Record<string, unknown>>;
+}
+
+export interface PhoneNumber {
+  id: string;
+  account_id?: string;
+  workspace_id?: string | null;
+  provider: string;
+  phone_number: string;
+  friendly_name?: string | null;
+  status: string;
+  forwarding_to?: string | null;
+  config?: Record<string, unknown>;
+  webhookUrls?: Record<string, string>;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface PhoneCall {
+  id: string;
+  account_id?: string;
+  workspace_id?: string | null;
+  phone_number_id?: string | null;
+  provider?: string;
+  provider_call_id?: string | null;
+  direction: 'inbound' | 'outbound' | string;
+  from_number?: string | null;
+  to_number?: string | null;
+  contact_id?: string | null;
+  conversation_id?: string | null;
+  agent_id?: string | null;
+  queue_name?: string | null;
+  status: string;
+  started_at: string;
+  answered_at?: string | null;
+  ended_at?: string | null;
+  duration_seconds?: number;
+  talk_seconds?: number;
+  voicemail?: boolean;
+  recording_available?: boolean;
+  disposition?: string | null;
+  notes?: string | null;
+  transferred_to?: string | null;
+  transfer_mode?: string | null;
+  metadata?: Record<string, unknown>;
+  contact_name?: string | null;
+  contact_email?: string | null;
+  contact_phone?: string | null;
+  agent_name?: string | null;
+  qa_review?: { id: string; total_score: number | null; status?: string; notes?: string | null; created_at?: string } | null;
+  has_transcript?: boolean;
+  has_summary?: boolean;
+  recording_count?: number;
+}
+
+export interface CallRecording {
+  id: string;
+  call_id?: string;
+  provider?: string;
+  provider_recording_id?: string | null;
+  storage_key?: string | null;
+  url?: string | null;
+  mime_type?: string;
+  duration_seconds?: number | null;
+  file_size?: number | null;
+  consent_recorded?: boolean;
+  status: string;
+  created_at?: string;
+}
+
+export interface CallTranscript {
+  id: string;
+  call_id?: string;
+  status: string;
+  language?: string;
+  transcript?: string | null;
+  segments?: unknown;
+  provider?: string;
+  error?: string | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface CallSummary {
+  id?: string;
+  call_id?: string;
+  summary: string;
+  outcome?: string | null;
+  sentiment?: string | null;
+  next_steps?: string[];
+  follow_up_task_id?: string | null;
+  model?: string | null;
+  mode?: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface QaScorecardCriterion {
+  key: string;
+  label: string;
+  max: number;
+}
+
+export interface QaScorecard {
+  id: string;
+  name: string;
+  description?: string | null;
+  criteria: QaScorecardCriterion[];
+  active: boolean;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface QaReview {
+  id: string;
+  call_id: string;
+  scorecard_id?: string | null;
+  scorecard_name?: string | null;
+  reviewer_id?: string | null;
+  reviewer_name?: string | null;
+  scores: Array<{ key?: string; label?: string; score: number; max: number }>;
+  total_score: number | null;
+  status: string;
+  notes?: string | null;
+  created_at?: string;
+  updated_at?: string;
+  from_number?: string | null;
+  to_number?: string | null;
+  started_at?: string | null;
+  direction?: string | null;
+  contact_name?: string | null;
+}
+
+export interface AiMemory {
+  id: string;
+  account_id?: string;
+  workspace_id?: string | null;
+  contact_id?: string | null;
+  company_id?: string | null;
+  conversation_id?: string | null;
+  call_id?: string | null;
+  source: string;
+  source_id?: string | null;
+  kind: string;
+  content: string;
+  confidence?: number;
+  active?: boolean;
+  created_at: string;
+  updated_at?: string;
+  contact_name?: string | null;
+  company_name?: string | null;
 }

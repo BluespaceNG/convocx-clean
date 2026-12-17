@@ -1095,6 +1095,12 @@ conversationsRouter.patch('/:id', validate(updateConversationSchema), async (req
       } catch (e) {
         logger.warn({ err: e }, 'CSAT survey hook failed');
       }
+      // AI memory learning from resolved chats (best-effort, async).
+      void import('../services/aiMemory')
+        .then((m) => m.extractMemoriesFromConversation(pg as Pool, {
+          accountId, workspaceId, conversationId: updated.id, userId: req.auth!.userId,
+        }))
+        .catch((e) => logger.warn({ err: e }, 'Chat memory learning hook failed'));
     }
 
     res.json(updated);

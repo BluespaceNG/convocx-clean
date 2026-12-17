@@ -96,6 +96,30 @@ workspaceSettingsRouter.patch('/', async (req: AuthenticatedRequest, res: Respon
     }
     updates.appearance = clean;
   }
+  // AI assistant + memory auto-reply settings.
+  if (updates.aiAssistant !== undefined) {
+    const raw = updates.aiAssistant;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      res.status(422).json({ error: 'aiAssistant must be an object' });
+      return;
+    }
+    const a = raw as Record<string, unknown>;
+    const allowedChannels = ['website', 'email', 'whatsapp', 'facebook', 'instagram', 'telegram'];
+    const clean: Record<string, unknown> = {};
+    if (a.autoReplyEnabled !== undefined) clean.autoReplyEnabled = a.autoReplyEnabled === true;
+    if (a.useMemories !== undefined) clean.useMemories = a.useMemories !== false;
+    if (a.useKnowledgeBase !== undefined) clean.useKnowledgeBase = a.useKnowledgeBase !== false;
+    if (a.autoReplyChannels !== undefined) {
+      if (!Array.isArray(a.autoReplyChannels)) {
+        res.status(422).json({ error: 'autoReplyChannels must be an array' });
+        return;
+      }
+      clean.autoReplyChannels = a.autoReplyChannels
+        .map((c) => String(c))
+        .filter((c) => allowedChannels.includes(c));
+    }
+    updates.aiAssistant = clean;
+  }
   // CSAT configuration is a plan feature ('csat' toggle).
   if (Object.keys(updates).some((k) => k === 'csat' || k.startsWith('csat.'))) {
     const limits = await getPlanLimits(req.app.locals.pg as Pool, req.auth!.plan.tier, req.auth!.accountId);
