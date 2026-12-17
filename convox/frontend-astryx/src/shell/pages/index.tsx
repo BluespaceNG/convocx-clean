@@ -27,6 +27,7 @@ import { EnterpriseConsolePage, type EnterpriseConsolePageProps } from './Enterp
 import { IntegrationsPage, type IntegrationsPageProps } from './IntegrationsPage';
 import { BrandVoicePage, type BrandVoicePageProps } from './BrandVoicePage';
 import { WebhooksPage, type WebhooksPageProps } from './WebhooksPage';
+import { AuditLogPage, type AuditLogPageProps } from './AuditLogPage';
 
 export interface RoutedPageProps {
   mode: 'dark' | 'light';
@@ -61,6 +62,7 @@ export const PAGES: PageMap = {
   enterprise: (props: RoutedPageProps) => <EnterpriseConsolePage {...(props as EnterpriseConsolePageProps)} />,
   brandvoice: (props: RoutedPageProps) => <BrandVoicePage {...(props as BrandVoicePageProps)} />,
   webhooks: (props: RoutedPageProps) => <WebhooksPage {...(props as WebhooksPageProps)} />,
+  audit: (props: RoutedPageProps) => <AuditLogPage {...(props as AuditLogPageProps)} />,
 };
 
 export function pageFor(name: string): ComponentType<RoutedPageProps> {

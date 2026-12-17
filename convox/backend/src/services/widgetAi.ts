@@ -23,6 +23,7 @@ import { describeIntegrationEvent } from './integrationRecords';
 import { resolveContactForConversation } from './contacts';
 import { getPlanLimits, hasPlanFeature } from './planLimits';
 import { consumeAiCredit } from './aiCredits';
+import { recordAiUsage, usageFromOpenAi } from './aiUsageLedger';
 
 export interface WidgetAiContext {
   siteKey: string;
@@ -175,11 +176,13 @@ export async function maybeWidgetAiReply(
       systemParts.push(`Customer records matched from the details they submitted (PII matched to CRM and connected apps):\n${recordLines.join('\n')}`);
     }
 
+    const startedAt = Date.now();
+    const model = process.env.OPENAI_MODEL ?? 'gpt-4o-mini';
     const aiRes = await fetch('https://api.openai.com/v1/chat/completions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
       body: JSON.stringify({
-        model: process.env.OPENAI_MODEL ?? 'gpt-4o-mini',
+        model,
         messages: [
           { role: 'system', content: systemParts.join('\n\n') },
           { role: 'user', content: `Recent conversation:\n${transcript || 'No previous messages.'}\n\nLatest customer message:\n${ctx.message}` },
@@ -190,6 +193,13 @@ export async function maybeWidgetAiReply(
     });
     const json = (await aiRes.json().catch(() => ({}))) as { choices?: Array<{ message?: { content?: string } }> };
     const text = json.choices?.[0]?.message?.content?.trim();
+    await recordAiUsage(pg, {
+      accountId: ctx.accountId, workspaceId: ctx.workspaceId, conversationId: ctx.conversationId,
+      feature: 'widget_reply', mode: 'token', provider: 'openai', model,
+      ...usageFromOpenAi(json), creditsUsed: limits.aiCredits === Infinity ? 0 : 1,
+      success: Boolean(aiRes.ok && text), error: aiRes.ok && text ? null : `HTTP ${aiRes.status}`,
+      latencyMs: Date.now() - startedAt,
+    });
     if (!aiRes.ok || !text) {
       logger.warn({ status: aiRes.status, conversationId: ctx.conversationId }, 'Widget AI reply failed');
       return { replied: false, reason: 'ai-failed' };

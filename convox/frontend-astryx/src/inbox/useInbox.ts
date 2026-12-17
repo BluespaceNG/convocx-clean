@@ -112,7 +112,7 @@ export function useInbox(token: string | null) {
         if (res.data.some((c) => c.id === openHint)) setSelectedId(openHint);
       }
       // Fire-and-forget email pull so fresh inbound mail (Gmail/IMAP) shows up
-      // between the backend's 60s poller ticks.
+      // between the backend's fast poller ticks (default 15s).
       void api.syncEmail().catch(() => {});
     } catch (err: any) {
       setError(err?.message ?? 'Failed to load conversations');
@@ -463,6 +463,21 @@ export function useInbox(token: string | null) {
   useEffect(() => {
     if (selectedId) socketSubscribe([selectedId]);
   }, [selectedId, socketSubscribe]);
+
+  // Deep-linked conversation (global search) may not be in the current queue
+  // page: fetch it directly so the thread can open.
+  useEffect(() => {
+    if (!selectedId) return;
+    if (conversationsRef.current.some((c) => c.id === selectedId)) return;
+    let cancelled = false;
+    api.getConversation(selectedId)
+      .then((res) => {
+        if (cancelled || !res?.conversation) return;
+        setConversations((prev) => (prev.some((c) => c.id === selectedId) ? prev : [res.conversation, ...prev]));
+      })
+      .catch(() => { /* missing/forbidden conversation — selection stays empty */ });
+    return () => { cancelled = true; };
+  }, [selectedId]);
 
   const selectedConversation = useMemo(
     () => conversations.find((c) => c.id === selectedId) ?? null,

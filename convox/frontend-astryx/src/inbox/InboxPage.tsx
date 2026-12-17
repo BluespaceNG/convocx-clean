@@ -27,6 +27,22 @@ export function InboxPage({ mode }: InboxPageProps) {
 
   const { selectedId, selectedConversation } = inbox;
   const [privateNote, setPrivateNote] = useState(false);
+
+  // Deep link from global search / notifications: #/inbox?conversation=<id>.
+  useEffect(() => {
+    const apply = () => {
+      const match = /[?&]conversation=([^&]+)/.exec(window.location.hash ?? '');
+      if (!match) return;
+      try {
+        const id = decodeURIComponent(match[1]);
+        if (id) inbox.selectConversation(id);
+      } catch { /* malformed hash — ignore */ }
+    };
+    apply();
+    window.addEventListener('hashchange', apply);
+    return () => window.removeEventListener('hashchange', apply);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inbox.selectConversation]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
   const toggleSelectId = useCallback((id: string) => {
@@ -280,13 +296,7 @@ export function InboxPage({ mode }: InboxPageProps) {
         </div>
       </div>
 
-      <CommandBar
-        conversations={inbox.conversations}
-        selectedId={selectedId}
-        team={inbox.team}
-        actions={commandActions}
-        enabled={!!token}
-      />
+      <CommandBar actions={commandActions} enabled={!!token} />
 
       <Notifications
         notifications={inbox.notifications}

@@ -868,3 +868,29 @@ describe('POST /bulk-status selected conversations', () => {
     expect(res.status).toBe(422);
   });
 });
+
+
+describe('GET /api/conversations/export', () => {
+  it('returns a CSV export scoped to the workspace with filters', async () => {
+    const app = express();
+    app.locals.pg = {
+      query: vi.fn(async () => ({
+        rows: [{
+          id: 'conv-1', subject: 'Hello, world', status: 'open', priority: 'normal',
+          channel_name: 'Email', channel_platform: 'email', customer_name: 'Jane',
+          customer_email: 'jane@example.com', customer_phone: '', assigned_to: 'Agent',
+          last_message_at: '2026-12-01T00:00:00Z', created_at: '2026-12-01T00:00:00Z',
+          updated_at: '2026-12-01T00:00:00Z',
+        }],
+      })),
+    };
+    const { conversationsRouter } = await import('./conversations');
+    app.use('/api/conversations', conversationsRouter);
+    const res = await request(app).get('/api/conversations/export?search=hello&status=open&channel_id=email');
+    expect(res.status).toBe(200);
+    expect(res.headers['content-type']).toContain('text/csv');
+    expect(res.headers['content-disposition']).toContain('conversations.csv');
+    expect(res.text).toContain('"Hello, world"');
+    expect(res.text).toContain('jane@example.com');
+  });
+});

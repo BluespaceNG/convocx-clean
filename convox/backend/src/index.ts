@@ -53,6 +53,9 @@ import { allpostEnabled, createMixpostQueryFn } from './services/allpost';
 import { createWebSocketServer } from './ws/server';
 import { requestIdMiddleware } from './middleware/requestId';
 import { oauthSettingsMiddleware } from './middleware/oauthSettings';
+import { auditMiddleware } from './services/auditLog';
+import { auditLogsRouter } from './routes/auditLogs';
+import { globalSearchRouter } from './routes/globalSearch';
 import { metricsMiddleware } from './middleware/metrics';
 import { generalLimiter } from './middleware/rateLimit';
 import { metricsRouter } from './routes/metrics';
@@ -105,6 +108,8 @@ app.use(
 app.use(express.urlencoded({ limit: config.maxBodySize, extended: true }));
 
 app.use(generalLimiter);
+// Successful mutating API calls are recorded in the workspace audit trail.
+app.use(auditMiddleware as unknown as RequestHandler);
 
 // Hydrate admin-managed OAuth credentials (platform_settings `oauth.*`) onto
 // config before any router can build an authorize URL or exchange a token —
@@ -149,6 +154,8 @@ app.use('/api/automations', automationsRouter);
 app.use('/api/push', pushRouter);
 app.use('/api/integrations', integrationsRouter);
 app.use('/api/channels', channelsRouter);
+app.use('/api/audit-logs', auditLogsRouter);
+app.use('/api/search', globalSearchRouter);
 app.use('/api/labels', labelsRouter);
 app.use('/api/webhooks', webhooksRouter);
 app.use('/api/widget', widgetRouter);
@@ -196,14 +203,14 @@ async function start(): Promise<void> {
     createWebSocketServer(httpServer, redis);
 
     // ── Email ingestion poller (Gmail OAuth + custom IMAP channels) ──────
-    // Nothing polled inbound mail before (frontend PRD FR-2.4 gap): the
-    // poller functions existed but no scheduler called them, so connected
-    // email channels never received mail. Poll every 60s, skipping overlaps.
+    // Poll on a fast configurable cadence (default 15s) and publish Redis
+    // events so inbound email replies surface live in the inbox. Skips
+    // overlapping ticks.
     let emailPollBusy = false;
-    const emailPollTimer = setInterval(() => {
+    const pollEmailAndPublish = () => {
       if (emailPollBusy) return;
       emailPollBusy = true;
-      void pollAllEmailChannels(pgPool)
+      void pollAllEmailChannels(pgPool, { publish: (ch: string, msg: string) => redis.publish(ch, msg) })
         .then((results) => {
           const withMail = results.filter((r) => r.newMessages > 0);
           if (withMail.length > 0) {
@@ -214,7 +221,8 @@ async function start(): Promise<void> {
         .finally(() => {
           emailPollBusy = false;
         });
-    }, 60_000);
+    };
+    const emailPollTimer = setInterval(pollEmailAndPublish, config.emailPollIntervalMs);
     emailPollTimer.unref?.();
 
     // ── Borrowed AllPost inbox bridge (M2 inbound, CON-921) ──────────────

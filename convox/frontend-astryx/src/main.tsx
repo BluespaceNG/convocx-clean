@@ -9,7 +9,7 @@
  *
  * LayerProvider hosts the toast viewport used by notifications.
  */
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import ReactDOM from 'react-dom/client';
 import { Theme, LayerProvider } from '@astryxdesign/core';
 import { convocx, CONVOX_DEFAULT_THEME_MODE, registerConvocxTheme } from './theme/convocx';
@@ -34,6 +34,18 @@ function ThemeRoot() {
   const toggleMode = () => {
     setMode((prev) => (prev === 'dark' ? 'light' : 'dark'));
   };
+
+  // Runtime workspace appearance (Workspace Settings → Appearance): the
+  // workspace can pick a default mode without rebuilding the bundle.
+  useEffect(() => {
+    const onAppearance = (ev: Event) => {
+      const appearance = (ev as CustomEvent<{ defaultMode?: unknown } | null>).detail;
+      const next = appearance?.defaultMode;
+      if (next === 'dark' || next === 'light') setMode(next);
+    };
+    window.addEventListener('ccx:workspace-appearance', onAppearance as EventListener);
+    return () => window.removeEventListener('ccx:workspace-appearance', onAppearance as EventListener);
+  }, []);
 
   return (
     <Theme theme={convocx} mode={mode}>

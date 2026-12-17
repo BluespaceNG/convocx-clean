@@ -28,6 +28,8 @@ import { usePageMeta } from './usePageMeta';
 import { visibleNavSections, isAdminRole, isSuperAdminRole, NAV_ICONS } from './navigation';
 import { pageFor } from './pages';
 import { ComposeConversationDialog } from './pages/ComposeConversation';
+import { GlobalSearch } from './GlobalSearch';
+import { applyWorkspaceAppearance, clearWorkspaceAppearance } from '../theme/appearance';
 import './shell.css';
 import './pages/pages.css';
 
@@ -427,10 +429,29 @@ function useImpersonation(): { email: string | null; exit: () => void } {
 }
 
 export function Shell({ mode, onToggleMode }: ShellProps) {
-  const { user } = useAuth();
+  const { user, token } = useAuth();
   const impersonation = useImpersonation();
   const [composeOpen, setComposeOpen] = useState(false);
   const [sharedBody, setSharedBody] = useState<string | null>(null);
+
+  // Runtime workspace appearance: load stored overrides after sign-in (and
+  // clear them on logout) so a workspace's theme applies without a rebuild.
+  useEffect(() => {
+    if (!token) {
+      clearWorkspaceAppearance();
+      return;
+    }
+    let cancelled = false;
+    api.workspaceSettings()
+      .then((settings) => {
+        if (cancelled) return;
+        const raw = (settings as { appearance?: unknown }).appearance;
+        const applied = applyWorkspaceAppearance(raw);
+        window.dispatchEvent(new CustomEvent('ccx:workspace-appearance', { detail: applied }));
+      })
+      .catch(() => { /* workspace theming is optional */ });
+    return () => { cancelled = true; };
+  }, [token]);
 
   // Web Share Target: /share-target.html redirects to #/inbox?shared=<text>.
   // Open the compose dialog prefilled with the shared text, then clean the hash.
@@ -462,7 +483,7 @@ export function Shell({ mode, onToggleMode }: ShellProps) {
   let route: ShellRoute = routeByName(routeName);
   // Route-level role gating (least privilege): admin-only pages fall back to
   // the inbox for non-admin roles, matching the nav menu gating.
-  const adminOnly = ['teams', 'channels', 'templates', 'canned', 'labels', 'knowledge', 'automations', 'csat', 'settings', 'billing', 'services', 'super', 'workspace', 'integrations'].includes(route.name);
+  const adminOnly = ['teams', 'channels', 'templates', 'canned', 'labels', 'knowledge', 'automations', 'csat', 'settings', 'billing', 'services', 'super', 'workspace', 'integrations', 'audit'].includes(route.name);
   const isAdmin = isAdminRole(user?.role);
   if (adminOnly && !isAdmin) {
     route = routeByName(DEFAULT_ROUTE);
@@ -523,6 +544,7 @@ export function Shell({ mode, onToggleMode }: ShellProps) {
           startContent={<span className="ccx-shell__page-title">{route.title}</span>}
           endContent={
             <>
+              <GlobalSearch />
               <ThemeToggle mode={mode} onToggleMode={onToggleMode} />
               <ProfileMenu />
             </>

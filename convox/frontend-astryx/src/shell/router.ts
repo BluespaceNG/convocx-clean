@@ -41,6 +41,7 @@ export const ROUTES: ShellRoute[] = [
   { name: 'super', path: '/super', title: 'Super Admin', description: 'Platform administration — user impersonation and super admin stages.' },
   { name: 'brandvoice', path: '/brandvoice', title: 'Brand Voice', description: 'Business identity, audience and tone — shapes AI reply suggestions.' },
   { name: 'webhooks', path: '/webhooks', title: 'Webhooks', description: 'Push conversation, campaign and channel events to your systems.' },
+  { name: 'audit', path: '/audit', title: 'Audit Log', description: 'Workspace security trail — who changed what, when, and from where.' },
 ];
 
 export function routeByName(name: string): ShellRoute {

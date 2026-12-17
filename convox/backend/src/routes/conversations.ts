@@ -21,6 +21,7 @@ import { decryptCredentials } from '../utils/crypto';
 import { describeIntegrationEvent } from '../services/integrationRecords';
 import type { Conversation } from '../models/conversations';
 import { validate } from '../validation';
+import { toCsv } from '../utils/csv';
 import { sendMessageSchema, updateConversationSchema } from '../validation/conversations';
 
 export const conversationsRouter: Router = Router();
@@ -120,6 +121,58 @@ conversationsRouter.get('/inboxes', async (req: AuthenticatedRequest, res: Respo
   } catch (err: any) {
     logger.error({ err }, 'Failed to list inboxes');
     res.status(500).json({ error: err.message || 'Failed to fetch inboxes' });
+  }
+});
+
+// GET /api/conversations/export — CSV export of conversations in this workspace.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+conversationsRouter.get('/export', async (req: AuthenticatedRequest, res: Response) => {
+  const pg = req.db ?? (req.app.locals.pg as Pool);
+  const accountId = req.auth!.accountId;
+  const workspaceId = req.auth!.workspaceId ?? null;
+  const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
+  const status = typeof req.query.status === 'string' && req.query.status.trim() ? req.query.status.trim().split(',').map((s) => s.trim()).filter(Boolean) : [];
+  const channelIds = typeof req.query.channel_id === 'string' && req.query.channel_id.trim() ? req.query.channel_id.trim().split(',').map((s) => s.trim()).filter(Boolean) : [];
+  const archived = req.query.archived === 'true' ? true : req.query.archived === 'false' ? false : undefined;
+  try {
+    const values: unknown[] = [accountId, workspaceId];
+    const conditions: string[] = ['c.account_id = $1', 'c.workspace_id IS NOT DISTINCT FROM $2::uuid'];
+    let i = 3;
+    if (search) { conditions.push(`(COALESCE(c.subject, '') ILIKE '%' || $${i} || '%' OR c.participant_data::text ILIKE '%' || $${i} || '%')`); values.push(search); i += 1; }
+    if (status.length) { conditions.push(`c.status = ANY($${i}::text[])`); values.push(status); i += 1; }
+    if (channelIds.length) { conditions.push(`ch.platform = ANY($${i}::text[])`); values.push(channelIds); i += 1; }
+    if (archived !== undefined) { conditions.push(`COALESCE(c.is_archived, false) = $${i}::boolean`); values.push(archived); i += 1; }
+    const { rows } = await pg.query<Record<string, unknown>>(
+      `SELECT c.id, c.subject, c.status, c.priority,
+              COALESCE(ch.name, '') AS channel_name, COALESCE(ch.platform, '') AS channel_platform,
+              COALESCE(c.participant_data->>'name', '') AS customer_name,
+              COALESCE(c.participant_data->>'email', '') AS customer_email,
+              COALESCE(c.participant_data->>'phone', '') AS customer_phone,
+              COALESCE(u.display_name, '') AS assigned_to,
+              c.last_message_at, c.created_at, c.updated_at
+       FROM conversations c
+       LEFT JOIN channels ch ON ch.id = c.channel_id
+       LEFT JOIN users u ON u.id = c.assigned_to
+       WHERE ${conditions.join(' AND ')}
+       ORDER BY c.last_message_at DESC NULLS LAST, c.created_at DESC
+       LIMIT 10000`,
+      values,
+    );
+    const csv = toCsv([
+      { key: 'id', label: 'id' }, { key: 'subject', label: 'subject' },
+      { key: 'status', label: 'status' }, { key: 'priority', label: 'priority' },
+      { key: 'channel_name', label: 'channel_name' }, { key: 'channel_platform', label: 'channel_platform' },
+      { key: 'customer_name', label: 'customer_name' }, { key: 'customer_email', label: 'customer_email' },
+      { key: 'customer_phone', label: 'customer_phone' }, { key: 'assigned_to', label: 'assigned_to' },
+      { key: 'last_message_at', label: 'last_message_at' }, { key: 'created_at', label: 'created_at' },
+      { key: 'updated_at', label: 'updated_at' },
+    ], rows);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="conversations.csv"');
+    res.send(csv);
+  } catch (err) {
+    logger.error({ err }, 'Failed to export conversations');
+    res.status(500).json({ error: 'Failed to export conversations' });
   }
 });
 

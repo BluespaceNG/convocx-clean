@@ -72,6 +72,7 @@ interface WidgetElements {
   attachLabel: HTMLElement;
   attachInput: HTMLInputElement;
   attachChips: HTMLElement;
+  soundPrompt: HTMLButtonElement;
 }
 
 interface RenderCtx {
@@ -103,6 +104,8 @@ interface RenderCtx {
   articles: WidgetArticle[] | null;
   view: 'main' | 'articles' | 'article' | 'email' | 'ended';
   audio: AudioContext | null;
+  audioUnlocked: boolean;
+  pendingTone: 'message' | 'reminder' | null;
   reminderAt: number;
   pollTimer: number | null;
 }
@@ -130,6 +133,10 @@ export function init(cfg: WidgetInitConfig): void {
   const container = document.createElement('div');
   container.className = 'ccx-root';
   container.innerHTML = `
+    <button class="ccx-sound-prompt ccx-hidden" type="button" aria-label="Enable reply sounds" data-testid="widget-sound-unlock">
+      <span aria-hidden="true">🔔</span>
+      <span>Enable reply sounds</span>
+    </button>
     <button class="ccx-launcher" type="button" aria-label="Open chat">
       <span class="ccx-logo">${CHAT_BUBBLE_SVG}</span>
       <span class="ccx-badge ccx-hidden">0</span>
@@ -198,6 +205,7 @@ export function init(cfg: WidgetInitConfig): void {
       attachLabel: container.querySelector('.ccx-attach') as HTMLElement,
       attachInput: container.querySelector('.ccx-attach input') as HTMLInputElement,
       attachChips: container.querySelector('.ccx-attach-chips') as HTMLElement,
+      soundPrompt: container.querySelector('.ccx-sound-prompt') as HTMLButtonElement,
     },
     messages: [],
     conversationId: null,
@@ -220,6 +228,8 @@ export function init(cfg: WidgetInitConfig): void {
     articles: null,
     view: 'main',
     audio: null,
+    audioUnlocked: false,
+    pendingTone: null,
     reminderAt: 0,
     pollTimer: null,
   };
@@ -344,6 +354,12 @@ function wire(ctx: RenderCtx): void {
     renderAttachChips(ctx);
   });
   ctx.el.launcher.addEventListener('click', () => toggle(ctx));
+  ctx.el.soundPrompt.addEventListener('click', () => {
+    // Explicit user gesture: browsers allow AudioContext.resume() here.
+    ctx.pendingTone = ctx.pendingTone ?? 'message';
+    primeAudio(ctx);
+    if (ctx.audio?.state === 'running') unlockWidgetAudio(ctx);
+  });
   ctx.el.close.addEventListener('click', () => close(ctx));
   ctx.el.send.addEventListener('click', () => void sendCurrent(ctx));
   ctx.el.input.addEventListener('keydown', (e) => {
@@ -738,6 +754,26 @@ async function sendCurrent(ctx: RenderCtx): Promise<void> {
 
 const WIDGET_REMINDER_MS = 3 * 60 * 1000;
 
+function showSoundPrompt(ctx: RenderCtx): void {
+  // Autoplay policy blocked the chime because this page has not received a
+  // user gesture yet (restored session / unfocused visitor): show a small
+  // visible unlock affordance next to the launcher. A single click/gesture
+  // anywhere on the page or on this pill unlocks audio and replays the chime.
+  try { ctx.el.soundPrompt.classList.remove('ccx-hidden'); } catch { /* element unavailable */ }
+}
+
+function hideSoundPrompt(ctx: RenderCtx): void {
+  try { ctx.el.soundPrompt.classList.add('ccx-hidden'); } catch { /* element unavailable */ }
+}
+
+function unlockWidgetAudio(ctx: RenderCtx): void {
+  ctx.audioUnlocked = true;
+  hideSoundPrompt(ctx);
+  const pending = ctx.pendingTone;
+  ctx.pendingTone = null;
+  if (pending) scheduleWidgetTone(ctx.audio, pending);
+}
+
 function primeAudio(ctx: RenderCtx): void {
   try {
     if (!ctx.audio) {
@@ -746,7 +782,16 @@ function primeAudio(ctx: RenderCtx): void {
       if (!AudioCtor) return;
       ctx.audio = new AudioCtor();
     }
-    if (ctx.audio.state === 'suspended') void ctx.audio.resume().catch(() => undefined);
+    const ac = ctx.audio;
+    if (ac.state === 'suspended') {
+      void Promise.resolve(ac.resume())
+        .then(() => {
+          if (ctx.audio?.state === 'running') unlockWidgetAudio(ctx);
+        })
+        .catch(() => undefined);
+    } else if (ac.state === 'running') {
+      unlockWidgetAudio(ctx);
+    }
   } catch { /* audio unavailable */ }
 }
 
@@ -762,44 +807,67 @@ function markWidgetSeen(ctx: RenderCtx): void {
   ctx.el.badge.textContent = '0';
 }
 
+function scheduleWidgetTone(ac: AudioContext | null, kind: 'message' | 'reminder'): void {
+  if (!ac) return;
+  try {
+    const now = ac.currentTime;
+    const notes = kind === 'reminder'
+      ? [
+          { freq: 523.25, at: 0, dur: 0.32, gain: 0.12 },
+          { freq: 392.0, at: 0.42, dur: 0.42, gain: 0.1 },
+        ]
+      : [
+          { freq: 880, at: 0, dur: 0.14, gain: 0.32 },
+          { freq: 1174.66, at: 0.13, dur: 0.18, gain: 0.28 },
+        ];
+    for (const note of notes) {
+      const osc = ac.createOscillator();
+      const gain = ac.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = note.freq;
+      gain.gain.setValueAtTime(0, now + note.at);
+      gain.gain.linearRampToValueAtTime(note.gain, now + note.at + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + note.at + note.dur);
+      osc.connect(gain);
+      gain.connect(ac.destination);
+      osc.start(now + note.at);
+      osc.stop(now + note.at + note.dur + 0.02);
+    }
+  } catch { /* audio blocked */ }
+}
+
 function playWidgetTone(ctx: RenderCtx, kind: 'message' | 'reminder'): void {
   try {
     if (!ctx.audio) primeAudio(ctx);
     const ac = ctx.audio;
-    if (!ac) return;
-    const schedule = () => {
-      try {
-        const now = ac.currentTime;
-        const notes = kind === 'reminder'
-          ? [
-              { freq: 523.25, at: 0, dur: 0.32, gain: 0.12 },
-              { freq: 392.0, at: 0.42, dur: 0.42, gain: 0.1 },
-            ]
-          : [
-              { freq: 880, at: 0, dur: 0.14, gain: 0.32 },
-              { freq: 1174.66, at: 0.13, dur: 0.18, gain: 0.28 },
-            ];
-        for (const note of notes) {
-          const osc = ac.createOscillator();
-          const gain = ac.createGain();
-          osc.type = 'sine';
-          osc.frequency.value = note.freq;
-          gain.gain.setValueAtTime(0, now + note.at);
-          gain.gain.linearRampToValueAtTime(note.gain, now + note.at + 0.015);
-          gain.gain.exponentialRampToValueAtTime(0.0001, now + note.at + note.dur);
-          osc.connect(gain);
-          gain.connect(ac.destination);
-          osc.start(now + note.at);
-          osc.stop(now + note.at + note.dur + 0.02);
-        }
-      } catch { /* audio blocked */ }
-    };
-    if (ac.state === 'suspended') {
-      void ac.resume().then(schedule).catch(() => undefined);
-    } else {
-      schedule();
+    if (!ac) {
+      ctx.pendingTone = kind;
+      showSoundPrompt(ctx);
+      return;
     }
-  } catch { /* audio blocked before user gesture — silent */ }
+    // Autoplay fallback: with no prior user gesture the context stays
+    // suspended. Remember the pending chime, surface the unlock prompt, and
+    // replay the tone as soon as a gesture unlocks audio.
+    if (ac.state === 'suspended') {
+      ctx.pendingTone = kind;
+      showSoundPrompt(ctx);
+      void Promise.resolve(ac.resume())
+        .then(() => {
+          if (ctx.audio?.state === 'running') unlockWidgetAudio(ctx);
+          else showSoundPrompt(ctx);
+        })
+        .catch(() => showSoundPrompt(ctx));
+      return;
+    }
+    if (ac.state === 'running') {
+      ctx.audioUnlocked = true;
+      hideSoundPrompt(ctx);
+    }
+    scheduleWidgetTone(ac, kind);
+  } catch {
+    ctx.pendingTone = kind;
+    showSoundPrompt(ctx);
+  }
 }
 
 function maybeWidgetReminder(ctx: RenderCtx): void {
