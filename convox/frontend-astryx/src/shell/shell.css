@@ -671,9 +671,28 @@
   .ccx-mobile-tabs__create:active {
     transform: scale(0.94);
   }
-  .ccx-page {
-    padding-bottom: calc(92px + env(safe-area-inset-bottom));
+  .ccx-page,
+  .ccx-contacts.ccx-page,
+  .ccx-services.ccx-page {
+    padding: 16px 14px calc(92px + env(safe-area-inset-bottom));
+    max-width: none;
   }
+  .ccx-page__header,
+  .ccx-page__head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+  .ccx-page__title-wrap { flex: 0 0 auto; width: 100%; min-width: 0; }
+  .ccx-page__actions { width: 100%; gap: 8px; }
+  .ccx-page__title {
+    font-family: var(--font-family-heading);
+    font-size: 22px;
+    line-height: 28px;
+    letter-spacing: -0.02em;
+  }
+  .ccx-page__desc { font-size: 13px; line-height: 1.45; margin-top: 3px; }
 }
 
 @media (max-width: 380px) {
