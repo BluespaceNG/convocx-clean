@@ -15,6 +15,7 @@ import { platformLabel } from '../../inbox/platformLabels';
 import { describeIntegrationRecord, formatRecordAmount } from '../../inbox/integrationRecords';
 import { parseContactsCsv, CONTACTS_CSV_TEMPLATE } from '../../inbox/csv';
 import { formatLocation } from '../../inbox/location';
+import { uiIcon } from '../../brand/uiIcons';
 import { PageHeader, DialogActions } from '../ui';
 import './pages.css';
 
@@ -42,6 +43,48 @@ type DupGroup = { matchOn: string; value: string; contacts: Array<{ id: string; 
 export interface ContactsPageProps {
   mode?: 'dark' | 'light';
   onToggleMode?: () => void;
+}
+
+const SOCIAL_FIELDS: Array<{ key: keyof NonNullable<UnifiedContact['social']>; label: string }> = [
+  { key: 'website', label: 'Website' },
+  { key: 'instagram', label: 'Instagram' },
+  { key: 'facebook', label: 'Facebook' },
+  { key: 'twitter', label: 'X / Twitter' },
+  { key: 'linkedin', label: 'LinkedIn' },
+  { key: 'github', label: 'GitHub' },
+];
+
+function socialHref(key: keyof NonNullable<UnifiedContact['social']>, raw: string): string {
+  const value = raw.trim();
+  if (/^https?:\/\//i.test(value)) return value;
+  if (key === 'instagram' && value.startsWith('@')) return `https://instagram.com/${value.slice(1)}`;
+  return `https://${value.replace(/^\/+/, '')}`;
+}
+
+function PreviewCard({
+  title, count, action, description, testId, children, className,
+}: {
+  title: string;
+  count?: number | null;
+  action?: React.ReactNode;
+  description?: React.ReactNode;
+  testId?: string;
+  children: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <section className={`ccx-contact-preview__card${className ? ` ${className}` : ''}`} data-testid={testId}>
+      <div className="ccx-contact-preview__card-head">
+        <div className="ccx-contact-preview__card-title-row">
+          <h4 className="ccx-contact-preview__card-title">{title}</h4>
+          {count != null && <span className="ccx-contact-preview__count">{count}</span>}
+        </div>
+        {action && <div className="ccx-contact-preview__card-action">{action}</div>}
+      </div>
+      {description && <p className="ccx-contact-preview__card-desc">{description}</p>}
+      <div className="ccx-contact-preview__card-body">{children}</div>
+    </section>
+  );
 }
 
 export function ContactsPage(_props: ContactsPageProps) {
@@ -611,132 +654,281 @@ export function ContactsPage(_props: ContactsPageProps) {
         {detailLoading ? (
           <div className="ccx-channels__state">Loading contact…</div>
         ) : detail ? (
-          <>
-            <div className="ccx-contacts__detail-head">
-              <span className="ccx-contacts__avatar ccx-contacts__avatar--lg" aria-hidden="true">
-                {(detail.name || '?').charAt(0).toUpperCase()}
-              </span>
-              <div>
-                <h3 className="ccx-contacts__detail-name">{detail.name}</h3>
-                <div className="ccx-contacts__detail-sub">
-                  {(detail.title || detail.company) && <span>{[detail.title, detail.company].filter(Boolean).join(' · ')}</span>}
-                  {detail.company && <span className={`ccx-companies__role ccx-companies__role--${detail.company_role === 'staff' ? 'staff' : 'customer'}`}>{detail.company_role === 'staff' ? 'Staff' : 'Customer'}</span>}
-                  {detail.email && <span>{detail.email}</span>}
-                  {detail.phone && <span>{detail.phone}</span>}
-                  {detail.location && <span>{formatLocation(detail.location)}</span>}
+          <div className="ccx-contact-preview" data-testid="contact-preview">
+            <header className="ccx-contact-preview__hero" data-testid="contact-preview-hero">
+              <div className="ccx-contact-preview__hero-main">
+                <div className="ccx-contact-preview__identity">
+                  {detail.avatar_url ? (
+                    <img className="ccx-contact-preview__avatar ccx-contact-preview__avatar--img" src={detail.avatar_url} alt="" />
+                  ) : (
+                    <span className="ccx-contact-preview__avatar" aria-hidden="true">
+                      {(detail.name || '?').charAt(0).toUpperCase()}
+                    </span>
+                  )}
+                  <div className="ccx-contact-preview__identity-text">
+                    <div className="ccx-contact-preview__eyebrow">
+                      <span>Contact</span>
+                      <span className={`ccx-companies__role ccx-companies__role--${detail.company_role === 'staff' ? 'staff' : 'customer'}`}>
+                        {detail.company_role === 'staff' ? 'Staff' : 'Customer'}
+                      </span>
+                    </div>
+                    <h2 className="ccx-contact-preview__name">{detail.name}</h2>
+                    <p className={`ccx-contact-preview__headline${detail.title || detail.company ? '' : ' is-muted'}`}>
+                      {detail.title || detail.company
+                        ? [detail.title, detail.company].filter(Boolean).join(' · ')
+                        : 'No job title or company yet'}
+                    </p>
+                    <div className="ccx-contact-preview__quick">
+                      <span className="ccx-contact-preview__quick-chip">
+                        <strong>{detail.identities.length}</strong> channel{detail.identities.length === 1 ? '' : 's'}
+                      </span>
+                      <span className="ccx-contact-preview__quick-chip">
+                        <strong>{detail.conversations.length}</strong> conversation{detail.conversations.length === 1 ? '' : 's'}
+                      </span>
+                      <span className="ccx-contact-preview__quick-chip">
+                        <strong>{detail.notes.length}</strong> note{detail.notes.length === 1 ? '' : 's'}
+                      </span>
+                      {detail.created_at && (
+                        <span className="ccx-contact-preview__quick-chip ccx-contact-preview__quick-chip--muted">
+                          Added {new Date(detail.created_at).toLocaleDateString()}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+                <div className="ccx-contacts__detail-actions ccx-contact-preview__actions">
+                  <Button label="Edit" variant="ghost" size="sm" icon={uiIcon('edit', 14)} onClick={() => {
+                    setFName(detail.name ?? ''); setFEmail(detail.email ?? ''); setFPhone(detail.phone ?? '');
+                    setFTitle(detail.title ?? ''); setFCompany(detail.company ?? ''); setFLocation(detail.location ?? '');
+                    setFCompanyRole(detail.company_role === 'staff' ? 'staff' : 'customer');
+                    setEditOpen(true);
+                  }} data-testid="contacts-edit" />
+                  <Button label="Merge into…" variant="ghost" size="sm" icon={uiIcon('merge', 14)} onClick={() => { setMergeQuery(''); setMergeResults([]); setMergeOpen(true); }} data-testid="contacts-merge" />
+                  <Button label="Delete" variant="ghost" size="sm" icon={uiIcon('trash', 14)} onClick={() => setDeleteOpen(true)} data-testid="contacts-delete" />
                 </div>
               </div>
-            </div>
+            </header>
 
-            <div className="ccx-contacts__detail-actions">
-              <Button label="Edit" variant="ghost" size="sm" onClick={() => {
-                setFName(detail.name ?? ''); setFEmail(detail.email ?? ''); setFPhone(detail.phone ?? '');
-                setFTitle(detail.title ?? ''); setFCompany(detail.company ?? ''); setFLocation(detail.location ?? '');
-                setFCompanyRole(detail.company_role === 'staff' ? 'staff' : 'customer');
-                setEditOpen(true);
-              }} data-testid="contacts-edit" />
-              <Button label="Merge into…" variant="ghost" size="sm" onClick={() => { setMergeQuery(''); setMergeResults([]); setMergeOpen(true); }} data-testid="contacts-merge" />
-              <Button label="Delete" variant="ghost" size="sm" onClick={() => setDeleteOpen(true)} data-testid="contacts-delete" />
-            </div>
-
-            <div className="ccx-services__card">
-              <h4 className="ccx-services__card-title">Channels ({detail.identities.length})</h4>
-              <div className="ccx-contacts__channels">
-                {detail.identities.length === 0 && <div className="ccx-contacts__empty">No linked channels yet.</div>}
-                {detail.identities.map((idn, i) => (
-                  <span className="ccx-contacts__channel-chip" key={`${idn.channel_id}-${idn.source_id}-${i}`}>
-                    <span className="ccx-contacts__channel-dot" style={{ color: platformIcon(idn.channel_platform ?? idn.provider).color }}>
-                      {platformIcon(idn.channel_platform ?? idn.provider).icon}
-                    </span>
-                    {platformLabel(idn.channel_platform ?? idn.provider)}{idn.handle ? ` · @${idn.handle}` : ''}
-                  </span>
-                ))}
-              </div>
-            </div>
-
-            <div className="ccx-contacts__history" data-testid="contacts-app-records">
-              <div className="ccx-contacts__app-head">
-                <h4 className="ccx-services__card-title">Connected app records</h4>
-                <Button label="Refresh" variant="ghost" size="sm" onClick={() => void loadContactApps(detail.id)} data-testid="contacts-app-refresh" />
-              </div>
-              <p className="ccx-channels__cred-desc">
-                Orders, line-item products and payments from connected apps (WooCommerce, Shopify, Paystack, Flutterwave,
-                Monnify, Bachs, Paddle, Stripe …) matched to this person by email or phone — the same records shown in
-                the conversation Business context panel.
-              </p>
-              {appLoading ? (
-                <div className="ccx-contacts__empty">Loading app records…</div>
-              ) : appEvents.length === 0 ? (
-                <div className="ccx-contacts__empty" data-testid="contacts-app-empty">No connected-app records linked to this contact yet.</div>
-              ) : (
-                appEvents.map((ev) => {
-                  const rec = describeIntegrationRecord(ev);
-                  const amount = formatRecordAmount(rec);
+            <PreviewCard title="Contact details" testId="contact-details-card">
+              <div className="ccx-contact-preview__facts">
+                <div className="ccx-contact-fact">
+                  <span className="ccx-contact-fact__icon" aria-hidden="true">{uiIcon('mail', 16)}</span>
+                  <div className="ccx-contact-fact__body">
+                    <span className="ccx-contact-fact__label">Email</span>
+                    {detail.email ? (
+                      <a className="ccx-contact-fact__value ccx-contact-fact__link" href={`mailto:${detail.email}`}>{detail.email}</a>
+                    ) : (
+                      <span className="ccx-contact-fact__value ccx-contact-fact__value--muted">Not provided</span>
+                    )}
+                  </div>
+                </div>
+                <div className="ccx-contact-fact">
+                  <span className="ccx-contact-fact__icon" aria-hidden="true">{uiIcon('phone', 16)}</span>
+                  <div className="ccx-contact-fact__body">
+                    <span className="ccx-contact-fact__label">Phone</span>
+                    {detail.phone ? (
+                      <a className="ccx-contact-fact__value ccx-contact-fact__link" href={`tel:${detail.phone}`}>{detail.phone}</a>
+                    ) : (
+                      <span className="ccx-contact-fact__value ccx-contact-fact__value--muted">Not provided</span>
+                    )}
+                  </div>
+                </div>
+                <div className="ccx-contact-fact">
+                  <span className="ccx-contact-fact__icon" aria-hidden="true">{uiIcon('building', 16)}</span>
+                  <div className="ccx-contact-fact__body">
+                    <span className="ccx-contact-fact__label">Company</span>
+                    {detail.company ? (
+                      <span className="ccx-contact-fact__value ccx-contact-fact__value--inline">
+                        {detail.company}
+                        <span className={`ccx-companies__role ccx-companies__role--${detail.company_role === 'staff' ? 'staff' : 'customer'}`}>
+                          {detail.company_role === 'staff' ? 'Staff' : 'Customer'}
+                        </span>
+                      </span>
+                    ) : (
+                      <span className="ccx-contact-fact__value ccx-contact-fact__value--muted">Not linked</span>
+                    )}
+                  </div>
+                </div>
+                <div className="ccx-contact-fact">
+                  <span className="ccx-contact-fact__icon" aria-hidden="true">{uiIcon('location', 16)}</span>
+                  <div className="ccx-contact-fact__body">
+                    <span className="ccx-contact-fact__label">Location</span>
+                    {detail.location ? (
+                      <span className="ccx-contact-fact__value">{formatLocation(detail.location)}</span>
+                    ) : (
+                      <span className="ccx-contact-fact__value ccx-contact-fact__value--muted">Not provided</span>
+                    )}
+                  </div>
+                </div>
+                {detail.title && (
+                  <div className="ccx-contact-fact">
+                    <span className="ccx-contact-fact__icon" aria-hidden="true">{uiIcon('building', 16)}</span>
+                    <div className="ccx-contact-fact__body">
+                      <span className="ccx-contact-fact__label">Job title</span>
+                      <span className="ccx-contact-fact__value">{detail.title}</span>
+                    </div>
+                  </div>
+                )}
+                {(() => {
+                  const links = SOCIAL_FIELDS
+                    .map(({ key, label }) => ({ key, label, value: (detail.social?.[key] ?? '').trim() }))
+                    .filter((item) => item.value);
+                  if (links.length === 0) return null;
                   return (
-                    <div key={ev.id} className="ccx-app-record" data-testid="contacts-app-record">
-                      <div className="ccx-app-record__head">
-                        <AppLogo id={rec.provider} size={26} label={rec.provider} />
-                        <div className="ccx-app-record__titles">
-                          <div className="ccx-app-record__title">{rec.title}</div>
-                          <div className="ccx-app-record__meta">
-                            {amount && <span className="ccx-app-record__amount">{amount}</span>}
-                            {rec.status && <span className={`ccx-app-record__status${/fail|cancel|expire|refund|declin/i.test(rec.status) ? ' is-bad' : /success|paid|complete|settle|deliver/i.test(rec.status) ? ' is-good' : ''}`}>{rec.status}</span>}
-                            {rec.reference && <span>#{rec.reference}</span>}
-                          </div>
+                    <div className="ccx-contact-fact ccx-contact-fact--wide">
+                      <span className="ccx-contact-fact__icon" aria-hidden="true">{uiIcon('link', 16)}</span>
+                      <div className="ccx-contact-fact__body">
+                        <span className="ccx-contact-fact__label">Social &amp; web</span>
+                        <div className="ccx-contact-preview__social-list">
+                          {links.map(({ key, label, value }) => (
+                            <a
+                              key={key}
+                              className="ccx-contact-preview__social-link"
+                              href={socialHref(key, value)}
+                              target="_blank"
+                              rel="noreferrer"
+                              data-testid={`contact-social-${key}`}
+                            >
+                              <span>{label}</span>
+                              {uiIcon('external', 12)}
+                            </a>
+                          ))}
                         </div>
                       </div>
-                      {rec.detail && <div className="ccx-app-record__detail">{rec.detail}</div>}
-                      {rec.items.length > 0 && (
-                        <ul className="ccx-app-record__items">
-                          {rec.items.map((item, i) => (
-                            <li key={i}>
-                              <span>{item.name}</span>
-                              {(item.quantity ?? 1) > 1 && <span className="ccx-app-record__qty">×{item.quantity}</span>}
-                              {item.price && <span className="ccx-app-record__qty">{item.price}</span>}
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                      <div className="ccx-channels__cred-desc">{new Date(ev.created_at).toLocaleString()}</div>
                     </div>
                   );
-                })
-              )}
-            </div>
-
-            <div className="ccx-contacts__history">
-              <h4 className="ccx-services__card-title">Conversations</h4>
-              {detail.conversations.length === 0 && <div className="ccx-contacts__empty">No conversations yet.</div>}
-              {detail.conversations.map((c) => (
-                <button
-                  key={c.id}
-                  type="button"
-                  className="ccx-contacts__conv"
-                  onClick={() => openThread(c.id)}
-                  data-testid={`contacts-conv-${c.id}`}
-                >
-                  <span className="ccx-contacts__conv-subject">{c.subject || '(no subject)'}</span>
-                  <span className="ccx-contacts__conv-meta">
-                    {platformLabel(c.channel_platform || c.channel_name || '')} · {c.status} · {c.last_message_at ? new Date(c.last_message_at).toLocaleDateString() : '—'}
-                  </span>
-                </button>
-              ))}
-            </div>
-
-            <div className="ccx-contacts__history">
-              <h4 className="ccx-services__card-title">Notes</h4>
-              <div className="ccx-contact__note-form">
-                <TextArea label="" value={noteBody} onChange={setNoteBody} placeholder="Internal note — never sent" rows={3} data-testid="contacts-note-input" />
-                <Button label="Add note" variant="primary" size="sm" isDisabled={!noteBody.trim()} onClick={() => void addNote()} data-testid="contacts-note-add" />
+                })()}
               </div>
-              {detail.notes.map((n) => (
-                <div className="ccx-contact__note" key={n.id}>
-                  <div className="ccx-contact__note-body">{n.body}</div>
-                  <div className="ccx-contact__note-meta">{new Date(n.created_at).toLocaleString()}</div>
+            </PreviewCard>
+
+            <PreviewCard title="Channels" count={detail.identities.length} testId="contact-channels-card">
+              {detail.identities.length === 0 ? (
+                <div className="ccx-contact-preview__empty">No linked channels yet. Channels link automatically when this person messages you.</div>
+              ) : (
+                <div className="ccx-contact-preview__channel-grid">
+                  {detail.identities.map((idn, i) => {
+                    const icon = platformIcon(idn.channel_platform ?? idn.provider);
+                    const platform = platformLabel(idn.channel_platform ?? idn.provider);
+                    return (
+                      <div className="ccx-contact-preview__channel" key={`${idn.channel_id}-${idn.source_id}-${i}`}>
+                        <span className="ccx-contact-preview__channel-icon" style={{ color: icon.color }}>{icon.icon}</span>
+                        <div className="ccx-contact-preview__channel-body">
+                          <span className="ccx-contact-preview__channel-name">{platform}</span>
+                          <span className="ccx-contact-preview__channel-meta">
+                            {idn.handle ? `@${idn.handle.replace(/^@/, '')}` : idn.source_id}
+                            {idn.channel_name ? ` · ${idn.channel_name}` : ''}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
-              ))}
-            </div>
-          </>
+              )}
+            </PreviewCard>
+
+            <PreviewCard
+              title="Connected app records"
+              count={appEvents.length}
+              testId="contacts-app-records"
+              description="Orders, line-item products and payments from connected apps (WooCommerce, Shopify, Paystack, Flutterwave, Monnify, Bachs, Paddle, Stripe …) matched to this person by email or phone — the same records shown in the conversation Business context panel."
+              action={<Button label={appLoading ? 'Refreshing…' : 'Refresh'} variant="ghost" size="sm" isDisabled={appLoading} onClick={() => void loadContactApps(detail.id)} data-testid="contacts-app-refresh" />}
+            >
+              {appLoading ? (
+                <div className="ccx-contact-preview__empty">Loading app records…</div>
+              ) : appEvents.length === 0 ? (
+                <div className="ccx-contact-preview__empty" data-testid="contacts-app-empty">No connected-app records linked to this contact yet.</div>
+              ) : (
+                <div className="ccx-contact-preview__stack">
+                  {appEvents.map((ev) => {
+                    const rec = describeIntegrationRecord(ev);
+                    const amount = formatRecordAmount(rec);
+                    return (
+                      <div key={ev.id} className="ccx-app-record" data-testid="contacts-app-record">
+                        <div className="ccx-app-record__head">
+                          <AppLogo id={rec.provider} size={26} label={rec.provider} />
+                          <div className="ccx-app-record__titles">
+                            <div className="ccx-app-record__title">{rec.title}</div>
+                            <div className="ccx-app-record__meta">
+                              {amount && <span className="ccx-app-record__amount">{amount}</span>}
+                              {rec.status && <span className={`ccx-app-record__status${/fail|cancel|expire|refund|declin/i.test(rec.status) ? ' is-bad' : /success|paid|complete|settle|deliver/i.test(rec.status) ? ' is-good' : ''}`}>{rec.status}</span>}
+                              {rec.reference && <span>#{rec.reference}</span>}
+                            </div>
+                          </div>
+                        </div>
+                        {rec.detail && <div className="ccx-app-record__detail">{rec.detail}</div>}
+                        {rec.items.length > 0 && (
+                          <ul className="ccx-app-record__items">
+                            {rec.items.map((item, i) => (
+                              <li key={i}>
+                                <span>{item.name}</span>
+                                {(item.quantity ?? 1) > 1 && <span className="ccx-app-record__qty">×{item.quantity}</span>}
+                                {item.price && <span className="ccx-app-record__qty">{item.price}</span>}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                        <div className="ccx-contact-preview__record-time">{new Date(ev.created_at).toLocaleString()}</div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </PreviewCard>
+
+            <PreviewCard title="Conversations" count={detail.conversations.length} testId="contact-conversations-card">
+              {detail.conversations.length === 0 ? (
+                <div className="ccx-contact-preview__empty">No conversations yet. Threads appear here as this person gets in touch.</div>
+              ) : (
+                <div className="ccx-contact-preview__stack">
+                  {detail.conversations.map((c) => {
+                    const platform = platformLabel(c.channel_platform || c.channel_name || '');
+                    const icon = platformIcon(c.channel_platform || c.channel_name || '');
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        className="ccx-contact-preview__conversation"
+                        onClick={() => openThread(c.id)}
+                        data-testid={`contacts-conv-${c.id}`}
+                      >
+                        <span className="ccx-contact-preview__conversation-icon" style={{ color: icon.color }} aria-hidden="true">{icon.icon}</span>
+                        <span className="ccx-contact-preview__conversation-body">
+                          <span className="ccx-contact-preview__conversation-subject">{c.subject || '(no subject)'}</span>
+                          <span className="ccx-contact-preview__conversation-meta">
+                            {platform} · {c.last_message_at ? new Date(c.last_message_at).toLocaleDateString() : '—'}
+                          </span>
+                        </span>
+                        <span className={`ccx-contact-preview__status ccx-contact-preview__status--${c.status}`}>{c.status}</span>
+                        <span className="ccx-contact-preview__conversation-open" aria-hidden="true">›</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </PreviewCard>
+
+            <PreviewCard title="Notes" count={detail.notes.length} testId="contact-notes-card">
+              <div className="ccx-contact-preview__note-composer">
+                <TextArea label="" value={noteBody} onChange={setNoteBody} placeholder="Write an internal note — only your team can see it" rows={3} data-testid="contacts-note-input" />
+                <div className="ccx-contact-preview__note-composer-foot">
+                  <span className="ccx-contact-preview__note-hint">Internal note — never sent to the customer</span>
+                  <Button label="Add note" variant="primary" size="sm" isDisabled={!noteBody.trim()} onClick={() => void addNote()} data-testid="contacts-note-add" />
+                </div>
+              </div>
+              {detail.notes.length === 0 ? (
+                <div className="ccx-contact-preview__empty">No notes yet — add the first internal note above.</div>
+              ) : (
+                <div className="ccx-contact-preview__notes">
+                  {detail.notes.map((n) => (
+                    <div className="ccx-contact-preview__note" key={n.id}>
+                      <div className="ccx-contact-preview__note-body">{n.body}</div>
+                      <div className="ccx-contact-preview__note-meta">{new Date(n.created_at).toLocaleString()}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </PreviewCard>
+          </div>
         ) : (
           <div className="ccx-contacts__detail-empty" data-testid="contacts-detail-empty">
             Select a contact from the list.
