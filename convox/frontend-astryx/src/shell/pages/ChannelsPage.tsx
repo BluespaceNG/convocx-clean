@@ -23,6 +23,7 @@ import {
 } from '@astryxdesign/core';
 import { api } from '../../inbox/api';
 import type { Channel, ChannelPlatform } from '../../inbox/types';
+import { isAllPostBundleHost } from '../../brand/hostMode';
 
 /** Backend OAuth mapping for one-click connect (AllPost-style). Keys are
  *  *display-tile* ids — tiles are split by connect method, not vendor:
@@ -173,6 +174,7 @@ export interface ChannelsPageProps {
 
 export function ChannelsPage(_props: ChannelsPageProps) {
   const toast = useToast();
+  const bundleHost = isAllPostBundleHost();
   const [channels, setChannels] = useState<Channel[]>([]);
   const [platforms, setPlatforms] = useState<ChannelPlatform[]>([]);
   const [loading, setLoading] = useState(true);
@@ -302,7 +304,7 @@ export function ChannelsPage(_props: ChannelsPageProps) {
 
   useEffect(() => {
     void load();
-    void loadBorrowed();
+    if (bundleHost) void loadBorrowed();
     // OAuth return state: providers redirect back to #/channels?meta|email=…
     // (hash router tolerates the query). Surface it once, then clean the URL.
     const m = window.location.hash.match(/[#&?](meta|email)=([^&]*)/);
@@ -321,11 +323,11 @@ export function ChannelsPage(_props: ChannelsPageProps) {
       const cleanHash = window.location.hash.split('?')[0];
       window.history.replaceState(null, '', window.location.pathname + window.location.search + cleanHash);
       void load();
-      void loadBorrowed();
+      if (bundleHost) void loadBorrowed();
       return;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [load, loadBorrowed]);
+  }, [load, loadBorrowed, bundleHost]);
 
   const groupOf = (c: Channel): string => (c.platformMetadata?.group as string | undefined) ?? '';
   const visible = useMemo(() => {
@@ -987,7 +989,7 @@ export function ChannelsPage(_props: ChannelsPageProps) {
 
       {loading ? (
         <div className="ccx-channels__state" data-testid="channels-loading">Loading accounts…</div>
-      ) : visible.length === 0 && borrowed.status !== 'ready' ? (
+      ) : visible.length === 0 && (!bundleHost || borrowed.status !== 'ready') ? (
         <div className="ccx-channels__state" data-testid="channels-empty">
           No accounts connected yet — connect your first channel.
         </div>
@@ -1090,7 +1092,8 @@ export function ChannelsPage(_props: ChannelsPageProps) {
         </div>
       )}
 
-      {/* B-2 borrow: Connected via AllPost — one click, no re-auth. */}
+      {/* B-2 borrow: Connected via AllPost — bundle host only. */}
+      {bundleHost && (
       <div className="ccx-borrow" data-testid="borrow-section">
         <div className="ccx-borrow__head">
           <h2 className="ccx-borrow__title">Connected via AllPost</h2>
@@ -1184,6 +1187,7 @@ export function ChannelsPage(_props: ChannelsPageProps) {
           </div>
         )}
       </div>
+      )}
 
       {/* Connect flow (AllPost AddAccount modal parity): one modal lists
           only configured providers; unconfigured backends collapse into a

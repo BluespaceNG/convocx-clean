@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { Theme } from '@astryxdesign/core';
 import { convocx } from '../theme/convocx';
 import { ContactPanel } from './ContactPanel';
@@ -25,6 +25,7 @@ function Harness({ children }: { children: React.ReactNode }) {
 function conversationPayload(overrides: {
   social?: Record<string, string>;
   identities?: Array<Record<string, unknown>>;
+  conversations?: Array<Record<string, unknown>>;
 }) {
   return {
     contact: {
@@ -39,7 +40,7 @@ function conversationPayload(overrides: {
       additional_attributes: { social: overrides.social ?? {}, location: 'Lagos, Lagos, Nigeria', geo: { countryCode: 'NG' } },
     },
     identities: overrides.identities ?? [],
-    conversations: [],
+    conversations: overrides.conversations ?? [],
     notes: [],
   };
 }
@@ -85,5 +86,24 @@ describe('ContactPanel social profile links', () => {
     // Geo labels with repeated city/region segments are deduped.
     expect(screen.getByText(/Lagos, Nigeria/)).toBeTruthy();
     expect(screen.queryByText(/Lagos, Lagos/)).toBeNull();
+  });
+
+  it('opens conversation history by default, marks the current conversation and navigates to another', async () => {
+    const onGoConversation = vi.fn();
+    mockContactForConversation.mockResolvedValue(conversationPayload({
+      conversations: [
+        { id: 'conv-1', subject: 'Return request — order #A-1048', channel_name: 'Support WhatsApp', channel_platform: 'whatsapp', last_message_at: '2026-12-17T10:00:00Z', status: 'open' },
+        { id: 'conv-2', subject: 'Bulk delivery quote', channel_name: 'Web chat', channel_platform: 'website', last_message_at: '2026-12-16T10:00:00Z', status: 'pending' },
+      ],
+    }));
+    render(<Harness><ContactPanel conversationId="conv-1" onGoConversation={onGoConversation} /></Harness>);
+    const current = await screen.findByTestId('contact-convo-conv-1');
+    expect(current.getAttribute('aria-current')).toBe('true');
+    expect(current.textContent).toContain('Current');
+    expect(current.textContent).toContain('Return request');
+    expect(screen.getByTestId('contact-history-toggle').getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByTestId('contact-convo-conv-2').textContent).toContain('Bulk delivery quote');
+    fireEvent.click(screen.getByTestId('contact-convo-conv-2'));
+    expect(onGoConversation).toHaveBeenCalledWith('conv-2');
   });
 });

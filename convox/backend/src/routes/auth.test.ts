@@ -12,9 +12,20 @@ vi.mock('../middleware/rateLimit', () => ({
 
 vi.mock('../config', () => ({
   config: {
+    frontendUrl: 'https://app.convocx.com',
     jwt: {
       secret: 'test-jwt-secret',
       expiresIn: '7d',
+    },
+    allpost: {
+      enabled: false,
+      issuer: 'https://app.allpost.co/in',
+      clientId: '',
+      clientSecret: '',
+      redirectUri: '',
+      jwtPublicKey: '',
+      allowedHosts: ['inbox.allpost.co'],
+      bundleHosts: ['inbox.allpost.co'],
     },
   },
 }));
@@ -514,6 +525,25 @@ describe('SSO stubs', () => {
   it('rejects an unsupported provider', async () => {
     const res = await request(app).get('/api/auth/sso/slack/start');
     expect(res.status).toBe(400);
+  });
+
+  it('refuses AllPost SSO on standalone ConvoCX hosts (app.convocx.com / staging)', async () => {
+    for (const host of ['app.convocx.com', 'staging.convocx.com']) {
+      const start = await request(app).get('/api/auth/sso/allpost/start').set('Host', host);
+      expect(start.status).toBe(200);
+      expect(start.body.configured).toBe(false);
+      expect(start.body.message).toMatch(/only available in the AllPost bundle/i);
+      const cb = await request(app).get('/api/auth/sso/allpost/callback').set('Host', host);
+      expect(cb.status).toBe(400);
+      expect(cb.body.error).toMatch(/only available in the AllPost bundle/i);
+    }
+  });
+
+  it('allows the AllPost SSO start route to proceed on the inbox.allpost.co bundle host', async () => {
+    const res = await request(app).get('/api/auth/sso/allpost/start').set('Host', 'inbox.allpost.co');
+    expect(res.status).toBe(200);
+    expect(res.body.provider).toBe('allpost');
+    expect(res.body.message).toMatch(/not configured/i);
   });
 
   it('returns 400 when callback has no code', async () => {

@@ -96,14 +96,18 @@ export async function findLinkedMixpostWorkspace(
   }
 }
 
-/** Effective tier for an account: local comp wins, then Mixpost plan. */
+/** Effective tier for an account: local comp wins, then Mixpost plan.
+ *  Pass `{ bundle: false }` on standalone ConvoCX hosts so linked Mixpost
+ *  plans never override the workspace's own local billing tier. */
 export async function resolveEffectiveTier(
   pg: { query: (sql: string, params: unknown[]) => Promise<{ rows: Array<Record<string, unknown>> }> },
   accountId: string,
   localTier: string,
+  opts?: { bundle?: boolean },
 ): Promise<EffectiveTier> {
   const fallback = (['starter', 'growth', 'business', 'unlimited'].includes(localTier) ? localTier : 'starter') as EffectiveTier;
   if (fallback === 'unlimited') return 'unlimited';
+  if (opts?.bundle === false) return fallback;
   const cached = tierCache.get(accountId);
   if (cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.tier;
   try {

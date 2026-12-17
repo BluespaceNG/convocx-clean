@@ -659,6 +659,17 @@ export function ConversationThread({ conversation, messages, loading, sending, o
               {(conversation.unread_count ?? 0) > 0 && <span className="ccx-thread__chip ccx-thread__chip--unread">{conversation.unread_count} unread</span>}
             </div>
           </div>
+          {onToggleDetails && (
+            <Button
+              label="Profile"
+              variant="ghost"
+              size="sm"
+              icon={uiIcon('user', 17)}
+              onClick={onToggleDetails}
+              className="ccx-thread__profile-btn"
+              data-testid="thread-profile-toggle"
+            />
+          )}
         </div>
         <div className="ccx-thread__toolbar" data-testid="thread-toolbar">
           <Button
@@ -711,18 +722,6 @@ export function ConversationThread({ conversation, messages, loading, sending, o
             />
           )}
           <div className="ccx-thread__actions">
-            {onToggleDetails && (
-              <Button
-                label="Customer profile"
-                isIconOnly
-                variant="ghost"
-                size="sm"
-                icon={uiIcon('user', 17)}
-                onClick={onToggleDetails}
-                className="ccx-thread__profile-btn"
-                data-testid="thread-profile-toggle"
-              />
-            )}
             <Button
               label={summarising ? 'Summarising…' : 'Summarise conversation'}
               isIconOnly
