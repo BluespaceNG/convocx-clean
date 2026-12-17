@@ -271,6 +271,11 @@ describe('phone management API', () => {
     expect(ctx.stats).toMatchObject({ totalCalls: 7, missedCalls: 1, totalConversations: 12, openTasks: 2, avgQaScore: 88.5 });
     expect(ctx.recentCalls[0].summary).toBe('Followed up on the return.');
     expect(ctx.recentConversations[0].last_message).toBe('Is my refund ready?');
+    // Contact conversations are matched by identity source / phone / email,
+    // not just shared channel_id (avoids leaking other contacts' threads).
+    const convoSql = queryMock.mock.calls.map(([s]) => String(s)).find((s) => s.includes('FROM conversations cv')) ?? '';
+    expect(convoSql).toContain('ci.source_id = cv.external_id');
+    expect(convoSql).toContain('regexp_replace');
     expect(ctx.openTasks[0].title).toBe('Send refund receipt');
     expect(ctx.memories[0].content).toBe('Prefers WhatsApp updates');
     expect(ctx.recentRecords[0]).toMatchObject({ provider: 'paystack', kind: 'payment', reference: 'PAY-1' });

@@ -655,9 +655,25 @@ phoneRouter.get('/active-calls', async (req: AuthenticatedRequest, res: Response
                   (SELECT LEFT(COALESCE(m.body, ''), 180) FROM messages m WHERE m.conversation_id = cv.id ORDER BY m.created_at DESC LIMIT 1) AS last_message
            FROM conversations cv LEFT JOIN channels ch ON ch.id = cv.channel_id
            WHERE cv.account_id = $1 AND cv.workspace_id IS NOT DISTINCT FROM $2::uuid
-             AND EXISTS (SELECT 1 FROM contact_identities ci WHERE ci.contact_id = $3::uuid AND ci.channel_id = cv.channel_id)
+             AND (
+               EXISTS (
+                 SELECT 1 FROM contact_identities ci
+                 WHERE ci.contact_id = $3::uuid AND ci.channel_id = cv.channel_id
+                   AND (
+                     ci.source_id = cv.external_id
+                     OR cv.external_id LIKE '%' || ci.source_id
+                     OR COALESCE(cv.participant_data->>'phone', '') = ci.source_id
+                     OR lower(COALESCE(cv.participant_data->>'email', '')) = lower(ci.source_id)
+                   )
+               )
+               OR ($4::text IS NOT NULL AND lower(COALESCE(cv.participant_data->>'email', '')) = lower($4::text))
+               OR (
+                 length(regexp_replace(COALESCE($5::text, ''), '\\D', '', 'g')) > 5
+                 AND regexp_replace(COALESCE(cv.participant_data->>'phone', ''), '\\D', '', 'g') = regexp_replace(COALESCE($5::text, ''), '\\D', '', 'g')
+               )
+             )
            ORDER BY cv.last_message_at DESC NULLS LAST, cv.created_at DESC LIMIT 5`,
-          [auth.accountId, workspaceId, contactId],
+          [auth.accountId, workspaceId, contactId, row.contact_email ?? null, row.contact_phone ?? null],
         ).catch(() => ({ rows: [] })),
         pg.query(
           `SELECT t.id, t.title, t.status, t.priority, t.due_at, t.created_at, u.display_name AS assigned_name

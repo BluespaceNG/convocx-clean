@@ -5780,8 +5780,9 @@ select.ccx-services__field .ccx-input,
     flex-direction: column;
     align-items: stretch;
     gap: 10px;
-    margin-bottom: 6px;
+    margin-bottom: 12px;
   }
+  .ccx-page__title-wrap { flex: 0 0 auto; width: 100%; min-width: 0; }
   .ccx-page__head > *, .ccx-page__header > * { min-width: 0; }
   .ccx-page__title { font-size: 22px; line-height: 28px; letter-spacing: -0.02em; }
   .ccx-page__desc { font-size: 13px; line-height: 1.45; margin-top: 3px; }
@@ -5800,6 +5801,8 @@ select.ccx-services__field .ccx-input,
   }
   .ccx-phone-tabs::-webkit-scrollbar, .ccx-ai-hub__tabs::-webkit-scrollbar, .ccx-contacts__tabs::-webkit-scrollbar { display: none; }
   .ccx-phone-tab, .ccx-ai-hub__tab, .ccx-contacts__tab { flex: 0 0 auto; white-space: nowrap; padding: 11px 12px; font-size: 13px; min-height: 42px; }
+  .ccx-ai-hub__tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); overflow: visible; }
+  .ccx-ai-hub__tab { width: 100%; text-align: center; padding: 11px 4px; font-size: 12.5px; }
   .ccx-ai-hub__hint { margin-bottom: 12px; }
 
   /* Phone */
@@ -5910,7 +5913,7 @@ select.ccx-services__field .ccx-input,
   .ccx-channels__search { width: 100%; }
   .ccx-channels__search input { width: 100%; min-height: 42px; }
   .ccx-channels__platform-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-  .ccx-channels__platform-tile { min-height: 96px; }
+  .ccx-channels__platform-tile { aspect-ratio: auto; min-height: 96px; padding: 12px 8px; }
   .ccx-teams__row { flex-wrap: wrap; gap: 6px 10px; padding: 12px; }
   .ccx-teams__email { flex: 1 1 100%; order: 5; font-size: 11.5px; }
   .ccx-teams__role { margin-left: auto; }
