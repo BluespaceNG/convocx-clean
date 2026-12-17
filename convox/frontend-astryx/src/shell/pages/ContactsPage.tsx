@@ -8,7 +8,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Dialog, DialogHeader, Layout, LayoutContent, TextArea, TextInput, useToast } from '@astryxdesign/core';
 import { api } from '../../inbox/api';
-import type { Company, CompanyContact, ContactDetail, UnifiedContact } from '../../inbox/types';
+import type { Company, CompanyContact, ContactDetail, ContactTimelineEvent, CrmTask, TeamMember, UnifiedContact } from '../../inbox/types';
+import { useAuth } from '../../inbox/auth';
 import { platformIcon } from '../../brand/platformIcons';
 import { AppLogo } from '../../brand/AppLogo';
 import { platformLabel } from '../../inbox/platformLabels';
@@ -43,6 +44,35 @@ type DupGroup = { matchOn: string; value: string; contacts: Array<{ id: string; 
 export interface ContactsPageProps {
   mode?: 'dark' | 'light';
   onToggleMode?: () => void;
+}
+
+const LIFECYCLE_STAGES = [
+  { value: 'lead', label: 'Lead' },
+  { value: 'qualified', label: 'Qualified' },
+  { value: 'customer', label: 'Customer' },
+  { value: 'churned', label: 'Churned' },
+] as const;
+type LifecycleStage = typeof LIFECYCLE_STAGES[number]['value'];
+
+const TASK_PRIORITIES = [
+  { value: 'low', label: 'Low' },
+  { value: 'normal', label: 'Normal' },
+  { value: 'high', label: 'High' },
+  { value: 'urgent', label: 'Urgent' },
+] as const;
+
+function lifecycleLabel(value?: string | null): string {
+  return LIFECYCLE_STAGES.find((s) => s.value === value)?.label ?? 'Lead';
+}
+
+function lifecycleKey(value?: string | null): LifecycleStage {
+  return value === 'qualified' || value === 'customer' || value === 'churned' ? value : 'lead';
+}
+
+function formatTaskWhen(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
 const SOCIAL_FIELDS: Array<{ key: keyof NonNullable<UnifiedContact['social']>; label: string }> = [
@@ -89,7 +119,16 @@ function PreviewCard({
 
 export function ContactsPage(_props: ContactsPageProps) {
   const toast = useToast();
+  const { user: currentUser } = useAuth();
+  const [team, setTeam] = useState<TeamMember[]>([]);
   const [contacts, setContacts] = useState<UnifiedContact[]>([]);
+  const [selectedContactIds, setSelectedContactIds] = useState<Set<string>>(() => new Set());
+  const [filterStage, setFilterStage] = useState('');
+  const [filterOwner, setFilterOwner] = useState('');
+  const [bulkStage, setBulkStage] = useState('');
+  const [bulkOwner, setBulkOwner] = useState('');
+  const [bulkSaving, setBulkSaving] = useState(false);
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [duplicates, setDuplicates] = useState<DupGroup[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -112,6 +151,19 @@ export function ContactsPage(_props: ContactsPageProps) {
   const [fCompany, setFCompany] = useState('');
   const [fLocation, setFLocation] = useState('');
   const [fCompanyRole, setFCompanyRole] = useState<'staff' | 'customer'>('customer');
+  const [fLifecycle, setFLifecycle] = useState<LifecycleStage>('lead');
+  const [fOwner, setFOwner] = useState('');
+  const [fLeadSource, setFLeadSource] = useState('');
+  const [tasks, setTasks] = useState<CrmTask[]>([]);
+  const [tasksLoading, setTasksLoading] = useState(false);
+  const [taskTitle, setTaskTitle] = useState('');
+  const [taskDueAt, setTaskDueAt] = useState('');
+  const [taskPriority, setTaskPriority] = useState('normal');
+  const [taskAssignee, setTaskAssignee] = useState('');
+  const [taskSaving, setTaskSaving] = useState(false);
+  const [timeline, setTimeline] = useState<ContactTimelineEvent[]>([]);
+  const [timelineLoading, setTimelineLoading] = useState(false);
+  const [timelineFilter, setTimelineFilter] = useState<'all' | 'conversation' | 'task' | 'note' | 'app'>('all');
   const [tab, setTab] = useState<'contacts' | 'companies'>('contacts');
   const [companies, setCompanies] = useState<Company[]>([]);
   const [companiesLoading, setCompaniesLoading] = useState(false);
@@ -179,23 +231,34 @@ export function ContactsPage(_props: ContactsPageProps) {
     }
   };
 
+  useEffect(() => {
+    void api.listTeamMembers().then((r) => setTeam(r.members ?? [])).catch(() => setTeam([]));
+  }, []);
+
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
       const [{ contacts: rows }, dup] = await Promise.all([
-        api.listContacts(search.trim() || undefined),
+        api.listContacts(search.trim() || undefined, {
+          lifecycle_stage: filterStage || undefined,
+          owner_id: filterOwner || undefined,
+        }),
         api.listContactDuplicates().catch(() => ({ duplicates: [] as DupGroup[] })),
       ]);
       setContacts(rows ?? []);
       setDuplicates(dup.duplicates ?? []);
+      setSelectedContactIds((prev) => {
+        const valid = new Set((rows ?? []).map((c) => c.id));
+        return new Set([...prev].filter((id) => valid.has(id)));
+      });
       if (selectedId && !(rows ?? []).some((c) => c.id === selectedId)) setSelectedId(null);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to load contacts');
     } finally {
       setLoading(false);
     }
-  }, [search, selectedId]);
+  }, [search, selectedId, filterStage, filterOwner]);
 
   useEffect(() => {
     const tmr = setTimeout(() => { void load(); }, 250);
@@ -214,11 +277,43 @@ export function ContactsPage(_props: ContactsPageProps) {
     }
   }, []);
 
+  const loadContactTasks = useCallback(async (id: string) => {
+    setTasksLoading(true);
+    try {
+      const res = await api.listCrmTasks({ contactId: id });
+      setTasks(res.tasks ?? []);
+    } catch {
+      setTasks([]);
+    } finally {
+      setTasksLoading(false);
+    }
+  }, []);
+
+  const loadContactTimeline = useCallback(async (id: string) => {
+    setTimelineLoading(true);
+    try {
+      const res = await api.contactTimeline(id);
+      setTimeline(res.events ?? []);
+    } catch {
+      setTimeline([]);
+    } finally {
+      setTimelineLoading(false);
+    }
+  }, []);
+
   const openDetail = useCallback(async (id: string) => {
     setSelectedId(id);
     setDetailLoading(true);
     setAppEvents([]);
+    setTasks([]);
+    setTimeline([]);
+    setTaskTitle('');
+    setTaskDueAt('');
+    setTaskPriority('normal');
+    setTimelineFilter('all');
     void loadContactApps(id);
+    void loadContactTasks(id);
+    void loadContactTimeline(id);
     try {
       const res = await api.getContact(id);
       const row = res.contact as unknown as UnifiedContact & { additional_attributes?: Record<string, unknown> };
@@ -231,17 +326,21 @@ export function ContactsPage(_props: ContactsPageProps) {
         company_role: (row.company_role as string | undefined) ?? 'customer',
         location: formatLocation((row.location as string | undefined) ?? (attrs.location as string | undefined)) || null,
         social: (attrs.social as UnifiedContact['social']) ?? {},
+        lifecycle_stage: (row.lifecycle_stage as string | undefined) ?? 'lead',
+        owner_id: (row.owner_id as string | null | undefined) ?? null,
+        lead_source: (row.lead_source as string | null | undefined) ?? null,
         identities: res.identities,
         conversations: res.conversations,
         notes: res.notes,
       });
+      setTaskAssignee((row.owner_id as string | null | undefined) ?? currentUser?.id ?? '');
     } catch (err: unknown) {
       toast({ body: err instanceof Error ? err.message : 'Could not load contact', type: 'error' });
       setDetail(null);
     } finally {
       setDetailLoading(false);
     }
-  }, [toast, loadContactApps]);
+  }, [toast, loadContactApps, loadContactTasks, loadContactTimeline, currentUser?.id]);
 
   useEffect(() => {
     if (selectedId) void openDetail(selectedId);
@@ -255,7 +354,7 @@ export function ContactsPage(_props: ContactsPageProps) {
 
   const resetForm = () => {
     setFName(''); setFEmail(''); setFPhone(''); setFTitle(''); setFCompany(''); setFLocation('');
-    setFCompanyRole('customer');
+    setFCompanyRole('customer'); setFLifecycle('lead'); setFOwner(''); setFLeadSource('');
   };
 
   const createContact = async () => {
@@ -268,6 +367,9 @@ export function ContactsPage(_props: ContactsPageProps) {
         phone: fPhone.trim() || undefined,
         company: fCompany.trim() || undefined,
         companyRole: fCompany.trim() ? fCompanyRole : undefined,
+        lifecycleStage: fLifecycle,
+        ownerId: fOwner || null,
+        leadSource: fLeadSource.trim() || null,
       });
       toast({ body: 'Contact created' });
       setCreateOpen(false);
@@ -293,6 +395,9 @@ export function ContactsPage(_props: ContactsPageProps) {
         company: fCompany.trim() || null,
         companyRole: fCompanyRole,
         location: formatLocation(fLocation) || null,
+        lifecycleStage: fLifecycle,
+        ownerId: fOwner || null,
+        leadSource: fLeadSource.trim() || null,
       });
       toast({ body: 'Contact updated' });
       setEditOpen(false);
@@ -328,8 +433,117 @@ export function ContactsPage(_props: ContactsPageProps) {
       const res = await api.addContactNote(detail.id, noteBody.trim());
       setDetail((d) => (d ? { ...d, notes: [res.note, ...d.notes] } : d));
       setNoteBody('');
+      void loadContactTimeline(detail.id);
     } catch (err: unknown) {
       toast({ body: err instanceof Error ? err.message : 'Could not add note', type: 'error' });
+    }
+  };
+
+  const addTask = async () => {
+    if (!detail || !taskTitle.trim()) return;
+    setTaskSaving(true);
+    try {
+      const res = await api.createCrmTask({
+        title: taskTitle.trim(),
+        contactId: detail.id,
+        dueAt: taskDueAt ? new Date(taskDueAt).toISOString() : null,
+        priority: taskPriority,
+        assignedTo: taskAssignee || null,
+      });
+      setTasks((prev) => [res.task, ...prev]);
+      setTaskTitle('');
+      setTaskDueAt('');
+      setTaskPriority('normal');
+      void loadContactTimeline(detail.id);
+      toast({ body: 'Follow-up task added' });
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not add task', type: 'error' });
+    } finally {
+      setTaskSaving(false);
+    }
+  };
+
+  const toggleTask = async (task: CrmTask) => {
+    if (!detail) return;
+    const nextStatus = task.status === 'done' ? 'open' : 'done';
+    setTasks((prev) => prev.map((t) => (t.id === task.id ? { ...t, status: nextStatus } : t)));
+    try {
+      const res = await api.updateCrmTask(task.id, { status: nextStatus });
+      setTasks((prev) => prev.map((t) => (t.id === task.id ? res.task : t)));
+      void loadContactTimeline(detail.id);
+    } catch (err: unknown) {
+      setTasks((prev) => prev.map((t) => (t.id === task.id ? task : t)));
+      toast({ body: err instanceof Error ? err.message : 'Could not update task', type: 'error' });
+    }
+  };
+
+  const removeTask = async (taskId: string) => {
+    if (!detail) return;
+    try {
+      await api.deleteCrmTask(taskId);
+      setTasks((prev) => prev.filter((t) => t.id !== taskId));
+      void loadContactTimeline(detail.id);
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not delete task', type: 'error' });
+    }
+  };
+
+  const toggleSelectContact = (id: string) => {
+    setSelectedContactIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleSelectAllContacts = () => {
+    setSelectedContactIds((prev) => (prev.size === contacts.length && contacts.length > 0 ? new Set() : new Set(contacts.map((c) => c.id))));
+  };
+
+  const bulkApply = async () => {
+    if (selectedContactIds.size === 0) return;
+    if (!bulkStage && !bulkOwner) {
+      toast({ body: 'Choose a lifecycle stage or owner to apply', type: 'error' });
+      return;
+    }
+    setBulkSaving(true);
+    try {
+      const res = await api.bulkContacts({
+        contactIds: [...selectedContactIds],
+        lifecycleStage: bulkStage || undefined,
+        ownerId: bulkOwner ? (bulkOwner === 'unassigned' ? null : bulkOwner) : undefined,
+      });
+      toast({ body: `Updated ${res.updated ?? 0} contact${res.updated === 1 ? '' : 's'}` });
+      setSelectedContactIds(new Set());
+      setBulkStage('');
+      setBulkOwner('');
+      await load();
+      if (detail && selectedContactIds.has(detail.id)) void openDetail(detail.id);
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Bulk update failed', type: 'error' });
+    } finally {
+      setBulkSaving(false);
+    }
+  };
+
+  const bulkDelete = async () => {
+    if (selectedContactIds.size === 0) return;
+    setBulkSaving(true);
+    try {
+      const count = selectedContactIds.size;
+      const res = await api.bulkContacts({ contactIds: [...selectedContactIds], action: 'delete' });
+      toast({ body: `Deleted ${res.deleted ?? count} contact${(res.deleted ?? count) === 1 ? '' : 's'}` });
+      if (detail && selectedContactIds.has(detail.id)) {
+        setDetail(null);
+        setSelectedId(null);
+      }
+      setBulkDeleteOpen(false);
+      setSelectedContactIds(new Set());
+      await load();
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Bulk delete failed', type: 'error' });
+    } finally {
+      setBulkSaving(false);
     }
   };
 
@@ -518,6 +732,18 @@ export function ContactsPage(_props: ContactsPageProps) {
     } catch { setMergeResults([]); }
   };
 
+  const sortedTasks = [...tasks].sort((a, b) => {
+    const ad = a.status === 'done' ? 1 : 0;
+    const bd = b.status === 'done' ? 1 : 0;
+    if (ad !== bd) return ad - bd;
+    if (a.due_at && b.due_at && a.due_at !== b.due_at) return new Date(a.due_at).getTime() - new Date(b.due_at).getTime();
+    if (a.due_at && !b.due_at) return -1;
+    if (!a.due_at && b.due_at) return 1;
+    return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+  });
+  const visibleTimeline = timelineFilter === 'all' ? timeline : timeline.filter((ev) => ev.type === timelineFilter);
+  const TIMELINE_LABELS: Record<string, string> = { conversation: 'Conversation', note: 'Note', task: 'Task', app: 'App record' };
+
   return (
     <div className="ccx-contacts ccx-page">
       <PageHeader
@@ -599,6 +825,15 @@ export function ContactsPage(_props: ContactsPageProps) {
       <div className="ccx-contacts__body">
       <div className="ccx-contacts__list" data-testid="contacts-list">
         <div className="ccx-contacts__list-head">
+          <input
+            type="checkbox"
+            className="ccx-contacts__select-all"
+            checked={contacts.length > 0 && selectedContactIds.size === contacts.length}
+            onChange={toggleSelectAllContacts}
+            disabled={contacts.length === 0}
+            aria-label="Select all contacts"
+            data-testid="contacts-select-all"
+          />
           <div className="ccx-channels__search">
             <SearchIcon />
             <input
@@ -610,6 +845,68 @@ export function ContactsPage(_props: ContactsPageProps) {
           </div>
           <span className="ccx-contacts__count" data-testid="contacts-count">{contacts.length}</span>
         </div>
+        <div className="ccx-contacts__filters" data-testid="contacts-filters">
+          <select
+            className="ccx-ui-select ccx-contacts__filter"
+            value={filterStage}
+            onChange={(e) => setFilterStage(e.target.value)}
+            aria-label="Filter by lifecycle stage"
+            data-testid="contacts-filter-stage"
+          >
+            <option value="">All stages</option>
+            {LIFECYCLE_STAGES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+          </select>
+          <select
+            className="ccx-ui-select ccx-contacts__filter"
+            value={filterOwner}
+            onChange={(e) => setFilterOwner(e.target.value)}
+            aria-label="Filter by owner"
+            data-testid="contacts-filter-owner"
+          >
+            <option value="">All owners</option>
+            <option value={currentUser?.id ?? 'me'}>Assigned to me</option>
+            <option value="unassigned">Unassigned</option>
+            {team.map((m) => <option key={m.id} value={m.id}>{m.displayName}</option>)}
+          </select>
+        </div>
+        {selectedContactIds.size > 0 && (
+          <div className="ccx-contacts__bulk-bar" data-testid="contacts-bulk-bar">
+            <span className="ccx-contacts__bulk-count">{selectedContactIds.size} selected</span>
+            <select
+              className="ccx-ui-select ccx-contacts__bulk-select"
+              value={bulkStage}
+              onChange={(e) => setBulkStage(e.target.value)}
+              aria-label="Bulk lifecycle stage"
+              data-testid="contacts-bulk-stage"
+            >
+              <option value="">Lifecycle stage…</option>
+              {LIFECYCLE_STAGES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+            </select>
+            <select
+              className="ccx-ui-select ccx-contacts__bulk-select"
+              value={bulkOwner}
+              onChange={(e) => setBulkOwner(e.target.value)}
+              aria-label="Bulk owner"
+              data-testid="contacts-bulk-owner"
+            >
+              <option value="">Owner…</option>
+              <option value="unassigned">Unassign</option>
+              {team.map((m) => <option key={m.id} value={m.id}>{m.displayName}</option>)}
+            </select>
+            <div className="ccx-contacts__bulk-actions">
+              <Button
+                label={bulkSaving ? 'Applying…' : 'Apply'}
+                variant="primary"
+                size="sm"
+                isDisabled={bulkSaving || (!bulkStage && !bulkOwner)}
+                onClick={() => void bulkApply()}
+                data-testid="contacts-bulk-apply"
+              />
+              <Button label="Delete" variant="ghost" size="sm" isDisabled={bulkSaving} onClick={() => setBulkDeleteOpen(true)} data-testid="contacts-bulk-delete" />
+              <Button label="Clear" variant="ghost" size="sm" isDisabled={bulkSaving} onClick={() => setSelectedContactIds(new Set())} data-testid="contacts-bulk-clear" />
+            </div>
+          </div>
+        )}
         {loading ? (
           <div className="ccx-channels__state" data-testid="contacts-loading">Loading contacts…</div>
         ) : error ? (
@@ -618,33 +915,40 @@ export function ContactsPage(_props: ContactsPageProps) {
             <Button label="Retry" variant="ghost" onClick={() => void load()} />
           </div>
         ) : contacts.length === 0 ? (
-          <div className="ccx-channels__state" data-testid="contacts-empty">No contacts yet — people appear here as they message you, or add one manually.</div>
+          <div className="ccx-channels__state" data-testid="contacts-empty">No contacts match these filters yet — people appear here as they message you, or add one manually.</div>
         ) : (
           <div className="ccx-contacts__rows">
             {contacts.map((c) => (
-              <button
+              <div
                 key={c.id}
-                type="button"
-                className={`ccx-contacts__row${c.id === selectedId ? ' is-active' : ''}`}
-                onClick={() => setSelectedId(c.id)}
-                data-testid={`contacts-row-${c.id}`}
+                className={`ccx-contacts__row-wrap${c.id === selectedId ? ' is-active' : ''}${selectedContactIds.has(c.id) ? ' is-selected' : ''}`}
+                data-testid={`contacts-row-wrap-${c.id}`}
               >
-                <span className="ccx-contacts__avatar" aria-hidden="true">{(c.name || '?').charAt(0).toUpperCase()}</span>
-                <span className="ccx-contacts__row-body">
-                  <span className="ccx-contacts__row-name">{c.name}</span>
-                  <span className="ccx-contacts__row-sub">
-                    {c.email || c.phone || `${c.conversations} conversation${c.conversations === 1 ? '' : 's'}`}
-                  </span>
-                </span>
-                <span className="ccx-contacts__row-channels">
-                  {(c.channels ?? []).slice(0, 3).map((ch) => (
-                    <span key={ch} className="ccx-contacts__channel-dot" style={{ color: platformIcon(ch).color }} title={ch}>
-                      {platformIcon(ch).icon}
+                <input
+                  type="checkbox"
+                  className="ccx-contacts__row-select"
+                  checked={selectedContactIds.has(c.id)}
+                  onChange={() => toggleSelectContact(c.id)}
+                  aria-label={`Select ${c.name}`}
+                  data-testid={`contacts-select-${c.id}`}
+                />
+                <button
+                  type="button"
+                  className="ccx-contacts__row"
+                  onClick={() => setSelectedId(c.id)}
+                  data-testid={`contacts-row-${c.id}`}
+                >
+                  <span className="ccx-contacts__avatar" aria-hidden="true">{(c.name || '?').charAt(0).toUpperCase()}</span>
+                  <span className="ccx-contacts__row-body">
+                    <span className="ccx-contacts__row-name">{c.name}</span>
+                    <span className="ccx-contacts__row-sub">
+                      {c.email || c.phone || `${c.conversations} conversation${c.conversations === 1 ? '' : 's'}`}
                     </span>
-                  ))}
-                </span>
-                <span className="ccx-contacts__row-count">{c.conversations}</span>
-              </button>
+                  </span>
+                  <span className={`ccx-lifecycle ccx-lifecycle--${lifecycleKey(c.lifecycle_stage)}`}>{lifecycleLabel(c.lifecycle_stage)}</span>
+                  <span className="ccx-contacts__row-count">{c.conversations}</span>
+                </button>
+              </div>
             ))}
           </div>
         )}
@@ -670,6 +974,9 @@ export function ContactsPage(_props: ContactsPageProps) {
                       <span>Contact</span>
                       <span className={`ccx-companies__role ccx-companies__role--${detail.company_role === 'staff' ? 'staff' : 'customer'}`}>
                         {detail.company_role === 'staff' ? 'Staff' : 'Customer'}
+                      </span>
+                      <span className={`ccx-lifecycle ccx-lifecycle--${lifecycleKey(detail.lifecycle_stage)}`} data-testid="contact-lifecycle-badge">
+                        {lifecycleLabel(detail.lifecycle_stage)}
                       </span>
                     </div>
                     <h2 className="ccx-contact-preview__name">{detail.name}</h2>
@@ -701,6 +1008,9 @@ export function ContactsPage(_props: ContactsPageProps) {
                     setFName(detail.name ?? ''); setFEmail(detail.email ?? ''); setFPhone(detail.phone ?? '');
                     setFTitle(detail.title ?? ''); setFCompany(detail.company ?? ''); setFLocation(detail.location ?? '');
                     setFCompanyRole(detail.company_role === 'staff' ? 'staff' : 'customer');
+                    setFLifecycle(lifecycleKey(detail.lifecycle_stage));
+                    setFOwner(detail.owner_id ?? '');
+                    setFLeadSource(detail.lead_source ?? '');
                     setEditOpen(true);
                   }} data-testid="contacts-edit" />
                   <Button label="Merge into…" variant="ghost" size="sm" icon={uiIcon('merge', 14)} onClick={() => { setMergeQuery(''); setMergeResults([]); setMergeOpen(true); }} data-testid="contacts-merge" />
@@ -769,6 +1079,35 @@ export function ContactsPage(_props: ContactsPageProps) {
                     </div>
                   </div>
                 )}
+                <div className="ccx-contact-fact">
+                  <span className="ccx-contact-fact__icon" aria-hidden="true">{uiIcon('tag', 16)}</span>
+                  <div className="ccx-contact-fact__body">
+                    <span className="ccx-contact-fact__label">Lifecycle stage</span>
+                    <span className="ccx-contact-fact__value ccx-contact-fact__value--inline">
+                      <span className={`ccx-lifecycle ccx-lifecycle--${lifecycleKey(detail.lifecycle_stage)}`}>{lifecycleLabel(detail.lifecycle_stage)}</span>
+                    </span>
+                  </div>
+                </div>
+                <div className="ccx-contact-fact">
+                  <span className="ccx-contact-fact__icon" aria-hidden="true">{uiIcon('user', 16)}</span>
+                  <div className="ccx-contact-fact__body">
+                    <span className="ccx-contact-fact__label">Owner</span>
+                    <span className={`ccx-contact-fact__value${detail.owner_id ? '' : ' ccx-contact-fact__value--muted'}`} data-testid="contact-owner-fact">
+                      {detail.owner_id
+                        ? (detail.owner_name || team.find((m) => m.id === detail.owner_id)?.displayName || (currentUser?.id === detail.owner_id ? currentUser.displayName : null) || 'Assigned agent')
+                        : 'Unassigned'}
+                    </span>
+                  </div>
+                </div>
+                {detail.lead_source && (
+                  <div className="ccx-contact-fact">
+                    <span className="ccx-contact-fact__icon" aria-hidden="true">{uiIcon('link', 16)}</span>
+                    <div className="ccx-contact-fact__body">
+                      <span className="ccx-contact-fact__label">Lead source</span>
+                      <span className="ccx-contact-fact__value">{detail.lead_source}</span>
+                    </div>
+                  </div>
+                )}
                 {(() => {
                   const links = SOCIAL_FIELDS
                     .map(({ key, label }) => ({ key, label, value: (detail.social?.[key] ?? '').trim() }))
@@ -799,6 +1138,155 @@ export function ContactsPage(_props: ContactsPageProps) {
                   );
                 })()}
               </div>
+            </PreviewCard>
+
+            <PreviewCard
+              title="Tasks & follow-ups"
+              count={tasks.filter((tk) => tk.status !== 'done').length}
+              testId="contact-tasks-card"
+              description="Follow-up reminders for this relationship — due dates and owners keep the next step from slipping."
+            >
+              <div className="ccx-contact-tasks__composer">
+                <input
+                  className="ccx-contact-tasks__input"
+                  placeholder="Follow up about…"
+                  value={taskTitle}
+                  onChange={(e) => setTaskTitle(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void addTask(); } }}
+                  aria-label="Task title"
+                  data-testid="contact-task-title"
+                />
+                <div className="ccx-contact-tasks__row">
+                  <label className="ccx-contact-tasks__field">
+                    <span>Due</span>
+                    <input type="datetime-local" value={taskDueAt} onChange={(e) => setTaskDueAt(e.target.value)} aria-label="Due date" data-testid="contact-task-due" />
+                  </label>
+                  <label className="ccx-contact-tasks__field">
+                    <span>Priority</span>
+                    <select value={taskPriority} onChange={(e) => setTaskPriority(e.target.value)} aria-label="Priority" data-testid="contact-task-priority">
+                      {TASK_PRIORITIES.map((pr) => <option key={pr.value} value={pr.value}>{pr.label}</option>)}
+                    </select>
+                  </label>
+                  <label className="ccx-contact-tasks__field ccx-contact-tasks__field--grow">
+                    <span>Assignee</span>
+                    <select value={taskAssignee} onChange={(e) => setTaskAssignee(e.target.value)} aria-label="Assignee" data-testid="contact-task-assignee">
+                      <option value="">Unassigned</option>
+                      {team.map((m) => <option key={m.id} value={m.id}>{m.displayName}</option>)}
+                      {currentUser && !team.some((m) => m.id === currentUser.id) && (
+                        <option value={currentUser.id}>{currentUser.displayName || currentUser.email || 'Me'}</option>
+                      )}
+                    </select>
+                  </label>
+                  <Button
+                    label={taskSaving ? 'Adding…' : 'Add task'}
+                    variant="primary"
+                    size="sm"
+                    isDisabled={taskSaving || !taskTitle.trim()}
+                    onClick={() => void addTask()}
+                    data-testid="contact-task-add"
+                  />
+                </div>
+              </div>
+              {tasksLoading ? (
+                <div className="ccx-contact-preview__empty">Loading tasks…</div>
+              ) : sortedTasks.length === 0 ? (
+                <div className="ccx-contact-preview__empty" data-testid="contact-tasks-empty">No tasks yet — add a follow-up above so the next step stays visible.</div>
+              ) : (
+                <div className="ccx-contact-tasks__list">
+                  {sortedTasks.map((tk) => {
+                    const done = tk.status === 'done';
+                    const overdue = !done && Boolean(tk.due_at) && new Date(tk.due_at as string).getTime() < Date.now();
+                    const assignee = tk.assigned_to_name || team.find((m) => m.id === tk.assigned_to)?.displayName || null;
+                    const meta = [
+                      tk.due_at ? `Due ${formatTaskWhen(tk.due_at)}` : 'No due date',
+                      tk.priority && tk.priority !== 'normal' ? tk.priority : null,
+                      assignee,
+                    ].filter(Boolean).join(' · ');
+                    return (
+                      <div className={`ccx-contact-task${done ? ' is-done' : ''}${overdue ? ' is-overdue' : ''}`} key={tk.id} data-testid={`contact-task-${tk.id}`}>
+                        <button
+                          type="button"
+                          className={`ccx-contact-task__check${done ? ' is-done' : ''}`}
+                          aria-label={done ? `Reopen ${tk.title}` : `Complete ${tk.title}`}
+                          onClick={() => void toggleTask(tk)}
+                          data-testid={`contact-task-toggle-${tk.id}`}
+                        >
+                          {done ? uiIcon('check', 12) : null}
+                        </button>
+                        <div className="ccx-contact-task__body">
+                          <div className="ccx-contact-task__title">{tk.title}</div>
+                          <div className="ccx-contact-task__meta">
+                            {tk.priority && tk.priority !== 'normal' && (
+                              <span className={`ccx-contact-task__priority ccx-contact-task__priority--${tk.priority}`}>{tk.priority}</span>
+                            )}
+                            <span>{meta}</span>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className="ccx-contact-task__remove"
+                          aria-label={`Delete task ${tk.title}`}
+                          onClick={() => void removeTask(tk.id)}
+                          data-testid={`contact-task-delete-${tk.id}`}
+                        >
+                          ×
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </PreviewCard>
+
+            <PreviewCard
+              title="Activity timeline"
+              count={timeline.length}
+              testId="contact-timeline-card"
+              description="Conversations, notes, tasks and connected-app records in one chronological feed."
+              action={<Button label={timelineLoading ? 'Refreshing…' : 'Refresh'} variant="ghost" size="sm" isDisabled={timelineLoading} onClick={() => void loadContactTimeline(detail.id)} data-testid="contact-timeline-refresh" />}
+            >
+              <div className="ccx-contact-timeline__filters" role="tablist" aria-label="Activity filter">
+                {([
+                  { value: 'all', label: 'All' },
+                  { value: 'conversation', label: 'Conversations' },
+                  { value: 'task', label: 'Tasks' },
+                  { value: 'note', label: 'Notes' },
+                  { value: 'app', label: 'App records' },
+                ] as const).map((f) => (
+                  <button
+                    key={f.value}
+                    type="button"
+                    role="tab"
+                    aria-selected={timelineFilter === f.value}
+                    className={`ccx-contact-timeline__filter${timelineFilter === f.value ? ' is-active' : ''}`}
+                    onClick={() => setTimelineFilter(f.value)}
+                    data-testid={`contact-timeline-filter-${f.value}`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+              {timelineLoading ? (
+                <div className="ccx-contact-preview__empty">Loading activity…</div>
+              ) : visibleTimeline.length === 0 ? (
+                <div className="ccx-contact-preview__empty" data-testid="contact-timeline-empty">No activity for this filter yet.</div>
+              ) : (
+                <div className="ccx-contact-timeline">
+                  {visibleTimeline.map((ev) => (
+                    <div className="ccx-contact-timeline__item" key={ev.id} data-testid={`timeline-event-${ev.id}`}>
+                      <span className={`ccx-contact-timeline__dot ccx-contact-timeline__dot--${ev.type}`} aria-hidden="true" />
+                      <div className="ccx-contact-timeline__body">
+                        <div className="ccx-contact-timeline__head">
+                          <span className="ccx-contact-timeline__title">{ev.title}</span>
+                          <span className={`ccx-contact-timeline__kind ccx-contact-timeline__kind--${ev.type}`}>{TIMELINE_LABELS[ev.type] ?? ev.type}</span>
+                          <time className="ccx-contact-timeline__time" dateTime={ev.at}>{formatTaskWhen(ev.at)}</time>
+                        </div>
+                        {ev.description && <p className="ccx-contact-timeline__desc">{ev.description}</p>}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </PreviewCard>
 
             <PreviewCard title="Channels" count={detail.identities.length} testId="contact-channels-card">
@@ -1095,6 +1583,20 @@ export function ContactsPage(_props: ContactsPageProps) {
                     <option value="staff">Staff</option>
                   </select>
                 </label>
+                <label className="ccx-templates__field">
+                  <span className="ccx-templates__field-label">Lifecycle stage</span>
+                  <select className="ccx-templates__wa-select" value={fLifecycle} onChange={(e) => setFLifecycle(e.target.value as LifecycleStage)} data-testid="contacts-create-lifecycle">
+                    {LIFECYCLE_STAGES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+                  </select>
+                </label>
+                <label className="ccx-templates__field">
+                  <span className="ccx-templates__field-label">Owner</span>
+                  <select className="ccx-templates__wa-select" value={fOwner} onChange={(e) => setFOwner(e.target.value)} data-testid="contacts-create-owner">
+                    <option value="">Unassigned</option>
+                    {team.map((m) => <option key={m.id} value={m.id}>{m.displayName}</option>)}
+                  </select>
+                </label>
+                <TextInput autoComplete="off" label="Lead source" value={fLeadSource} onChange={setFLeadSource} placeholder="e.g. Referral, Website, Campaign" data-testid="contacts-create-source" />
                 <DialogActions>
                   <Button label="Cancel" variant="ghost" onClick={() => setCreateOpen(false)} />
                   <Button label="Create contact" variant="primary" isDisabled={saving || !fName.trim()} onClick={() => void createContact()} data-testid="contacts-create-save" />
@@ -1124,6 +1626,20 @@ export function ContactsPage(_props: ContactsPageProps) {
                   </select>
                 </label>
                 <TextInput autoComplete="off" label="Location" value={fLocation} onChange={setFLocation} placeholder="City, Country (or discovered from visitor IP)" />
+                <label className="ccx-templates__field">
+                  <span className="ccx-templates__field-label">Lifecycle stage</span>
+                  <select className="ccx-templates__wa-select" value={fLifecycle} onChange={(e) => setFLifecycle(e.target.value as LifecycleStage)} data-testid="contacts-edit-lifecycle">
+                    {LIFECYCLE_STAGES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+                  </select>
+                </label>
+                <label className="ccx-templates__field">
+                  <span className="ccx-templates__field-label">Owner</span>
+                  <select className="ccx-templates__wa-select" value={fOwner} onChange={(e) => setFOwner(e.target.value)} data-testid="contacts-edit-owner">
+                    <option value="">Unassigned</option>
+                    {team.map((m) => <option key={m.id} value={m.id}>{m.displayName}</option>)}
+                  </select>
+                </label>
+                <TextInput autoComplete="off" label="Lead source" value={fLeadSource} onChange={setFLeadSource} placeholder="e.g. Referral, Website, Campaign" data-testid="contacts-edit-source" />
                 <DialogActions>
                   <Button label="Cancel" variant="ghost" onClick={() => setEditOpen(false)} />
                   <Button label="Save changes" variant="primary" isDisabled={saving} onClick={() => void saveEdit()} data-testid="contacts-edit-save" />
@@ -1261,6 +1777,23 @@ export function ContactsPage(_props: ContactsPageProps) {
                 <DialogActions>
                   <Button label="Cancel" variant="ghost" onClick={() => setCompanyDeleteOpen(false)} />
                   <Button label="Delete company" variant="destructive" isDisabled={saving} onClick={() => void deleteCompany()} data-testid="companies-delete-confirm" />
+                </DialogActions>
+              </div>
+            </LayoutContent>
+          }
+        />
+      </Dialog>
+
+      <Dialog isOpen={bulkDeleteOpen} onOpenChange={setBulkDeleteOpen}>
+        <Layout
+          header={<DialogHeader title={`Delete ${selectedContactIds.size} contact${selectedContactIds.size === 1 ? '' : 's'}?`} onOpenChange={() => setBulkDeleteOpen(false)} />}
+          content={
+            <LayoutContent>
+              <div className="ccx-channels__dialog-body">
+                <p className="ccx-channels__cred-desc">This removes the selected CRM records and their notes. Future messages from these people recreate their cards automatically.</p>
+                <DialogActions>
+                  <Button label="Cancel" variant="ghost" onClick={() => setBulkDeleteOpen(false)} />
+                  <Button label="Delete selected" variant="destructive" isDisabled={bulkSaving} onClick={() => void bulkDelete()} data-testid="contacts-bulk-delete-confirm" />
                 </DialogActions>
               </div>
             </LayoutContent>

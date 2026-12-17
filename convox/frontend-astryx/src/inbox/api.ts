@@ -352,8 +352,13 @@ export const api = {
   },
 
   // ── Unified contacts (one person, many channels) ──────────────────
-  listContacts(search?: string): Promise<{ contacts: UnifiedContact[] }> {
-    const suffix = search ? `?search=${encodeURIComponent(search)}` : '';
+  listContacts(search?: string, filters?: { lifecycle_stage?: string; owner_id?: string; company_id?: string }): Promise<{ contacts: UnifiedContact[] }> {
+    const qs = new URLSearchParams();
+    if (search?.trim()) qs.set('search', search.trim());
+    if (filters?.lifecycle_stage) qs.set('lifecycle_stage', filters.lifecycle_stage);
+    if (filters?.owner_id) qs.set('owner_id', filters.owner_id);
+    if (filters?.company_id) qs.set('company_id', filters.company_id);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return request<{ contacts: UnifiedContact[] }>(`/api/contacts${suffix}`);
   },
 
@@ -361,7 +366,11 @@ export const api = {
     return request('/api/contacts/import', { method: 'POST', body: JSON.stringify({ contacts }) });
   },
 
-  createContact(payload: { name: string; email?: string; phone?: string; title?: string; company?: string; companyRole?: 'staff' | 'customer'; location?: string }): Promise<{ contact: UnifiedContact }> {
+  createContact(payload: {
+    name: string; email?: string; phone?: string; title?: string; company?: string;
+    companyRole?: 'staff' | 'customer'; location?: string;
+    lifecycleStage?: string; ownerId?: string | null; leadSource?: string | null;
+  }): Promise<{ contact: UnifiedContact }> {
     return request('/api/contacts', { method: 'POST', body: JSON.stringify(payload) });
   },
 
@@ -407,6 +416,7 @@ export const api = {
     name?: string; email?: string | null; phone?: string | null;
     title?: string | null; company?: string | null; companyId?: string | null; companyRole?: 'staff' | 'customer';
     location?: string | null; avatarUrl?: string | null;
+    lifecycleStage?: string; ownerId?: string | null; leadSource?: string | null;
     socialLinks?: { facebook?: string; twitter?: string; linkedin?: string; github?: string; instagram?: string; website?: string };
   }): Promise<{ contact: UnifiedContact }> {
     return request(`/api/contacts/${encodeURIComponent(id)}`, {
@@ -417,6 +427,56 @@ export const api = {
 
   deleteContact(id: string): Promise<{ deleted: boolean }> {
     return request(`/api/contacts/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+
+  bulkContacts(payload: {
+    contactIds: string[];
+    action?: 'update' | 'delete';
+    lifecycleStage?: string;
+    ownerId?: string | null;
+    leadSource?: string | null;
+    companyRole?: 'staff' | 'customer';
+  }): Promise<{ updated?: number; deleted?: number; contacts?: UnifiedContact[] }> {
+    return request('/api/contacts/bulk', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  contactTimeline(id: string, limit = 50): Promise<{ events: import('./types').ContactTimelineEvent[]; total: number }> {
+    return request(`/api/contacts/${encodeURIComponent(id)}/timeline?limit=${encodeURIComponent(String(limit))}`);
+  },
+
+  // ── CRM tasks & follow-ups ───────────────────────────────────────────
+  listCrmTasks(params?: { contactId?: string; companyId?: string; status?: string; assignedTo?: string }): Promise<{ tasks: import('./types').CrmTask[] }> {
+    const qs = new URLSearchParams();
+    if (params?.contactId) qs.set('contact_id', params.contactId);
+    if (params?.companyId) qs.set('company_id', params.companyId);
+    if (params?.status) qs.set('status', params.status);
+    if (params?.assignedTo) qs.set('assigned_to', params.assignedTo);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request(`/api/crm/tasks${suffix}`);
+  },
+
+  createCrmTask(payload: {
+    title: string; notes?: string | null; contactId?: string; companyId?: string;
+    dueAt?: string | null; priority?: string; assignedTo?: string | null;
+  }): Promise<{ task: import('./types').CrmTask }> {
+    return request('/api/crm/tasks', { method: 'POST', body: JSON.stringify(payload) });
+  },
+
+  updateCrmTask(id: string, patch: {
+    title?: string; notes?: string | null; dueAt?: string | null;
+    priority?: string; assignedTo?: string | null; status?: string;
+  }): Promise<{ task: import('./types').CrmTask }> {
+    return request(`/api/crm/tasks/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
+  },
+
+  deleteCrmTask(id: string): Promise<{ deleted: boolean }> {
+    return request(`/api/crm/tasks/${encodeURIComponent(id)}`, { method: 'DELETE' });
   },
 
   // ── CRM companies + linked staff/customer records ───────────────────

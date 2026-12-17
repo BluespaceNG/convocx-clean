@@ -121,6 +121,7 @@ describe('ConvoCX app shell (CON-853)', () => {
     await waitFor(() => expect(screen.getByTestId('shell-sidenav')).toBeTruthy(), { timeout: 3000 });
     expect(screen.getByTestId('shell-nav-inbox')).toBeTruthy();
     expect(screen.getByTestId('shell-nav-contacts')).toBeTruthy();
+    expect(screen.getByTestId('shell-nav-tasks')).toBeTruthy();
     expect(screen.getByTestId('shell-nav-reports')).toBeTruthy();
   });
 

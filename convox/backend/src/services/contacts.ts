@@ -173,6 +173,7 @@ export async function mergeContacts(pg: Pool, accountId: string, workspaceId: st
   if (!target.rows[0] || !source.rows[0]) return null;
   await pg.query('UPDATE contact_identities SET contact_id = $1 WHERE contact_id = $2', [targetId, sourceId]);
   await pg.query('UPDATE contact_notes SET contact_id = $1 WHERE contact_id = $2', [targetId, sourceId]);
+  await pg.query('UPDATE crm_tasks SET contact_id = $1 WHERE contact_id = $2', [targetId, sourceId]);
   // Fill blanks on target from source.
   const s = source.rows[0];
   await pg.query(
