@@ -273,7 +273,7 @@ describe('phone management API', () => {
     expect(ctx.recentConversations[0].last_message).toBe('Is my refund ready?');
     // Contact conversations are matched by identity source / phone / email,
     // not just shared channel_id (avoids leaking other contacts' threads).
-    const convoSql = queryMock.mock.calls.map(([s]) => String(s)).find((s) => s.includes('FROM conversations cv')) ?? '';
+    const convoSql = queryMock.mock.calls.map(([s]) => String(s)).find((s) => s.includes('LEFT JOIN channels ch') && s.includes('ORDER BY cv.last_message_at')) ?? '';
     expect(convoSql).toContain('ci.source_id = cv.external_id');
     expect(convoSql).toContain('regexp_replace');
     expect(ctx.openTasks[0].title).toBe('Send refund receipt');
