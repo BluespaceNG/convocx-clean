@@ -170,6 +170,38 @@ describe('ChannelsPage (AllPost Social Accounts parity)', () => {
     expect(screen.queryByTestId('channels-connect-submit')).toBeNull();
   });
 
+  it('always lists WhatsApp and Phone/Voice in Add channel, even when WhatsApp Embedded Signup is unconfigured', async () => {
+    const withUnconfigured = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/api/channels/oauth/whatsapp/embedded/config')) {
+        return new Response(JSON.stringify({ configured: false, active: false, note: 'Not configured' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.includes('/api/channels/oauth/status') || url.includes('/api/channels/oauth/gmail/status')) {
+        return new Response(JSON.stringify({ configured: false }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return (fetchMock as ReturnType<typeof vi.fn>)(input, init);
+    });
+    vi.stubGlobal('fetch', withUnconfigured);
+    render(<Harness><ChannelsPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('channels-grid')).toBeTruthy(), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('channels-connect'));
+    // WhatsApp tile stays visible with an honest notice instead of disappearing.
+    expect(await screen.findByTestId('channels-platform-whatsapp')).toBeTruthy();
+    expect(screen.getByTestId('channels-platform-phone').textContent).toContain('Phone / Voice');
+    expect(screen.getByTestId('channels-platform-phone').textContent).toContain('Phone');
+    expect(screen.queryByTestId('channels-platform-whatsapp_voice')).toBeNull();
+    // Phone / Voice routes to the Phone & QA workspace (business numbers + QA).
+    window.location.hash = '#/channels';
+    fireEvent.click(screen.getByTestId('channels-platform-phone'));
+    expect(window.location.hash).toBe('#/phone');
+    // Re-open Add channel and pick WhatsApp: honest setup note, no dead form.
+    window.location.hash = '#/channels';
+    fireEvent.click(screen.getByTestId('channels-connect'));
+    fireEvent.click(await screen.findByTestId('channels-platform-whatsapp'));
+    await waitFor(() => expect(screen.getByTestId('channels-wa-embedded').textContent).toContain('isn\'t configured'), { timeout: 3000 });
+    expect(screen.queryByTestId('channels-field-botToken')).toBeNull();
+  });
+
   it('Facebook tile launches OAuth directly (no intermediate form when configured)', async () => {
     const calls: Array<[string, RequestInit?]> = [];
     const withStatus = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -948,7 +980,7 @@ describe('Notifications / Knowledge / CSAT / Help / API pages', () => {
 
   it('HelpPage renders guides with links', () => {
     render(<Harness><HelpPage /></Harness>);
-    expect(screen.getAllByTestId('help-card').length).toBe(5);
+    expect(screen.getAllByTestId('help-card').length).toBe(6);
     expect(screen.getByTestId('help-contact')).toBeTruthy();
   });
 

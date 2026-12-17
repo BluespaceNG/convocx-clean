@@ -86,6 +86,19 @@ export function isAdminRole(role: AgentRole): boolean {
   return !!role && ADMIN_ROLES.includes(role);
 }
 
+export const QA_REVIEWER_ROLE = 'qa_reviewer';
+
+export function isQaReviewerRole(role: AgentRole): boolean {
+  return role === QA_REVIEWER_ROLE;
+}
+
+/** QA review access: workspace/super admins, QA Reviewers, or a custom role
+ *  whose permissions include `qa.review`. */
+export function canReviewQa(role: AgentRole, permissions?: string[] | null): boolean {
+  if (isAdminRole(role) || isQaReviewerRole(role)) return true;
+  return (permissions ?? []).includes('qa.review');
+}
+
 const SUPER_ADMIN_ROLES = ['super_admin_s1', 'super_admin_s2'];
 
 export function isSuperAdminRole(role: AgentRole): boolean {
@@ -100,7 +113,7 @@ export const NAV_SECTIONS: ShellNavSection[] = [
       { name: 'contacts', label: 'Contacts & CRM', href: '#/contacts', icon: NAV_ICONS.contacts },
       { name: 'tasks', label: 'Tasks', href: '#/tasks', icon: NAV_ICONS.tasks },
       { name: 'phone', label: 'Phone & QA', href: '#/phone', icon: NAV_ICONS.phone },
-      { name: 'ai-assistant', label: 'AI Assistant', href: '#/ai-assistant', icon: NAV_ICONS.aiAssistant, adminOnly: true },
+      { name: 'ai-assistant', label: 'AI', href: '#/ai', icon: NAV_ICONS.aiAssistant, adminOnly: true },
       { name: 'reports', label: 'Reports', href: '#/reports', icon: NAV_ICONS.reports },
       { name: 'notifications', label: 'Notifications', href: '#/notifications', icon: NAV_ICONS.notifications },
       // Bundle back-nav (Option A): cross-app link to AllPost. Absolute URL so
@@ -122,7 +135,6 @@ export const NAV_SECTIONS: ShellNavSection[] = [
       { name: 'campaigns', label: 'Campaigns', href: '#/campaigns', icon: NAV_ICONS.campaigns, adminOnly: true },
       { name: 'knowledge', label: 'Knowledge Base', href: '#/knowledge', icon: NAV_ICONS.knowledge, adminOnly: true },
       { name: 'automations', label: 'Automations', href: '#/automations', icon: NAV_ICONS.knowledge, adminOnly: true },
-      { name: 'brandvoice', label: 'Brand Voice', href: '#/brandvoice', icon: NAV_ICONS.brandvoice, adminOnly: true },
       { name: 'webhooks', label: 'Webhooks', href: '#/webhooks', icon: NAV_ICONS.webhooks, adminOnly: true },
       { name: 'audit', label: 'Audit Log', href: '#/audit', icon: NAV_ICONS.audit, adminOnly: true },
       { name: 'integrations', label: 'Apps', href: '#/integrations', icon: NAV_ICONS.integrations, adminOnly: true },
@@ -138,10 +150,18 @@ export const NAV_SECTIONS: ShellNavSection[] = [
 
 /** Nav sections filtered by role (least-privilege). Super-admin-only pages
  *  (OAuth Services, the Super Admin console) stay hidden from workspace
- *  admins — those APIs would 403 with 'Super admin access required'. */
+ *  admins — those APIs would 403 with 'Super admin access required'.
+ *  QA Reviewers are a focused role: only Phone & QA (plus help/back-nav). */
 export function visibleNavSections(role: AgentRole): ShellNavSection[] {
   const admin = isAdminRole(role);
   const superAdmin = isSuperAdminRole(role);
+  if (isQaReviewerRole(role)) {
+    const allowed = new Set(['phone', 'notifications', 'help', 'allpost']);
+    return NAV_SECTIONS.map((section) => ({
+      ...section,
+      items: section.items.filter((item) => allowed.has(item.name)),
+    })).filter((section) => section.items.length > 0);
+  }
   return NAV_SECTIONS.map((section) => ({
     ...section,
     items: section.items.filter((item) =>

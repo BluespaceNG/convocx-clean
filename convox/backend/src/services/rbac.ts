@@ -1,17 +1,54 @@
 import { Pool } from 'pg';
 import { AuthInfo } from '../middleware/types';
 
-export const WORKSPACE_ROLES = ['agent', 'workspace_admin'] as const;
+export const WORKSPACE_ROLES = ['agent', 'qa_reviewer', 'workspace_admin'] as const;
 export const SUPER_ADMIN_ROLES = ['super_admin_s1', 'super_admin_s2'] as const;
 export type WorkspaceRole = (typeof WORKSPACE_ROLES)[number];
 export type SuperAdminRole = (typeof SUPER_ADMIN_ROLES)[number];
 
+export const QA_REVIEWER_ROLE = 'qa_reviewer';
+
 export const ROLE_LABELS: Record<string, string> = {
   agent: 'Agent',
+  qa_reviewer: 'QA Reviewer',
   workspace_admin: 'Workspace Admin',
   super_admin_s1: 'Super Admin (Stage 1)',
   super_admin_s2: 'Super Admin (Stage 2)',
 };
+
+const ADMIN_ROLES = new Set(['workspace_admin', 'super_admin_s1', 'super_admin_s2', 'admin']);
+
+export function isAdminRoleKey(role: string | null | undefined): boolean {
+  return Boolean(role && ADMIN_ROLES.has(role));
+}
+
+export function isQaReviewerRoleKey(role: string | null | undefined): boolean {
+  return role === QA_REVIEWER_ROLE;
+}
+
+/** QA access: workspace admins, super admins, QA Reviewers, or a custom role
+ *  whose permission matrix includes `qa.review`. */
+export function canReviewQa(auth: {
+  role?: string | null;
+  permissions?: string[] | null;
+  isSuperAdmin?: boolean | null;
+} | null | undefined): boolean {
+  if (!auth) return false;
+  if (auth.isSuperAdmin || isAdminRoleKey(auth.role)) return true;
+  if ((auth.permissions ?? []).includes('qa.review')) return true;
+  return isQaReviewerRoleKey(auth.role);
+}
+
+/** Phone management: adding numbers, outbound calls and live transfers. */
+export function canManagePhone(auth: {
+  role?: string | null;
+  permissions?: string[] | null;
+  isSuperAdmin?: boolean | null;
+} | null | undefined): boolean {
+  if (!auth) return false;
+  if (auth.isSuperAdmin || isAdminRoleKey(auth.role)) return true;
+  return (auth.permissions ?? []).includes('phone.manage');
+}
 
 export const SSO_PROVIDERS = ['google', 'microsoft', 'oidc', 'allpost'] as const;
 export type SsoProvider = (typeof SSO_PROVIDERS)[number];

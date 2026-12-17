@@ -37,6 +37,11 @@ const GUIDES: { title: string; body: ReactNode; link?: { label: string; href: st
     body: 'Tags & Labels groups conversations for routing, filtering and campaign segments.',
     link: { label: 'Go to Tags & Labels', href: '#/labels' },
   },
+  {
+    title: 'Phone, QA & AI setup',
+    body: 'Admins connect Twilio in server env, add a business number on Phone & QA, assign the QA Reviewer role in Teams, and configure OpenAI for transcription and AI replies. Agents only see their own QA score and note; reviewers score calls from the QA Reviews tab.',
+    link: { label: 'Open Phone & QA', href: '#/phone' },
+  },
 ];
 
 export function HelpPage(_props: HelpPageProps) {

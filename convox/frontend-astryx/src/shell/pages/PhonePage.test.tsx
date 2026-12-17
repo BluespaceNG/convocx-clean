@@ -4,6 +4,11 @@ import { Theme } from '@astryxdesign/core';
 import { convocx } from '../../theme/convocx';
 import { PhonePage } from './PhonePage';
 
+const authState = vi.hoisted(() => ({
+  user: { id: 'user-1', role: 'workspace_admin', permissions: ['qa.review', 'phone.manage'] } as { id: string; role: string; permissions: string[] },
+}));
+vi.mock('../../inbox/auth', () => ({ useAuth: () => ({ user: authState.user }) }));
+
 function Harness({ children }: { children: React.ReactNode }) {
   return <Theme theme={convocx} mode="light">{children}</Theme>;
 }
@@ -29,10 +34,12 @@ describe('PhonePage', () => {
   let fetchMock: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
+    authState.user = { id: 'user-1', role: 'workspace_admin', permissions: ['qa.review', 'phone.manage'] };
     fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const method = (init?.method ?? 'GET').toUpperCase();
       const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+      if (url.startsWith('/api/phone/active-calls')) return json({ activeCalls: [] });
       if (url.startsWith('/api/phone/dashboard')) {
         return json({
           provider: { provider: 'twilio', configured: true },
@@ -73,7 +80,7 @@ describe('PhonePage', () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  it('shows dashboard stats, call detail, saves transcript, summarises and submits QA review', async () => {
+  it('shows dashboard stats, call detail, saves transcript and moves QA review to the QA Reviews tab', async () => {
     render(<Harness><PhonePage /></Harness>);
     await waitFor(() => expect(screen.getByTestId('phone-stat-calls-today').textContent).toBe('3'), { timeout: 3000 });
     expect(screen.getByTestId('phone-stat-qa-score').textContent).toBe('86.5%');
@@ -87,6 +94,10 @@ describe('PhonePage', () => {
     expect(screen.getByTestId('phone-call-detail').textContent).toContain('Ada Lovelace');
     expect(screen.getByTestId('phone-recording-load')).toBeTruthy();
     expect(screen.getByTestId('phone-transfer-btn')).toBeTruthy();
+    // QA scoring lives on the QA Reviews tab, not inside the call log detail.
+    expect(screen.queryByTestId('phone-qa-score-opening')).toBeNull();
+    expect(screen.queryByTestId('phone-qa-submit')).toBeNull();
+    expect(screen.getByTestId('phone-qa-empty').textContent).toContain('Open QA Reviews');
 
     fireEvent.change(screen.getByTestId('phone-transcript-input'), { target: { value: 'Customer: My order is late' } });
     fireEvent.click(screen.getByTestId('phone-transcript-save'));
@@ -100,6 +111,12 @@ describe('PhonePage', () => {
     fireEvent.click(screen.getByTestId('phone-summarize-btn'));
     await waitFor(() => expect(fetchMock.mock.calls.some(([u, i]) => String(u) === '/api/phone/calls/call-1/summarize' && (i?.method ?? 'GET') === 'POST')).toBe(true), { timeout: 3000 });
 
+    fireEvent.click(screen.getByTestId('phone-open-qa-tab'));
+    await waitFor(() => expect(screen.getByTestId('phone-qa-review-panel')).toBeTruthy(), { timeout: 3000 });
+    await waitFor(() => expect(screen.getByTestId('qa-call-call-1')).toBeTruthy(), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('qa-call-call-1'));
+    await waitFor(() => expect(screen.getByTestId('phone-qa-score-opening')).toBeTruthy(), { timeout: 3000 });
+
     fireEvent.change(screen.getByTestId('phone-qa-score-opening'), { target: { value: '15' } });
     fireEvent.change(screen.getByTestId('phone-qa-score-resolution'), { target: { value: '20' } });
     fireEvent.change(screen.getByTestId('phone-qa-notes'), { target: { value: 'Great empathy' } });
@@ -112,7 +129,98 @@ describe('PhonePage', () => {
         scores: [{ key: 'opening', label: 'Professional opening', score: 15, max: 20 }, { key: 'resolution', label: 'Issue resolution', score: 20, max: 25 }],
       });
     }, { timeout: 3000 });
-    await waitFor(() => expect(screen.getByTestId('phone-qa-review-rev-1').textContent).toContain('77.78%'), { timeout: 3000 });
+    await waitFor(() => expect(screen.getByTestId('phone-qa-detail-review-rev-1').textContent).toContain('77.78%'), { timeout: 3000 });
+  });
+
+  it('lets agents see only their own QA score and coaching note, with no scorecards or review form', async () => {
+    authState.user = { id: 'user-1', role: 'agent', permissions: ['phone.view'] };
+    const ownReview = {
+      id: 'rev-agent', call_id: 'call-1', total_score: 88, notes: 'Clear explanation and warm close',
+      scorecard_id: 'sc-secret', scorecard_name: 'Secret Scorecard', reviewer_name: 'Reviewer Secret', scores: [{ key: 'opening', score: 20, max: 20 }],
+      contact_name: 'Ada Lovelace', created_at: '2026-12-17T10:10:00Z',
+    };
+    fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? 'GET').toUpperCase();
+      const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+      if (url.startsWith('/api/phone/active-calls')) return json({ activeCalls: [] });
+      if (url.startsWith('/api/phone/dashboard')) return json({ provider: { provider: 'twilio', configured: true }, stats: { callsToday: 1, missedToday: 0, voicemailsToday: 0, minutesToday: 2, activeCalls: 0, totalCalls: 2, recordings: 1, qaPending: 0, avgQaScore: 88, completedReviews: 1 }, recentCalls: [call] });
+      if (url.startsWith('/api/phone/numbers')) return json({ numbers: [], provider: { provider: 'twilio', configured: true } });
+      if (url.startsWith('/api/phone/qa/scorecards')) return json({ error: 'QA access required' }, 403);
+      if (url.startsWith('/api/phone/qa/reviews')) return json({ reviews: [ownReview] });
+      if (url.startsWith('/api/phone/calls/call-1') && method === 'GET') return json({ call, recordings: [], transcript: null, summary: null, qaReviews: [{ id: 'rev-agent', total_score: 88, notes: 'Clear explanation and warm close', created_at: '2026-12-17T10:10:00Z' }] });
+      if (url.startsWith('/api/phone/calls')) return json({ calls: [call], limit: 50, offset: 0 });
+      return json({ error: 'Not found' }, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<Harness><PhonePage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('phone-tab-qa').textContent).toContain('My QA'), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('phone-tab-qa'));
+    await waitFor(() => expect(screen.getByTestId('phone-my-qa-scores')).toBeTruthy(), { timeout: 3000 });
+    await waitFor(() => expect(screen.getByTestId('phone-review-rev-agent').textContent).toContain('88%'), { timeout: 3000 });
+    expect(screen.getByTestId('phone-review-rev-agent').textContent).toContain('Clear explanation and warm close');
+    expect(screen.getByTestId('phone-qa-tab').textContent).not.toContain('Reviewer Secret');
+    expect(screen.getByTestId('phone-qa-tab').textContent).not.toContain('Secret Scorecard');
+    expect(screen.queryByTestId('phone-scorecard-sc-1')).toBeNull();
+    expect(screen.queryByTestId('phone-qa-submit')).toBeNull();
+    expect(screen.queryByTestId('phone-qa-scorecard')).toBeNull();
+    expect(screen.queryByTestId('phone-add-number')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('phone-tab-calls'));
+    await waitFor(() => expect(screen.getByTestId('phone-call-call-1')).toBeTruthy(), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('phone-call-call-1'));
+    await waitFor(() => expect(screen.getByTestId('phone-qa-review-rev-agent').textContent).toContain('88%'), { timeout: 3000 });
+    expect(screen.getByTestId('phone-qa-review-rev-agent').textContent).toContain('Clear explanation and warm close');
+    expect(screen.queryByTestId('phone-qa-score-opening')).toBeNull();
+    expect(screen.queryByTestId('phone-transfer-btn')).toBeNull();
+  });
+
+  it('renders ongoing inbound/outbound calls with automatic historical business context', async () => {
+    const activeInbound = {
+      ...call, id: 'call-live-in', direction: 'inbound', status: 'in_progress', from_number: '+2348012345678',
+      started_at: new Date().toISOString(), contact_name: 'Ada Lovelace', agent_name: 'Ada Agent', queue_name: 'Support',
+      context: {
+        contact: { id: 'ct-1', name: 'Ada Lovelace', email: 'ada@acme.co', phone: '+2348012345678', lifecycle_stage: 'customer', lead_source: 'Referral', owner_name: 'Sam Owner' },
+        company: { id: 'co-1', name: 'Acme Corp', industry: 'Retail' },
+        stats: { totalCalls: 7, missedCalls: 1, totalConversations: 12, openTasks: 2, avgQaScore: 88.5, lastCallAt: '2026-12-10T10:00:00Z' },
+        recentCalls: [{ id: 'c0', direction: 'inbound', status: 'completed', started_at: '2026-12-10T10:00:00Z', agent_name: 'Ada Agent', summary: 'Followed up on the return.' }],
+        recentConversations: [{ id: 'cv1', subject: 'Return request', status: 'open', channel_name: 'Support WhatsApp', last_message_at: '2026-12-11T09:00:00Z', last_message: 'Is my refund ready?' }],
+        openTasks: [{ id: 't1', title: 'Send refund receipt', status: 'open', priority: 'high', due_at: '2026-12-18T09:00:00Z', assigned_name: 'Ada Agent' }],
+        memories: [{ id: 'm1', kind: 'preference', content: 'Prefers WhatsApp updates', source: 'chat' }],
+        recentRecords: [{ id: 'r1', provider: 'paystack', kind: 'payment', title: 'Payment succeeded', amount: 250000, currency: 'NGN', status: 'success', reference: 'PAY-1' }],
+      },
+    };
+    const activeOutbound = {
+      ...activeInbound, id: 'call-live-out', direction: 'outbound', status: 'ringing', to_number: '+2348099999999', contact_name: 'Bola Adeyemi', agent_name: 'Sam Agent',
+      context: {
+        contact: { id: 'ct-2', name: 'Bola Adeyemi', email: 'bola@beta.io', phone: '+2348099999999', lifecycle_stage: 'qualified' },
+        company: null,
+        stats: { totalCalls: 2, missedCalls: 0, totalConversations: 3, openTasks: 0, avgQaScore: null, lastCallAt: null },
+        recentCalls: [], recentConversations: [], openTasks: [], memories: [], recentRecords: [],
+      },
+    };
+    const baseImpl = fetchMock.getMockImplementation();
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).startsWith('/api/phone/active-calls')) {
+        return new Response(JSON.stringify({ activeCalls: [activeInbound, activeOutbound] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return baseImpl ? baseImpl(input, init) : new Response('{}', { status: 404 });
+    }));
+    render(<Harness><PhonePage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('phone-active-call-call-live-in')).toBeTruthy(), { timeout: 3000 });
+    expect(screen.getByTestId('phone-ongoing-count').textContent).toBe('2');
+    const inbound = screen.getByTestId('phone-active-call-call-live-in');
+    expect(inbound.textContent).toContain('Ada Lovelace');
+    expect(inbound.textContent).toContain('Acme Corp');
+    expect(inbound.textContent).toContain('Customer');
+    expect(inbound.textContent).toContain('Prefers WhatsApp updates');
+    expect(inbound.textContent).toContain('Send refund receipt');
+    expect(inbound.textContent).toContain('Return request');
+    expect(inbound.textContent).toContain('Is my refund ready?');
+    expect(inbound.textContent).toContain('Payment succeeded');
+    expect(inbound.textContent).toContain('PAY-1');
+    expect(screen.getByTestId('phone-active-call-call-live-out').textContent).toContain('Bola Adeyemi');
+    expect(screen.getByTestId('phone-active-call-call-live-out').textContent).toContain('Qualified');
   });
 
   it('adds a business number and shows the QA queue and scorecards', async () => {

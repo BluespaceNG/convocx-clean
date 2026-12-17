@@ -1022,7 +1022,7 @@ export function ContactsPage(_props: ContactsPageProps) {
         )}
       </div>
 
-      <div className="ccx-contacts__detail" data-testid="contacts-detail">
+      <div className={`ccx-contacts__detail${detail ? ' has-detail' : ''}`} data-testid="contacts-detail">
         {detailLoading ? (
           <div className="ccx-channels__state">Loading contact…</div>
         ) : detail ? (
@@ -1601,7 +1601,7 @@ export function ContactsPage(_props: ContactsPageProps) {
               </div>
             )}
           </div>
-          <div className="ccx-contacts__detail" data-testid="companies-detail">
+          <div className={`ccx-contacts__detail${companyDetail ? ' has-detail' : ''}`} data-testid="companies-detail">
             {companyDetailLoading ? (
               <div className="ccx-channels__state">Loading company…</div>
             ) : companyDetail ? (

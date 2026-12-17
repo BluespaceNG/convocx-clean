@@ -16,6 +16,10 @@ import './pages.css';
 export interface AiAssistantPageProps {
   mode?: 'dark' | 'light';
   onToggleMode?: () => void;
+  /** Sub-view when embedded inside the consolidated AI hub. */
+  section?: 'all' | 'assistant' | 'memories';
+  /** Render without the page chrome/header (hub tab content). */
+  embedded?: boolean;
 }
 
 const CHANNELS = [
@@ -49,7 +53,7 @@ const DEFAULT_SETTINGS: AssistantSettings = {
   useKnowledgeBase: true,
 };
 
-export function AiAssistantPage(_props: AiAssistantPageProps) {
+export function AiAssistantPage({ section = 'all', embedded = false }: AiAssistantPageProps) {
   const toast = useToast();
   const [settings, setSettings] = useState<AssistantSettings>(DEFAULT_SETTINGS);
   const [loading, setLoading] = useState(true);
@@ -185,13 +189,16 @@ export function AiAssistantPage(_props: AiAssistantPageProps) {
   }, [memories]);
 
   return (
-    <div className="ccx-ai-page ccx-page">
-      <PageHeader
-        title="AI Assistant"
-        description="Teach the AI from chats and calls, inspect its customer memories, and control automatic responses across channels."
-        testId="ccx-ai-page-header"
-      />
+    <div className={embedded ? 'ccx-ai-page__panel' : 'ccx-ai-page ccx-page'}>
+      {!embedded && (
+        <PageHeader
+          title="AI Assistant"
+          description="Teach the AI from chats and calls, inspect its customer memories, and control automatic responses across channels."
+          testId="ccx-ai-page-header"
+        />
+      )}
 
+      {(section === 'all' || section === 'assistant') && (
       <section className="ccx-ai-page__card" data-testid="ai-settings-card">
         <div className="ccx-ai-page__card-head">
           <div>
@@ -242,7 +249,9 @@ export function AiAssistantPage(_props: AiAssistantPageProps) {
           </div>
         )}
       </section>
+      )}
 
+      {(section === 'all' || section === 'memories') && (
       <section className="ccx-ai-page__card" data-testid="ai-memories-card">
         <div className="ccx-ai-page__card-head">
           <div>
@@ -320,6 +329,7 @@ export function AiAssistantPage(_props: AiAssistantPageProps) {
           </div>
         )}
       </section>
+      )}
     </div>
   );
 }
