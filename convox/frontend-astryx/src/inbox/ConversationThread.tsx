@@ -22,6 +22,7 @@ import { approvedTemplates, buildTemplateComponents, substituteTemplateTokens, t
 import type { Conversation, ConversationStatus, Message, TeamMember } from './types';
 import { BusinessContextSummary } from './BusinessContextSummary';
 import { describeIntegrationRecord, formatRecordAmount } from './integrationRecords';
+import { attachmentKind, inferContentType } from './fileTypes';
 import { platformLabel } from './platformLabels';
 import { participantAvatar } from './participant';
 
@@ -505,16 +506,20 @@ export function ConversationThread({ conversation, messages, loading, sending, o
   const addFiles = (files: FileList | null) => {
     if (!files) return;
     Array.from(files).slice(0, 5).forEach((file) => {
+      // Browsers can omit File.type for HEIC/MOV/AVI (drag/drop, mobile
+      // pickers); infer from the filename so previews/providers classify it.
+      const contentType = inferContentType(file.name, file.type);
+      const fileType = attachmentKind(contentType);
       const reader = new FileReader();
       reader.onload = () => {
-        const dataUrl = String(reader.result ?? '');
-        const base64 = dataUrl.split(',')[1] ?? '';
+        const raw = String(reader.result ?? '');
+        const base64 = raw.split(',')[1] ?? '';
         setAttachments((prev) => [...prev, {
           filename: file.name,
-          contentType: file.type || 'application/octet-stream',
+          contentType,
           dataBase64: base64,
-          fileType: file.type.startsWith('image/') ? 'image' : file.type.startsWith('audio/') ? 'audio' : file.type.startsWith('video/') ? 'video' : 'file',
-          dataUrl,
+          fileType,
+          dataUrl: `data:${contentType};base64,${base64}`,
         }]);
       };
       reader.readAsDataURL(file);

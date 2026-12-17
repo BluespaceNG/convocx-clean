@@ -109,3 +109,13 @@ Legend: ✅ adopted · ◐ partial · ❌ missing · n/a not applicable to inbox
 **P1 — backend hardening:** permission enforcement at write routes (use existing catalog); RBAC matrix UI (Admin Console); retire or fold legacy `/api/admin` (suspend → `locked` access status + locked screen).
 **P2 — platform:** runtime per-tenant theming (Mixpost-style injected palette), mobile bottom tab bar, global Cmd-K server search, CSV exports, audit_events table + viewer, AI ledger/balance metering, cancellation feedback capture, Paystack portal link, token rotation/expiry + password-confirmation gates, departments auto-assign/routing rules (inbox analog of publishing manager/approver), @mentions in private notes + real notifications, OAuth connected-apps page, scripts injection settings.
 **Explicitly rejected:** posting-domain concepts (scheduled posts, brands-as-publishing, X-access narrowing, calendar/queue), global-user tenancy rewrite (for now), square-card flattening, title-in-topbar teleport (layout decision already made), snapshot-limit sync jobs (live-read is simpler and correct at current scale).
+
+## 8. 2026-12-17 fork sync + upstream delta review
+
+- **`BluespaceNG/allpost-team`** fast-forwarded from upstream `inovector/mixpost-pro-team` `main` to **`21f2e64`** (latest release tag **7.11.8** = `a5901d5`; previously at `745d080`, 19 commits behind).
+- **`BluespaceNG/allpost-enterprise`** verified identical to upstream `inovector/mixpost-enterprise` `main` **`a482b90`** (latest release tag **8.15.1** = `ccaa2c0`).
+- **CT112** refreshed via `/root/update-mixpost.sh`: `mixpost-otel:32` → **`mixpost-otel:33`**, still pinned to **Enterprise 8.15.1 / Pro 7.11.8**, DB backup taken, HTTP 302 + startup marker + Horizon verified.
+- **Delta reviewed (7.11.7 → 7.11.8 + post-release):**
+  - Provider publishing fixes (Facebook Reel 15 min / first comment on video, Pinterest 800-char description, TikTok disclosure flags off, Meta/IG timeout/malformed-response handling, chunked S3 upload fixes, calendar week start + month add-post click, publishing status animation) — publishing-domain, n/a or already covered in ConvoCX.
+  - Expired provider session handling on entity selection (`StoreProviderEntities` reconnects with a clear message) — ConvoCX OAuth callback already surfaces connect failures and Channels offers re-authentication; no new flow needed now.
+  - **Adopted:** dropped-file MIME inference from filename extension when the browser supplies none (HEIC/MOV/AVI) — ConvoCX composer + web widget now use `src/inbox/fileTypes.ts` (`inferContentType`/`attachmentKind`) so optimistic bubbles, previews and provider uploads classify media correctly instead of `application/octet-stream`.

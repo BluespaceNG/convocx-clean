@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from './api';
 import { useInboxSocket } from './socket';
+import { attachmentKind } from './fileTypes';
 import type { Conversation, ConversationStatus, Label, Message, TeamMember } from './types';
 import { playNotificationTone } from './notificationTones';
 
@@ -36,13 +37,6 @@ function readNotificationPrefs(): StoredNotificationPrefs {
   } catch {
     return {};
   }
-}
-
-function optimisticFileType(contentType: string): 'image' | 'audio' | 'video' | 'file' {
-  if (contentType.startsWith('image/')) return 'image';
-  if (contentType.startsWith('audio/')) return 'audio';
-  if (contentType.startsWith('video/')) return 'video';
-  return 'file';
 }
 
 /** Queue order mirrors the server: pinned first, then most recent activity. */
@@ -264,7 +258,7 @@ export function useInbox(token: string | null) {
     // Optimistic bubble: agent replies (including attached files/images) show
     // instantly instead of waiting on upload/provider/scan latency.
     const optimisticAttachments = (opts?.attachments ?? []).map((a) => ({
-      fileType: optimisticFileType(a.contentType),
+      fileType: attachmentKind(a.contentType),
       dataUrl: `data:${a.contentType};base64,${a.dataBase64}`,
       name: a.filename,
       fileSize: Math.round(a.dataBase64.length * 0.75),
