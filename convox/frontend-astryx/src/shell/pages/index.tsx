@@ -11,7 +11,7 @@ import { TeamsPage, type TeamsPageProps } from './TeamsPage';
 import { ContactsPage, type ContactsPageProps } from './ContactsPage';
 import { TasksPage, type TasksPageProps } from './TasksPage';
 import { PhonePage, type PhonePageProps } from './PhonePage';
-import { AiAssistantPage, type AiAssistantPageProps } from './AiAssistantPage';
+import { AiHubPage, type AiHubPageProps } from './AiHubPage';
 import { ReportsPage, type ReportsPageProps } from './ReportsPage';
 import { BillingPage, type BillingPageProps } from './BillingPage';
 import { TemplatesPage, type TemplatesPageProps } from './TemplatesPage';
@@ -28,7 +28,6 @@ import { WorkspaceSettingsPage, type WorkspaceSettingsPageProps } from './Worksp
 import { MySettingsPage, type MySettingsPageProps } from './MySettingsPage';
 import { EnterpriseConsolePage, type EnterpriseConsolePageProps } from './EnterpriseConsolePage';
 import { IntegrationsPage, type IntegrationsPageProps } from './IntegrationsPage';
-import { BrandVoicePage, type BrandVoicePageProps } from './BrandVoicePage';
 import { WebhooksPage, type WebhooksPageProps } from './WebhooksPage';
 import { AuditLogPage, type AuditLogPageProps } from './AuditLogPage';
 
@@ -46,7 +45,8 @@ export const PAGES: PageMap = {
   contacts: (props: RoutedPageProps) => <ContactsPage {...(props as ContactsPageProps)} />,
   tasks: (props: RoutedPageProps) => <TasksPage {...(props as TasksPageProps)} />,
   phone: (props: RoutedPageProps) => <PhonePage {...(props as PhonePageProps)} />,
-  'ai-assistant': (props: RoutedPageProps) => <AiAssistantPage {...(props as AiAssistantPageProps)} />,
+  'ai-assistant': (props: RoutedPageProps) => <AiHubPage {...(props as AiHubPageProps)} />,
+  ai: (props: RoutedPageProps) => <AiHubPage {...(props as AiHubPageProps)} />,
   teams: (props: RoutedPageProps) => <TeamsPage {...(props as TeamsPageProps)} />,
   reports: (props: RoutedPageProps) => <ReportsPage {...(props as ReportsPageProps)} />,
   templates: (props: RoutedPageProps) => <TemplatesPage {...(props as TemplatesPageProps)} />,
@@ -66,7 +66,7 @@ export const PAGES: PageMap = {
   workspace: (props: RoutedPageProps) => <WorkspaceSettingsPage {...(props as WorkspaceSettingsPageProps)} />,
   'my-settings': (props: RoutedPageProps) => <MySettingsPage {...(props as MySettingsPageProps)} />,
   enterprise: (props: RoutedPageProps) => <EnterpriseConsolePage {...(props as EnterpriseConsolePageProps)} />,
-  brandvoice: (props: RoutedPageProps) => <BrandVoicePage {...(props as BrandVoicePageProps)} />,
+  brandvoice: (props: RoutedPageProps) => <AiHubPage {...(props as AiHubPageProps)} initialTab="brandvoice" />,
   webhooks: (props: RoutedPageProps) => <WebhooksPage {...(props as WebhooksPageProps)} />,
   audit: (props: RoutedPageProps) => <AuditLogPage {...(props as AuditLogPageProps)} />,
 };

@@ -194,7 +194,7 @@ export function AddMemberDialog({ open, onClose, departments, onAdded }: AddMemb
   const toast = useToast();
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
-  const [role, setRole] = useState<'admin' | 'agent'>('agent');
+  const [role, setRole] = useState<'admin' | 'agent' | 'qa_reviewer'>('agent');
   const [departmentId, setDepartmentId] = useState('');
   const [saving, setSaving] = useState(false);
   const [tempPassword, setTempPassword] = useState('');
@@ -264,6 +264,10 @@ export function AddMemberDialog({ open, onClose, departments, onAdded }: AddMemb
                     <input type="radio" name="add-role" checked={role === 'agent'} onChange={() => setRole('agent')} />
                     <span className="ccx-notifications__pref-text"><strong>Agent</strong><span>Works conversations in the inbox.</span></span>
                   </label>
+                  <label className="ccx-notifications__pref" data-testid="add-member-role-qa">
+                    <input type="radio" name="add-role" checked={role === 'qa_reviewer'} onChange={() => setRole('qa_reviewer')} />
+                    <span className="ccx-notifications__pref-text"><strong>QA Reviewer</strong><span>Reviews recorded calls and scores agents; no inbox or billing access.</span></span>
+                  </label>
                   <label className="ccx-notifications__pref" data-testid="add-member-role-admin">
                     <input type="radio" name="add-role" checked={role === 'admin'} onChange={() => setRole('admin')} />
                     <span className="ccx-notifications__pref-text"><strong>Admin</strong><span>Can manage members, departments and workspace settings.</span></span>
@@ -305,14 +309,14 @@ export interface MemberEditDialogProps {
 export function MemberEditDialog({ member, onClose, onSaved }: MemberEditDialogProps) {
   const toast = useToast();
   const [displayName, setDisplayName] = useState('');
-  const [role, setRole] = useState<'admin' | 'agent'>('agent');
+  const [role, setRole] = useState<'admin' | 'agent' | 'qa_reviewer'>('agent');
   const [status, setStatus] = useState<'active' | 'suspended'>('active');
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (member) {
       setDisplayName(member.displayName ?? '');
-      setRole(member.role?.includes('admin') ? 'admin' : 'agent');
+      setRole(member.role === 'qa_reviewer' ? 'qa_reviewer' : member.role?.includes('admin') ? 'admin' : 'agent');
       setStatus(member.status === 'suspended' ? 'suspended' : 'active');
     }
   }, [member]);
@@ -343,6 +347,10 @@ export function MemberEditDialog({ member, onClose, onSaved }: MemberEditDialogP
               <label className="ccx-notifications__pref" data-testid="member-edit-role-agent">
                 <input type="radio" name="member-role" checked={role === 'agent'} onChange={() => setRole('agent')} />
                 <span className="ccx-notifications__pref-text"><strong>Agent</strong><span>Works conversations in the inbox.</span></span>
+              </label>
+              <label className="ccx-notifications__pref" data-testid="member-edit-role-qa">
+                <input type="radio" name="member-role" checked={role === 'qa_reviewer'} onChange={() => setRole('qa_reviewer')} />
+                <span className="ccx-notifications__pref-text"><strong>QA Reviewer</strong><span>Reviews recorded calls and scores agents; no inbox or billing access.</span></span>
               </label>
               <label className="ccx-notifications__pref" data-testid="member-edit-role-admin">
                 <input type="radio" name="member-role" checked={role === 'admin'} onChange={() => setRole('admin')} />

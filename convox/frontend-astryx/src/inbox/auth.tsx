@@ -108,6 +108,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           role: res.user.isSuperAdmin
             ? (res.user.superAdminStage === 2 ? 'super_admin_s2' : 'super_admin_s1')
             : res.user.role,
+          roleLabel: res.user.roleLabel,
+          permissions: res.user.permissions ?? [],
+          isSuperAdmin: res.user.isSuperAdmin,
+          superAdminStage: res.user.superAdminStage ?? null,
+          canImpersonate: res.user.canImpersonate,
           accountId: res.account.id,
           accountName: res.account.name,
           plan: res.account.plan,

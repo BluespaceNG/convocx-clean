@@ -801,7 +801,7 @@ export const api = {
     return request('/api/teams/invites');
   },
 
-  inviteMember(payload: { email: string; role: 'admin' | 'agent'; departmentId?: string }): Promise<{ invite: { id: string; email: string; role: string; inviteLink?: string; departmentId?: string | null } }> {
+  inviteMember(payload: { email: string; role: 'admin' | 'agent' | 'qa_reviewer'; departmentId?: string }): Promise<{ invite: { id: string; email: string; role: string; inviteLink?: string; departmentId?: string | null } }> {
     return request('/api/teams/invite', {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -809,7 +809,7 @@ export const api = {
   },
 
   /** Admin member management: edit name/role, suspend or reactivate. */
-  updateTeamMember(id: string, patch: { displayName?: string; role?: 'admin' | 'agent'; status?: 'active' | 'suspended' }): Promise<{ member: TeamMember }> {
+  updateTeamMember(id: string, patch: { displayName?: string; role?: 'admin' | 'agent' | 'qa_reviewer'; status?: 'active' | 'suspended' }): Promise<{ member: TeamMember }> {
     return request(`/api/teams/members/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: JSON.stringify(patch),
@@ -821,7 +821,7 @@ export const api = {
   },
 
   /** Direct add: admin creates the agent account now (returns one-time temp password). */
-  addTeamMember(payload: { email: string; displayName: string; role?: 'admin' | 'agent'; departmentId?: string }): Promise<{ member: TeamMember; temporaryPassword: string }> {
+  addTeamMember(payload: { email: string; displayName: string; role?: 'admin' | 'agent' | 'qa_reviewer'; departmentId?: string }): Promise<{ member: TeamMember; temporaryPassword: string }> {
     return request('/api/teams/members', {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -1642,6 +1642,10 @@ export const api = {
 
   deletePhoneNumber(id: string): Promise<{ deleted: boolean }> {
     return request(`/api/phone/numbers/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+
+  phoneActiveCalls(): Promise<{ activeCalls: import('./types').PhoneActiveCall[] }> {
+    return request('/api/phone/active-calls');
   },
 
   listPhoneCalls(params?: {

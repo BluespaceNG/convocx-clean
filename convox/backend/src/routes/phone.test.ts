@@ -241,4 +241,122 @@ describe('phone management API', () => {
     const insert = queryMock.mock.calls.find(([sql]) => String(sql).includes('INSERT INTO qa_reviews')) as unknown as [string, unknown[]];
     expect(insert[1][6]).toBe(75);
   });
+
+  it('returns active calls enriched with business + historical context', async () => {
+    const activeRow = {
+      ...callRow, contact_name: 'Ada Lovelace', contact_email: 'ada@acme.co', contact_phone: '+2348012345678',
+      contact_company_id: 'co-1', company_role: 'customer', lifecycle_stage: 'customer', lead_source: 'Referral',
+      contact_created_at: '2025-01-10T09:00:00Z', company_record_id: 'co-1', company_name: 'Acme Corp',
+      company_industry: 'Retail', company_website: 'https://acme.co', company_domain: 'acme.co',
+      company_phone: null, company_email: 'hello@acme.co', agent_name: 'Ada Agent', owner_name: 'Sam Owner',
+    };
+    const queryMock = vi.fn(async (sql: string) => {
+      if (sql.includes('FROM calls c') && sql.includes('c.status IN') && sql.includes('LIMIT 20')) return { rows: [activeRow] };
+      if (sql.includes('AS total_calls')) return { rows: [{ total_calls: 7, missed_calls: 1, total_conversations: 12, open_tasks: 2, avg_qa_score: 88.5, last_call_at: '2026-12-10T10:00:00Z' }] };
+      if (sql.includes('FROM calls c2 LEFT JOIN users u2')) return { rows: [{ id: 'call-0', direction: 'inbound', status: 'completed', started_at: '2026-12-10T10:00:00Z', duration_seconds: 180, recording_available: true, agent_name: 'Ada Agent', summary: 'Followed up on the return.' }] };
+      if (sql.includes('FROM conversations cv')) return { rows: [{ id: 'conv-1', subject: 'Return request', status: 'open', channel_name: 'Support WhatsApp', channel_platform: 'whatsapp', last_message_at: '2026-12-11T09:00:00Z', created_at: '2026-12-10T09:00:00Z', last_message: 'Is my refund ready?' }] };
+      if (sql.includes('FROM crm_tasks t')) return { rows: [{ id: 'task-1', title: 'Send refund receipt', status: 'open', priority: 'high', due_at: '2026-12-18T09:00:00Z', created_at: '2026-12-12T09:00:00Z', assigned_name: 'Ada Agent' }] };
+      if (sql.includes('FROM ai_memories m')) return { rows: [{ id: 'mem-1', kind: 'preference', content: 'Prefers WhatsApp updates', source: 'chat', created_at: '2026-12-11T09:00:00Z' }] };
+      if (sql.includes('FROM integration_events e')) return { rows: [{ id: 'evt-1', provider: 'paystack', event_type: 'charge.success', payload: JSON.stringify({ event: 'charge.success', data: { reference: 'PAY-1', amount: 250000, currency: 'NGN', customer: { name: 'Ada Lovelace' } } }), created_at: '2026-12-12T10:00:00Z' }] };
+      return { rows: [] };
+    });
+    const app = await phoneApp(queryMock);
+    const res = await request(app).get('/api/phone/active-calls');
+    expect(res.status).toBe(200);
+    expect(res.body.activeCalls).toHaveLength(1);
+    const ctx = res.body.activeCalls[0].context;
+    expect(res.body.activeCalls[0]).toMatchObject({ id: 'call-1', status: 'in_progress', agent_name: 'Ada Agent' });
+    expect(ctx.contact).toMatchObject({ name: 'Ada Lovelace', lifecycle_stage: 'customer', owner_name: 'Sam Owner' });
+    expect(ctx.company).toMatchObject({ name: 'Acme Corp', industry: 'Retail' });
+    expect(ctx.stats).toMatchObject({ totalCalls: 7, missedCalls: 1, totalConversations: 12, openTasks: 2, avgQaScore: 88.5 });
+    expect(ctx.recentCalls[0].summary).toBe('Followed up on the return.');
+    expect(ctx.recentConversations[0].last_message).toBe('Is my refund ready?');
+    // Contact conversations are matched by identity source / phone / email,
+    // not just shared channel_id (avoids leaking other contacts' threads).
+    const convoSql = queryMock.mock.calls.map(([s]) => String(s)).find((s) => s.includes('LEFT JOIN channels ch') && s.includes('ORDER BY cv.last_message_at')) ?? '';
+    expect(convoSql).toContain('ci.source_id = cv.external_id');
+    expect(convoSql).toContain('regexp_replace');
+    expect(ctx.openTasks[0].title).toBe('Send refund receipt');
+    expect(ctx.memories[0].content).toBe('Prefers WhatsApp updates');
+    expect(ctx.recentRecords[0]).toMatchObject({ provider: 'paystack', kind: 'payment', reference: 'PAY-1' });
+  });
+
+  it('restricts agent QA visibility to own calls score + note and allows QA Reviewers', async () => {
+    const queryMock = vi.fn(async (sql: string) => {
+      if (sql.includes('FROM calls c') && sql.includes('LEFT JOIN contacts ct ON ct.id = c.contact_id') && sql.includes('WHERE c.id =')) {
+        return { rows: [{ ...callRow, contact_name: 'Ada', agent_name: 'Agent' }] };
+      }
+      if (sql.includes('FROM qa_reviews r')) {
+        const full = { id: 'rev-1', call_id: 'call-1', scorecard_id: 'sc-1', reviewer_id: 'admin-1', reviewer_name: 'Admin', total_score: 91, status: 'completed', notes: 'Great empathy', scores: [{ key: 'opening', score: 20, max: 20 }], created_at: '2026-12-17T10:05:00Z' };
+        if (sql.includes('SELECT r.id, r.call_id, r.total_score, r.notes')) {
+          const { id, call_id, total_score, notes, status, created_at } = full;
+          return { rows: [{ id, call_id, total_score, notes, status, created_at }] };
+        }
+        return { rows: [full] };
+      }
+      if (sql.includes('FROM qa_scorecards')) return { rows: [{ id: 'sc-1', name: 'Support Call Quality', criteria: [], active: true }] };
+      if (sql.includes('SELECT id FROM qa_scorecards')) return { rows: [{ id: 'sc-1' }] };
+      return { rows: [] };
+    });
+
+    // Agent: scorecards + submitting reviews forbidden, call detail/QA list stripped to score + note.
+    injectAuth('agent');
+    const agentApp = await phoneApp(queryMock);
+    expect((await request(agentApp).get('/api/phone/qa/scorecards')).status).toBe(403);
+    expect((await request(agentApp).post('/api/phone/qa/reviews').send({
+      callId: '33333333-3333-4333-8333-333333333333',
+      scores: [{ key: 'opening', score: 15, max: 20 }],
+    })).status).toBe(403);
+    const ownDetail = await request(agentApp).get('/api/phone/calls/call-1');
+    expect(ownDetail.status).toBe(200);
+    expect(ownDetail.body.qaReviews[0]).toEqual({
+      id: 'rev-1', total_score: 91, notes: 'Great empathy', status: 'completed', created_at: '2026-12-17T10:05:00Z',
+    });
+    expect(ownDetail.body.qaReviews[0].scores).toBeUndefined();
+    expect(ownDetail.body.qaReviews[0].reviewer_name).toBeUndefined();
+    const ownReviews = await request(agentApp).get('/api/phone/qa/reviews');
+    expect(ownReviews.status).toBe(200);
+    expect(ownReviews.body.reviews[0].total_score).toBe(91);
+    expect(ownReviews.body.reviews[0].notes).toBe('Great empathy');
+    expect(ownReviews.body.reviews[0].scores).toBeUndefined();
+    const agentListSql = queryMock.mock.calls.map(([s]) => String(s)).find((s) => s.includes('FROM calls c') && s.includes('ORDER BY c.started_at DESC LIMIT'));
+    if (agentListSql) expect(agentListSql).toContain('c.agent_id =');
+
+    // QA Reviewer: can view scorecards and a colleague's call with full breakdown.
+    injectAuth('qa_reviewer');
+    const qaApp = await phoneApp(queryMock);
+    const sc = await request(qaApp).get('/api/phone/qa/scorecards');
+    expect(sc.status).toBe(200);
+    const detail = await request(qaApp).get('/api/phone/calls/call-1');
+    expect(detail.status).toBe(200);
+    expect(detail.body.qaReviews[0].scores).toHaveLength(1);
+    expect(detail.body.qaReviews[0].reviewer_name).toBe('Admin');
+  });
+
+  it('manages phone retention settings and purges expired calls with audit logging', async () => {
+    const queryMock = vi.fn(async (sql: string) => {
+      if (sql.includes("SELECT value FROM workspace_settings")) return { rows: [{ value: { retentionDays: 30 } }] };
+      if (sql.includes('INSERT INTO workspace_settings')) return { rows: [] };
+      if (sql.includes('DELETE FROM calls')) return { rowCount: 4, rows: [] };
+      return { rows: [] };
+    });
+    injectAuth();
+    const app = await phoneApp(queryMock);
+    const get = await request(app).get('/api/phone/retention');
+    expect(get.status).toBe(200);
+    expect(get.body.retentionDays).toBe(30);
+    const patch = await request(app).patch('/api/phone/retention').send({ retentionDays: 90 });
+    expect(patch.status).toBe(200);
+    expect(patch.body.retentionDays).toBe(90);
+    expect(queryMock.mock.calls.some(([sql]) => String(sql).includes('INSERT INTO workspace_settings'))).toBe(true);
+    const purge = await request(app).post('/api/phone/retention/purge').send({});
+    expect(purge.status).toBe(200);
+    expect(purge.body).toMatchObject({ retentionDays: 30, deletedCalls: 4 });
+    expect(queryMock.mock.calls.some(([sql, params]) => String(sql).includes('INSERT INTO audit_logs') && Array.isArray(params) && params.includes('phone.retention.purge'))).toBe(true);
+
+    injectAuth('qa_reviewer');
+    const qaApp = await phoneApp(queryMock);
+    expect((await request(qaApp).get('/api/phone/retention')).status).toBe(403);
+    expect((await request(qaApp).post('/api/phone/retention/purge').send({})).status).toBe(403);
+  });
 });

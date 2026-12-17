@@ -12,6 +12,7 @@ import {
   SideNavSection,
   SideNavItem,
   MobileNav,
+  MobileNavToggle,
   Button,
   TextInput,
   Badge,
@@ -183,7 +184,9 @@ function NavContent({ currentPath, counts }: { currentPath: string; counts?: Rec
       {sections.map((section) => (
         <SideNavSection key={section.title} title={section.title}>
           {section.items.map((item) => {
-            const active = currentPath === item.href.replace(/^#/, '');
+            const hrefPath = item.href.replace(/^#/, '');
+            const active = currentPath === hrefPath
+              || (item.name === 'ai-assistant' && ['/ai', '/ai-assistant', '/brandvoice'].includes(currentPath));
             const count = counts?.[item.name];
             return (
               <SideNavItem
@@ -483,10 +486,15 @@ export function Shell({ mode, onToggleMode }: ShellProps) {
   let route: ShellRoute = routeByName(routeName);
   // Route-level role gating (least privilege): admin-only pages fall back to
   // the inbox for non-admin roles, matching the nav menu gating.
-  const adminOnly = ['teams', 'channels', 'templates', 'canned', 'labels', 'knowledge', 'automations', 'csat', 'settings', 'billing', 'services', 'super', 'workspace', 'integrations', 'audit', 'ai-assistant'].includes(route.name);
+  const adminOnly = ['teams', 'channels', 'templates', 'canned', 'labels', 'knowledge', 'automations', 'csat', 'settings', 'billing', 'services', 'super', 'workspace', 'integrations', 'audit', 'ai-assistant', 'ai', 'brandvoice'].includes(route.name);
   const isAdmin = isAdminRole(user?.role);
+  const isQaOnly = user?.role === 'qa_reviewer';
   if (adminOnly && !isAdmin) {
     route = routeByName(DEFAULT_ROUTE);
+  }
+  // QA Reviewers are a focused role: Phone & QA (+ Help / My Settings) only.
+  if (isQaOnly && !['phone', 'help', 'my-settings'].includes(route.name)) {
+    route = routeByName('phone');
   }
   // Super-admin-only pages bounce non-super-admins with a clear notice
   // instead of an API 403 (Services / Super Admin console).
@@ -536,8 +544,9 @@ export function Shell({ mode, onToggleMode }: ShellProps) {
           data-testid="shell-topnav"
           heading={
             <div className="ccx-shell__top-left">
+              <MobileNavToggle label="Open navigation" data-testid="shell-mobile-nav-toggle" />
               <ChatBubbleLogo size={20} />
-              <SlashSeparatorIcon />
+              <span className="ccx-shell__top-slash" aria-hidden="true"><SlashSeparatorIcon /></span>
               <WorkspaceMenu routeName={path.replace(/^\//, '')} />
             </div>
           }
@@ -585,45 +594,60 @@ export function Shell({ mode, onToggleMode }: ShellProps) {
       <Page mode={mode} onToggleMode={onToggleMode} />
     </AppShell>
     <nav className="ccx-mobile-tabs" aria-label="Primary" data-testid="mobile-tab-bar">
-      {([
-        { name: 'inbox', label: 'Inbox', href: '#/inbox', icon: NAV_ICONS.inbox },
-        { name: 'contacts', label: 'Contacts', href: '#/contacts', icon: NAV_ICONS.contacts },
-      ]).map((item) => (
-        <a
-          key={item.name}
-          href={item.href}
-          className={`ccx-mobile-tabs__item${route.name === item.name ? ' is-active' : ''}`}
-          data-testid={`mobile-tab-${item.name}`}
-          aria-current={route.name === item.name ? 'page' : undefined}
-        >
-          <span className="ccx-mobile-tabs__icon">{item.icon}</span>
-          <span>{item.label}</span>
-        </a>
-      ))}
-      <button
-        type="button"
-        className="ccx-mobile-tabs__create"
-        aria-label="New conversation"
-        onClick={() => setComposeOpen(true)}
-        data-testid="mobile-tab-new"
-      >
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M12 4.5v15m7.5-7.5h-15" /></svg>
-      </button>
-      {([
-        { name: 'reports', label: 'Reports', href: '#/reports', icon: NAV_ICONS.reports },
-        { name: 'notifications', label: 'Alerts', href: '#/notifications', icon: NAV_ICONS.notifications },
-      ]).map((item) => (
-        <a
-          key={item.name}
-          href={item.href}
-          className={`ccx-mobile-tabs__item${route.name === item.name ? ' is-active' : ''}`}
-          data-testid={`mobile-tab-${item.name}`}
-          aria-current={route.name === item.name ? 'page' : undefined}
-        >
-          <span className="ccx-mobile-tabs__icon">{item.icon}</span>
-          <span>{item.label}</span>
-        </a>
-      ))}
+      {(() => {
+        const mobileItems = user?.role === 'qa_reviewer'
+          ? [
+              { name: 'phone', label: 'QA', href: '#/phone', icon: NAV_ICONS.phone },
+              { name: 'notifications', label: 'Alerts', href: '#/notifications', icon: NAV_ICONS.notifications },
+            ]
+          : [
+              { name: 'inbox', label: 'Inbox', href: '#/inbox', icon: NAV_ICONS.inbox },
+              { name: 'contacts', label: 'Contacts', href: '#/contacts', icon: NAV_ICONS.contacts },
+              { name: 'phone', label: 'Phone', href: '#/phone', icon: NAV_ICONS.phone },
+              { name: 'tasks', label: 'Tasks', href: '#/tasks', icon: NAV_ICONS.tasks },
+            ];
+        const left = mobileItems.slice(0, 2);
+        const right = mobileItems.slice(2);
+        return (
+          <>
+            {left.map((item) => (
+              <a
+                key={item.name}
+                href={item.href}
+                className={`ccx-mobile-tabs__item${route.name === item.name ? ' is-active' : ''}`}
+                data-testid={`mobile-tab-${item.name}`}
+                aria-current={route.name === item.name ? 'page' : undefined}
+              >
+                <span className="ccx-mobile-tabs__icon">{item.icon}</span>
+                <span>{item.label}</span>
+              </a>
+            ))}
+            {user?.role !== 'qa_reviewer' && (
+              <button
+                type="button"
+                className="ccx-mobile-tabs__create"
+                aria-label="New conversation"
+                onClick={() => setComposeOpen(true)}
+                data-testid="mobile-tab-new"
+              >
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M12 4.5v15m7.5-7.5h-15" /></svg>
+              </button>
+            )}
+            {right.map((item) => (
+              <a
+                key={item.name}
+                href={item.href}
+                className={`ccx-mobile-tabs__item${route.name === item.name ? ' is-active' : ''}`}
+                data-testid={`mobile-tab-${item.name}`}
+                aria-current={route.name === item.name ? 'page' : undefined}
+              >
+                <span className="ccx-mobile-tabs__icon">{item.icon}</span>
+                <span>{item.label}</span>
+              </a>
+            ))}
+          </>
+        );
+      })()}
     </nav>
     <ComposeConversationDialog
       open={composeOpen}

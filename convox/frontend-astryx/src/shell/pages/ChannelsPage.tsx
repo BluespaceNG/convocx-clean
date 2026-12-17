@@ -595,13 +595,24 @@ export function ChannelsPage(_props: ChannelsPageProps) {
       });
     }
     const wa = byId.get('whatsapp');
-    if (wa && serviceCfg.whatsapp !== false) {
+    // WhatsApp is always listed in Add channel — even before Embedded Signup
+    // is configured — so it appears in the supported channels list. Choosing
+    // it without config opens an honest setup note instead of failing silently.
+    if (wa) {
       out.push({
         syntheticId: 'whatsapp', backendId: 'whatsapp', name: 'WhatsApp',
         description: 'WhatsApp Business via Embedded Signup — one click.',
         fields: [], oauthKind: 'meta', oauthLabel: 'WhatsApp',
       });
     }
+    // Phone / Voice: business numbers, live calls, recordings and QA live on
+    // the dedicated Phone & QA workspace. Listed here so Add channel exposes
+    // telephony alongside messaging channels.
+    out.push({
+      syntheticId: 'phone', backendId: 'voice', name: 'Phone / Voice',
+      description: 'Business phone numbers, live inbound/outbound calls, recordings, transcripts and QA.',
+      fields: [], iconId: 'voice',
+    });
     // Instagram has two official Meta API setups — offer both as separate
     // tiles: via a linked Facebook Page (Meta OAuth) and standalone Instagram
     // Login (no Facebook Page required). Both create platform 'instagram'
@@ -636,13 +647,21 @@ export function ChannelsPage(_props: ChannelsPageProps) {
       });
     }
     return out;
-  }, [platforms]);
+  }, [platforms, serviceCfg.gmail]);
 
   /** Tile click: OAuth tiles (facebook/instagram/gmail) AND WhatsApp
    *  launch immediately — single step, no intermediate dialog. WhatsApp uses
    *  Embedded Signup directly (the tile click is the user gesture, so the FB
    *  SDK popup is allowed). Manual tiles open the credential form directly. */
   const pickTile = (t: DisplayTile) => {
+    // Phone / Voice has its own management surface (numbers + webhooks + QA).
+    if (t.syntheticId === 'phone') {
+      setConnectOpen(false);
+      setSelectedTile(null);
+      setSelectedPlatform(null);
+      window.location.hash = '#/phone';
+      return;
+    }
     // Website channels are configured BEFORE they are saved: the widget
     // settings dialog doubles as the create form for a new website channel.
     if (t.backendId === 'website') {
@@ -1182,7 +1201,7 @@ export function ChannelsPage(_props: ChannelsPageProps) {
             <>
             {(serviceCfg.meta === false || serviceCfg.gmail === false || serviceCfg.whatsapp === false) && (
               <p className="ccx-channels__cred-desc" data-testid="channels-unconfigured-notice">
-                Some providers aren&apos;t configured on this workspace yet — ask an admin to set them up.
+                Some one-click providers aren&apos;t configured on this workspace yet — their tiles stay visible and show setup guidance when opened. Ask an admin to configure them in Services.
               </p>
             )}
             <div className="ccx-channels__platform-grid" data-testid="channels-platform-grid">

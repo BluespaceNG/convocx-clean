@@ -5,7 +5,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, TextArea, TextInput, useToast } from '@astryxdesign/core';
 import { api } from '../../inbox/api';
-import type { CallRecording, CallSummary, CallTranscript, PhoneCall, PhoneNumber, QaReview, QaScorecard } from '../../inbox/types';
+import type { CallBusinessContext, CallRecording, CallSummary, CallTranscript, PhoneActiveCall, PhoneCall, PhoneNumber, QaReview, QaScorecard } from '../../inbox/types';
+import { useAuth } from '../../inbox/auth';
+import { canReviewQa } from '../navigation';
 import { PageHeader, EmptyBlock } from '../ui';
 import './pages.css';
 
@@ -58,10 +60,187 @@ function statusTone(status: string): string {
   return '';
 }
 
+function relativeWhen(iso?: string | null): string {
+  if (!iso) return '—';
+  const t = new Date(iso).getTime();
+  if (Number.isNaN(t)) return iso;
+  const diff = Date.now() - t;
+  if (diff < 0) {
+    // Future timestamps (e.g. task due dates): "in 2h", "in 1d".
+    const futureMins = Math.max(1, Math.round(-diff / 60000));
+    if (futureMins < 60) return `in ${futureMins}m`;
+    const futureHours = Math.round(futureMins / 60);
+    if (futureHours < 24) return `in ${futureHours}h`;
+    const futureDays = Math.round(futureHours / 24);
+    if (futureDays < 30) return `in ${futureDays}d`;
+    return new Date(iso).toLocaleDateString([], { month: 'short', day: 'numeric' });
+  }
+  const mins = Math.round(diff / 60000);
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.round(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.round(hours / 24);
+  if (days < 30) return `${days}d ago`;
+  return new Date(iso).toLocaleDateString([], { month: 'short', day: 'numeric' });
+}
+
+function elapsedFor(call: PhoneActiveCall): number {
+  const started = new Date(call.started_at).getTime();
+  const base = call.duration_seconds ?? 0;
+  if (Number.isNaN(started)) return base;
+  return Math.max(base, Math.floor((Date.now() - started) / 1000));
+}
+
+function labelLifecycle(value?: string | null): string {
+  const v = String(value || 'lead');
+  return v.charAt(0).toUpperCase() + v.slice(1);
+}
+
+function BusinessContextPanel({ call }: { call: PhoneActiveCall }) {
+  const ctx: CallBusinessContext | null = call.context ?? null;
+  if (!ctx) {
+    return (
+      <div className="ccx-phone-ctx" data-testid={`phone-active-context-${call.id}`}>
+        <div className="ccx-phone-ctx__empty">
+          <strong>No CRM history yet</strong>
+          <span>This is a new caller — a contact record is created automatically when the call connects.</span>
+        </div>
+      </div>
+    );
+  }
+  const contactName = ctx.contact.name || call.contact_name || callerLabel(call);
+  return (
+    <div className="ccx-phone-ctx" data-testid={`phone-active-context-${call.id}`}>
+      <div className="ccx-phone-ctx__identity">
+        <div className="ccx-phone-ctx__identity-main">
+          <div className="ccx-phone-ctx__avatar" aria-hidden="true">{contactName.slice(0, 1).toUpperCase()}</div>
+          <div className="ccx-phone-ctx__identity-text">
+            <strong>{contactName}</strong>
+            <span>
+              {[ctx.contact.email, ctx.contact.phone].filter(Boolean).join(' · ') || 'No email or phone on file'}
+            </span>
+          </div>
+        </div>
+        <div className="ccx-phone-ctx__chips">
+          <span className={`ccx-phone-ctx__chip ccx-phone-ctx__chip--stage ccx-phone-ctx__chip--${String(ctx.contact.lifecycle_stage || 'lead')}`}>
+            {labelLifecycle(ctx.contact.lifecycle_stage)}
+          </span>
+          {ctx.company?.name && (
+            <span className="ccx-phone-ctx__chip ccx-phone-ctx__chip--company" data-testid={`phone-active-company-${call.id}`}>
+              {ctx.company.name}{ctx.company.industry ? ` · ${ctx.company.industry}` : ''}
+            </span>
+          )}
+          {ctx.contact.lead_source && <span className="ccx-phone-ctx__chip">Source: {ctx.contact.lead_source}</span>}
+          {ctx.contact.owner_name && <span className="ccx-phone-ctx__chip">Owner: {ctx.contact.owner_name}</span>}
+        </div>
+      </div>
+
+      <div className="ccx-phone-ctx__stats" data-testid={`phone-active-stats-${call.id}`}>
+        <div><span>Past calls</span><strong>{ctx.stats.totalCalls}</strong></div>
+        <div><span>Missed</span><strong>{ctx.stats.missedCalls}</strong></div>
+        <div><span>Conversations</span><strong>{ctx.stats.totalConversations}</strong></div>
+        <div><span>Open tasks</span><strong>{ctx.stats.openTasks}</strong></div>
+        <div><span>Avg QA</span><strong>{ctx.stats.avgQaScore != null ? `${Math.round(ctx.stats.avgQaScore)}%` : '—'}</strong></div>
+        <div><span>Last call</span><strong>{relativeWhen(ctx.stats.lastCallAt)}</strong></div>
+      </div>
+
+      <div className="ccx-phone-ctx__grid">
+        <div className="ccx-phone-ctx__block">
+          <h4>Recent calls</h4>
+          {ctx.recentCalls.length === 0 ? (
+            <p className="ccx-phone-detail-note">First recorded call with this contact.</p>
+          ) : (
+            <ul className="ccx-phone-ctx__list">
+              {ctx.recentCalls.slice(0, 3).map((c) => (
+                <li key={c.id}>
+                  <span className={`ccx-phone-ctx__dir ccx-phone-ctx__dir--${c.direction}`}>{c.direction === 'inbound' ? '↙' : '↗'}</span>
+                  <span className="ccx-phone-ctx__list-main">
+                    <strong>{c.direction === 'inbound' ? 'Inbound' : 'Outbound'} · {String(c.status || '').replace(/_/g, ' ')}</strong>
+                    <small>{relativeWhen(c.started_at)}{c.agent_name ? ` · ${c.agent_name}` : ''}{c.summary ? ` — ${c.summary}` : ''}</small>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        <div className="ccx-phone-ctx__block">
+          <h4>Conversations</h4>
+          {ctx.recentConversations.length === 0 ? (
+            <p className="ccx-phone-detail-note">No previous conversations.</p>
+          ) : (
+            <ul className="ccx-phone-ctx__list">
+              {ctx.recentConversations.slice(0, 3).map((cv) => (
+                <li key={cv.id}>
+                  <span className="ccx-phone-ctx__channel">{cv.channel_name || cv.channel_platform || 'Chat'}</span>
+                  <span className="ccx-phone-ctx__list-main">
+                    <strong>{cv.subject || 'Conversation'}{cv.status ? ` · ${cv.status}` : ''}</strong>
+                    <small>{relativeWhen(cv.last_message_at || cv.created_at)}{cv.last_message ? ` — “${cv.last_message}”` : ''}</small>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        <div className="ccx-phone-ctx__block">
+          <h4>Open tasks &amp; records</h4>
+          {ctx.openTasks.length === 0 && ctx.recentRecords.length === 0 ? (
+            <p className="ccx-phone-detail-note">Nothing open for this contact.</p>
+          ) : (
+            <ul className="ccx-phone-ctx__list">
+              {ctx.openTasks.slice(0, 3).map((t) => (
+                <li key={`task-${t.id}`}>
+                  <span className={`ccx-phone-ctx__task-dot ccx-phone-ctx__task-dot--${t.priority || 'normal'}`} />
+                  <span className="ccx-phone-ctx__list-main">
+                    <strong>{t.title}</strong>
+                    <small>{t.priority || 'normal'} priority{t.due_at ? ` · due ${relativeWhen(t.due_at)}` : ''}{t.assigned_name ? ` · ${t.assigned_name}` : ''}</small>
+                  </span>
+                </li>
+              ))}
+              {ctx.recentRecords.slice(0, 2).map((rec) => (
+                <li key={`rec-${rec.id}`}>
+                  <span className="ccx-phone-ctx__channel">{rec.provider || 'app'}</span>
+                  <span className="ccx-phone-ctx__list-main">
+                    <strong>{rec.title || 'Business record'}{rec.amount != null ? ` · ${rec.currency || ''} ${Number(rec.amount).toLocaleString()}` : ''}</strong>
+                    <small>{[rec.status, rec.reference, rec.detail].filter(Boolean).join(' · ') || relativeWhen(rec.created_at)}</small>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        <div className="ccx-phone-ctx__block">
+          <h4>AI memories</h4>
+          {ctx.memories.length === 0 ? (
+            <p className="ccx-phone-detail-note">No learned memories yet.</p>
+          ) : (
+            <div className="ccx-phone-ctx__memories">
+              {ctx.memories.slice(0, 4).map((m) => (
+                <span key={m.id} className={`ccx-phone-ctx__memory ccx-phone-ctx__memory--${m.kind}`} title={m.content}>
+                  <em>{m.kind}</em>{m.content}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function PhonePage(_props: PhonePageProps) {
   const toast = useToast();
-  const [tab, setTab] = useState<'dashboard' | 'calls' | 'qa'>('dashboard');
+  const { user } = useAuth();
+  const canReview = canReviewQa(user?.role, user?.permissions);
+  const isAdmin = user?.role === 'workspace_admin' || user?.role === 'super_admin_s1' || user?.role === 'super_admin_s2';
+  const canManage = isAdmin || (user?.permissions ?? []).includes('phone.manage');
+  const [tab, setTab] = useState<'dashboard' | 'calls' | 'qa'>(user?.role === 'qa_reviewer' ? 'qa' : 'dashboard');
   const [dashboard, setDashboard] = useState<DashboardData | null>(null);
+  const [activeCalls, setActiveCalls] = useState<PhoneActiveCall[]>([]);
+  const [activeLoading, setActiveLoading] = useState(false);
   const [numbers, setNumbers] = useState<PhoneNumber[]>([]);
   const [provider, setProvider] = useState<{ provider: string; configured: boolean }>({ provider: 'twilio', configured: false });
   const [overviewLoading, setOverviewLoading] = useState(true);
@@ -97,6 +276,18 @@ export function PhonePage(_props: PhonePageProps) {
   const [scorecardDescription, setScorecardDescription] = useState('');
   const [savingScorecard, setSavingScorecard] = useState(false);
 
+  const loadActiveCalls = useCallback(async () => {
+    setActiveLoading(true);
+    try {
+      const res = await api.phoneActiveCalls();
+      setActiveCalls(res.activeCalls ?? []);
+    } catch {
+      /* live calls panel is best-effort; keep previous data */
+    } finally {
+      setActiveLoading(false);
+    }
+  }, []);
+
   const loadOverview = useCallback(async () => {
     setOverviewLoading(true);
     setOverviewError(null);
@@ -104,7 +295,7 @@ export function PhonePage(_props: PhonePageProps) {
       const [dash, nums, scs, revs] = await Promise.all([
         api.phoneDashboard(),
         api.listPhoneNumbers(),
-        api.listQaScorecards().catch(() => ({ scorecards: [] as QaScorecard[] })),
+        canReview ? api.listQaScorecards().catch(() => ({ scorecards: [] as QaScorecard[] })) : Promise.resolve({ scorecards: [] as QaScorecard[] }),
         api.listQaReviews().catch(() => ({ reviews: [] as QaReview[] })),
       ]);
       setDashboard(dash);
@@ -118,7 +309,7 @@ export function PhonePage(_props: PhonePageProps) {
     } finally {
       setOverviewLoading(false);
     }
-  }, []);
+  }, [canReview]);
 
   const loadCalls = useCallback(async (overrideFilters?: typeof filters) => {
     const f = overrideFilters ?? filters;
@@ -157,8 +348,17 @@ export function PhonePage(_props: PhonePageProps) {
   useEffect(() => {
     void loadOverview();
     void loadCalls();
+    void loadActiveCalls();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void loadActiveCalls();
+    }, 10000);
+    return () => window.clearInterval(id);
+  }, [loadActiveCalls]);
 
   useEffect(() => {
     if (tab === 'qa') void loadQaQueue();
@@ -366,7 +566,7 @@ export function PhonePage(_props: PhonePageProps) {
       key={call.id}
       type="button"
       className={`ccx-phone-call-row${selectedCallId === call.id ? ' is-active' : ''}`}
-      onClick={() => void openCall(call.id, testIdPrefix === 'qa-call')}
+      onClick={() => void openCall(call.id, false)}
       data-testid={`${testIdPrefix}-${call.id}`}
     >
       <span className={`ccx-phone-call-row__dir ccx-phone-call-row__dir--${call.direction}`} aria-hidden="true">{call.direction === 'inbound' ? '↙' : '↗'}</span>
@@ -400,8 +600,8 @@ export function PhonePage(_props: PhonePageProps) {
         testId="ccx-phone-page-header"
         actions={
           <>
-            <Button label={overviewLoading ? 'Refreshing…' : 'Refresh'} variant="ghost" size="sm" isDisabled={overviewLoading} onClick={() => { void loadOverview(); void loadCalls(); }} data-testid="phone-refresh" />
-            <Button label="Add number" variant="primary" onClick={() => setNumberDialogOpen(true)} data-testid="phone-add-number" />
+            <Button label={overviewLoading ? 'Refreshing…' : 'Refresh'} variant="ghost" size="sm" isDisabled={overviewLoading} onClick={() => { void loadOverview(); void loadCalls(); void loadActiveCalls(); }} data-testid="phone-refresh" />
+            {canManage && <Button label="Add number" variant="primary" onClick={() => setNumberDialogOpen(true)} data-testid="phone-add-number" />}
           </>
         }
       />
@@ -410,7 +610,7 @@ export function PhonePage(_props: PhonePageProps) {
         {([
           { value: 'dashboard', label: 'Dashboard' },
           { value: 'calls', label: 'Call Log' },
-          { value: 'qa', label: 'QA Reviews' },
+          { value: 'qa', label: canReview ? 'QA Reviews' : 'My QA' },
         ] as const).map((t) => (
           <button
             key={t.value}
@@ -453,9 +653,11 @@ export function PhonePage(_props: PhonePageProps) {
             ) : numbers.length === 0 ? (
               <EmptyBlock testId="phone-numbers-empty">
                 No business number connected yet. Add a Twilio number and point its Voice webhook to this workspace — calls, recordings, transcripts and QA appear here.
-                <span style={{ marginTop: 10 }}>
-                  <Button label="Add business number" variant="primary" size="sm" onClick={() => setNumberDialogOpen(true)} data-testid="phone-empty-add" />
-                </span>
+                {canManage && (
+                  <span style={{ marginTop: 10 }}>
+                    <Button label="Add business number" variant="primary" size="sm" onClick={() => setNumberDialogOpen(true)} data-testid="phone-empty-add" />
+                  </span>
+                )}
               </EmptyBlock>
             ) : (
               <div className="ccx-phone-numbers">
@@ -492,6 +694,45 @@ export function PhonePage(_props: PhonePageProps) {
             <div className="ccx-phone-stat"><span>QA pending</span><strong data-testid="phone-stat-qa-pending">{stats?.qaPending ?? 0}</strong></div>
             <div className="ccx-phone-stat"><span>Avg QA score</span><strong data-testid="phone-stat-qa-score">{stats?.avgQaScore != null ? `${stats.avgQaScore}%` : '—'}</strong></div>
           </div>
+
+          <section className="ccx-phone-card ccx-phone-active" data-testid="phone-ongoing-calls">
+            <div className="ccx-phone-card__head">
+              <div>
+                <h2>Ongoing calls <span className="ccx-phone-live-count" data-testid="phone-ongoing-count">{activeCalls.length}</span></h2>
+                <p className="ccx-phone-card__desc">Live inbound and outbound calls with automatic caller/called business context and history.</p>
+              </div>
+              <span className="ccx-phone-live-refresh">{activeLoading ? 'Refreshing…' : 'Auto-refreshes every 10s'}</span>
+            </div>
+            {activeCalls.length === 0 ? (
+              <div className="ccx-phone-empty" data-testid="phone-ongoing-empty">
+                No ongoing calls right now. As soon as a call rings or connects, the caller’s CRM record, history, tasks, memories and app records appear here automatically.
+              </div>
+            ) : (
+              <div className="ccx-phone-active__list">
+                {activeCalls.map((call) => (
+                  <article key={call.id} className="ccx-phone-active__call" data-testid={`phone-active-call-${call.id}`}>
+                    <header className="ccx-phone-active__header">
+                      <span className={`ccx-phone-active__dir ccx-phone-active__dir--${call.direction}`}>
+                        {call.direction === 'inbound' ? '↙ Inbound' : '↗ Outbound'}
+                      </span>
+                      <div className="ccx-phone-active__who">
+                        <strong>{callerLabel(call)}</strong>
+                        <span>
+                          {call.direction === 'inbound' ? `From ${call.from_number || '—'}` : `To ${call.to_number || '—'}`}
+                          {call.queue_name ? ` · ${call.queue_name}` : ''}
+                          {call.agent_name ? ` · ${call.agent_name}` : ''}
+                        </span>
+                      </div>
+                      <span className="ccx-phone-active__live" data-testid={`phone-active-live-${call.id}`}>
+                        <i aria-hidden="true" />Live · {formatDuration(elapsedFor(call))}
+                      </span>
+                    </header>
+                    <BusinessContextPanel call={call} />
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
 
           <section className="ccx-phone-card">
             <div className="ccx-phone-card__head">
@@ -580,21 +821,23 @@ export function PhonePage(_props: PhonePageProps) {
                     <a className="ccx-tasks-page__link" href={`#/contacts?contact=${encodeURIComponent(detail.call.contact_id)}`}>Open CRM contact →</a>
                   )}
 
-                  <div className="ccx-phone-detail-section" data-testid="phone-transfer-section">
-                    <h3>Transfer call</h3>
-                    <div className="ccx-phone-inline-form">
-                      <input
-                        className="ccx-contact-tasks__input"
-                        placeholder="Agent or external number (e.g. +234…)"
-                        value={transferTarget}
-                        onChange={(e) => setTransferTarget(e.target.value)}
-                        aria-label="Transfer target"
-                        data-testid="phone-transfer-target"
-                      />
-                      <Button label={transferring ? 'Transferring…' : 'Cold transfer'} variant="ghost" size="sm" isDisabled={transferring || !transferTarget.trim() || !['ringing', 'in_progress'].includes(detail.call.status)} onClick={() => void transfer()} data-testid="phone-transfer-btn" />
+                  {canManage && (
+                    <div className="ccx-phone-detail-section" data-testid="phone-transfer-section">
+                      <h3>Transfer call</h3>
+                      <div className="ccx-phone-inline-form">
+                        <input
+                          className="ccx-contact-tasks__input"
+                          placeholder="Agent or external number (e.g. +234…)"
+                          value={transferTarget}
+                          onChange={(e) => setTransferTarget(e.target.value)}
+                          aria-label="Transfer target"
+                          data-testid="phone-transfer-target"
+                        />
+                        <Button label={transferring ? 'Transferring…' : 'Cold transfer'} variant="ghost" size="sm" isDisabled={transferring || !transferTarget.trim() || !['ringing', 'in_progress'].includes(detail.call.status)} onClick={() => void transfer()} data-testid="phone-transfer-btn" />
+                      </div>
+                      {detail.call.transferred_to && <p className="ccx-phone-detail-note">Transferred to {detail.call.transferred_to} ({detail.call.transfer_mode || 'cold'})</p>}
                     </div>
-                    {detail.call.transferred_to && <p className="ccx-phone-detail-note">Transferred to {detail.call.transferred_to} ({detail.call.transfer_mode || 'cold'})</p>}
-                  </div>
+                  )}
 
                   <div className="ccx-phone-detail-section" data-testid="phone-recording-section">
                     <h3>Recording</h3>
@@ -654,61 +897,36 @@ export function PhonePage(_props: PhonePageProps) {
                   </div>
 
                   <div className="ccx-phone-detail-section" data-testid="phone-qa-section">
-                    <h3>QA review</h3>
-                    {selectedScorecard ? (
-                      <div className="ccx-phone-qa-form">
-                        <label className="ccx-phone-field">
-                          <span>Scorecard</span>
-                          <select
-                            className="ccx-ui-select"
-                            value={reviewScorecardId || selectedScorecard.id}
-                            onChange={(e) => {
-                              const id = e.target.value;
-                              setReviewScorecardId(id);
-                              initReviewScores(scorecards.find((sc) => sc.id === id) ?? null);
-                            }}
-                            data-testid="phone-qa-scorecard"
-                          >
-                            {scorecards.map((sc) => <option key={sc.id} value={sc.id}>{sc.name}</option>)}
-                          </select>
-                        </label>
-                        <div className="ccx-phone-qa-criteria">
-                          {selectedScorecard.criteria.map((c) => (
-                            <label key={c.key} className="ccx-phone-qa-criterion">
-                              <span>{c.label}</span>
-                              <input
-                                type="number"
-                                min={0}
-                                max={c.max}
-                                value={reviewScores[c.key] ?? 0}
-                                onChange={(e) => setReviewScores((prev) => ({ ...prev, [c.key]: Math.max(0, Math.min(c.max, Number(e.target.value) || 0)) }))}
-                                data-testid={`phone-qa-score-${c.key}`}
-                              />
-                              <small>/ {c.max}</small>
-                            </label>
-                          ))}
-                        </div>
-                        <TextArea label="" value={reviewNotes} onChange={setReviewNotes} rows={3} placeholder="Coaching notes for the agent…" data-testid="phone-qa-notes" />
-                        <div className="ccx-phone-inline-actions">
-                          <Button label={reviewSaving ? 'Saving…' : 'Save QA review'} variant="primary" size="sm" isDisabled={reviewSaving} onClick={() => void submitReview()} data-testid="phone-qa-submit" />
-                        </div>
-                      </div>
-                    ) : (
-                      <p className="ccx-phone-detail-note">No QA scorecard configured yet.</p>
-                    )}
-                    {(detail.qaReviews?.length ?? 0) > 0 && (
+                    <div className="ccx-phone-detail-section__head">
+                      <h3>QA review</h3>
+                      {canReview && detail.call.recording_available && (
+                        <Button
+                          label="Review in QA Reviews"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => { setTab('qa'); void loadQaQueue(); }}
+                          data-testid="phone-open-qa-tab"
+                        />
+                      )}
+                    </div>
+                    {detail.qaReviews?.length ? (
                       <div className="ccx-phone-qa-reviews" data-testid="phone-qa-reviews">
-                        {detail.qaReviews.map((r) => (
-                          <div key={r.id} className="ccx-phone-qa-review" data-testid={`phone-qa-review-${r.id}`}>
+                        {detail.qaReviews.slice(0, 1).map((r) => (
+                          <div key={r.id} className="ccx-phone-qa-summary" data-testid={`phone-qa-review-${r.id}`}>
+                            <div className="ccx-phone-qa-summary__score">{r.total_score != null ? `${Math.round(Number(r.total_score) * 100) / 100}%` : '—'}</div>
                             <div>
-                              <strong>{r.total_score != null ? `${r.total_score}%` : 'Draft'}</strong>
-                              {r.scorecard_name ? <span> · {r.scorecard_name}</span> : null}
-                              {r.reviewer_name ? <span className="ccx-phone-detail-note"> · {r.reviewer_name}</span> : null}
+                              <strong>{r.total_score != null ? 'Latest QA score' : 'Pending'}</strong>
+                              <p className="ccx-phone-detail-note">{r.notes || 'No coaching note added.'}</p>
                             </div>
-                            {r.notes && <p className="ccx-phone-detail-note">{r.notes}</p>}
                           </div>
                         ))}
                       </div>
+                    ) : (
+                      <p className="ccx-phone-detail-note" data-testid="phone-qa-empty">
+                        {canReview
+                          ? 'Not reviewed yet. Open QA Reviews to score this call against a scorecard.'
+                          : 'Not reviewed yet. Your score and coach’s note will appear here after review.'}
+                      </p>
                     )}
                   </div>
                 </>
@@ -719,68 +937,216 @@ export function PhonePage(_props: PhonePageProps) {
       )}
 
       {tab === 'qa' && (
-        <div className="ccx-phone-qa" data-testid="phone-qa-tab">
-          <section className="ccx-phone-card">
-            <div className="ccx-phone-card__head">
-              <h2>QA review queue <span className="ccx-contact-preview__count">{qaQueue.length}</span></h2>
-              <Button label="Refresh" variant="ghost" size="sm" onClick={() => void loadQaQueue()} data-testid="phone-qa-refresh" />
-            </div>
-            {qaLoading ? (
-              <div className="ccx-channels__state">Loading QA queue…</div>
-            ) : qaQueue.length === 0 ? (
-              <div className="ccx-phone-empty" data-testid="phone-qa-empty">No recorded calls waiting for QA.</div>
-            ) : (
-              <div className="ccx-phone-call-list">
-                {qaQueue.map((call) => renderCallRow(call, 'qa-call'))}
-              </div>
-            )}
-          </section>
-
-          <div className="ccx-phone-qa-grid">
-            <section className="ccx-phone-card">
+        <div className="ccx-phone-qa" data-testid="phone-qa-tab" data-can-review={canReview ? 'true' : 'false'}>
+          {!canReview ? (
+            <section className="ccx-phone-card" data-testid="phone-my-qa-scores">
               <div className="ccx-phone-card__head">
-                <h2>Scorecards</h2>
-                <Button label="New scorecard" variant="ghost" size="sm" onClick={() => setScorecardDialogOpen(true)} data-testid="phone-scorecard-add" />
-              </div>
-              {scorecards.length === 0 ? (
-                <div className="ccx-phone-empty">No scorecards yet.</div>
-              ) : (
-                <div className="ccx-phone-scorecards">
-                  {scorecards.map((sc) => (
-                    <div key={sc.id} className="ccx-phone-scorecard" data-testid={`phone-scorecard-${sc.id}`}>
-                      <strong>{sc.name}</strong>
-                      {sc.description && <p className="ccx-phone-detail-note">{sc.description}</p>}
-                      <div className="ccx-phone-scorecard__criteria">
-                        {(sc.criteria ?? []).map((c) => <span key={c.key}>{c.label} <em>{c.max}</em></span>)}
-                      </div>
-                    </div>
-                  ))}
+                <div>
+                  <h2>My QA scores <span className="ccx-contact-preview__count">{reviews.length}</span></h2>
+                  <p className="ccx-phone-card__desc">
+                    Your reviewed calls — score and coaching note only. Full scorecards, queue access and reviewer details are reserved for QA Reviewers and admins.
+                  </p>
                 </div>
-              )}
-            </section>
-
-            <section className="ccx-phone-card">
-              <h2>Recent QA reviews</h2>
-              {reviews.length === 0 ? (
-                <div className="ccx-phone-empty" data-testid="phone-reviews-empty">No QA reviews submitted yet.</div>
+                <Button label="Refresh" variant="ghost" size="sm" onClick={() => void loadQaQueue()} data-testid="phone-qa-refresh" />
+              </div>
+              {qaLoading ? (
+                <div className="ccx-channels__state">Loading your QA scores…</div>
+              ) : reviews.length === 0 ? (
+                <div className="ccx-phone-empty" data-testid="phone-reviews-empty">No QA reviews for your calls yet. Once a reviewer scores a call, the score and note appear here.</div>
               ) : (
                 <div className="ccx-phone-qa-reviews">
-                  {reviews.slice(0, 20).map((r) => (
+                  {reviews.slice(0, 50).map((r) => (
                     <div key={r.id} className="ccx-phone-qa-review" data-testid={`phone-review-${r.id}`}>
                       <div className="ccx-phone-qa-review__head">
-                        <button type="button" className="ccx-phone-linkbtn" onClick={() => void openCall(r.call_id, true)}>{r.contact_name || r.from_number || 'Call'}</button>
-                        <strong>{r.total_score != null ? `${r.total_score}%` : '—'}</strong>
+                        <span className="ccx-phone-qa-review__call">
+                          {r.contact_name || r.from_number || r.to_number || 'Call'}
+                          <span className="ccx-phone-detail-note"> · {formatWhen(r.created_at)}</span>
+                        </span>
+                        <strong>{r.total_score != null ? `${Math.round(Number(r.total_score))}%` : '—'}</strong>
                       </div>
-                      <div className="ccx-phone-detail-note">
-                        {r.scorecard_name || 'Scorecard'}{r.reviewer_name ? ` · ${r.reviewer_name}` : ''} · {formatWhen(r.created_at)}
-                      </div>
-                      {r.notes && <p className="ccx-phone-detail-note">{r.notes}</p>}
+                      {r.notes ? <p className="ccx-phone-qa-review__note">{r.notes}</p> : <p className="ccx-phone-detail-note">No coaching note.</p>}
                     </div>
                   ))}
                 </div>
               )}
             </section>
-          </div>
+          ) : (
+            <>
+              <div className="ccx-phone-qa-layout">
+                <div className="ccx-phone-qa__col">
+                  <section className="ccx-phone-card">
+                    <div className="ccx-phone-card__head">
+                      <div>
+                        <h2>QA review queue <span className="ccx-contact-preview__count">{qaQueue.length}</span></h2>
+                        <p className="ccx-phone-card__desc">Recorded calls waiting for a quality review. Select a call to score it on the right.</p>
+                      </div>
+                      <Button label="Refresh" variant="ghost" size="sm" onClick={() => void loadQaQueue()} data-testid="phone-qa-refresh" />
+                    </div>
+                    {qaLoading ? (
+                      <div className="ccx-channels__state">Loading QA queue…</div>
+                    ) : qaQueue.length === 0 ? (
+                      <div className="ccx-phone-empty" data-testid="phone-qa-empty">No recorded calls waiting for QA.</div>
+                    ) : (
+                      <div className="ccx-phone-call-list">
+                        {qaQueue.map((call) => renderCallRow(call, 'qa-call'))}
+                      </div>
+                    )}
+                  </section>
+
+                  <section className="ccx-phone-card">
+                    <div className="ccx-phone-card__head">
+                      <h2>Scorecards</h2>
+                      <Button label="New scorecard" variant="ghost" size="sm" onClick={() => setScorecardDialogOpen(true)} data-testid="phone-scorecard-add" />
+                    </div>
+                    {scorecards.length === 0 ? (
+                      <div className="ccx-phone-empty">No scorecards yet.</div>
+                    ) : (
+                      <div className="ccx-phone-scorecards">
+                        {scorecards.map((sc) => (
+                          <div key={sc.id} className="ccx-phone-scorecard" data-testid={`phone-scorecard-${sc.id}`}>
+                            <strong>{sc.name}</strong>
+                            {sc.description && <p className="ccx-phone-detail-note">{sc.description}</p>}
+                            <div className="ccx-phone-scorecard__criteria">
+                              {(sc.criteria ?? []).map((c) => <span key={c.key}>{c.label} <em>{c.max}</em></span>)}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                </div>
+
+                <div className="ccx-phone-qa__col">
+                  <section className="ccx-phone-card ccx-phone-qa-review-panel" data-testid="phone-qa-review-panel">
+                    <div className="ccx-phone-card__head">
+                      <div>
+                        <h2>QA review{detail ? ` — ${callerLabel(detail.call)}` : ''}</h2>
+                        {detail && (
+                          <p className="ccx-phone-card__desc">
+                            {detail.call.direction === 'inbound' ? `Inbound from ${detail.call.from_number || '—'}` : `Outbound to ${detail.call.to_number || '—'}`}
+                            {' · '}{formatWhen(detail.call.started_at)} · {formatDuration(detail.call.duration_seconds)}
+                            {detail.call.agent_name ? ` · Agent ${detail.call.agent_name}` : ''}
+                          </p>
+                        )}
+                      </div>
+                      {detail && (
+                        <span className={`ccx-phone-status ${statusTone(detail.call.status)}`}>{String(detail.call.status).replace(/_/g, ' ')}</span>
+                      )}
+                    </div>
+                    {detailLoading ? (
+                      <div className="ccx-channels__state">Loading call…</div>
+                    ) : !detail ? (
+                      <div className="ccx-phone-empty" data-testid="phone-qa-review-empty">
+                        Select a call from the QA queue to listen to the recording, review the transcript/summary and submit a scored QA review.
+                      </div>
+                    ) : (
+                      <>
+                        {detail.call.contact_id && (
+                          <a className="ccx-tasks-page__link" href={`#/contacts?contact=${encodeURIComponent(detail.call.contact_id)}`}>Open CRM contact →</a>
+                        )}
+                        {detail.summary && (
+                          <div className="ccx-phone-summary ccx-phone-qa-summary-box" data-testid="phone-qa-call-summary">
+                            <div className="ccx-phone-summary__meta">
+                              {detail.summary.outcome && <span className="ccx-phone-badge">{detail.summary.outcome.replace(/_/g, ' ')}</span>}
+                              {detail.summary.sentiment && <span className={`ccx-phone-badge ccx-phone-badge--sentiment-${detail.summary.sentiment}`}>{detail.summary.sentiment}</span>}
+                            </div>
+                            <p className="ccx-phone-summary__text">{detail.summary.summary}</p>
+                          </div>
+                        )}
+                        {detail.call.recording_available && (
+                          <div className="ccx-phone-recording">
+                            {recordingUrl ? (
+                              <audio controls src={recordingUrl} data-testid="phone-qa-recording-audio" />
+                            ) : (
+                              <Button label={recordingLoading ? 'Loading recording…' : 'Load recording'} variant="ghost" size="sm" isDisabled={recordingLoading} onClick={() => void loadRecording()} data-testid="phone-qa-recording-load" />
+                            )}
+                            <span className="ccx-phone-detail-note">Playback access is logged for privacy.</span>
+                          </div>
+                        )}
+                        {selectedScorecard ? (
+                          <div className="ccx-phone-qa-form">
+                            <label className="ccx-phone-field">
+                              <span>Scorecard</span>
+                              <select
+                                className="ccx-ui-select"
+                                value={reviewScorecardId || selectedScorecard.id}
+                                onChange={(e) => {
+                                  const id = e.target.value;
+                                  setReviewScorecardId(id);
+                                  initReviewScores(scorecards.find((sc) => sc.id === id) ?? null);
+                                }}
+                                data-testid="phone-qa-scorecard"
+                              >
+                                {scorecards.map((sc) => <option key={sc.id} value={sc.id}>{sc.name}</option>)}
+                              </select>
+                            </label>
+                            <div className="ccx-phone-qa-criteria">
+                              {selectedScorecard.criteria.map((c) => (
+                                <label key={c.key} className="ccx-phone-qa-criterion">
+                                  <span>{c.label}</span>
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    max={c.max}
+                                    value={reviewScores[c.key] ?? 0}
+                                    onChange={(e) => setReviewScores((prev) => ({ ...prev, [c.key]: Math.max(0, Math.min(c.max, Number(e.target.value) || 0)) }))}
+                                    data-testid={`phone-qa-score-${c.key}`}
+                                  />
+                                  <small>/ {c.max}</small>
+                                </label>
+                              ))}
+                            </div>
+                            <TextArea label="" value={reviewNotes} onChange={setReviewNotes} rows={3} placeholder="Coaching notes for the agent…" data-testid="phone-qa-notes" />
+                            <div className="ccx-phone-inline-actions">
+                              <Button label={reviewSaving ? 'Saving…' : 'Save QA review'} variant="primary" size="sm" isDisabled={reviewSaving} onClick={() => void submitReview()} data-testid="phone-qa-submit" />
+                            </div>
+                          </div>
+                        ) : (
+                          <p className="ccx-phone-detail-note">No QA scorecard configured yet.</p>
+                        )}
+                        {(detail.qaReviews?.length ?? 0) > 0 && (
+                          <div className="ccx-phone-qa-reviews" data-testid="phone-qa-reviews">
+                            {detail.qaReviews.map((r) => (
+                              <div key={r.id} className="ccx-phone-qa-review" data-testid={`phone-qa-detail-review-${r.id}`}>
+                                <div>
+                                  <strong>{r.total_score != null ? `${Math.round(Number(r.total_score) * 100) / 100}%` : 'Draft'}</strong>
+                                  {r.scorecard_name ? <span> · {r.scorecard_name}</span> : null}
+                                  {r.reviewer_name ? <span className="ccx-phone-detail-note"> · {r.reviewer_name}</span> : null}
+                                </div>
+                                {r.notes && <p className="ccx-phone-detail-note">{r.notes}</p>}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </section>
+                </div>
+              </div>
+
+              <section className="ccx-phone-card">
+                <h2>Recent QA reviews</h2>
+                {reviews.length === 0 ? (
+                  <div className="ccx-phone-empty" data-testid="phone-reviews-empty">No QA reviews submitted yet.</div>
+                ) : (
+                  <div className="ccx-phone-qa-reviews ccx-phone-qa-reviews--grid">
+                    {reviews.slice(0, 20).map((r) => (
+                      <div key={r.id} className="ccx-phone-qa-review" data-testid={`phone-review-${r.id}`}>
+                        <div className="ccx-phone-qa-review__head">
+                          <button type="button" className="ccx-phone-linkbtn" onClick={() => void openCall(r.call_id, false)}>{r.contact_name || r.from_number || 'Call'}</button>
+                          <strong>{r.total_score != null ? `${Math.round(Number(r.total_score) * 100) / 100}%` : '—'}</strong>
+                        </div>
+                        <div className="ccx-phone-detail-note">
+                          {r.scorecard_name || 'Scorecard'}{r.reviewer_name ? ` · ${r.reviewer_name}` : ''} · {formatWhen(r.created_at)}
+                        </div>
+                        {r.notes && <p className="ccx-phone-detail-note">{r.notes}</p>}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            </>
+          )}
         </div>
       )}
 

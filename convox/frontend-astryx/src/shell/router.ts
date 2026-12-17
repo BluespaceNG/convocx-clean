@@ -20,7 +20,8 @@ export const ROUTES: ShellRoute[] = [
   { name: 'contacts', path: '/contacts', title: 'Contacts & CRM', description: 'Contacts and CRM — people, organisations and deal context across every channel.' },
   { name: 'tasks', path: '/tasks', title: 'Tasks & Follow-ups', description: 'CRM tasks and follow-ups — due dates, owners and status across contacts.' },
   { name: 'phone', path: '/phone', title: 'Phone & QA', description: 'Business phone, call recordings, transcripts, AI summaries and QA review.' },
-  { name: 'ai-assistant', path: '/ai-assistant', title: 'AI Assistant', description: 'AI auto-reply settings and learned customer memories from chats and calls.' },
+  { name: 'ai-assistant', path: '/ai-assistant', title: 'AI', description: 'AI assistant, Brand Voice, learned customer memories and AI usage in one hub.' },
+  { name: 'ai', path: '/ai', title: 'AI', description: 'AI assistant, Brand Voice, learned customer memories and AI usage in one hub.' },
   { name: 'teams', path: '/teams', title: 'Teams', description: 'Teams and departments — manage your support team, roles and routing.' },
   { name: 'reports', path: '/reports', title: 'Reports', description: 'Reports and analytics — first response, resolution, volume and CSAT.' },
   { name: 'templates', path: '/templates', title: 'Message Templates', description: 'Message templates and canned responses for consistent replies.' },
@@ -42,7 +43,7 @@ export const ROUTES: ShellRoute[] = [
   { name: 'services', path: '/services', title: 'Third Party Services', description: 'OAuth services configuration — connect provider apps and manage callbacks.' },
   { name: 'integrations', path: '/integrations', title: 'Apps', description: 'Connect your Shopify, WooCommerce, Paystack, Slack and other business apps to this workspace.' },
   { name: 'super', path: '/super', title: 'Super Admin', description: 'Platform administration — user impersonation and super admin stages.' },
-  { name: 'brandvoice', path: '/brandvoice', title: 'Brand Voice', description: 'Business identity, audience and tone — shapes AI reply suggestions.' },
+  { name: 'brandvoice', path: '/brandvoice', title: 'AI · Brand Voice', description: 'Business identity, audience and tone — shapes AI reply suggestions.' },
   { name: 'webhooks', path: '/webhooks', title: 'Webhooks', description: 'Push conversation, campaign and channel events to your systems.' },
   { name: 'audit', path: '/audit', title: 'Audit Log', description: 'Workspace security trail — who changed what, when, and from where.' },
 ];

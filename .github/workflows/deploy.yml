@@ -49,6 +49,7 @@ jobs:
   sha:
     name: Compute SHA
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       short: ${{ steps.sha.outputs.short }}
     steps:
@@ -60,6 +61,7 @@ jobs:
   build:
     name: Build & Push
     needs: sha
+    timeout-minutes: 40
     if: |
       github.event_name == 'push' ||
       (github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'deploy')
@@ -123,6 +125,7 @@ jobs:
   deploy-staging:
     name: Deploy Staging
     needs: [sha, build]
+    timeout-minutes: 30
     if: |
       (github.event_name == 'push' && github.ref == 'refs/heads/develop') ||
       (github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'deploy' && (github.event.inputs.target == 'staging' || github.event.inputs.target == 'both'))
@@ -215,10 +218,21 @@ jobs:
           echo "::error::Timed out waiting for deploy (600s)"
           exit 1
 
+      - name: Post-deploy smoke check (staging)
+        run: |
+          set -euo pipefail
+          for URL in \
+            "https://staging.convocx.com/api/health/live" \
+            "https://staging.convocx.com/api/health/ready"; do
+            echo "Smoke checking $URL"
+            curl -fsS --retry 6 --retry-delay 5 --max-time 20 "$URL" > /dev/null
+          done
+
   # ── Deploy to Production ──
   deploy-production:
     name: Deploy Production
     needs: [sha, build]
+    timeout-minutes: 30
     if: |
       (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
       (github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'deploy' && (github.event.inputs.target == 'production' || github.event.inputs.target == 'both'))
@@ -310,6 +324,16 @@ jobs:
           done
           echo "::error::Timed out waiting for deploy (600s)"
           exit 1
+
+      - name: Post-deploy smoke check (production)
+        run: |
+          set -euo pipefail
+          for URL in \
+            "https://app.convocx.com/api/health/live" \
+            "https://app.convocx.com/api/health/ready"; do
+            echo "Smoke checking $URL"
+            curl -fsS --retry 6 --retry-delay 5 --max-time 20 "$URL" > /dev/null
+          done
 
   # ── Rollback Staging ──
   rollback-staging:

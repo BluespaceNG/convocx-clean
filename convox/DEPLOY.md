@@ -277,6 +277,35 @@ The CI job calls the **standalone async deploy webhook** on the CT (`POST /api/d
 
 > The legacy synchronous `POST /api/internal/deploy` route on the backend is **superseded** — a sync response cannot survive the backend container being recreated by its own deploy (and the backend image lacks `bash`). Do not point CI at it.
 
+### 6.3 Deployment cadence, hygiene & release gates
+
+Use this cadence for steady-state operation:
+
+| When | What | Owner |
+|---|---|---|
+| Every feature/fix | Branch from `develop` → PR into `develop` → CI green → squash/merge; delete feature branch | Engineer |
+| On merge to `develop` | Auto build + staging deploy webhook; verify `/api/health/live`, key flows, migration log | Author / QA |
+| On release request | Open temporary `release/promote-main-YYYYMMDD…` PR from `develop` into `main`; approve; merge; verify production deploy + post-deploy backup | Release owner |
+| Weekly (Sun 03:30 UTC) | Run `scripts/docker-hygiene.sh` on staging & production CTs (prunes stopped containers ≥24h, old images ≥72h, build cache ≥7d; never touches running containers/volumes) | DevOps |
+| Weekly | Review Dependabot/audit warnings, error budget, disk/memory trends, pending Meta/Paystack webhooks | DevOps |
+| Monthly | Execute a backup-restore drill to an isolated restore target; record RTO/RPO | DevOps |
+| Per release | Run [docs/LAUNCH_CHECKLIST.md](docs/LAUNCH_CHECKLIST.md) for launch-gated changes; confirm blockers are clear | Product + Engineering |
+
+**Hotfix path:** branch from `main` for an urgent production fix, PR into
+`main` only with explicit Product Lead approval, then cherry-pick/merge the fix
+back into `develop` so staging matches. Never force-push `main` or `develop`.
+
+**Hygiene rules:** never run `docker system prune --volumes`; the active
+deploy-webhook project (`convox-deploy`) and named Postgres/Redis volumes must
+survive deploys. `scripts/docker-hygiene.sh` is scoped to safe prune filters.
+Pin production rollbacks to immutable `sha-<short>-*` tags and keep at least the
+last 5 release images for rapid rollback.
+
+**Admin setup references:**
+- Phone / QA / AI configuration & retention: [docs/PHONE_QA_AI_SETUP.md](docs/PHONE_QA_AI_SETUP.md)
+- WhatsApp calling approvals: [docs/WHATSAPP-CALLING.md](docs/WHATSAPP-CALLING.md)
+- Public launch gates: [docs/LAUNCH_CHECKLIST.md](docs/LAUNCH_CHECKLIST.md)
+
 ---
 
 ## Phase 7: Post-Deploy Verification

@@ -9,6 +9,8 @@ import {
   SSO_PROVIDERS,
   WORKSPACE_ROLES,
   SUPER_ADMIN_ROLES,
+  canReviewQa,
+  canManagePhone,
 } from './rbac';
 
 type MockQuery = ReturnType<typeof vi.fn>;
@@ -131,8 +133,23 @@ describe('rbac service', () => {
   });
 
   it('exports the expected role and provider sets', () => {
-    expect(WORKSPACE_ROLES).toEqual(['agent', 'workspace_admin']);
+    expect(WORKSPACE_ROLES).toEqual(['agent', 'qa_reviewer', 'workspace_admin']);
     expect(SUPER_ADMIN_ROLES).toEqual(['super_admin_s1', 'super_admin_s2']);
     expect(SSO_PROVIDERS).toEqual(['google', 'microsoft', 'oidc', 'allpost']);
+  });
+
+  it('derives QA and phone management capabilities from role + permissions', () => {
+    // QA Reviewers can review QA but cannot manage numbers/outbound.
+    expect(canReviewQa({ role: 'qa_reviewer', permissions: ['phone.view', 'qa.review'] })).toBe(true);
+    expect(canManagePhone({ role: 'qa_reviewer', permissions: ['phone.view', 'qa.review'] })).toBe(false);
+    // Agents only view their phone scope.
+    expect(canReviewQa({ role: 'agent', permissions: ['phone.view'] })).toBe(false);
+    expect(canManagePhone({ role: 'agent', permissions: ['phone.view'] })).toBe(false);
+    // Admins and custom permission grants.
+    expect(canReviewQa({ role: 'workspace_admin' })).toBe(true);
+    expect(canManagePhone({ role: 'workspace_admin' })).toBe(true);
+    expect(canReviewQa({ role: 'custom_qa', permissions: ['qa.review'] })).toBe(true);
+    expect(canManagePhone({ role: 'custom_phone', permissions: ['phone.manage'] })).toBe(true);
+    expect(canReviewQa(null)).toBe(false);
   });
 });
