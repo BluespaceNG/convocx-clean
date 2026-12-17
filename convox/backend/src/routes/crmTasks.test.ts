@@ -77,6 +77,8 @@ describe('crmTasksRouter', () => {
       'acct-1', 'ws-1', '11111111-1111-4111-8111-111111111111', null, 'Call back', null, '2026-12-20T10:00:00.000Z',
       'open', 'high', 'user-1', 'user-1',
     ]);
+    expect(insert[0]).toContain('$8::varchar');
+    expect(insert[0]).toContain('CASE WHEN $8::varchar = \'done\'');
   });
 
   it('rejects missing title and unknown contacts', async () => {
@@ -98,7 +100,8 @@ describe('crmTasksRouter', () => {
     expect(res.status).toBe(200);
     expect(res.body.task.status).toBe('done');
     const [sql] = queryMock.mock.calls[0] as unknown as [string, unknown[]];
-    expect(sql).toContain('completed_at = CASE WHEN $4::text = \'done\'');
+    expect(sql).toContain('status = $4::varchar');
+    expect(sql).toContain('completed_at = CASE WHEN $4::varchar = \'done\'');
   });
 
   it('deletes a task and 404s when it does not exist', async () => {

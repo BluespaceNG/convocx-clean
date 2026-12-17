@@ -118,8 +118,8 @@ crmTasksRouter.post('/', validate(createTaskSchema), async (req: AuthenticatedRe
       `INSERT INTO crm_tasks (
          account_id, workspace_id, contact_id, company_id, title, notes, due_at,
          status, priority, assigned_to, created_by, completed_at
-       ) VALUES ($1, $2, $3::uuid, $4::uuid, $5, $6, $7, $8, $9, $10::uuid, $11::uuid,
-         CASE WHEN $8::text = 'done' THEN NOW() ELSE NULL END)
+       ) VALUES ($1, $2, $3::uuid, $4::uuid, $5, $6, $7, $8::varchar, $9, $10::uuid, $11::uuid,
+         CASE WHEN $8::varchar = 'done' THEN NOW() ELSE NULL END)
        RETURNING *`,
       [
         auth.accountId, auth.workspaceId ?? null, body.contactId ?? null, body.companyId ?? null,
@@ -158,8 +158,8 @@ crmTasksRouter.patch('/:id', validate(patchTaskSchema), async (req: Authenticate
   if (body.assignedTo !== undefined) { sets.push(`assigned_to = $${i++}::uuid`); values.push(body.assignedTo); }
   if (body.status !== undefined) {
     const p = i++;
-    sets.push(`status = $${p}`);
-    sets.push(`completed_at = CASE WHEN $${p}::text = 'done' THEN COALESCE(completed_at, NOW()) ELSE NULL END`);
+    sets.push(`status = $${p}::varchar`);
+    sets.push(`completed_at = CASE WHEN $${p}::varchar = 'done' THEN COALESCE(completed_at, NOW()) ELSE NULL END`);
     values.push(body.status);
   }
   try {
