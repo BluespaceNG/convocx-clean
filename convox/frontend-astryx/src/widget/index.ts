@@ -35,6 +35,7 @@ import {
   type WidgetArticle,
 } from './api';
 import { appendToQueue, flushQueue, readQueue, isOnline, type QueuedWidgetMessage } from './offlineQueue';
+import { inferContentType } from '../inbox/fileTypes';
 import { isAllPostBundleHost } from '../brand/hostMode';
 
 /** Footer co-brand only when the widget is served by the AllPost bundle host;
@@ -676,7 +677,7 @@ async function fileToPayload(file: File): Promise<{ filename: string; contentTyp
   for (let i = 0; i < buf.length; i += CHUNK) {
     binary += String.fromCharCode(...buf.subarray(i, i + CHUNK));
   }
-  return { filename: file.name, contentType: file.type || 'application/octet-stream', dataBase64: btoa(binary) };
+  return { filename: file.name, contentType: inferContentType(file.name, file.type), dataBase64: btoa(binary) };
 }
 
 function renderAttachChips(ctx: RenderCtx): void {
