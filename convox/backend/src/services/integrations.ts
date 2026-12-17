@@ -25,6 +25,7 @@ import { logger } from '../config/logger';
 export const INTEGRATION_PROVIDERS = [
   'woocommerce', 'shopify', 'paystack', 'flutterwave', 'monnify', 'bachs', 'paddle', 'custom',
   'slack', 'wordpress', 'zoho-crm', 'stripe', 'openai', 'google-translate', 'dialogflow', 'realtimekit',
+  'facebook-leads', 'instagram-leads', 'linkedin-leads', 'google-ads', 'tiktok-leads', 'webhook-leads',
 ] as const;
 export type IntegrationProvider = (typeof INTEGRATION_PROVIDERS)[number];
 
@@ -73,6 +74,18 @@ export const PROVIDER_FIELDS: Record<IntegrationProvider, ProviderFieldDef[]> = 
     { key: 'language', label: 'Language code (default en)' },
   ],
   realtimekit: [],
+  'facebook-leads': [
+    { key: 'pageAccessToken', label: 'Page access token (optional — fetches full lead details from Facebook)', secret: true },
+    { key: 'verifyToken', label: 'Webhook verify token (optional — defaults to the Meta webhook verify token)', secret: true },
+  ],
+  'instagram-leads': [
+    { key: 'pageAccessToken', label: 'Page access token (optional — fetches full lead details)', secret: true },
+    { key: 'verifyToken', label: 'Webhook verify token (optional)' , secret: true },
+  ],
+  'linkedin-leads': [{ key: 'webhookSecret', label: 'LinkedIn webhook secret (optional)', secret: true }],
+  'google-ads': [{ key: 'webhookKey', label: 'Google Ads webhook key (optional)', secret: true }],
+  'tiktok-leads': [{ key: 'secret', label: 'TikTok webhook secret (optional)', secret: true }],
+  'webhook-leads': [{ key: 'secret', label: 'Shared secret (optional)', secret: true }],
 };
 
 /** Validate a connect payload; returns an error string or null. */

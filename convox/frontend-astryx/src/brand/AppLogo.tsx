@@ -41,6 +41,7 @@ const LOGOS: Record<string, LogoDef> = {
   api: { file: '/logos/api.svg', bg: '#6366F1' },
   email: { file: '/logos/email.svg', bg: '#EA4335' },
   gmail: { file: '/logos/email.svg', bg: '#EA4335' },
+  outlook: { file: '/logos/outlook.svg', bg: '#FFFFFF' },
   shopify: { file: '/logos/shopify.svg', bg: '#5E8E3E' },
   woocommerce: { file: '/logos/woocommerce.svg', bg: '#7F54B3' },
   paystack: { file: '/logos/paystack.png', bg: '#FFFFFF', raster: true },
@@ -59,10 +60,17 @@ const LOGOS: Record<string, LogoDef> = {
   realtimekit: { file: '/logos/realtimekit.svg', bg: '#F38020' },
   dialogflow: { file: '/logos/dialogflow.svg', bg: '#F9AB00' },
   custom: { file: '/logos/custom.svg', bg: '#0F766E' },
+  'facebook-leads': { file: '/logos/facebook.svg', bg: '#1877F2' },
+  'instagram-leads': { file: '/logos/instagram.svg', bg: '#E4405F' },
+  'linkedin-leads': { file: '/logos/linkedin.svg', bg: '#0A66C2' },
+  'google-ads': { file: '/logos/googleads.svg', bg: '#FFFFFF' },
+  'tiktok-leads': { file: '/logos/tiktok.svg', bg: '#111111' },
+  'webhook-leads': { file: '/logos/custom.svg', bg: '#0F766E' },
 };
 
 const ALIASES: Record<string, string> = {
   'google translate': 'google-translate',
+  'microsoft 365': 'outlook',
   googletranslate: 'google-translate',
   'cloudflare realtimekit': 'realtimekit',
   'custom webhook': 'custom',

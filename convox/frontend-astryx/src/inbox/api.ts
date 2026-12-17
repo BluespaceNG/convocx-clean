@@ -1151,6 +1151,16 @@ export const api = {
     return request('/api/integrations');
   },
 
+  testIntegrationLead(provider: string, overrides?: { name?: string; email?: string; phone?: string; company?: string; message?: string }): Promise<{
+    ok: boolean; provider: string; contactId: string | null; taskId: string | null; eventId: string;
+    lead: { name?: string; email?: string; phone?: string; company?: string };
+  }> {
+    return request(`/api/integrations/${encodeURIComponent(provider)}/test-lead`, {
+      method: 'POST',
+      body: JSON.stringify(overrides ?? {}),
+    });
+  },
+
   connectIntegration(
     provider: string,
     credentials: Record<string, string>,
@@ -1674,6 +1684,17 @@ export const api = {
 
   startOutboundCall(payload: { to: string; phoneNumberId?: string; contactId?: string | null }): Promise<{ call: import('./types').PhoneCall }> {
     return request('/api/phone/calls/outbound', { method: 'POST', body: JSON.stringify(payload) });
+  },
+
+  phoneRealtimeKitDial(payload: { to: string; name?: string }): Promise<{ mode: string; meetingId: string; authToken: string; to: string }> {
+    return request('/api/phone/realtimekit/dial', { method: 'POST', body: JSON.stringify(payload) });
+  },
+
+  declineCallRequest(conversationId: string): Promise<{ ok: boolean; action: string; updated: number }> {
+    return request(`/api/conversations/${encodeURIComponent(conversationId)}/call-request`, {
+      method: 'POST',
+      body: JSON.stringify({ action: 'decline' }),
+    });
   },
 
   transferPhoneCall(id: string, payload: { target: string; mode?: 'cold' | 'warm' }): Promise<{ transferred: boolean; call: import('./types').PhoneCall }> {

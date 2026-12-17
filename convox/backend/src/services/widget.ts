@@ -208,6 +208,7 @@ export interface WidgetConversationState {
   status: string;
   options: { allowAttachments: boolean; allowScreenShare: boolean };
   videoMeetingId: string | null;
+  callRequestStatus?: 'ringing' | 'answered' | 'declined' | null;
   csatAvailable?: boolean;
   csatSubmitted?: boolean;
   csatMessage?: string;
@@ -249,9 +250,17 @@ export async function getWidgetConversationState(
     );
     csatSubmitted = Boolean(resp.rows[0]);
   } catch { /* CSAT state is advisory */ }
+  let callRequestStatus: 'ringing' | 'answered' | 'declined' | null = null;
+  for (const m of rows) {
+    const cr = ((m.metadata ?? {}) as { callRequest?: { status?: unknown } }).callRequest;
+    if (cr && (cr.status === 'ringing' || cr.status === 'answered' || cr.status === 'declined')) {
+      callRequestStatus = cr.status;
+    }
+  }
   return {
     status: row.status,
     videoMeetingId: typeof metaAll.videoMeeting?.meetingId === 'string' ? metaAll.videoMeeting.meetingId : null,
+    ...(callRequestStatus ? { callRequestStatus } : { callRequestStatus: null }),
     csatAvailable,
     csatSubmitted,
     ...(csatMessage ? { csatMessage } : {}),
@@ -261,8 +270,8 @@ export async function getWidgetConversationState(
     },
     messages: rows
       .filter((m) => {
-        const meta = (m.metadata ?? {}) as { csat?: { survey?: unknown } };
-        return meta.csat?.survey !== true;
+        const meta = (m.metadata ?? {}) as { csat?: { survey?: unknown }; callRequest?: unknown };
+        return meta.csat?.survey !== true && !meta.callRequest;
       })
       .map((m) => {
         const meta = (m.metadata ?? {}) as { attachments?: Array<{ name?: string; fileType?: string; dataUrl?: string }>; widgetSystem?: unknown };

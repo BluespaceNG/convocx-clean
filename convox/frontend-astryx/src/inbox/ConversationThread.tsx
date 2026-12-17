@@ -20,7 +20,7 @@ import { AiSettingsDialog } from './AiSettingsDialog';
 import { buildRealtimeKitJoinHtml } from '../widget/joinHtml';
 import { approvedTemplates, buildTemplateComponents, substituteTemplateTokens, templateVarCount } from './whatsappTemplates';
 import type { Conversation, ConversationStatus, Message, TeamMember } from './types';
-import { AppLogo } from '../brand/AppLogo';
+import { BusinessContextSummary } from './BusinessContextSummary';
 import { describeIntegrationRecord, formatRecordAmount } from './integrationRecords';
 import { platformLabel } from './platformLabels';
 import { participantAvatar } from './participant';
@@ -169,18 +169,48 @@ export function ConversationThread({ conversation, messages, loading, sending, o
   }, [loadAppEvents]);
   const [videoJoin, setVideoJoin] = useState<{ meetingId: string; authToken: string } | null>(null);
   const [videoBusy, setVideoBusy] = useState(false);
+  const [rtkError, setRtkError] = useState<string | null>(null);
+  const [hiddenCallRequests, setHiddenCallRequests] = useState<Set<string>>(() => new Set());
+  const [decliningCallRequest, setDecliningCallRequest] = useState(false);
+  const incomingCallRequest = [...messages].reverse().find((mm) => {
+    const cr = ((mm.metadata ?? {}) as { callRequest?: { callRequestId?: string; requestId?: string; status?: string } }).callRequest;
+    const id = cr?.callRequestId ?? cr?.requestId;
+    return Boolean(id && cr?.status === 'ringing' && !hiddenCallRequests.has(id));
+  });
+  const incomingCallRequestId = (() => {
+    const cr = ((incomingCallRequest?.metadata ?? {}) as { callRequest?: { callRequestId?: string; requestId?: string } }).callRequest;
+    return cr?.callRequestId ?? cr?.requestId ?? null;
+  })();
 
   const startVideoCall = async () => {
     if (!conversation || videoBusy) return;
     setVideoBusy(true);
+    setRtkError(null);
     try {
       const res = await api.startConversationVideo(conversation.id);
       setWidgetOptions((prev) => ({ ...prev, allowScreenShare: true }));
       setVideoJoin(res);
+      if (incomingCallRequestId) setHiddenCallRequests((prev) => new Set(prev).add(incomingCallRequestId));
     } catch (err: unknown) {
-      setSuggestError(err instanceof Error ? err.message : 'Could not start the video call');
+      const msg = err instanceof Error ? err.message : 'Could not start the video call';
+      setRtkError(msg);
+      setSuggestError(msg);
     } finally {
       setVideoBusy(false);
+    }
+  };
+  const declineIncomingCall = async () => {
+    if (!conversation || !incomingCallRequestId || decliningCallRequest) return;
+    setDecliningCallRequest(true);
+    setRtkError(null);
+    try {
+      await api.declineCallRequest(conversation.id);
+      setHiddenCallRequests((prev) => new Set(prev).add(incomingCallRequestId));
+      onRefreshMessages?.();
+    } catch (err: unknown) {
+      setRtkError(err instanceof Error ? err.message : 'Could not decline the call request');
+    } finally {
+      setDecliningCallRequest(false);
     }
   };
 
@@ -367,38 +397,82 @@ export function ConversationThread({ conversation, messages, loading, sending, o
   };
 
   const [callBusy, setCallBusy] = useState(false);
+  const [callError, setCallError] = useState<string | null>(null);
+  const [callOverrides, setCallOverrides] = useState<Record<string, { status?: string; muted?: boolean }>>({});
+  const [callStartedAt, setCallStartedAt] = useState<Record<string, number>>({});
+  const [, setCallTick] = useState(0);
   const startCall = async () => {
     if (!conversation?.channel_id || callBusy) return;
     const pd = (conversation.participant_data ?? {}) as Record<string, unknown>;
     const to = String(pd.phone ?? pd.external_id ?? pd.providerId ?? '').replace(/^whatsapp:/, '');
-    if (!to) return;
+    if (!to) { setCallError('No WhatsApp number is linked to this conversation yet.'); return; }
     setCallBusy(true);
+    setCallError(null);
     try {
-      await api.initiateWhatsAppCall(conversation.channel_id, { to, conversationId: conversation.id });
+      const res = await api.initiateWhatsAppCall(conversation.channel_id, { to, conversationId: conversation.id });
+      if (res.callId) {
+        setCallStartedAt((prev) => ({ ...prev, [res.callId as string]: Date.now() }));
+        setCallOverrides((prev) => ({ ...prev, [res.callId as string]: { ...(prev[res.callId as string] ?? {}), status: 'initiating' } }));
+      }
       onRefreshMessages?.();
     } catch (err: unknown) {
-      // surfaced via composer error state below
-      setSuggestError(err instanceof Error ? err.message : 'Call failed');
+      setCallError(err instanceof Error ? err.message : 'Could not start the WhatsApp call');
     } finally {
       setCallBusy(false);
     }
   };
-  const actOnCall = async (callId: string, action: 'answer' | 'reject') => {
+  const actOnCall = async (callId: string, action: 'answer' | 'reject' | 'mute' | 'unmute' | 'terminate') => {
     if (!conversation?.channel_id || callBusy) return;
     setCallBusy(true);
+    setCallError(null);
     try {
       await api.whatsappCallAction(conversation.channel_id, { callId, action });
+      if (action === 'answer') setCallStartedAt((prev) => (prev[callId] ? prev : { ...prev, [callId]: Date.now() }));
+      setCallOverrides((prev) => {
+        const cur = prev[callId] ?? {};
+        if (action === 'mute') return { ...prev, [callId]: { ...cur, muted: true } };
+        if (action === 'unmute') return { ...prev, [callId]: { ...cur, muted: false } };
+        const nextStatus = action === 'answer' ? 'ongoing' : action === 'reject' ? 'rejected' : action === 'terminate' ? 'ended' : cur.status;
+        return { ...prev, [callId]: { ...cur, status: nextStatus } };
+      });
       onRefreshMessages?.();
     } catch (err: unknown) {
-      setSuggestError(err instanceof Error ? err.message : 'Call action failed');
+      setCallError(err instanceof Error ? err.message : 'Call action failed');
     } finally {
       setCallBusy(false);
     }
   };
-  const ringingCall = [...messages].reverse().find((mm) => {
-    const call = ((mm.metadata ?? {}) as { call?: { status?: string; callId?: string } }).call;
-    return mm.direction === 'inbound' && call?.status === 'ringing' && call?.callId;
+  const callMetaOf = (mm: Message) => ((mm.metadata ?? {}) as { call?: { callId?: string | null; status?: string; direction?: string; from?: string } }).call;
+  const latestCallMessage = [...messages].reverse().find((mm) => {
+    const c = callMetaOf(mm);
+    return Boolean(c && c.callId);
   });
+  const latestCallMeta = latestCallMessage ? callMetaOf(latestCallMessage) : null;
+  const latestCallId = latestCallMeta?.callId ?? null;
+  const latestCallStatus = latestCallId ? (callOverrides[latestCallId]?.status ?? latestCallMeta?.status ?? '') : '';
+  const callActive = Boolean(latestCallId && !['ended', 'rejected', 'failed', 'terminated'].includes(latestCallStatus));
+  const incomingRingCallId = callActive && latestCallStatus === 'ringing' && latestCallMessage?.direction === 'inbound' ? latestCallId : null;
+  const activeCallId = callActive && !incomingRingCallId ? latestCallId : null;
+  const callMuted = activeCallId ? Boolean(callOverrides[activeCallId]?.muted) : false;
+  const callStatusLabel = latestCallStatus === 'initiating'
+    ? 'Calling via WhatsApp…'
+    : latestCallStatus === 'ringing'
+      ? (activeCallId ? 'Ringing…' : 'Incoming call')
+      : latestCallStatus === 'ongoing'
+        ? (callMuted ? 'Ongoing · muted' : 'Ongoing')
+        : latestCallStatus === 'answer'
+          ? 'Connected'
+          : 'Connecting…';
+  const activeCallStartedTs = activeCallId
+    ? (callStartedAt[activeCallId] ?? (latestCallMessage ? new Date(latestCallMessage.created_at).getTime() : Date.now()))
+    : 0;
+  const activeCallSeconds = activeCallId ? Math.max(0, Math.floor((Date.now() - activeCallStartedTs) / 1000)) : 0;
+  const activeCallTimer = `${String(Math.floor(activeCallSeconds / 60)).padStart(2, '0')}:${String(activeCallSeconds % 60).padStart(2, '0')}`;
+  useEffect(() => {
+    if (!activeCallId) return;
+    const timer = window.setInterval(() => setCallTick((t) => t + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, [activeCallId]);
   const waWindow = conversation?.channel_platform === 'whatsapp' ? (conversation.wa_window ?? null) : null;
   const waClosed = !!waWindow && !waWindow.within24h;
   const selectedTemplate = templates.find((x) => x.name === templateName) ?? null;
@@ -616,7 +690,7 @@ export function ConversationThread({ conversation, messages, loading, sending, o
                 aria-pressed={widgetOptions.allowScreenShare}
               />
               <Button
-                label={videoBusy ? 'Starting…' : 'Video call'}
+                label={videoBusy ? 'Starting…' : 'RealtimeKit call'}
                 variant="ghost"
                 size="sm"
                 isDisabled={videoBusy}
@@ -627,12 +701,11 @@ export function ConversationThread({ conversation, messages, loading, sending, o
           )}
           {conversation?.channel_platform === 'whatsapp' && conversation.channel_id && (
             <Button
-              label="Call customer on WhatsApp"
-              isIconOnly
+              label={callBusy ? 'Calling…' : 'WhatsApp call'}
               variant="ghost"
               size="sm"
-              icon={uiIcon('phone', 16)}
-              isDisabled={callBusy}
+              icon={uiIcon('phone', 15)}
+              isDisabled={callBusy || Boolean(callActive)}
               onClick={() => void startCall()}
               data-testid="thread-call"
             />
@@ -717,56 +790,28 @@ export function ConversationThread({ conversation, messages, loading, sending, o
         </button>
       )}
       {businessOpen && (
-        <div style={{ position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(0,0,0,0.45)', display: 'flex', justifyContent: 'flex-end' }} data-testid="thread-business-panel">
-          <div style={{ width: 'min(400px, 94vw)', height: '100%', background: 'var(--color-background-body, #fff)', padding: 16, overflowY: 'auto', boxShadow: '-8px 0 24px rgba(0,0,0,0.18)' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-              <strong>Business context — orders, products &amp; payments</strong>
-              <span>
+        <div className="ccx-bctx-drawer" data-testid="thread-business-panel">
+          <div className="ccx-bctx-drawer__panel">
+            <div className="ccx-bctx-drawer__head">
+              <div>
+                <strong>Business context</strong>
+                <span>Orders, payments, CRM deals &amp; lead forms</span>
+              </div>
+              <span className="ccx-bctx-drawer__actions">
                 <Button label="Refresh" variant="ghost" size="sm" onClick={() => void loadAppEvents()} data-testid="thread-business-refresh" />
                 <Button label="Close" variant="ghost" size="sm" onClick={() => setBusinessOpen(false)} data-testid="thread-business-close" />
               </span>
             </div>
             <p className="ccx-channels__cred-desc">
               Live app records automatically matched to this customer’s CRM contact by email/phone across Shopify,
-              WooCommerce (orders &amp; line-item products), Paystack, Flutterwave, Monnify, Bachs, Paddle, Stripe and other connected apps.
+              WooCommerce, Paystack, Stripe, Zoho CRM, lead forms (Facebook, LinkedIn, Google Ads, TikTok) and other connected apps.
             </p>
             {businessLoading && appEvents.length === 0 ? (
               <div className="ccx-channels__state">Loading app activity…</div>
             ) : appEvents.length === 0 ? (
-              <div className="ccx-channels__state" data-testid="thread-business-empty">No orders, products or payments linked to this customer yet.</div>
+              <div className="ccx-channels__state" data-testid="thread-business-empty">No orders, products, payments, deals or leads linked to this customer yet.</div>
             ) : (
-              appEvents.map((ev) => {
-                const rec = describeIntegrationRecord(ev);
-                const amount = formatRecordAmount(rec);
-                return (
-                  <div key={ev.id} className="ccx-app-record" data-testid="thread-business-event">
-                    <div className="ccx-app-record__head">
-                      <AppLogo id={rec.provider} size={26} label={rec.provider} />
-                      <div className="ccx-app-record__titles">
-                        <div className="ccx-app-record__title">{rec.title}</div>
-                        <div className="ccx-app-record__meta">
-                          {amount && <span className="ccx-app-record__amount">{amount}</span>}
-                          {rec.status && <span className={`ccx-app-record__status${/fail|cancel|expire|refund|declin/i.test(rec.status) ? ' is-bad' : /success|paid|complete|settle|deliver/i.test(rec.status) ? ' is-good' : ''}`}>{rec.status}</span>}
-                          {rec.reference && <span>#{rec.reference}</span>}
-                        </div>
-                      </div>
-                    </div>
-                    {rec.detail && <div className="ccx-app-record__detail">{rec.detail}</div>}
-                    {rec.items.length > 0 && (
-                      <ul className="ccx-app-record__items">
-                        {rec.items.map((item, i) => (
-                          <li key={i}>
-                            <span>{item.name}</span>
-                            {(item.quantity ?? 1) > 1 && <span className="ccx-app-record__qty">×{item.quantity}</span>}
-                            {item.price && <span className="ccx-app-record__qty">{item.price}</span>}
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                    <div className="ccx-channels__cred-desc">{new Date(ev.created_at).toLocaleString()}</div>
-                  </div>
-                );
-              })
+              <BusinessContextSummary events={appEvents} eventTestId="thread-business-event" />
             )}
           </div>
         </div>
@@ -1015,12 +1060,64 @@ export function ConversationThread({ conversation, messages, loading, sending, o
             </div>
           </div>
         )}
-        {ringingCall && (
-          <div className="ccx-composer__call-banner" data-testid="composer-call-banner">
-            <span>📞 Incoming WhatsApp call…</span>
-            <Button label="Answer" variant="primary" size="sm" isDisabled={callBusy} onClick={() => void actOnCall(((ringingCall.metadata as { call?: { callId?: string } }).call?.callId ?? ''), 'answer')} data-testid="composer-call-answer" />
-            <Button label="Reject" variant="ghost" size="sm" isDisabled={callBusy} onClick={() => void actOnCall(((ringingCall.metadata as { call?: { callId?: string } }).call?.callId ?? ''), 'reject')} data-testid="composer-call-reject" />
+        {incomingCallRequest && incomingCallRequestId && (
+          <div className="ccx-rtk-incoming" data-testid="thread-incoming-rtk-call">
+            <span className="ccx-rtk-incoming__icon" aria-hidden="true">{uiIcon('phone', 18)}</span>
+            <div className="ccx-rtk-incoming__who">
+              <strong>{displayName}</strong>
+              <span>Incoming RealtimeKit call request — voice, video &amp; screen sharing</span>
+            </div>
+            <div className="ccx-rtk-incoming__actions">
+              <Button label={videoBusy ? 'Joining…' : 'Answer call'} variant="primary" size="sm" isDisabled={videoBusy} onClick={() => void startVideoCall()} data-testid="thread-rtk-answer" />
+              <Button label={decliningCallRequest ? 'Declining…' : 'Decline'} variant="ghost" size="sm" isDisabled={decliningCallRequest} onClick={() => void declineIncomingCall()} data-testid="thread-rtk-decline" />
+            </div>
           </div>
+        )}
+        {rtkError && (
+          <div className="ccx-wa-call-error" role="alert" data-testid="thread-rtk-error">{rtkError}</div>
+        )}
+        {incomingRingCallId && (
+          <div className="ccx-wa-incoming" data-testid="composer-call-banner">
+            <span className="ccx-wa-incoming__icon" aria-hidden="true">{uiIcon('phone', 18)}</span>
+            <div className="ccx-wa-incoming__who">
+              <strong>{displayName}</strong>
+              <span>Incoming WhatsApp voice call…</span>
+            </div>
+            <div className="ccx-wa-incoming__actions">
+              <Button label="Answer" variant="primary" size="sm" isDisabled={callBusy} onClick={() => void actOnCall(incomingRingCallId, 'answer')} data-testid="composer-call-answer" />
+              <Button label="Reject" variant="ghost" size="sm" isDisabled={callBusy} onClick={() => void actOnCall(incomingRingCallId, 'reject')} data-testid="composer-call-reject" />
+            </div>
+          </div>
+        )}
+        {activeCallId && (
+          <div className="ccx-wa-call-dock" data-testid="thread-call-dock" data-status={latestCallStatus}>
+            <span className="ccx-wa-call-dock__pulse" aria-hidden="true">{uiIcon('phone', 16)}</span>
+            <div className="ccx-wa-call-dock__who">
+              <strong>{displayName}</strong>
+              <span>{callStatusLabel} · <span data-testid="thread-call-timer">{activeCallTimer}</span></span>
+            </div>
+            <div className="ccx-wa-call-dock__actions">
+              <Button
+                label={callMuted ? 'Unmute' : 'Mute'}
+                variant="ghost"
+                size="sm"
+                isDisabled={callBusy || latestCallStatus !== 'ongoing'}
+                onClick={() => void actOnCall(activeCallId, callMuted ? 'unmute' : 'mute')}
+                data-testid="thread-call-mute"
+              />
+              <Button
+                label="End call"
+                variant="destructive"
+                size="sm"
+                isDisabled={callBusy}
+                onClick={() => void actOnCall(activeCallId, 'terminate')}
+                data-testid="thread-call-end"
+              />
+            </div>
+          </div>
+        )}
+        {callError && (
+          <div className="ccx-wa-call-error" role="alert" data-testid="thread-call-error">{callError}</div>
         )}
         {conversation?.channel_platform === 'whatsapp' && !privateNote && waWindow && (
           <div className={`ccx-composer__wa-window${waClosed ? ' is-closed' : ''}`} data-testid="composer-wa-window">
@@ -1111,15 +1208,18 @@ export function ConversationThread({ conversation, messages, loading, sending, o
           </div>
         )}
         {videoJoin && (
-          <div style={{ position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(0,0,0,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }} data-testid="thread-video-dialog">
-            <div style={{ width: 'min(980px, 96vw)', height: 'min(640px, 90vh)', background: '#111827', borderRadius: 12, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 12px', color: '#fff' }}>
-                <span>Video call — camera, mic and screen sharing are in the meeting controls</span>
-                <button type="button" onClick={() => setVideoJoin(null)} data-testid="thread-video-close" style={{ background: 'none', border: '1px solid #4b5563', color: '#fff', borderRadius: 6, padding: '4px 10px', cursor: 'pointer' }}>Leave</button>
+          <div className="ccx-rtk-modal" data-testid="thread-video-dialog">
+            <div className="ccx-rtk-modal__panel">
+              <div className="ccx-rtk-modal__head">
+                <div>
+                  <strong>RealtimeKit call</strong>
+                  <span>Camera, microphone and screen sharing are in the meeting controls</span>
+                </div>
+                <button type="button" onClick={() => setVideoJoin(null)} data-testid="thread-video-close" className="ccx-rtk-modal__leave">Leave call</button>
               </div>
               <iframe
-                title="Video call"
-                style={{ flex: 1, border: 'none', width: '100%' }}
+                title="RealtimeKit call"
+                className="ccx-rtk-modal__frame"
                 allow="camera; microphone; display-capture; fullscreen"
                 allowFullScreen
                 sandbox="allow-scripts allow-forms allow-popups"

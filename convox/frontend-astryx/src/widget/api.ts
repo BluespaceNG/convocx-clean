@@ -71,6 +71,7 @@ export interface WidgetConversationState {
   status: string;
   options: { allowAttachments: boolean; allowScreenShare: boolean };
   videoMeetingId?: string | null;
+  callRequestStatus?: 'ringing' | 'answered' | 'declined' | null;
   csatAvailable?: boolean;
   csatSubmitted?: boolean;
   csatMessage?: string;
@@ -234,6 +235,24 @@ export async function transferWidgetEmail(
     ticketSubject?: string | null;
     emailedTo?: string;
   };
+}
+
+/** Ask the team for a RealtimeKit voice/video call (creates/queues a call request). */
+export async function requestWidgetCall(
+  cfg: WidgetInitConfig,
+  visitorToken: string,
+): Promise<{ ok: boolean; meetingId: string; callRequestId: string }> {
+  const base = normalizeApiBase(cfg.apiBase);
+  const res = await fetch(`${base}/widget/request-call`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${visitorToken}`, 'Content-Type': 'application/json' },
+    body: '{}',
+  });
+  if (!res.ok) {
+    const detail = await res.json().catch(() => null);
+    throw new WidgetApiError(detail?.error || 'Could not request a call', res.status);
+  }
+  return (await res.json()) as { ok: boolean; meetingId: string; callRequestId: string };
 }
 
 /** Exchange the visitor token for a RealtimeKit participant authToken. */

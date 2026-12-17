@@ -27,7 +27,8 @@ import {
   type VisitorTokenPayload,
 } from '../services/widget';
 import { scanAttachment } from '../services/attachmentScanner';
-import { realtimeKitConfigured, loadRealtimeKitConfig, addRealtimeKitParticipant } from '../services/realtimeKit';
+import { realtimeKitConfigured, loadRealtimeKitConfig, createRealtimeKitMeeting, addRealtimeKitParticipant } from '../services/realtimeKit';
+import { randomUUID } from 'crypto';
 import { storeAttachmentBestEffort } from '../services/objectStore';
 import { lookupIpGeo } from '../services/geoIp';
 import { getCsatConfig } from '../services/csat';
@@ -621,6 +622,102 @@ widgetRouter.get('/articles', async (req: Request, res: Response) => {
   } catch (err) {
     logger.error({ err }, 'Widget articles failed');
     res.status(500).json({ error: 'Failed to load articles' });
+  }
+});
+
+// POST /request-call — visitor asks for a RealtimeKit voice/video call.
+// Creates/reuses the meeting, records an incoming call-request message so the
+// agent inbox shows an Answer/Decline banner, and returns once queued.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+widgetRouter.post('/request-call', async (req: Request, res: Response) => {
+  const payload = bearerVisitor(req);
+  if (!payload) {
+    res.status(401).json({ error: 'Invalid or missing visitor token' });
+    return;
+  }
+  const pg = req.app.locals.pg as Pool;
+  try {
+    const planRow = await pg.query<{ plan: string; account_id: string }>(
+      `SELECT a.plan, c.account_id FROM conversations c JOIN accounts a ON a.id = c.account_id WHERE c.id = $1 LIMIT 1`,
+      [payload.cid],
+    );
+    if (planRow.rows[0]) {
+      const limits = await getPlanLimits(pg, planRow.rows[0].plan, planRow.rows[0].account_id);
+      if (!hasPlanFeature(limits, 'voice_calls')) {
+        res.status(402).json({ error: 'Voice and video calls are not included in this workspace’s plan.', code: 'FEATURE_NOT_INCLUDED', feature: 'voice_calls' });
+        return;
+      }
+    }
+    const rkCfg = await loadRealtimeKitConfig(pg);
+    if (!realtimeKitConfigured(rkCfg)) {
+      res.status(503).json({
+        error: 'Voice/video calls are not configured on this server yet — a super admin adds Cloudflare RealtimeKit under Services → Platform apps.',
+        code: 'REALTIMEKIT_NOT_CONFIGURED',
+      });
+      return;
+    }
+    const state = await getWidgetConversationState(pg, payload);
+    if (!state) { res.status(404).json({ error: 'Conversation not found' }); return; }
+    const convRes = await pg.query<{
+      id: string; account_id: string; workspace_id: string | null; subject: string | null;
+      participant_data: Record<string, unknown> | null; metadata: Record<string, unknown> | null; platform: string;
+    }>(
+      `SELECT c.id, c.account_id, c.workspace_id, c.subject, c.participant_data, c.metadata, ch.platform
+       FROM conversations c JOIN channels ch ON ch.id = c.channel_id
+       WHERE c.id = $1 AND ch.platform = 'website' AND ch.platform_metadata->>'widgetKey' = $2 LIMIT 1`,
+      [payload.cid, payload.sk],
+    );
+    const conv = convRes.rows[0];
+    if (!conv) { res.status(404).json({ error: 'Conversation not found' }); return; }
+    const meta = (conv.metadata ?? {}) as { videoMeeting?: { meetingId?: string } };
+    let meetingId = meta.videoMeeting?.meetingId;
+    if (!meetingId) {
+      meetingId = await createRealtimeKitMeeting(conv.subject ? `ConvoCX call — ${conv.subject}` : 'ConvoCX voice/video call', rkCfg);
+      await pg.query(
+        `UPDATE conversations
+         SET metadata = COALESCE(metadata, '{}'::jsonb)
+             || jsonb_build_object('videoMeeting', jsonb_build_object('meetingId', $2::text, 'createdAt', to_jsonb(NOW())))
+             || jsonb_build_object('widgetOptions', COALESCE(metadata->'widgetOptions', '{}'::jsonb) || '{"allowScreenShare": true}'::jsonb),
+             updated_at = NOW()
+         WHERE id = $1`,
+        [conv.id, meetingId],
+      );
+    }
+    const callRequestId = randomUUID();
+    const participantName = String(conv.participant_data?.name ?? 'Website visitor').slice(0, 120);
+    const inserted = await pg.query<{ id: string }>(
+      `INSERT INTO messages (conversation_id, external_id, direction, body, metadata, sender_data, workspace_id)
+       VALUES ($1, $2, 'inbound', $3, $4::jsonb, $5::jsonb, $6) RETURNING id`,
+      [
+        conv.id,
+        `callrequest:${callRequestId}`,
+        '📞 Customer requested a voice/video call',
+        JSON.stringify({ callRequest: { callRequestId, status: 'ringing', meetingId, createdAt: new Date().toISOString() } }),
+        JSON.stringify({ name: participantName, type: 'contact' }),
+        conv.workspace_id,
+      ],
+    );
+    await pg.query('UPDATE conversations SET last_message_at = NOW(), updated_at = NOW() WHERE id = $1', [conv.id]);
+    const redis = req.app.locals.redis as RedisClientType | undefined;
+    if (redis) {
+      const evt = JSON.stringify({
+        type: 'new_message',
+        message: {
+          id: inserted.rows[0]?.id, conversation_id: conv.id, direction: 'inbound',
+          body: '📞 Customer requested a voice/video call',
+          metadata: { callRequest: { callRequestId, status: 'ringing', meetingId } },
+          created_at: new Date().toISOString(),
+        },
+      });
+      await Promise.all([
+        redis.publish(`conversation:${conv.id}:messages`, evt).catch(() => undefined),
+        redis.publish(`account:${conv.account_id}:updates`, evt).catch(() => undefined),
+      ]);
+    }
+    res.status(201).json({ ok: true, meetingId, callRequestId });
+  } catch (err) {
+    logger.error({ err }, 'Widget request-call failed');
+    res.status(502).json({ error: err instanceof Error ? err.message : 'Could not request a call', code: 'REALTIMEKIT_FAILED' });
   }
 });
 

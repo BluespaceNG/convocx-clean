@@ -5886,8 +5886,28 @@ select.ccx-services__field .ccx-input,
   .ccx-table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
 
   /* Contacts / CRM */
-  .ccx-contacts { padding: 16px 14px calc(94px + env(safe-area-inset-bottom)); }
-  .ccx-contacts__list { max-height: 46vh; border-radius: 14px; }
+  .ccx-contacts {
+    padding: 14px 12px calc(94px + env(safe-area-inset-bottom));
+    height: auto;
+    min-height: calc(100dvh - 54px - 64px);
+    overflow: visible;
+  }
+  .ccx-contacts__body {
+    min-height: calc(100dvh - 260px);
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+  }
+  .ccx-contacts__list {
+    max-height: none;
+    flex: 1 1 auto;
+    width: 100%;
+    overflow: visible;
+    border-radius: 14px;
+  }
+  .ccx-contacts__rows { flex: 1 1 auto; }
+  .ccx-contacts__body:has(.ccx-contacts__detail.has-detail) { min-height: 0; }
+  .ccx-contacts__body:has(.ccx-contacts__detail.has-detail) .ccx-contacts__list { flex: 0 0 auto; }
   .ccx-contacts__row-wrap { padding: 2px 6px; }
   .ccx-contacts__row { min-height: 58px; gap: 10px; }
   .ccx-contacts__list-head { flex-wrap: wrap; gap: 8px; padding: 10px 12px; }
@@ -5940,4 +5960,211 @@ select.ccx-services__field .ccx-input,
   .ccx-phone-ctx__stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ccx-phone-stats { gap: 6px; }
   .ccx-page__title { font-size: 21px; }
+}
+
+/* ── Connected business context (Shopify / Paystack / Zoho CRM / leads) ── */
+.ccx-bctx-drawer {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  background: rgba(15, 23, 42, 0.45);
+  display: flex;
+  justify-content: flex-end;
+}
+.ccx-bctx-drawer__panel {
+  width: min(520px, 100vw);
+  height: 100%;
+  background: var(--color-background-body, #fff);
+  padding: 16px;
+  overflow-y: auto;
+  box-shadow: -12px 0 32px rgba(15, 23, 42, 0.18);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.ccx-bctx-drawer__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.ccx-bctx-drawer__head strong { display: block; font-size: 16px; color: var(--color-text-primary); }
+.ccx-bctx-drawer__head span { font-size: 12px; color: var(--color-text-secondary); }
+.ccx-bctx-drawer__actions { display: inline-flex; gap: 4px; flex-shrink: 0; }
+.ccx-bctx { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.ccx-bctx-cards { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.ccx-bctx-card {
+  border: 1px solid var(--color-border);
+  border-top: 3px solid var(--color-border);
+  border-radius: 14px;
+  background: var(--color-background-card);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  box-shadow: var(--shadow-xs);
+}
+.ccx-bctx-card--commerce { border-top-color: #5E8E3E; }
+.ccx-bctx-card--payment { border-top-color: #00C3F7; }
+.ccx-bctx-card--crm { border-top-color: #C8202F; }
+.ccx-bctx-card--lead { border-top-color: #1877F2; }
+.ccx-bctx-card__head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.ccx-bctx-card__titles { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 1px; }
+.ccx-bctx-card__titles strong { font-size: 13.5px; font-weight: 700; color: var(--color-text-primary); }
+.ccx-bctx-card__titles span { font-size: 11px; color: var(--color-text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ccx-bctx-status {
+  flex-shrink: 0;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--color-background-muted);
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+.ccx-bctx-status.is-good { background: color-mix(in srgb, var(--color-success) 15%, transparent); color: var(--color-success); }
+.ccx-bctx-status.is-bad { background: color-mix(in srgb, var(--color-danger) 13%, transparent); color: var(--color-danger); }
+.ccx-bctx-status.is-info { background: color-mix(in srgb, var(--color-primary-500) 13%, transparent); color: var(--color-primary-700); }
+.ccx-bctx-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.ccx-bctx-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 9px;
+  background: var(--color-background-muted);
+  min-width: 0;
+}
+.ccx-bctx-metric span { font-size: 9.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; color: var(--color-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ccx-bctx-metric strong { font-size: 12.5px; font-weight: 700; color: var(--color-text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ccx-bctx-latest {
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-background-muted);
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.ccx-bctx-latest__title { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 12.5px; font-weight: 650; color: var(--color-text-primary); }
+.ccx-bctx-amount { color: var(--color-primary-700); font-weight: 700; }
+.ccx-bctx-ref { color: var(--color-text-secondary); font-size: 11px; font-weight: 500; }
+.ccx-bctx-latest__detail { font-size: 11.5px; line-height: 1.45; color: var(--color-text-secondary); overflow-wrap: anywhere; }
+.ccx-bctx-items { display: flex; flex-wrap: wrap; gap: 5px; }
+.ccx-bctx-item-chip { font-size: 10.5px; color: var(--color-text-secondary); border: 1px solid var(--color-border); background: var(--color-background-card); border-radius: 999px; padding: 2px 7px; }
+.ccx-bctx-more { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 5px; }
+.ccx-bctx-more li { display: flex; align-items: center; gap: 7px; font-size: 11.5px; color: var(--color-text-secondary); min-width: 0; }
+.ccx-bctx-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--color-text-muted); flex-shrink: 0; }
+.ccx-bctx-dot.is-good { background: var(--color-success); }
+.ccx-bctx-dot.is-bad { background: var(--color-danger); }
+.ccx-bctx-dot.is-info { background: var(--color-primary-500); }
+.ccx-bctx-more__title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-primary); }
+.ccx-bctx-more__amount { font-weight: 600; color: var(--color-text-primary); white-space: nowrap; }
+.ccx-bctx-more__time { white-space: nowrap; font-size: 10.5px; }
+.ccx-bctx-events { display: flex; flex-direction: column; gap: 8px; }
+.ccx-bctx-events__label { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--color-text-muted); }
+.ccx-bctx-events .ccx-app-record { margin: 0; }
+.ccx-phone-ctx__block--full { grid-column: 1 / -1; }
+.ccx-phone-ctx__block--full .ccx-bctx-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 10px;
+}
+.ccx-bctx.is-compact .ccx-bctx-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ccx-contacts__duplicates-card > summary {
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--color-text-primary);
+}
+.ccx-contacts__duplicates-card > summary::-webkit-details-marker { display: none; }
+.ccx-contacts__duplicates-card > summary::before { content: '▸'; color: var(--color-text-muted); font-size: 12px; }
+.ccx-contacts__duplicates-card[open] > summary::before { content: '▾'; }
+.ccx-contacts__duplicates-card > summary span { font-size: 11.5px; font-weight: 400; color: var(--color-text-secondary); }
+.ccx-contacts__dup-group { display: flex; flex-direction: column; gap: 6px; }
+.ccx-contacts__dup-group .ccx-contacts__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-background-muted);
+  font-size: 12px;
+  color: var(--color-text-primary);
+  overflow-wrap: anywhere;
+}
+.ccx-contacts__dup-group .ccx-contacts__row > span { min-width: 0; flex: 1 1 200px; }
+
+@media (max-width: 768px) {
+  .ccx-bctx-drawer__panel { width: 100%; padding: 14px 12px calc(84px + env(safe-area-inset-bottom)); }
+  .ccx-bctx-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ccx-bctx-card { border-radius: 12px; padding: 11px 12px; }
+  .ccx-phone-ctx__block--full .ccx-bctx-cards { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* ── Call dialpad (business phone + RealtimeKit) ──────────────────────── */
+.ccx-dialpad-modal { z-index: 1450; }
+.ccx-dialpad {
+  width: min(400px, 94vw);
+  gap: 12px;
+  background: var(--color-background-popover);
+}
+.ccx-dialpad .ccx-phone-modal__head > div { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.ccx-dialpad .ccx-phone-modal__head h2 { margin: 0; }
+.ccx-dialpad__modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.ccx-dialpad__mode {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
+  padding: 9px 10px; border: 1px solid var(--color-border); border-radius: 10px;
+  background: var(--color-background-muted); color: var(--color-text-primary);
+  font: inherit; font-size: 12px; font-weight: 650; text-align: left; cursor: pointer;
+}
+.ccx-dialpad__mode small { font-size: 10px; font-weight: 400; color: var(--color-text-secondary); }
+.ccx-dialpad__mode.is-active { border-color: var(--color-primary-500); background: color-mix(in srgb, var(--color-primary-500) 9%, var(--color-background-card)); box-shadow: 0 0 0 1px var(--color-primary-500) inset; }
+.ccx-dialpad__display, .ccx-dialpad__name {
+  width: 100%; box-sizing: border-box; min-height: 48px; padding: 8px 12px;
+  border: 1px solid var(--color-border); border-radius: 12px;
+  background: var(--color-background-card); color: var(--color-text-primary);
+  font-size: 18px; font-weight: 700; letter-spacing: 0.01em; text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.ccx-dialpad__name { min-height: 40px; font-size: 14px; font-weight: 500; text-align: left; }
+.ccx-dialpad__display:focus, .ccx-dialpad__name:focus { outline: 2px solid var(--color-primary-500); outline-offset: 1px; }
+.ccx-dialpad__note { padding: 8px 10px; border-radius: 9px; background: var(--color-background-muted); border: 1px solid var(--color-border); font-size: 11.5px; line-height: 1.45; color: var(--color-text-secondary); }
+.ccx-dialpad__recents { display: flex; flex-direction: column; gap: 5px; }
+.ccx-dialpad__recents > span { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--color-text-muted); }
+.ccx-dialpad__recents > div { display: flex; flex-wrap: wrap; gap: 6px; }
+.ccx-dialpad__quick { border: 1px solid var(--color-border); background: var(--color-background-card); border-radius: 999px; padding: 4px 9px; font: inherit; font-size: 11.5px; font-weight: 600; color: var(--color-text-primary); cursor: pointer; }
+.ccx-dialpad__quick span { font-weight: 400; color: var(--color-text-secondary); }
+.ccx-dialpad__keys { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.ccx-dialpad__key {
+  min-height: 52px; border: 1px solid var(--color-border); border-radius: 12px;
+  background: var(--color-background-card); color: var(--color-text-primary);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+  cursor: pointer; font: inherit; transition: background 100ms ease, transform 80ms ease;
+}
+.ccx-dialpad__key:active { transform: scale(0.96); background: var(--color-background-muted); }
+.ccx-dialpad__key strong { font-size: 19px; line-height: 1; font-weight: 650; }
+.ccx-dialpad__key small { font-size: 8.5px; font-weight: 600; letter-spacing: 0.08em; color: var(--color-text-muted); }
+.ccx-dialpad__key--action { font-size: 18px; color: var(--color-text-secondary); }
+.ccx-dialpad__error { padding: 8px 10px; border-radius: 9px; border: 1px solid color-mix(in srgb, var(--color-danger) 35%, var(--color-border)); background: color-mix(in srgb, var(--color-danger) 8%, var(--color-background-card)); color: var(--color-danger); font-size: 12px; line-height: 1.45; }
+.ccx-dialpad__actions { display: flex; justify-content: space-between; gap: 8px; }
+.ccx-dialpad__actions > * { flex: 1 1 0; }
+@media (max-width: 768px) {
+  .ccx-dialpad { padding: 16px 14px calc(20px + env(safe-area-inset-bottom)); }
+  .ccx-dialpad__keys { gap: 6px; }
+  .ccx-dialpad__key { min-height: 48px; }
+  .ccx-dialpad__display, .ccx-dialpad__name { font-size: 16px; min-height: 44px; }
 }

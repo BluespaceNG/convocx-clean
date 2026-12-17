@@ -42,6 +42,7 @@ import {
 import { parseServiceAccountJson, exchangeServiceAccountToken, detectDialogflowIntent } from '../services/dialogflow';
 import { translateText } from '../services/googleTranslate';
 import { realtimeKitConfiguredAsync } from '../services/realtimeKit';
+import { isLeadProvider, LEAD_PROVIDERS, ingestLeadWebhook, buildTestLeadPayload } from '../services/leadIngest';
 
 /**
  * Host for OAuth redirect URIs and post-auth redirects: validated against
@@ -301,6 +302,66 @@ integrationsRouter.post('/:provider/connect', async (req: AuthenticatedRequest, 
   } catch (err) {
     logger.error({ err, provider }, 'Integration connect failed');
     res.status(500).json({ error: 'Failed to connect integration' });
+  }
+});
+
+// POST /:provider/test-lead — simulate a lead-platform webhook for a
+// connected lead provider. Creates a demo lead contact + follow-up task and
+// stores the normalized event so admins can verify the pipeline end-to-end.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+integrationsRouter.post('/:provider/test-lead', async (req: AuthenticatedRequest, res: Response) => {
+  if (!adminGate(req, res)) return;
+  if (!(await planAllowsIntegrations(req, res))) return;
+  const provider = String(req.params.provider);
+  if (!isLeadProvider(provider)) {
+    res.status(404).json({ error: `Unknown lead provider '${provider}'`, supported: LEAD_PROVIDERS });
+    return;
+  }
+  const pg = req.app.locals.pg as Pool;
+  try {
+    const { rows } = await pg.query<{
+      id: string; account_id: string; workspace_id: string | null; credentials: Record<string, unknown>; connected_by: string | null;
+    }>(
+      `SELECT id, account_id, workspace_id, credentials, connected_by FROM workspace_integrations
+       WHERE account_id = $1 AND workspace_id IS NOT DISTINCT FROM $2::uuid AND provider = $3 AND status = 'connected' LIMIT 1`,
+      [req.auth!.accountId, req.auth!.workspaceId ?? null, provider],
+    );
+    const conn = rows[0];
+    if (!conn) {
+      res.status(422).json({ error: `Connect ${provider} first so the lead pipeline has a workspace connection.` });
+      return;
+    }
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const payload = buildTestLeadPayload(provider, {
+      ...(typeof body.name === 'string' ? { name: body.name } : {}),
+      ...(typeof body.email === 'string' ? { email: body.email } : {}),
+      ...(typeof body.phone === 'string' ? { phone: body.phone } : {}),
+      ...(typeof body.company === 'string' ? { company: body.company } : {}),
+      ...(typeof body.message === 'string' ? { message: body.message } : {}),
+    });
+    const result = await ingestLeadWebhook(pg, {
+      id: conn.id,
+      account_id: conn.account_id,
+      workspace_id: conn.workspace_id,
+      credentials: decryptCredentials(conn.credentials ?? {}),
+      connected_by: conn.connected_by,
+    }, provider, payload);
+    const first = result.results[0];
+    if (!first) {
+      res.status(422).json({ error: 'Test lead did not include an email or phone' });
+      return;
+    }
+    res.status(201).json({
+      ok: true,
+      provider,
+      contactId: first.contactId,
+      taskId: first.taskId,
+      eventId: first.eventId,
+      lead: first.lead,
+    });
+  } catch (err) {
+    logger.error({ err, provider }, 'Test lead ingestion failed');
+    res.status(500).json({ error: 'Failed to ingest test lead' });
   }
 });
 

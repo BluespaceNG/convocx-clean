@@ -26,6 +26,7 @@ import {
   endWidgetChat,
   transferWidgetEmail,
   joinWidgetVideoCall,
+  requestWidgetCall,
   rateWidgetChat,
   WidgetApiError,
   normalizeApiBase,
@@ -67,6 +68,7 @@ interface WidgetElements {
   emailBtn: HTMLButtonElement;
   endBtn: HTMLButtonElement;
   videoBtn: HTMLButtonElement;
+  callBtn: HTMLButtonElement;
   logoSpan: HTMLElement;
   headerMark: HTMLElement;
   attachLabel: HTMLElement;
@@ -153,6 +155,7 @@ export function init(cfg: WidgetInitConfig): void {
       <div class="ccx-body"></div>
       <div class="ccx-status"></div>
       <div class="ccx-actions ccx-hidden">
+        <button class="ccx-action-btn" type="button" data-act="call">📞 Request a call</button>
         <button class="ccx-action-btn ccx-hidden" type="button" data-act="video">🎥 Join video call</button>
         <button class="ccx-action-btn" type="button" data-act="articles">Help articles</button>
         <button class="ccx-action-btn" type="button" data-act="email">Continue by email</button>
@@ -200,6 +203,7 @@ export function init(cfg: WidgetInitConfig): void {
       emailBtn: container.querySelector('[data-act="email"]') as HTMLButtonElement,
       endBtn: container.querySelector('[data-act="end"]') as HTMLButtonElement,
       videoBtn: container.querySelector('[data-act="video"]') as HTMLButtonElement,
+      callBtn: container.querySelector('[data-act="call"]') as HTMLButtonElement,
       logoSpan: container.querySelector('.ccx-logo') as HTMLElement,
       headerMark: container.querySelector('.ccx-header-mark') as HTMLElement,
       attachLabel: container.querySelector('.ccx-attach') as HTMLElement,
@@ -340,6 +344,7 @@ function wire(ctx: RenderCtx): void {
   ctx.el.emailBtn.addEventListener('click', () => { ctx.view = 'email'; renderEmailView(ctx); });
   ctx.el.endBtn.addEventListener('click', () => void endChat(ctx));
   ctx.el.videoBtn.addEventListener('click', () => void joinVideoFromWidget(ctx));
+  ctx.el.callBtn.addEventListener('click', () => void requestCallFromWidget(ctx));
   ctx.el.attachInput.addEventListener('change', () => {
     const files = [...(ctx.el.attachInput.files ?? [])];
     ctx.el.attachInput.value = '';
@@ -913,6 +918,7 @@ function startPolling(ctx: RenderCtx): void {
     if (!Array.isArray(polled.messages)) return;
     ctx.options = polled.options ?? ctx.options;
     ctx.el.videoBtn.classList.toggle('ccx-hidden', !polled.videoMeetingId);
+    ctx.el.callBtn.classList.toggle('ccx-hidden', Boolean(polled.videoMeetingId) || polled.callRequestStatus === 'ringing');
     const newAgentReplies = mergePolledMessages(ctx, polled.messages);
     if (newAgentReplies > 0) {
       // Chime on every new agent reply (visible or background tab).
@@ -1283,6 +1289,18 @@ async function onConnectivity(ctx: RenderCtx): Promise<void> {
   ctx.online = isOnline();
   renderStatus(ctx);
   if (ctx.online) await flushQueued(ctx);
+}
+
+async function requestCallFromWidget(ctx: RenderCtx): Promise<void> {
+  if (!ctx.visitorToken) return;
+  try {
+    ctx.el.status.textContent = 'Requesting a call…';
+    await requestWidgetCall(ctx.cfg, ctx.visitorToken);
+    ctx.el.status.textContent = 'Call requested — our team will join shortly. Click “Join video call” when ready.';
+    ctx.el.callBtn.classList.add('ccx-hidden');
+  } catch (err) {
+    ctx.el.status.textContent = err instanceof Error ? err.message : 'Could not request a call';
+  }
 }
 
 async function joinVideoFromWidget(ctx: RenderCtx): Promise<void> {

@@ -190,6 +190,63 @@ const INTEGRATIONS: IntegrationDef[] = [
     adminKey: 'zoho',
   },
   {
+    id: 'facebook-leads',
+    name: 'Facebook Lead Ads',
+    group: 'Lead Generation',
+    description: 'Capture leads from Facebook and Instagram Instant Forms directly into this workspace’s CRM. Each lead becomes a contact (lifecycle: Lead), gets an automatic follow-up task and appears in Business context. Add the webhook URL in Meta for Developers → Webhooks → Page → leadgen.',
+    fields: [
+      { key: 'pageAccessToken', label: 'Page access token (optional — fetch full lead field data from Graph API)', type: 'password', advanced: true },
+      { key: 'verifyToken', label: 'Webhook verify token (optional — defaults to Meta webhook verify token)', type: 'password', advanced: true },
+    ],
+    recommended: true,
+    webhook: true,
+  },
+  {
+    id: 'instagram-leads',
+    name: 'Instagram Lead Ads',
+    group: 'Lead Generation',
+    description: 'Capture Instagram lead form submissions. Uses the same Meta leadgen webhook; connect to get a dedicated webhook URL for your Instagram forms.',
+    fields: [
+      { key: 'pageAccessToken', label: 'Page access token (optional)', type: 'password', advanced: true },
+      { key: 'verifyToken', label: 'Webhook verify token (optional)', type: 'password', advanced: true },
+    ],
+    webhook: true,
+  },
+  {
+    id: 'linkedin-leads',
+    name: 'LinkedIn Lead Gen Forms',
+    group: 'Lead Generation',
+    description: 'Receive LinkedIn Lead Gen Form submissions into CRM contacts with lead source, campaign and follow-up task. Point LinkedIn’s lead response webhook (or Zapier/Make relay) at the URL below.',
+    fields: [{ key: 'webhookSecret', label: 'Webhook secret (optional)', type: 'password', advanced: true }],
+    webhook: true,
+  },
+  {
+    id: 'google-ads',
+    name: 'Google Ads Lead Forms',
+    group: 'Lead Generation',
+    description: 'Capture Google Ads lead form extensions (user_column_data payloads) into CRM contacts with automatic follow-up scheduling. Paste the webhook URL in your lead delivery endpoint.',
+    fields: [{ key: 'webhookKey', label: 'Webhook key (optional)', type: 'password', advanced: true }],
+    recommended: true,
+    webhook: true,
+  },
+  {
+    id: 'tiktok-leads',
+    name: 'TikTok Lead Generation',
+    group: 'Lead Generation',
+    description: 'Bring TikTok Lead Generation form answers into the CRM as leads — phone, email, name and company mapped automatically, with a follow-up task.',
+    fields: [{ key: 'secret', label: 'TikTok webhook secret (optional)', type: 'password', advanced: true }],
+    webhook: true,
+  },
+  {
+    id: 'webhook-leads',
+    name: 'Website / API lead capture',
+    group: 'Lead Generation',
+    description: 'Connect any website form, landing page or automation by POSTing JSON (name, email, phone, company, message) to the webhook URL below. Great for Webflow, WordPress, Typeform, Zapier or custom sites.',
+    fields: [{ key: 'secret', label: 'Shared secret (optional)', type: 'password', advanced: true }],
+    recommended: true,
+    webhook: true,
+  },
+  {
     id: 'custom',
     name: 'Custom webhook',
     group: 'Custom',
@@ -200,7 +257,7 @@ const INTEGRATIONS: IntegrationDef[] = [
   },
 ];
 
-const GROUPS = ['E-commerce', 'Payments', 'Communication', 'AI & Translation', 'CRM', 'Custom'];
+const GROUPS = ['E-commerce', 'Payments', 'Communication', 'AI & Translation', 'CRM', 'Lead Generation', 'Custom'];
 const OAUTH_ONLY = new Set(['slack', 'wordpress', 'zoho-crm', 'shopify']);
 
 interface Connection {
@@ -378,6 +435,22 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
       }
     } catch (err: unknown) {
       toast({ body: err instanceof Error ? err.message : 'Test failed', type: 'error' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const testLead = async (provider: string) => {
+    setSaving(true);
+    try {
+      const res = await api.testIntegrationLead(provider);
+      toast({ body: `Test lead created — ${res.lead?.name || 'Lead'}${res.lead?.email ? ` (${res.lead.email})` : ''} added to CRM with follow-up task` });
+      if (selected) {
+        const { events: rows } = await api.integrationEvents(selected.id).catch(() => ({ events: [] }));
+        setEvents(rows ?? []);
+      }
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Test lead failed', type: 'error' });
     } finally {
       setSaving(false);
     }
@@ -648,6 +721,13 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
                 <p className="ccx-channels__cred-desc" data-testid="integrations-dialogflow-note">
                   Dialogflow has no one-click OAuth for this — connect with your own Google service account for this workspace.
                 </p>
+              )}
+
+              {sel && ['facebook-leads', 'instagram-leads', 'linkedin-leads', 'google-ads', 'tiktok-leads', 'webhook-leads'].includes(sel.id) && conn && (
+                <div className="ccx-channels__cred-actions" data-testid="integrations-lead-test-row">
+                  <Button label={saving ? 'Sending…' : 'Send test lead'} variant="ghost" size="sm" isDisabled={saving} onClick={() => void testLead(sel.id)} data-testid="integrations-test-lead" />
+                  <span className="ccx-channels__cred-desc">Creates a demo lead contact + follow-up task so you can verify the pipeline.</span>
+                </div>
               )}
 
               {showAdvanced && (
