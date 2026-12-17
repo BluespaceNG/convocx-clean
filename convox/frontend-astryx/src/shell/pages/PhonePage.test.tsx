@@ -243,4 +243,34 @@ describe('PhonePage', () => {
     expect(screen.getByTestId('phone-scorecard-sc-1').textContent).toContain('Professional opening');
     expect(screen.getByTestId('phone-qa-tab').textContent).toContain('QA review queue');
   });
+
+  it('opens the dialpad, enters digits and starts a Cloudflare RealtimeKit outbound call', async () => {
+    const base = fetchMock.getMockImplementation();
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/phone/realtimekit/dial') {
+        return new Response(JSON.stringify({ mode: 'realtimekit', meetingId: 'meet-out-1', authToken: 'rtk-agent-token', to: '12' }), { status: 201, headers: { 'Content-Type': 'application/json' } });
+      }
+      return base ? base(input, init) : new Response('{}', { status: 404 });
+    }));
+    render(<Harness><PhonePage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('phone-dialpad-open')).toBeTruthy(), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('phone-dialpad-open'));
+    expect(await screen.findByTestId('phone-dialpad')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('phone-dialpad-key-1'));
+    fireEvent.click(screen.getByTestId('phone-dialpad-key-2'));
+    fireEvent.click(screen.getByTestId('phone-dialpad-key-3'));
+    fireEvent.click(screen.getByTestId('phone-dialpad-backspace'));
+    expect((screen.getByTestId('phone-dialpad-number') as HTMLInputElement).value).toBe('12');
+    fireEvent.click(screen.getByTestId('phone-dialpad-mode-realtimekit'));
+    fireEvent.change(screen.getByTestId('phone-dialpad-name'), { target: { value: 'Ada Lovelace' } });
+    fireEvent.click(screen.getByTestId('phone-dialpad-call'));
+    await waitFor(() => {
+      const c = (globalThis.fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.find(([u]) => String(u) === '/api/phone/realtimekit/dial');
+      expect(c).toBeTruthy();
+      expect(JSON.parse(String(c![1]?.body))).toEqual({ to: '12', name: 'Ada Lovelace' });
+    }, { timeout: 3000 });
+    // RealtimeKit join overlay opens with the agent auth token.
+    expect(await screen.findByTestId('phone-rtk-join-dialog')).toBeTruthy();
+    expect(screen.getByTestId('phone-rtk-join-dialog').querySelector('iframe')?.getAttribute('srcDoc')).toContain('rtk-agent-token');
+  });
 });

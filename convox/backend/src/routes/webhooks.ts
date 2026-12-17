@@ -25,6 +25,7 @@ import {
   getPlatformIntegrationConfig,
 } from '../services/integrations';
 import { eventTypeOf } from '../services/integrationRecords';
+import { isLeadProvider, ingestLeadWebhook } from '../services/leadIngest';
 import {
   parseWhatsAppWebhookEvents,
   parseWhatsAppStatusEvents,
@@ -222,6 +223,39 @@ webhooksRouter.post('/whatsapp', async (req: Request, res: Response) => {
 // a ConvoCX contact by email/phone (same record as the inbox identity).
 // The legacy /<provider> form (no token) still lands, unscoped (account
 // NULL) — kept for pre-workspace URLs; super admins can inspect those.
+// Meta / lead-platform webhook verification (GET hub.challenge).
+// Facebook & Instagram Lead Ads verify the callback URL with hub.verify_token.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+webhooksRouter.get('/integrations/:provider/:token', async (req: Request, res: Response) => {
+  const provider = String(req.params.provider || '');
+  if (!isLeadProvider(provider) && !['facebook', 'instagram'].includes(provider)) {
+    res.status(405).json({ error: 'Webhook verification not supported for this provider' });
+    return;
+  }
+  const pg: Pool = (req as Request & { app: { locals: { pg: Pool } } }).app.locals.pg;
+  const token = String(req.params.token || '');
+  const mode = req.query['hub.mode'];
+  const verify = req.query['hub.verify_token'];
+  const challenge = req.query['hub.challenge'];
+  try {
+    const { rows } = await pg.query<{ credentials: Record<string, unknown> }>(
+      `SELECT credentials FROM workspace_integrations
+       WHERE webhook_token = $1::uuid AND provider IN ($2, 'facebook-leads', 'instagram-leads') AND status = 'connected' LIMIT 1`,
+      [token, provider],
+    );
+    const creds = rows[0] ? decryptCredentials(rows[0].credentials ?? {}) : {};
+    const expected = String(creds.verifyToken || process.env.FACEBOOK_LEADS_VERIFY_TOKEN || config.meta.webhookVerifyToken || '');
+    if (mode === 'subscribe' && typeof verify === 'string' && expected && verify === expected && typeof challenge === 'string') {
+      res.status(200).send(challenge);
+      return;
+    }
+    res.status(403).json({ error: 'Webhook verification failed' });
+  } catch (err) {
+    logger.error({ err, provider }, 'Lead webhook verification failed');
+    res.status(500).json({ error: 'Webhook verification failed' });
+  }
+});
+
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 webhooksRouter.post('/integrations/:provider/:token', async (req: Request, res: Response) => {
   const pg: Pool = (req as Request & { app: { locals: { pg: Pool } } }).app.locals.pg;
@@ -229,9 +263,9 @@ webhooksRouter.post('/integrations/:provider/:token', async (req: Request, res: 
   const token = String(req.params.token || '');
   try {
     const { rows } = await pg.query<{
-      id: string; account_id: string; workspace_id: string | null; credentials: Record<string, unknown>;
+      id: string; account_id: string; workspace_id: string | null; credentials: Record<string, unknown>; connected_by?: string | null;
     }>(
-      `SELECT id, account_id, workspace_id, credentials FROM workspace_integrations
+      `SELECT id, account_id, workspace_id, credentials, connected_by FROM workspace_integrations
        WHERE webhook_token = $1::uuid AND provider = $2 AND status = 'connected' LIMIT 1`,
       [token, provider],
     );
@@ -305,6 +339,18 @@ webhooksRouter.post('/integrations/:provider/:token', async (req: Request, res: 
       }
     }
     const payloadObj = (req.body && typeof req.body === 'object') ? req.body : {};
+    if (isLeadProvider(provider)) {
+      const result = await ingestLeadWebhook(pg, {
+        id: conn.id,
+        account_id: conn.account_id,
+        workspace_id: conn.workspace_id,
+        credentials: creds,
+        connected_by: conn.connected_by ?? null,
+      }, provider, payloadObj);
+      logger.info({ provider, leads: result.results.length }, 'Lead-platform webhook ingested');
+      res.json({ received: true, leads: result.results.length, results: result.results });
+      return;
+    }
     const customer = extractCustomer(provider, payloadObj);
     const contactId = await matchOrCreateContact(pg, {
       accountId: conn.account_id,

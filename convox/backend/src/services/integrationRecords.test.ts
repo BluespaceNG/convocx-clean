@@ -54,6 +54,31 @@ describe('describeIntegrationEvent', () => {
     expect(bachs.currency).toBe('USD');
   });
 
+  it('normalizes Zoho CRM leads/deals and lead-platform records', () => {
+    const lead = describeIntegrationEvent('zoho-crm', 'Leads.create', {
+      Leads: [{ id: 'z-1', First_Name: 'Ada', Last_Name: 'Lovelace', Email: 'ada@acme.co', Phone: '+2348012345678', Company: 'Acme Retail', Lead_Status: 'Qualified', Owner: { name: 'Sam Owner' }, Lead_Source: 'Web' }],
+    });
+    expect(lead.kind).toBe('lead');
+    expect(lead.title).toBe('Zoho CRM lead — Ada Lovelace');
+    expect(lead.detail).toContain('Stage: Qualified');
+    expect(lead.detail).toContain('Owner: Sam Owner');
+    expect(lead.email).toBe('ada@acme.co');
+
+    const deal = describeIntegrationEvent('zoho-crm', 'Deals.create', {
+      Deals: [{ id: 'z-2', Deal_Name: 'Acme annual', Full_Name: 'Ada Lovelace', Deal_Stage: 'Proposal', Amount: 2500000, Currency: 'NGN', Next_Step: 'Send contract' }],
+    });
+    expect(deal.kind).toBe('deal');
+    expect(deal.amount).toBe(2500000);
+    expect(deal.detail).toContain('Next step: Send contract');
+
+    const fb = describeIntegrationEvent('facebook-leads', 'lead.created', {
+      lead: { id: 'fb-1', name: 'Ada Lovelace', email: 'ada@acme.co', phone: '+2348012345678', company: 'Acme Retail', formName: 'October Quote Form', campaignName: 'Q4 Retargeting' },
+    });
+    expect(fb.kind).toBe('lead');
+    expect(fb.title).toBe('Facebook Lead Ads — Ada Lovelace');
+    expect(fb.detail).toContain('Form: October Quote Form');
+  });
+
   it('extracts event types across provider envelopes', () => {
     expect(eventTypeOf({ type: 'collection.succeeded' })).toBe('collection.succeeded');
     expect(eventTypeOf({ event_type: 'transaction.completed' })).toBe('transaction.completed');

@@ -34,6 +34,13 @@ import { canManagePhone, canReviewQa } from '../services/rbac';
 import { writeAuditLog } from '../services/auditLog';
 import { purgeExpiredPhoneData, getPhoneRetentionDays } from '../services/phoneRetention';
 import { describeIntegrationEvent } from '../services/integrationRecords';
+import { getPlanLimits, hasPlanFeature } from '../services/planLimits';
+import {
+  loadRealtimeKitConfig,
+  realtimeKitConfigured,
+  createRealtimeKitMeeting,
+  addRealtimeKitParticipant,
+} from '../services/realtimeKit';
 
 export const phoneWebhooksRouter: Router = Router();
 export const phoneRouter: Router = Router();
@@ -710,7 +717,7 @@ phoneRouter.get('/active-calls', async (req: AuthenticatedRequest, res: Response
           `SELECT e.id, e.provider, e.event_type, e.payload, e.created_at
            FROM integration_events e
            WHERE e.account_id = $1 AND e.contact_id = $2::uuid
-           ORDER BY e.created_at DESC LIMIT 4`,
+           ORDER BY e.created_at DESC LIMIT 10`,
           [auth.accountId, contactId],
         ).catch(() => ({ rows: [] })),
       ]);
@@ -767,6 +774,46 @@ phoneRouter.get('/active-calls', async (req: AuthenticatedRequest, res: Response
   } catch (err) {
     logger.error({ err }, 'Failed to load active calls');
     res.status(500).json({ error: 'Failed to load active calls' });
+  }
+});
+
+// POST /api/phone/realtimekit/dial — dialpad outbound call via Cloudflare
+// RealtimeKit. Creates an instant meeting and returns the agent's join
+// token; the client opens the RealtimeKit join UI (camera/mic/screen share).
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+phoneRouter.post('/realtimekit/dial', async (req: AuthenticatedRequest, res: Response) => {
+  const pg = req.app.locals.pg as Pool;
+  const auth = req.auth!;
+  const body = req.body as { to?: string; name?: string };
+  const to = String(body.to ?? '').trim();
+  if (!to) { res.status(422).json({ error: 'Enter a name or number to call' }); return; }
+  const limits = await getPlanLimits(pg, auth.plan.tier, auth.accountId);
+  if (!hasPlanFeature(limits, 'voice_calls')) {
+    res.status(402).json({
+      error: 'Voice and video calls are not included in your current plan. Upgrade to enable calling.',
+      code: 'FEATURE_NOT_INCLUDED', feature: 'voice_calls',
+    });
+    return;
+  }
+  try {
+    const rkCfg = await loadRealtimeKitConfig(pg);
+    if (!realtimeKitConfigured(rkCfg)) {
+      res.status(503).json({
+        error: 'Cloudflare RealtimeKit is not configured on this server yet — a super admin adds Account ID, API token and App ID in Services → Platform apps → Cloudflare RealtimeKit.',
+        code: 'REALTIMEKIT_NOT_CONFIGURED',
+      });
+      return;
+    }
+    const meetingId = await createRealtimeKitMeeting(`ConvoCX outbound call — ${to}`.slice(0, 120), rkCfg);
+    const participant = await addRealtimeKitParticipant(meetingId, {
+      customParticipantId: `agent-${auth.userId}`,
+      name: auth.userEmail || body.name || 'Agent',
+      presetName: rkCfg.presetHost,
+    }, rkCfg);
+    res.status(201).json({ mode: 'realtimekit', meetingId, authToken: participant.authToken, to });
+  } catch (err) {
+    logger.error({ err }, 'RealtimeKit dialpad call failed');
+    res.status(502).json({ error: err instanceof Error ? err.message : 'Could not start the RealtimeKit call', code: 'REALTIMEKIT_FAILED' });
   }
 });
 
