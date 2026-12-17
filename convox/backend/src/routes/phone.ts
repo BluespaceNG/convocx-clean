@@ -47,10 +47,17 @@ const DEFAULT_SCORECARD_CRITERIA = [
   { key: 'closing', label: 'Clear next steps / closing', max: 15 },
 ];
 
-function baseWebhookUrl(req: Request): string {
-  const proto = String(req.headers['x-forwarded-proto'] ?? req.protocol ?? 'https').split(',')[0].trim();
+function requestOrigin(req: Request): string {
+  let proto = String(req.headers['x-forwarded-proto'] ?? req.protocol ?? 'https').split(',')[0].trim();
   const host = String(req.headers['x-forwarded-host'] ?? req.get('host') ?? 'localhost').split(',')[0].trim();
-  return `${proto}://${host}/api/phone/webhooks/twilio`;
+  // Behind Traefik/Cloudflare the hop to Express can be plain HTTP; public
+  // provider webhooks must always be HTTPS outside local development.
+  if (proto !== 'https' && !/^(localhost|127\.0\.0\.1)(:|$)/.test(host)) proto = 'https';
+  return `${proto}://${host}`;
+}
+
+function baseWebhookUrl(req: Request): string {
+  return `${requestOrigin(req)}/api/phone/webhooks/twilio`;
 }
 
 function webhookUrls(req: Request): Record<string, string> {
@@ -128,9 +135,7 @@ async function ensureDefaultScorecard(pg: Pool, accountId: string, workspaceId: 
 function webhookSignatureOk(req: Request): boolean {
   const signature = typeof req.headers['x-twilio-signature'] === 'string'
     ? req.headers['x-twilio-signature'] : undefined;
-  const proto = String(req.headers['x-forwarded-proto'] ?? req.protocol ?? 'https').split(',')[0].trim();
-  const host = String(req.headers['x-forwarded-host'] ?? req.get('host') ?? 'localhost').split(',')[0].trim();
-  const url = `${proto}://${host}${req.originalUrl}`;
+  const url = `${requestOrigin(req)}${req.originalUrl}`;
   const params = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
   return validateTwilioSignature(url, params, signature);
 }
@@ -261,11 +266,11 @@ phoneWebhooksRouter.post('/twilio/status', async (req: Request, res: Response) =
     const ended = ['completed', 'missed', 'failed'].includes(status);
     await pg.query(
       `UPDATE calls SET
-         status = $2,
-         answered_at = CASE WHEN $2 = 'in_progress' THEN COALESCE(answered_at, NOW()) ELSE answered_at END,
+         status = $2::varchar,
+         answered_at = CASE WHEN $2::varchar = 'in_progress' THEN COALESCE(answered_at, NOW()) ELSE answered_at END,
          ended_at = CASE WHEN $3::boolean THEN COALESCE(ended_at, NOW()) ELSE ended_at END,
-         duration_seconds = GREATEST(duration_seconds, $4),
-         talk_seconds = GREATEST(talk_seconds, $4),
+         duration_seconds = GREATEST(duration_seconds, $4::int),
+         talk_seconds = GREATEST(talk_seconds, $4::int),
          updated_at = NOW()
        WHERE provider = 'twilio' AND provider_call_id = $1`,
       [callSid, status, ended, duration],

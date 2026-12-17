@@ -94,7 +94,7 @@ function rulesSummary(transcript: string, call: CallRow): {
   const sentences = clean.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean);
   for (const sentence of sentences) {
     if (/follow up|call back|will send|i will|we will|next week|tomorrow|send .* email|share .* details/i.test(sentence)) {
-      const step = sentence.replace(/^(customer|agent|agent\s*:)\s*/i, '').slice(0, 240);
+      const step = sentence.replace(/^(?:customer|agent|visitor|assistant|user)\s*:\s*/i, '').trim().slice(0, 240);
       if (step && !steps.some((s) => s.toLowerCase() === step.toLowerCase())) steps.push(step);
     }
     if (steps.length >= 3) break;
