@@ -3,7 +3,7 @@
 // every FR-12.5 app page carries a unique, meaningful title + description.
 
 import { useEffect } from 'react';
-import { brandName } from '../brand/hostMode';
+import { brandName, isAllPostBundleHost } from '../brand/hostMode';
 
 function defaultTitle(): string {
   return `${brandName()} — Every customer message in one inbox`;
@@ -23,11 +23,17 @@ function upsertMeta(attr: 'name' | 'property', key: string, content: string): vo
  *  React mounts (standalone hosts keep ConvoCX; bundle host shows Co-brand). */
 export function applyHostBrandMeta(): void {
   const brand = brandName();
+  const bundle = isAllPostBundleHost();
+  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://app.convocx.com';
+  const image = `${origin}/screenshots/${bundle ? 'og-allpost-convocx.png' : 'og-convocx.png'}`;
   document.title = defaultTitle();
   upsertMeta('property', 'og:site_name', brand);
   upsertMeta('property', 'og:title', brand);
+  upsertMeta('property', 'og:url', `${origin}/`);
+  upsertMeta('property', 'og:image', image);
   upsertMeta('property', 'og:image:alt', `${brand} — unified inbox`);
   upsertMeta('name', 'twitter:title', brand);
+  upsertMeta('name', 'twitter:image', image);
   const apple = document.head.querySelector<HTMLMetaElement>('meta[name="apple-mobile-web-app-title"]');
   if (apple) apple.setAttribute('content', brand);
 }

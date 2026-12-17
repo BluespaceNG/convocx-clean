@@ -5889,7 +5889,7 @@ select.ccx-services__field .ccx-input,
   .ccx-contacts {
     padding: 14px 12px calc(94px + env(safe-area-inset-bottom));
     height: auto;
-    min-height: calc(100dvh - 54px - 64px);
+    min-height: calc(100dvh - 48px - 64px);
     overflow: visible;
   }
   .ccx-contacts__body {
