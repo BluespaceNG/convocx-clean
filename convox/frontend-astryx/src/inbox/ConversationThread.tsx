@@ -9,7 +9,6 @@ import {
   ChatMessageBubble,
   ChatMessageList,
   ChatMessageMetadata,
-  Divider,
   EmptyState,
   Selector,
 } from '@astryxdesign/core';
@@ -143,6 +142,8 @@ export function ConversationThread({ conversation, messages, loading, sending, o
   const [appEvents, setAppEvents] = useState<Array<{ id: string; provider: string; event_type: string | null; payload: string | null; created_at: string; record?: Record<string, unknown> }>>([]);
   const [businessOpen, setBusinessOpen] = useState(false);
   const [businessLoading, setBusinessLoading] = useState(false);
+  // Folding: day groups can be collapsed individually or all at once.
+  const [collapsedDays, setCollapsedDays] = useState<Set<string>>(() => new Set());
 
   const loadAppEvents = useCallback(async () => {
     if (!conversation?.id) return;
@@ -261,6 +262,7 @@ export function ConversationThread({ conversation, messages, loading, sending, o
     setTemplateVars({});
     setTemplatesOpen(false);
     setEarlierExhausted(false);
+    setCollapsedDays(new Set());
     // Email: prefill the subject with the ongoing conversation's subject
     // (still editable — Chatwoot reply parity).
     setSubject(
@@ -514,6 +516,17 @@ export function ConversationThread({ conversation, messages, loading, sending, o
       setSummarising(false);
     }
   };
+
+  const messageDays = Array.from(new Set(messages.map((m) => dayLabel(m.created_at))));
+  const toggleDay = (day: string) => {
+    setCollapsedDays((prev) => {
+      const next = new Set(prev);
+      if (next.has(day)) next.delete(day); else next.add(day);
+      return next;
+    });
+  };
+  const collapseAllDays = () => setCollapsedDays(new Set(messageDays));
+  const expandAllDays = () => setCollapsedDays(new Set());
 
   if (!conversation) {
     return (
@@ -811,18 +824,43 @@ export function ConversationThread({ conversation, messages, loading, sending, o
               />
             </div>
           )}
+          {messageDays.length > 0 && (
+            <div className="ccx-thread__fold-bar" data-testid="thread-fold-bar">
+              <span className="ccx-thread__fold-label">{messageDays.length} day{messageDays.length === 1 ? '' : 's'} · {messages.length} message{messages.length === 1 ? '' : 's'}</span>
+              {collapsedDays.size > 0 ? (
+                <Button label="Expand all" variant="ghost" size="sm" onClick={expandAllDays} data-testid="thread-expand-all" />
+              ) : (
+                <Button label="Collapse all days" variant="ghost" size="sm" onClick={collapseAllDays} data-testid="thread-collapse-all" />
+              )}
+            </div>
+          )}
           <ChatMessageList gap={2} density="compact">
             {messages.map((m, i) => {
               const sender = senderOf(m);
               const senderInfo = (m.sender_data ?? {}) as { name?: string; type?: string };
               const prev = messages[i - 1];
-              const isNewDay = !prev || dayLabel(prev.created_at) !== dayLabel(m.created_at);
+              const day = dayLabel(m.created_at);
+              const isNewDay = !prev || dayLabel(prev.created_at) !== day;
+              const isCollapsed = collapsedDays.has(day);
+              if (!isNewDay && isCollapsed) return null;
+              const dayCount = messages.filter((x) => dayLabel(x.created_at) === day).length;
               return (
                 <Fragment key={m.id}>
                   {isNewDay && (
-                    <Divider className="ccx-thread__day" label={dayLabel(m.created_at)} />
+                    <button
+                      type="button"
+                      className={`ccx-thread__day ccx-thread__day-toggle${isCollapsed ? ' is-collapsed' : ''}`}
+                      onClick={() => toggleDay(day)}
+                      aria-expanded={!isCollapsed}
+                      title={isCollapsed ? `Expand ${day}` : `Collapse ${day}`}
+                      data-testid={`thread-day-toggle-${day}`}
+                    >
+                      <span className="ccx-thread__day-chevron" aria-hidden="true">{isCollapsed ? '▸' : '▾'}</span>
+                      <span>{day}</span>
+                      <span className="ccx-thread__day-count">{dayCount} message{dayCount === 1 ? '' : 's'}</span>
+                    </button>
                   )}
-                  <ChatMessage
+                  {!isCollapsed && <ChatMessage
                     sender={sender}
                     avatar={<AvatarCircle
                       tone={m.direction === 'outbound' ? 'agent' : 'customer'}
@@ -936,7 +974,7 @@ export function ConversationThread({ conversation, messages, loading, sending, o
                         );
                       })()}
                     </ChatMessageBubble>
-                  </ChatMessage>
+                  </ChatMessage>}
                 </Fragment>
               );
             })}

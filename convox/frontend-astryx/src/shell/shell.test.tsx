@@ -192,6 +192,15 @@ describe('ConvoCX app shell (CON-853)', () => {
             { status: 200, headers: { 'Content-Type': 'application/json' } },
           );
         }
+        if (url.startsWith('/api/auth/me')) {
+          return new Response(
+            JSON.stringify({
+              user: { id: 'u2', email: 'admin@b.co', displayName: 'Admin', role: 'workspace_admin' },
+              account: { id: 'acc-1', name: 'Acme', plan: 'growth' },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
         return originalImpl?.(input) ?? new Response(JSON.stringify({ error: 'Not found' }), { status: 404 });
       }),
     );
@@ -201,6 +210,10 @@ describe('ConvoCX app shell (CON-853)', () => {
     // standard) — they are no longer sidebar items for any role.
     expect(screen.queryByTestId('shell-nav-settings')).toBeNull();
     expect(screen.queryByTestId('shell-nav-billing')).toBeNull();
+    expect(screen.getByTestId('shell-nav-audit')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('shell-nav-audit'));
+    await waitFor(() => expect(screen.getByTestId('ccx-audit-page-header')).toBeTruthy(), { timeout: 3000 });
+    expect(document.title).toContain('Audit Log');
   });
 
   it('restores the role from /api/auth/me on reload so the full menu list returns', async () => {

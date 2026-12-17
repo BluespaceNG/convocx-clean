@@ -8,6 +8,7 @@ import { validate } from '../validation';
 import { z } from 'zod';
 import { resolveContactForConversation, mergeContacts } from '../services/contacts';
 import { describeIntegrationEvent } from '../services/integrationRecords';
+import { toCsv } from '../utils/csv';
 
 export const contactsRouter: Router = Router();
 
@@ -188,6 +189,44 @@ contactsRouter.post('/import', validate(z.object({
   } catch (err) {
     logger.error({ err }, 'Contacts CSV import failed');
     res.status(500).json({ error: 'Failed to import contacts' });
+  }
+});
+
+// GET /api/contacts/export?search= — downloadable CSV of workspace contacts.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+contactsRouter.get('/export', async (req: AuthenticatedRequest, res: Response) => {
+  const auth = req.auth!;
+  const pg = req.app.locals.pg as Pool;
+  const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
+  try {
+    const { rows } = await pg.query<Record<string, unknown>>(
+      `SELECT ct.id, ct.name, ct.email, ct.phone,
+              COALESCE(co.name, ct.additional_attributes->>'company') AS company,
+              ct.company_role,
+              ct.additional_attributes->>'title' AS title,
+              ct.additional_attributes->>'location' AS location,
+              ct.additional_attributes->>'social' AS social,
+              ct.created_at
+       FROM contacts ct LEFT JOIN companies co ON co.id = ct.company_id
+       WHERE (ct.workspace_id IS NOT DISTINCT FROM $2::uuid OR ct.account_id = $1)
+         AND ($3::text = '' OR ct.name ILIKE '%' || $3 || '%' OR COALESCE(ct.email, '') ILIKE '%' || $3 || '%'
+              OR COALESCE(ct.phone, '') ILIKE '%' || $3 || '%')
+       ORDER BY ct.created_at DESC LIMIT 10000`,
+      [auth.accountId, auth.workspaceId ?? null, search],
+    );
+    const csv = toCsv([
+      { key: 'id', label: 'id' }, { key: 'name', label: 'name' }, { key: 'email', label: 'email' },
+      { key: 'phone', label: 'phone' }, { key: 'company', label: 'company' },
+      { key: 'company_role', label: 'company_role' }, { key: 'title', label: 'title' },
+      { key: 'location', label: 'location' }, { key: 'social', label: 'social_links' },
+      { key: 'created_at', label: 'created_at' },
+    ], rows);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="contacts.csv"');
+    res.send(csv);
+  } catch (err) {
+    logger.error({ err }, 'Failed to export contacts');
+    res.status(500).json({ error: 'Failed to export contacts' });
   }
 });
 

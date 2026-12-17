@@ -24,12 +24,15 @@ import {
 import { api, setToken } from '../../inbox/api';
 import type { Department, TeamMember } from '../../inbox/types';
 import { AddMemberDialog, DepartmentsPanel, MemberRowActions } from './DepartmentsPanel';
+import { PageHeader } from '../ui';
+import { applyWorkspaceAppearance, normalizeWorkspaceAppearance, type WorkspaceAppearance } from '../../theme/appearance';
 import './pages.css';
 
 const SECTIONS = [
   { group: 'Workspace', items: [
     { key: 'settings', label: 'Settings' },
     { key: 'team', label: 'Team' },
+    { key: 'appearance', label: 'Appearance' },
   ] },
   { group: 'Billing', items: [
     { key: 'subscription', label: 'Subscription' },
@@ -68,12 +71,11 @@ export function WorkspaceSettingsPage(_props: WorkspaceSettingsPageProps) {
 
   return (
     <div className="ccx-wssettings ccx-page">
-      <div className="ccx-page__header" data-testid="ccx-wssettings-page-header">
-        <div className="ccx-page__title-wrap">
-          <h1 className="ccx-page__title">Workspace Settings</h1>
-          <p className="ccx-page__desc">Workspace name, avatar and members.</p>
-        </div>
-      </div>
+      <PageHeader
+        title="Workspace Settings"
+        description="Workspace name, avatar, members and runtime appearance."
+        testId="ccx-wssettings-page-header"
+      />
     <aside className="ccx-wssettings__nav" data-testid="ws-settings-nav">
       {SECTIONS.map((g) => (
         <div className="ccx-wssettings__group" key={g.group}>
@@ -95,6 +97,7 @@ export function WorkspaceSettingsPage(_props: WorkspaceSettingsPageProps) {
     <div className="ccx-wssettings__content">
       {section === 'settings' && <SettingsSection />}
       {section === 'team' && <TeamSection />}
+      {section === 'appearance' && <AppearanceSection />}
       {section === 'subscription' && <SubscriptionSection />}
       {section === 'usage' && <UsageSection />}
       {section === 'receipts' && <ReceiptsSection />}
@@ -234,6 +237,179 @@ function SettingsSection() {
 }
 
 /* ── Team: members table + invite dialog (AllPost parity) ─────────────── */
+/* ── Appearance: runtime per-workspace theming (no rebuild) ────────────── */
+const APPEARANCE_DEFAULTS: Required<WorkspaceAppearance> = {
+  primaryColor: '#1db954',
+  accentColor: '#1db954',
+  radius: 'default',
+  density: 'comfortable',
+  defaultMode: 'light',
+};
+
+function AppearanceSection() {
+  const toast = useToast();
+  const [appearance, setAppearance] = useState<Required<WorkspaceAppearance>>(APPEARANCE_DEFAULTS);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [dirty, setDirty] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const settings = await api.workspaceSettings();
+        if (cancelled) return;
+        const stored = normalizeWorkspaceAppearance((settings as { appearance?: unknown }).appearance);
+        setAppearance({ ...APPEARANCE_DEFAULTS, ...stored });
+      } catch {
+        /* appearance is optional */
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
+
+  const patch = (p: Partial<WorkspaceAppearance>) => {
+    setAppearance((prev) => ({ ...prev, ...p }));
+    setDirty(true);
+  };
+
+  const save = async (next: Required<WorkspaceAppearance> = appearance, clear = false) => {
+    setSaving(true);
+    try {
+      const clean = clear ? {} : normalizeWorkspaceAppearance(next);
+      await api.updateWorkspaceSettings({ appearance: clean });
+      const applied = applyWorkspaceAppearance(clean);
+      window.dispatchEvent(new CustomEvent('ccx:workspace-appearance', { detail: applied }));
+      if (clear) setAppearance(APPEARANCE_DEFAULTS);
+      setDirty(false);
+      toast({ body: clear ? 'Appearance reset to the default brand theme' : 'Appearance saved — applied to this workspace now' });
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not save appearance', type: 'error' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <section className="ccx-wssettings__card" data-testid="ws-appearance">
+      <h2 className="ccx-templates__wa-title">Appearance</h2>
+      <p className="ccx-channels__cred-desc">
+        Brand colours, corner radius, density and default mode apply instantly across this workspace — no rebuild or redeploy.
+      </p>
+      {loading ? (
+        <div className="ccx-channels__state">Loading appearance…</div>
+      ) : (
+        <div className="ccx-appearance">
+          <div className="ccx-appearance__grid">
+            <label className="ccx-appearance__field">
+              <span className="ccx-templates__field-label">Primary colour</span>
+              <span className="ccx-appearance__color-row">
+                <input
+                  type="color"
+                  value={appearance.primaryColor}
+                  onChange={(e) => patch({ primaryColor: e.target.value })}
+                  aria-label="Primary colour"
+                  data-testid="appearance-primary-color"
+                />
+                <input
+                  type="text"
+                  className="ccx-api__name-input"
+                  value={appearance.primaryColor}
+                  onChange={(e) => { if (/^#[0-9a-fA-F]{0,6}$/.test(e.target.value)) patch({ primaryColor: e.target.value }); }}
+                  aria-label="Primary colour hex"
+                  data-testid="appearance-primary-hex"
+                />
+              </span>
+            </label>
+            <label className="ccx-appearance__field">
+              <span className="ccx-templates__field-label">Accent colour</span>
+              <span className="ccx-appearance__color-row">
+                <input
+                  type="color"
+                  value={appearance.accentColor}
+                  onChange={(e) => patch({ accentColor: e.target.value })}
+                  aria-label="Accent colour"
+                  data-testid="appearance-accent-color"
+                />
+                <input
+                  type="text"
+                  className="ccx-api__name-input"
+                  value={appearance.accentColor}
+                  onChange={(e) => { if (/^#[0-9a-fA-F]{0,6}$/.test(e.target.value)) patch({ accentColor: e.target.value }); }}
+                  aria-label="Accent colour hex"
+                  data-testid="appearance-accent-hex"
+                />
+              </span>
+            </label>
+            <label className="ccx-appearance__field">
+              <span className="ccx-templates__field-label">Corner radius</span>
+              <select
+                className="ccx-templates__wa-select"
+                value={appearance.radius}
+                onChange={(e) => patch({ radius: e.target.value as WorkspaceAppearance['radius'] })}
+                data-testid="appearance-radius"
+              >
+                <option value="sharp">Sharp</option>
+                <option value="default">Default</option>
+                <option value="rounded">Rounded</option>
+              </select>
+            </label>
+            <label className="ccx-appearance__field">
+              <span className="ccx-templates__field-label">Density</span>
+              <select
+                className="ccx-templates__wa-select"
+                value={appearance.density}
+                onChange={(e) => patch({ density: e.target.value as WorkspaceAppearance['density'] })}
+                data-testid="appearance-density"
+              >
+                <option value="comfortable">Comfortable</option>
+                <option value="compact">Compact</option>
+              </select>
+            </label>
+            <label className="ccx-appearance__field">
+              <span className="ccx-templates__field-label">Default mode</span>
+              <select
+                className="ccx-templates__wa-select"
+                value={appearance.defaultMode}
+                onChange={(e) => patch({ defaultMode: e.target.value as WorkspaceAppearance['defaultMode'] })}
+                data-testid="appearance-default-mode"
+              >
+                <option value="light">Light</option>
+                <option value="dark">Dark</option>
+              </select>
+            </label>
+          </div>
+          <div className="ccx-appearance__preview" data-testid="appearance-preview">
+            <span className="ccx-appearance__preview-swatch" style={{ background: 'var(--color-primary-500)' }} />
+            <span className="ccx-appearance__preview-swatch ccx-appearance__preview-swatch--accent" style={{ background: 'var(--color-accent)' }} />
+            <span>
+              Primary <code>{appearance.primaryColor}</code> · Accent <code>{appearance.accentColor}</code> · {appearance.radius} corners · {appearance.density}
+            </span>
+          </div>
+          <div className="ccx-channels__cred-actions">
+            <Button
+              label="Reset to default"
+              variant="ghost"
+              isDisabled={saving}
+              onClick={() => void save(APPEARANCE_DEFAULTS, true)}
+              data-testid="appearance-reset"
+            />
+            <Button
+              label={saving ? 'Saving…' : dirty ? 'Save appearance' : 'Saved'}
+              variant="primary"
+              isDisabled={saving || !dirty}
+              onClick={() => void save()}
+              data-testid="appearance-save"
+            />
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
 function TeamSection() {
   const toast = useToast();
   const [members, setMembers] = useState<TeamMember[]>([]);
@@ -487,6 +663,7 @@ function UsageSection() {
   const toast = useToast();
   const [limits, setLimits] = useState<Record<string, { used: number; limit: number | null }> | null>(null);
   const [plan, setPlan] = useState<string>('');
+  const [aiUsage, setAiUsage] = useState<Awaited<ReturnType<typeof api.aiUsage>> | null>(null);
 
   useEffect(() => {
     void (async () => {
@@ -498,6 +675,7 @@ function UsageSection() {
       toast({ body: err instanceof Error ? err.message : 'Failed to load usage', type: 'error' });
     }
     })();
+    void api.aiUsage(50).then(setAiUsage).catch(() => setAiUsage(null));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -540,6 +718,61 @@ function UsageSection() {
         })}
       </div>
     )}
+    <div className="ccx-aiusage" data-testid="ws-ai-usage">
+      <h3 className="ccx-templates__wa-title">AI token-mode ledger</h3>
+      <p className="ccx-channels__cred-desc">Per-call model, token and credit usage across assistant replies, summaries, Brand Voice and widget AI.</p>
+      {!aiUsage ? (
+        <div className="ccx-channels__state">Loading AI usage…</div>
+      ) : (
+        <>
+          <div className="ccx-aiusage__summary" data-testid="ws-ai-usage-summary">
+            <span><strong>{aiUsage.summary.calls}</strong> calls</span>
+            <span><strong>{aiUsage.summary.tokenCalls}</strong> token-mode</span>
+            <span><strong>{aiUsage.summary.ruleCalls}</strong> rules fallback</span>
+            <span><strong>{aiUsage.summary.promptTokens.toLocaleString()}</strong> prompt tokens</span>
+            <span><strong>{aiUsage.summary.completionTokens.toLocaleString()}</strong> completion tokens</span>
+            <span><strong>{aiUsage.summary.totalTokens.toLocaleString()}</strong> total tokens</span>
+            <span><strong>{aiUsage.summary.creditsUsed}</strong> credits</span>
+          </div>
+          {aiUsage.rows.length === 0 ? (
+            <div className="ccx-channels__state" data-testid="ws-ai-ledger-empty">No AI calls recorded yet.</div>
+          ) : (
+            <div className="ccx-table-scroll">
+              <table className="ccx-webhooks__table" data-testid="ws-ai-ledger">
+                <thead>
+                  <tr>
+                    <th>When</th>
+                    <th>Feature</th>
+                    <th>Mode</th>
+                    <th>Model</th>
+                    <th>Prompt</th>
+                    <th>Completion</th>
+                    <th>Total</th>
+                    <th>Credits</th>
+                    <th>Latency</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {aiUsage.rows.slice(0, 25).map((row) => (
+                    <tr key={row.id} data-testid="ws-ai-usage-row">
+                      <td>{new Date(row.created_at).toLocaleString()}</td>
+                      <td>{row.feature}</td>
+                      <td>{row.mode}{row.success ? '' : ' · failed'}</td>
+                      <td>{row.model || row.provider}</td>
+                      <td>{row.prompt_tokens}</td>
+                      <td>{row.completion_tokens}</td>
+                      <td>{row.total_tokens}</td>
+                      <td>{row.credits_used}</td>
+                      <td>{row.latency_ms != null ? `${row.latency_ms} ms` : '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+    </div>
   </section>
   );
 }

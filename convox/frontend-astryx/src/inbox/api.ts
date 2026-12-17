@@ -105,6 +105,89 @@ async function request<T>(
   return body as T;
 }
 
+export interface GlobalSearchResult {
+  type: 'conversation' | 'message' | 'contact' | 'company' | 'article' | 'template' | 'campaign';
+  id: string;
+  title: string;
+  subtitle?: string;
+  meta?: string;
+  conversationId?: string;
+  updatedAt?: string;
+}
+
+export interface AuditLogRow {
+  id: string;
+  actor_user_id?: string | null;
+  actor_email?: string | null;
+  actor_role?: string | null;
+  impersonated_by?: string | null;
+  action: string;
+  entity_type?: string | null;
+  entity_id?: string | null;
+  summary?: string | null;
+  metadata?: Record<string, unknown>;
+  ip_address?: string | null;
+  created_at: string;
+}
+
+export interface AiUsageLedgerRow {
+  id: string;
+  feature: string;
+  mode: string;
+  provider: string;
+  model?: string | null;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  credits_used: number;
+  success: boolean;
+  error?: string | null;
+  latency_ms?: number | null;
+  conversation_id?: string | null;
+  metadata?: Record<string, unknown>;
+  created_at: string;
+}
+
+/** Download a CSV/export endpoint with the session token and trigger the browser save. */
+export async function downloadCsvFile(path: string, fallbackFilename: string): Promise<string> {
+  const token = getToken();
+  let res: Response;
+  try {
+    res = await fetch(path, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  } catch {
+    throw new ApiError('Network error. Please check your connection.', 0);
+  }
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    throw new ApiError(
+      typeof body === 'object' && body && 'error' in body ? String((body as { error: unknown }).error) : `Export failed (${res.status})`,
+      res.status,
+      body,
+    );
+  }
+  const disposition = res.headers?.get?.('Content-Disposition') ?? '';
+  const match = /filename="?([^";]+)"?/i.exec(disposition);
+  const filename = match?.[1] ?? fallbackFilename;
+  const blob = await res.blob();
+  if (typeof URL.createObjectURL === 'function') {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } else if (typeof aDownloadFallback === 'function') {
+    aDownloadFallback(await blob.text(), filename);
+  }
+  return filename;
+}
+
+// Test seams (jsdom has no URL.createObjectURL).
+let aDownloadFallback: ((text: string, filename: string) => void) | null = null;
+export function setCsvDownloadFallback(fn: ((text: string, filename: string) => void) | null): void {
+  aDownloadFallback = fn;
+}
+
 export const api = {
   // ── Auth ─────────────────────────────────────────────────────────────
   async login(email: string, password: string): Promise<LoginResponse> {
@@ -1419,6 +1502,51 @@ export const api = {
 
   resendWebhookDelivery(webhookId: string, deliveryId: string): Promise<{ delivery: { id: string; status: string; response_code: number | null; created_at: string } }> {
     return request(`/api/webhooks-out/${encodeURIComponent(webhookId)}/deliveries/${encodeURIComponent(deliveryId)}/resend`, { method: 'POST', body: '{}' });
+  },
+
+  // ── Server-side global search ─────────────────────────────────────────
+  globalSearch(q: string, limit = 6): Promise<{ query: string; results: GlobalSearchResult[] }> {
+    const qs = new URLSearchParams({ q, limit: String(limit) });
+    return request(`/api/search?${qs.toString()}`);
+  },
+
+  // ── Workspace audit log (admin viewer) ────────────────────────────────
+  auditLogs(params?: { search?: string; action?: string; limit?: number; offset?: number }): Promise<{
+    logs: AuditLogRow[]; total: number; actions: string[]; limit: number; offset: number;
+  }> {
+    const qs = new URLSearchParams();
+    if (params?.search) qs.set('search', params.search);
+    if (params?.action) qs.set('action', params.action);
+    if (params?.limit != null) qs.set('limit', String(params.limit));
+    if (params?.offset != null) qs.set('offset', String(params.offset));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request(`/api/audit-logs${suffix}`);
+  },
+
+  // ── AI token-mode usage ledger ────────────────────────────────────────
+  aiUsage(limit = 100): Promise<{
+    summary: { calls: number; tokenCalls: number; ruleCalls: number; promptTokens: number; completionTokens: number; totalTokens: number; creditsUsed: number };
+    rows: AiUsageLedgerRow[];
+  }> {
+    return request(`/api/ai/usage?limit=${encodeURIComponent(String(limit))}`);
+  },
+
+  // ── CSV exports (contacts + conversations) ────────────────────────────
+  exportContactsCsv(search?: string): Promise<string> {
+    const suffix = search?.trim() ? `?search=${encodeURIComponent(search.trim())}` : '';
+    return downloadCsvFile(`/api/contacts/export${suffix}`, 'contacts.csv');
+  },
+
+  exportConversationsCsv(params?: { search?: string; status?: string | string[]; channel_id?: string | string[]; archived?: boolean }): Promise<string> {
+    const qs = new URLSearchParams();
+    if (params?.search?.trim()) qs.set('search', params.search.trim());
+    if (Array.isArray(params?.status)) { if (params.status.length) qs.set('status', params.status.join(',')); }
+    else if (params?.status) qs.set('status', params.status);
+    if (Array.isArray(params?.channel_id)) { if (params.channel_id.length) qs.set('channel_id', params.channel_id.join(',')); }
+    else if (params?.channel_id) qs.set('channel_id', params.channel_id);
+    if (params?.archived !== undefined) qs.set('archived', String(params.archived));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return downloadCsvFile(`/api/conversations/export${suffix}`, 'conversations.csv');
   },
 };
 /** Decode the JWT payload of the stored session token (no verification —

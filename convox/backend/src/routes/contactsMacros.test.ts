@@ -53,6 +53,26 @@ describe('contactsRouter', () => {
     expect(res.body.contacts[0].channels).toEqual(['email']);
   });
 
+  it('exports contacts as a downloadable CSV', async () => {
+    const queryMock = vi.fn(async () => ({
+      rows: [{
+        id: 'ct-1', name: 'Ada, Lovelace', email: 'ada@example.com', phone: '+234',
+        company: 'Analytical Engines', company_role: 'staff', title: 'Engineer',
+        location: 'Lagos, Nigeria', social: '{}', created_at: '2026-12-01T00:00:00Z',
+      }],
+    }));
+    const app = await contactsApp(queryMock);
+    injectAuth();
+    const res = await request(app).get('/api/contacts/export?search=ada');
+    expect(res.status).toBe(200);
+    expect(res.headers['content-type']).toContain('text/csv');
+    expect(res.headers['content-disposition']).toContain('contacts.csv');
+    expect(res.text).toContain('name,email,phone,company');
+    expect(res.text).toContain('"Ada, Lovelace",ada@example.com');
+    const call = queryMock.mock.calls[0] as unknown as [string, unknown[]];
+    expect(call[1]).toEqual(['acct-1', null, 'ada']);
+  });
+
   it('rejects linking the same contact', async () => {
     const queryMock = vi.fn(async () => ({ rows: [] }));
     const app = await contactsApp(queryMock);

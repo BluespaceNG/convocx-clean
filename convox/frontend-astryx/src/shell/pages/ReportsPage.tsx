@@ -5,9 +5,10 @@
  * volume, status split, per-channel split, 14-day activity bar chart.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Button } from '@astryxdesign/core';
+import { Button, useToast } from '@astryxdesign/core';
 import { api } from '../../inbox/api';
 import { CsatPage } from './CsatPage';
+import { PageHeader } from '../ui';
 import './pages.css';
 
 export interface ReportsPageProps {
@@ -16,9 +17,23 @@ export interface ReportsPageProps {
 }
 
 export function ReportsPage(_props: ReportsPageProps) {
+  const toast = useToast();
   const [summary, setSummary] = useState<Awaited<ReturnType<typeof api.reportsSummary>> | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
+
+  const exportConversations = async () => {
+    setExporting(true);
+    try {
+      const filename = await api.exportConversationsCsv({ archived: false });
+      toast({ body: `Exported ${filename}` });
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'CSV export failed', type: 'error' });
+    } finally {
+      setExporting(false);
+    }
+  };
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -58,12 +73,21 @@ export function ReportsPage(_props: ReportsPageProps) {
 
   return (
     <div className="ccx-reports ccx-page">
-      <div className="ccx-page__header" data-testid="ccx-reports-page-header">
-        <div className="ccx-page__title-wrap">
-          <h1 className="ccx-page__title">Reports</h1>
-          <p className="ccx-page__desc">Volume, response times and CSAT.</p>
-        </div>
-      </div>
+      <PageHeader
+        title="Reports"
+        description="Volume, response times and CSAT."
+        testId="ccx-reports-page-header"
+        actions={
+          <Button
+            label={exporting ? 'Exporting…' : 'Export CSV'}
+            variant="ghost"
+            size="sm"
+            isDisabled={exporting}
+            onClick={() => void exportConversations()}
+            data-testid="reports-export-conversations"
+          />
+        }
+      />
     {loading ? (
       <div className="ccx-channels__state" data-testid="reports-loading">Loading report data…</div>
     ) : error ? (
