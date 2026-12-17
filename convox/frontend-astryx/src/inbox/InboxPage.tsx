@@ -296,13 +296,7 @@ export function InboxPage({ mode }: InboxPageProps) {
         </div>
       </div>
 
-      <CommandBar
-        conversations={inbox.conversations}
-        selectedId={selectedId}
-        team={inbox.team}
-        actions={commandActions}
-        enabled={!!token}
-      />
+      <CommandBar actions={commandActions} enabled={!!token} />
 
       <Notifications
         notifications={inbox.notifications}

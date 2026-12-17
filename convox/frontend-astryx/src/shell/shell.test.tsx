@@ -216,6 +216,14 @@ describe('ConvoCX app shell (CON-853)', () => {
     expect(document.title).toContain('Audit Log');
   });
 
+  it('opens only the global search modal on Cmd/Ctrl+K (no overlapping command palette)', async () => {
+    render(<AuthenticatedHarness />);
+    await waitFor(() => expect(screen.getByTestId('ccx-inbox')).toBeTruthy(), { timeout: 3000 });
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    expect(await screen.findByTestId('global-search-dialog')).toBeTruthy();
+    expect(screen.queryByRole('dialog', { name: 'Command palette' })).toBeNull();
+  });
+
   it('restores the role from /api/auth/me on reload so the full menu list returns', async () => {
     // A persisted (remember-me) session: the token survives, but the JWT has no
     // role. Before the fix the sidebar silently fell back to the reduced agent
