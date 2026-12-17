@@ -863,9 +863,8 @@ export function ContactsPage(_props: ContactsPageProps) {
       </div>
 
       {tab === 'contacts' && duplicates.length > 0 && (
-        <section className="ccx-wssettings__card" data-testid="contacts-duplicates">
-          <h2 className="ccx-templates__wa-title">Possible duplicates ({duplicates.length})</h2>
-          <p className="ccx-channels__cred-desc">These records share an email or phone. Merge to keep one person with the combined history and channels.</p>
+        <details className="ccx-wssettings__card ccx-contacts__duplicates-card" data-testid="contacts-duplicates">
+          <summary>Possible duplicates ({duplicates.length}) <span>Tap to review and merge records sharing an email or phone</span></summary>
           {duplicates.map((g) => (
             <div key={`${g.matchOn}:${g.value}`} className="ccx-contacts__dup-group" data-testid="contact-dup-group">
               <span className="ccx-channels__cred-desc">Same {g.matchOn}: <strong>{g.value}</strong></span>
@@ -885,7 +884,7 @@ export function ContactsPage(_props: ContactsPageProps) {
               ))}
             </div>
           ))}
-        </section>
+        </details>
       )}
 
       {tab === 'contacts' ? (

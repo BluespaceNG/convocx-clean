@@ -3202,6 +3202,7 @@
 }
 .ccx-wa-incoming {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   margin: 8px 12px 0;
@@ -3224,13 +3225,14 @@
   color: var(--brand-white);
   animation: ccx-wa-ring 1.4s ease-out infinite;
 }
-.ccx-wa-incoming__who { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.ccx-wa-incoming__who { flex: 1 1 160px; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .ccx-wa-incoming__who strong { font-size: 13.5px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ccx-wa-incoming__who span { font-size: 11.5px; color: var(--color-text-secondary); }
 .ccx-wa-incoming__actions { display: inline-flex; gap: 6px; flex-shrink: 0; }
 
 .ccx-wa-call-dock {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   margin: 8px 12px 0;
@@ -3274,6 +3276,7 @@
 /* ── Cloudflare RealtimeKit incoming call request + join modal ─────────── */
 .ccx-rtk-incoming {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   margin: 8px 12px 0;
@@ -3289,7 +3292,7 @@
   background: var(--color-channel-voice, var(--color-primary-500)); color: var(--brand-white);
   animation: ccx-wa-ring 1.4s ease-out infinite;
 }
-.ccx-rtk-incoming__who { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.ccx-rtk-incoming__who { flex: 1 1 160px; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .ccx-rtk-incoming__who strong { font-size: 13.5px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ccx-rtk-incoming__who span { font-size: 11.5px; color: var(--color-text-secondary); }
 .ccx-rtk-incoming__actions { display: inline-flex; gap: 6px; flex-shrink: 0; }
