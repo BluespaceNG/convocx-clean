@@ -18,7 +18,7 @@ import { roleExists } from '../services/rbac';
 async function normalizeWorkspaceRole(pg: Pool, raw: string | undefined, fallback = 'agent'): Promise<{ role: string; valid: boolean }> {
   const value = raw === 'admin' ? 'workspace_admin' : (raw || fallback);
   // Built-in workspace roles need no lookup; custom role keys must exist.
-  if (value === 'agent' || value === 'workspace_admin') return { role: value, valid: true };
+  if (value === 'agent' || value === 'workspace_admin' || value === 'qa_reviewer') return { role: value, valid: true };
   if (!(await roleExists(pg, value, 'workspace'))) return { role: value, valid: false };
   return { role: value, valid: true };
 }

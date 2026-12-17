@@ -30,13 +30,17 @@ import {
   validateTwilioSignature,
 } from '../services/telephony';
 import { saveCallTranscript, summarizeCall, transcribeCallFromRecording } from '../services/callAi';
+import { canManagePhone, canReviewQa } from '../services/rbac';
+import { writeAuditLog } from '../services/auditLog';
+import { purgeExpiredPhoneData, getPhoneRetentionDays } from '../services/phoneRetention';
+import { describeIntegrationEvent } from '../services/integrationRecords';
 
 export const phoneWebhooksRouter: Router = Router();
 export const phoneRouter: Router = Router();
 
-const ADMIN_ROLES = new Set(['workspace_admin', 'super_admin_s1', 'super_admin_s2']);
-function isAdminRole(role: string | undefined | null): boolean {
-  return Boolean(role && ADMIN_ROLES.has(role));
+function safeRows<T = Record<string, unknown>>(result: unknown): T[] {
+  const rows = (result as { rows?: unknown } | null | undefined)?.rows;
+  return Array.isArray(rows) ? (rows as T[]) : [];
 }
 
 const DEFAULT_SCORECARD_CRITERIA = [
@@ -408,6 +412,7 @@ phoneRouter.get('/numbers', async (req: AuthenticatedRequest, res: Response) => 
 phoneRouter.post('/numbers', validate(numberCreateSchema), async (req: AuthenticatedRequest, res: Response) => {
   const pg = req.app.locals.pg as Pool;
   const auth = req.auth!;
+  if (!canManagePhone(auth)) { res.status(403).json({ error: 'Admin access required to add business numbers' }); return; }
   const body = req.body as { provider?: string; phoneNumber: string; friendlyName?: string | null; forwardingTo?: string | null; config?: Record<string, unknown> };
   const phone = normalizePhoneNumber(body.phoneNumber);
   if (!phone) { res.status(422).json({ error: 'Enter a valid phone number' }); return; }
@@ -439,6 +444,7 @@ phoneRouter.post('/numbers', validate(numberCreateSchema), async (req: Authentic
 phoneRouter.patch('/numbers/:id', validate(numberPatchSchema), async (req: AuthenticatedRequest, res: Response) => {
   const pg = req.app.locals.pg as Pool;
   const auth = req.auth!;
+  if (!canManagePhone(auth)) { res.status(403).json({ error: 'Admin access required to update business numbers' }); return; }
   const body = req.body as { friendlyName?: string | null; forwardingTo?: string | null; status?: string; config?: Record<string, unknown> };
   const sets: string[] = ['updated_at = NOW()'];
   const values: unknown[] = [req.params.id, auth.accountId, auth.workspaceId ?? null];
@@ -468,6 +474,7 @@ phoneRouter.patch('/numbers/:id', validate(numberPatchSchema), async (req: Authe
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 phoneRouter.delete('/numbers/:id', async (req: AuthenticatedRequest, res: Response) => {
   const pg = req.app.locals.pg as Pool;
+  if (!canManagePhone(req.auth)) { res.status(403).json({ error: 'Admin access required to remove business numbers' }); return; }
   try {
     const { rowCount } = await pg.query(
       'DELETE FROM phone_numbers WHERE id = $1::uuid AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $3::uuid',
@@ -553,6 +560,256 @@ phoneRouter.get('/dashboard', async (req: AuthenticatedRequest, res: Response) =
   }
 });
 
+// GET /api/phone/active-calls — live inbound/outbound calls enriched with
+// the caller's CRM + historical business context (company, past calls,
+// conversations, open tasks, AI memories and connected-app records) so the
+// dashboard automatically surfaces who is calling and their history.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+phoneRouter.get('/active-calls', async (req: AuthenticatedRequest, res: Response) => {
+  const pg = req.app.locals.pg as Pool;
+  const auth = req.auth!;
+  try {
+    const values: unknown[] = [auth.accountId, auth.workspaceId ?? null];
+    const scoped = canReviewQa(auth);
+    let where = 'c.account_id = $1 AND c.workspace_id IS NOT DISTINCT FROM $2::uuid AND c.status IN (\'ringing\',\'in_progress\')';
+    if (!scoped) { values.push(auth.userId); where += ` AND c.agent_id = $${values.length}::uuid`; }
+    const result = await pg.query(
+      `SELECT c.id, c.account_id, c.workspace_id, c.phone_number_id, c.provider, c.provider_call_id,
+              c.direction, c.from_number, c.to_number, c.contact_id, c.agent_id, c.queue_name,
+              c.status, c.started_at, c.answered_at, c.duration_seconds, c.talk_seconds, c.metadata,
+              ct.name AS contact_name, ct.email AS contact_email, ct.phone AS contact_phone,
+              ct.company_id AS contact_company_id, ct.company_role, ct.lifecycle_stage, ct.lead_source,
+              ct.created_at AS contact_created_at,
+              co.id AS company_record_id, co.name AS company_name, co.industry AS company_industry,
+              co.website AS company_website, co.domain AS company_domain,
+              co.phone AS company_phone, co.email AS company_email,
+              u.display_name AS agent_name, own.display_name AS owner_name
+       FROM calls c
+       LEFT JOIN contacts ct ON ct.id = c.contact_id
+       LEFT JOIN companies co ON co.id = ct.company_id
+       LEFT JOIN users u ON u.id = c.agent_id
+       LEFT JOIN users own ON own.id = ct.owner_id
+       WHERE ${where}
+       ORDER BY c.started_at DESC LIMIT 20`,
+      values,
+    );
+    const rows = safeRows<Record<string, unknown>>(result);
+    const activeCalls = await Promise.all(rows.map(async (row) => {
+      const contactId = typeof row.contact_id === 'string' ? row.contact_id : null;
+      const callId = String(row.id ?? '');
+      const workspaceId = auth.workspaceId ?? null;
+      const base = {
+        id: row.id,
+        account_id: row.account_id,
+        workspace_id: row.workspace_id,
+        phone_number_id: row.phone_number_id,
+        provider: row.provider,
+        provider_call_id: row.provider_call_id,
+        direction: row.direction,
+        from_number: row.from_number,
+        to_number: row.to_number,
+        contact_id: row.contact_id,
+        agent_id: row.agent_id,
+        queue_name: row.queue_name,
+        status: row.status,
+        started_at: row.started_at,
+        answered_at: row.answered_at,
+        duration_seconds: row.duration_seconds,
+        talk_seconds: row.talk_seconds,
+        metadata: row.metadata,
+        contact_name: row.contact_name ?? null,
+        contact_email: row.contact_email ?? null,
+        contact_phone: row.contact_phone ?? null,
+        agent_name: row.agent_name ?? null,
+      };
+      if (!contactId) return { ...base, context: null };
+      const companyId = typeof row.company_record_id === 'string' ? row.company_record_id : null;
+      const [statsRes, recentCallsRes, recentConvosRes, tasksRes, memoriesRes, recordsRes] = await Promise.all([
+        pg.query(
+          `SELECT
+             (SELECT COUNT(*)::int FROM calls c2 WHERE c2.contact_id = $1::uuid AND c2.account_id = $2) AS total_calls,
+             (SELECT COUNT(*)::int FROM calls c2 WHERE c2.contact_id = $1::uuid AND c2.account_id = $2 AND c2.status IN ('missed','failed','no-answer')) AS missed_calls,
+             (SELECT COUNT(*)::int FROM conversations cv
+              WHERE cv.account_id = $2 AND cv.workspace_id IS NOT DISTINCT FROM $3::uuid AND EXISTS (
+                SELECT 1 FROM contact_identities ci WHERE ci.contact_id = $1::uuid AND ci.channel_id = cv.channel_id
+              )) AS total_conversations,
+             (SELECT COUNT(*)::int FROM crm_tasks t WHERE t.contact_id = $1::uuid AND t.account_id = $2 AND t.status <> 'done') AS open_tasks,
+             (SELECT ROUND(AVG(r.total_score)::numeric, 1)::float FROM qa_reviews r
+              JOIN calls c3 ON c3.id = r.call_id
+              WHERE c3.contact_id = $1::uuid AND r.account_id = $2 AND r.status = 'completed') AS avg_qa_score,
+             (SELECT MAX(c2.started_at) FROM calls c2 WHERE c2.contact_id = $1::uuid AND c2.account_id = $2 AND c2.id <> $4::uuid) AS last_call_at`,
+          [contactId, auth.accountId, workspaceId, callId],
+        ).catch(() => ({ rows: [] })),
+        pg.query(
+          `SELECT c2.id, c2.direction, c2.status, c2.started_at, c2.duration_seconds, c2.answered_at, c2.recording_available,
+                  u2.display_name AS agent_name,
+                  (SELECT s.summary FROM call_summaries s WHERE s.call_id = c2.id LIMIT 1) AS summary
+           FROM calls c2 LEFT JOIN users u2 ON u2.id = c2.agent_id
+           WHERE c2.contact_id = $1::uuid AND c2.account_id = $2 AND c2.id <> $3::uuid
+           ORDER BY c2.started_at DESC LIMIT 5`,
+          [contactId, auth.accountId, callId],
+        ).catch(() => ({ rows: [] })),
+        pg.query(
+          `SELECT cv.id, cv.subject, cv.status, cv.last_message_at, cv.created_at,
+                  ch.name AS channel_name, ch.platform AS channel_platform,
+                  (SELECT LEFT(COALESCE(m.body, ''), 180) FROM messages m WHERE m.conversation_id = cv.id ORDER BY m.created_at DESC LIMIT 1) AS last_message
+           FROM conversations cv LEFT JOIN channels ch ON ch.id = cv.channel_id
+           WHERE cv.account_id = $1 AND cv.workspace_id IS NOT DISTINCT FROM $2::uuid
+             AND EXISTS (SELECT 1 FROM contact_identities ci WHERE ci.contact_id = $3::uuid AND ci.channel_id = cv.channel_id)
+           ORDER BY cv.last_message_at DESC NULLS LAST, cv.created_at DESC LIMIT 5`,
+          [auth.accountId, workspaceId, contactId],
+        ).catch(() => ({ rows: [] })),
+        pg.query(
+          `SELECT t.id, t.title, t.status, t.priority, t.due_at, t.created_at, u.display_name AS assigned_name
+           FROM crm_tasks t LEFT JOIN users u ON u.id = t.assigned_to
+           WHERE t.contact_id = $1::uuid AND t.account_id = $2 AND t.status <> 'done'
+           ORDER BY t.due_at ASC NULLS LAST, t.created_at DESC LIMIT 5`,
+          [contactId, auth.accountId],
+        ).catch(() => ({ rows: [] })),
+        pg.query(
+          `SELECT m.id, m.kind, m.content, m.source, m.created_at
+           FROM ai_memories m
+           WHERE m.account_id = $1 AND m.workspace_id IS NOT DISTINCT FROM $2::uuid AND m.active = TRUE
+             AND (m.contact_id = $3::uuid OR ($4::uuid IS NOT NULL AND m.company_id = $4::uuid))
+           ORDER BY m.created_at DESC LIMIT 6`,
+          [auth.accountId, workspaceId, contactId, companyId],
+        ).catch(() => ({ rows: [] })),
+        pg.query(
+          `SELECT e.id, e.provider, e.event_type, e.payload, e.created_at
+           FROM integration_events e
+           WHERE e.account_id = $1 AND e.contact_id = $2::uuid
+           ORDER BY e.created_at DESC LIMIT 4`,
+          [auth.accountId, contactId],
+        ).catch(() => ({ rows: [] })),
+      ]);
+      const stat = safeRows<Record<string, unknown>>(statsRes)[0] ?? {};
+      const toNumber = (v: unknown) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+      const recentRecords = safeRows<Record<string, unknown>>(recordsRes).map((rec) => {
+        const described = describeIntegrationEvent(String(rec.provider ?? ''), rec.event_type != null ? String(rec.event_type) : null, rec.payload);
+        return {
+          id: rec.id, created_at: rec.created_at, provider: described.provider, kind: described.kind,
+          title: described.title, detail: described.detail, amount: described.amount,
+          currency: described.currency, status: described.status, reference: described.reference,
+        };
+      });
+      return {
+        ...base,
+        context: {
+          contact: {
+            id: contactId,
+            name: row.contact_name ?? null,
+            email: row.contact_email ?? null,
+            phone: row.contact_phone ?? null,
+            lifecycle_stage: row.lifecycle_stage ?? null,
+            lead_source: row.lead_source ?? null,
+            company_role: row.company_role ?? null,
+            owner_name: row.owner_name ?? null,
+            created_at: row.contact_created_at ?? null,
+          },
+          company: companyId ? {
+            id: companyId,
+            name: row.company_name ?? null,
+            industry: row.company_industry ?? null,
+            website: row.company_website ?? null,
+            domain: row.company_domain ?? null,
+            phone: row.company_phone ?? null,
+            email: row.company_email ?? null,
+          } : null,
+          stats: {
+            totalCalls: toNumber(stat.total_calls),
+            missedCalls: toNumber(stat.missed_calls),
+            totalConversations: toNumber(stat.total_conversations),
+            openTasks: toNumber(stat.open_tasks),
+            avgQaScore: stat.avg_qa_score != null ? Number(stat.avg_qa_score) : null,
+            lastCallAt: stat.last_call_at ?? null,
+          },
+          recentCalls: safeRows<Record<string, unknown>>(recentCallsRes),
+          recentConversations: safeRows<Record<string, unknown>>(recentConvosRes),
+          openTasks: safeRows<Record<string, unknown>>(tasksRes),
+          memories: safeRows<Record<string, unknown>>(memoriesRes),
+          recentRecords,
+        },
+      };
+    }));
+    res.json({ activeCalls });
+  } catch (err) {
+    logger.error({ err }, 'Failed to load active calls');
+    res.status(500).json({ error: 'Failed to load active calls' });
+  }
+});
+
+// ── Phone data retention (privacy hardening) ─────────────────────────────
+
+// GET /api/phone/retention
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+phoneRouter.get('/retention', async (req: AuthenticatedRequest, res: Response) => {
+  const pg = req.app.locals.pg as Pool;
+  const auth = req.auth!;
+  if (!canManagePhone(auth)) { res.status(403).json({ error: 'Admin access required to view retention settings' }); return; }
+  try {
+    const retentionDays = await getPhoneRetentionDays(pg, auth.workspaceId ?? null);
+    res.json({ retentionDays });
+  } catch (err) {
+    logger.error({ err }, 'Failed to load phone retention settings');
+    res.status(500).json({ error: 'Failed to load retention settings' });
+  }
+});
+
+// PATCH /api/phone/retention
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+phoneRouter.patch('/retention', validate(z.object({ retentionDays: z.number().int().min(1).max(7300) })), async (req: AuthenticatedRequest, res: Response) => {
+  const pg = req.app.locals.pg as Pool;
+  const auth = req.auth!;
+  if (!canManagePhone(auth)) { res.status(403).json({ error: 'Admin access required to update retention settings' }); return; }
+  if (!auth.workspaceId) { res.status(422).json({ error: 'Workspace is not provisioned yet' }); return; }
+  const { retentionDays } = req.body as { retentionDays: number };
+  try {
+    await pg.query(
+      `INSERT INTO workspace_settings (workspace_id, key, value, updated_at)
+       VALUES ($1::uuid, 'phone', jsonb_build_object('retentionDays', $2::int), NOW())
+       ON CONFLICT (workspace_id, key) DO UPDATE
+       SET value = COALESCE(workspace_settings.value, '{}'::jsonb) || EXCLUDED.value, updated_at = NOW()`,
+      [auth.workspaceId, retentionDays],
+    );
+    await writeAuditLog(pg, auth, req, {
+      action: 'phone.retention.update',
+      entityType: 'workspace',
+      entityId: auth.workspaceId,
+      summary: `Set call retention to ${retentionDays} days`,
+      metadata: { retentionDays },
+    });
+    res.json({ retentionDays });
+  } catch (err) {
+    logger.error({ err }, 'Failed to update phone retention settings');
+    res.status(500).json({ error: 'Failed to update retention settings' });
+  }
+});
+
+// POST /api/phone/retention/purge — delete calls older than retention window.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+phoneRouter.post('/retention/purge', async (req: AuthenticatedRequest, res: Response) => {
+  const pg = req.app.locals.pg as Pool;
+  const auth = req.auth!;
+  if (!canManagePhone(auth)) { res.status(403).json({ error: 'Admin access required to purge call data' }); return; }
+  try {
+    const result = await purgeExpiredPhoneData(pg, {
+      accountId: auth.accountId,
+      workspaceId: auth.workspaceId ?? null,
+    });
+    await writeAuditLog(pg, auth, req, {
+      action: 'phone.retention.purge',
+      entityType: 'workspace',
+      entityId: auth.workspaceId ?? null,
+      summary: `Purged ${result.deletedCalls} call(s) older than ${result.retentionDays} days`,
+      metadata: { ...result },
+    });
+    res.json(result);
+  } catch (err) {
+    logger.error({ err }, 'Failed to purge expired phone data');
+    res.status(500).json({ error: 'Failed to purge expired call data' });
+  }
+});
+
 // GET /api/phone/calls
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 phoneRouter.get('/calls', async (req: AuthenticatedRequest, res: Response) => {
@@ -578,7 +835,7 @@ phoneRouter.get('/calls', async (req: AuthenticatedRequest, res: Response) => {
       values.push(search);
       i += 1;
     }
-    if (!isAdminRole(auth.role)) {
+    if (!canReviewQa(auth)) {
       conditions.push(`c.agent_id = $${i++}::uuid`);
       values.push(auth.userId);
     }
@@ -620,7 +877,7 @@ phoneRouter.post('/calls/outbound', validate(z.object({
   const pg = req.app.locals.pg as Pool;
   const auth = req.auth!;
   const body = req.body as { to: string; phoneNumberId?: string; contactId?: string | null };
-  if (!isAdminRole(auth.role)) { res.status(403).json({ error: 'Admin access required to start outbound calls' }); return; }
+  if (!canManagePhone(auth)) { res.status(403).json({ error: 'Admin access required to start outbound calls' }); return; }
   const twilio = getTwilioConfig();
   if (!twilio) {
     res.status(503).json({ error: 'Telephony provider is not configured. Add TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN on the server to start outbound calls.', code: 'PHONE_PROVIDER_NOT_CONFIGURED' });
@@ -683,7 +940,7 @@ phoneRouter.post('/calls/:id/recording', async (req: AuthenticatedRequest, res: 
     );
     const call = callRes.rows[0];
     if (!call) { res.status(404).json({ error: 'Call not found' }); return; }
-    if (!isAdminRole(auth.role) && call.agent_id !== auth.userId) { res.status(403).json({ error: 'Not allowed to attach a recording to this call' }); return; }
+    if (!canReviewQa(auth) && call.agent_id !== auth.userId) { res.status(403).json({ error: 'Not allowed to attach a recording to this call' }); return; }
     const base64 = body.dataBase64.replace(/^data:[^;]+;base64,/, '');
     const buffer = Buffer.from(base64, 'base64');
     if (buffer.length === 0 || buffer.length > 15 * 1024 * 1024) {
@@ -730,7 +987,7 @@ phoneRouter.get('/calls/:id/recording', async (req: AuthenticatedRequest, res: R
     );
     const call = callRes.rows[0];
     if (!call) { res.status(404).json({ error: 'Call not found' }); return; }
-    if (!isAdminRole(auth.role) && call.agent_id !== auth.userId) { res.status(403).json({ error: 'Not allowed to listen to this recording' }); return; }
+    if (!canReviewQa(auth) && call.agent_id !== auth.userId) { res.status(403).json({ error: 'Not allowed to listen to this recording' }); return; }
     const recRes = await pg.query<{ storage_key: string | null; url: string | null; mime_type: string | null }>(
       `SELECT storage_key, url, mime_type FROM call_recordings
        WHERE call_id = $1::uuid AND status = 'ready' ORDER BY created_at DESC LIMIT 1`,
@@ -738,6 +995,14 @@ phoneRouter.get('/calls/:id/recording', async (req: AuthenticatedRequest, res: R
     );
     const rec = recRes.rows[0];
     if (!rec) { res.status(404).json({ error: 'Recording not available' }); return; }
+    // Recording playback is a privacy-sensitive action: log who listened to
+    // which call (best-effort, never blocks playback).
+    await writeAuditLog(pg, auth, req, {
+      action: 'phone.recording.playback',
+      entityType: 'call',
+      entityId: call.id,
+      summary: 'Played call recording',
+    });
     if (rec.storage_key) {
       const got = await getAttachment(rec.storage_key);
       if (!got) { res.status(404).json({ error: 'Recording file is not available in storage' }); return; }
@@ -783,7 +1048,8 @@ phoneRouter.get('/calls/:id', async (req: AuthenticatedRequest, res: Response) =
     );
     const call = rows[0] as Record<string, unknown> | undefined;
     if (!call) { res.status(404).json({ error: 'Call not found' }); return; }
-    if (!isAdminRole(auth.role) && call.agent_id && call.agent_id !== auth.userId) {
+    const reviewer = canReviewQa(auth);
+    if (!reviewer && call.agent_id && call.agent_id !== auth.userId) {
       res.status(403).json({ error: 'Not allowed to view this call' });
       return;
     }
@@ -792,11 +1058,15 @@ phoneRouter.get('/calls/:id', async (req: AuthenticatedRequest, res: Response) =
       pg.query('SELECT * FROM call_transcripts WHERE call_id = $1::uuid LIMIT 1', [req.params.id]),
       pg.query('SELECT * FROM call_summaries WHERE call_id = $1::uuid LIMIT 1', [req.params.id]),
       pg.query(
-        `SELECT r.*, s.name AS scorecard_name, u.display_name AS reviewer_name
-         FROM qa_reviews r
-         LEFT JOIN qa_scorecards s ON s.id = r.scorecard_id
-         LEFT JOIN users u ON u.id = r.reviewer_id
-         WHERE r.call_id = $1::uuid ORDER BY r.created_at DESC`,
+        reviewer
+          ? `SELECT r.*, s.name AS scorecard_name, u.display_name AS reviewer_name
+             FROM qa_reviews r
+             LEFT JOIN qa_scorecards s ON s.id = r.scorecard_id
+             LEFT JOIN users u ON u.id = r.reviewer_id
+             WHERE r.call_id = $1::uuid ORDER BY r.created_at DESC`
+          : `SELECT r.id, r.call_id, r.total_score, r.notes, r.status, r.created_at
+             FROM qa_reviews r
+             WHERE r.call_id = $1::uuid AND r.status = 'completed' ORDER BY r.created_at DESC`,
         [req.params.id],
       ),
     ]);
@@ -805,7 +1075,14 @@ phoneRouter.get('/calls/:id', async (req: AuthenticatedRequest, res: Response) =
       recordings: recordings.rows,
       transcript: transcript.rows[0] ?? null,
       summary: summary.rows[0] ?? null,
-      qaReviews: reviews.rows,
+      // Agents only see the score and the coaching note — never the full
+      // scorecard breakdown, reviewer identity or draft reviews.
+      qaReviews: reviewer
+        ? reviews.rows
+        : reviews.rows.map((r) => {
+            const row = r as Record<string, unknown>;
+            return { id: row.id, total_score: row.total_score, notes: row.notes, status: row.status, created_at: row.created_at };
+          }),
     });
   } catch (err) {
     logger.error({ err }, 'Failed to load call detail');
@@ -822,7 +1099,7 @@ phoneRouter.post('/calls/:id/transfer', validate(z.object({
   const pg = req.app.locals.pg as Pool;
   const auth = req.auth!;
   const body = req.body as { target: string; mode?: 'cold' | 'warm' };
-  if (!isAdminRole(auth.role)) { res.status(403).json({ error: 'Admin or team lead access required to transfer calls' }); return; }
+  if (!canManagePhone(auth)) { res.status(403).json({ error: 'Admin or team lead access required to transfer calls' }); return; }
   try {
     const callRes = await pg.query<{ id: string; provider_call_id: string | null; status: string; provider: string; metadata: Record<string, unknown> | null }>(
       'SELECT id, provider_call_id, status, provider, metadata FROM calls WHERE id = $1::uuid AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $3::uuid LIMIT 1',
@@ -890,6 +1167,10 @@ phoneRouter.post('/calls/:id/transcript', validate(z.object({
     );
     const call = callRes.rows[0];
     if (!call) { res.status(404).json({ error: 'Call not found' }); return; }
+    if (!canReviewQa(auth) && call.agent_id && call.agent_id !== auth.userId) {
+      res.status(403).json({ error: 'Not allowed to edit this call transcript' });
+      return;
+    }
     const transcript = await saveCallTranscript(pg, call, {
       transcript: body.transcript, segments: body.segments, language: body.language, provider: body.provider ?? 'manual',
     });
@@ -913,6 +1194,15 @@ phoneRouter.post('/calls/:id/summarize', async (req: AuthenticatedRequest, res: 
   const pg = req.app.locals.pg as Pool;
   const auth = req.auth!;
   try {
+    if (!canReviewQa(auth)) {
+      const own = await pg.query<{ agent_id: string | null }>(
+        'SELECT agent_id FROM calls WHERE id = $1::uuid AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $3::uuid LIMIT 1',
+        [req.params.id, auth.accountId, auth.workspaceId ?? null],
+      );
+      const row = safeRows<{ agent_id: string | null }>(own)[0];
+      if (!row) { res.status(404).json({ error: 'Call not found' }); return; }
+      if (row.agent_id && row.agent_id !== auth.userId) { res.status(403).json({ error: 'Not allowed to summarise this call' }); return; }
+    }
     const result = await summarizeCall(pg, { accountId: auth.accountId, workspaceId: auth.workspaceId ?? null, callId: req.params.id, userId: auth.userId });
     if (!result) {
       const callExists = await pg.query('SELECT 1 FROM calls WHERE id = $1::uuid AND account_id = $2 LIMIT 1', [req.params.id, auth.accountId]);
@@ -932,6 +1222,15 @@ phoneRouter.post('/calls/:id/transcribe', async (req: AuthenticatedRequest, res:
   const pg = req.app.locals.pg as Pool;
   const auth = req.auth!;
   try {
+    if (!canReviewQa(auth)) {
+      const own = await pg.query<{ agent_id: string | null }>(
+        'SELECT agent_id FROM calls WHERE id = $1::uuid AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $3::uuid LIMIT 1',
+        [req.params.id, auth.accountId, auth.workspaceId ?? null],
+      );
+      const row = safeRows<{ agent_id: string | null }>(own)[0];
+      if (!row) { res.status(404).json({ error: 'Call not found' }); return; }
+      if (row.agent_id && row.agent_id !== auth.userId) { res.status(403).json({ error: 'Not allowed to transcribe this call' }); return; }
+    }
     const result = await transcribeCallFromRecording(pg, {
       accountId: auth.accountId, workspaceId: auth.workspaceId ?? null, callId: req.params.id, userId: auth.userId,
     });
@@ -963,6 +1262,7 @@ phoneRouter.post('/calls/:id/transcribe', async (req: AuthenticatedRequest, res:
 phoneRouter.get('/qa/scorecards', async (req: AuthenticatedRequest, res: Response) => {
   const pg = req.app.locals.pg as Pool;
   const auth = req.auth!;
+  if (!canReviewQa(auth)) { res.status(403).json({ error: 'QA / team lead access required to view scorecards' }); return; }
   await ensureDefaultScorecard(pg, auth.accountId, auth.workspaceId ?? null);
   try {
     const { rows } = await pg.query(
@@ -994,7 +1294,7 @@ const scorecardSchema = z.object({
 phoneRouter.post('/qa/scorecards', validate(scorecardSchema), async (req: AuthenticatedRequest, res: Response) => {
   const pg = req.app.locals.pg as Pool;
   const auth = req.auth!;
-  if (!isAdminRole(auth.role)) { res.status(403).json({ error: 'Admin access required to manage QA scorecards' }); return; }
+  if (!canReviewQa(auth)) { res.status(403).json({ error: 'Admin or QA Reviewer access required to manage QA scorecards' }); return; }
   const body = req.body as { name: string; description?: string | null; criteria?: Array<{ key?: string; label: string; max?: number }>; active?: boolean };
   const criteria = (body.criteria?.length ? body.criteria : DEFAULT_SCORECARD_CRITERIA).map((c, idx) => ({
     key: (c.key || c.label.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || `criterion_${idx + 1}`).slice(0, 80),
@@ -1019,7 +1319,7 @@ phoneRouter.post('/qa/scorecards', validate(scorecardSchema), async (req: Authen
 phoneRouter.patch('/qa/scorecards/:id', validate(scorecardSchema.partial()), async (req: AuthenticatedRequest, res: Response) => {
   const pg = req.app.locals.pg as Pool;
   const auth = req.auth!;
-  if (!isAdminRole(auth.role)) { res.status(403).json({ error: 'Admin access required to manage QA scorecards' }); return; }
+  if (!canReviewQa(auth)) { res.status(403).json({ error: 'Admin or QA Reviewer access required to manage QA scorecards' }); return; }
   const body = req.body as { name?: string; description?: string | null; criteria?: Array<{ key?: string; label: string; max?: number }>; active?: boolean };
   const sets: string[] = ['updated_at = NOW()'];
   const values: unknown[] = [req.params.id, auth.accountId, auth.workspaceId ?? null];
@@ -1053,6 +1353,7 @@ phoneRouter.patch('/qa/scorecards/:id', validate(scorecardSchema.partial()), asy
 phoneRouter.get('/qa/reviews', async (req: AuthenticatedRequest, res: Response) => {
   const pg = req.app.locals.pg as Pool;
   const auth = req.auth!;
+  const reviewer = canReviewQa(auth);
   const callId = typeof req.query.call_id === 'string' ? req.query.call_id.trim() : '';
   const status = typeof req.query.status === 'string' ? req.query.status.trim() : '';
   const values: unknown[] = [auth.accountId, auth.workspaceId ?? null];
@@ -1060,11 +1361,20 @@ phoneRouter.get('/qa/reviews', async (req: AuthenticatedRequest, res: Response) 
   let i = 3;
   if (callId) { conditions.push(`r.call_id = $${i++}::uuid`); values.push(callId); }
   if (status) { conditions.push(`r.status = $${i++}`); values.push(status); }
+  if (!reviewer) {
+    // Agents only see completed scores/notes for their own calls.
+    conditions.push('r.status = \'completed\'');
+    conditions.push(`c.agent_id = $${i++}::uuid`);
+    values.push(auth.userId);
+  }
+  const selectFields = reviewer
+    ? `r.*, s.name AS scorecard_name, u.display_name AS reviewer_name,
+       c.from_number, c.to_number, c.started_at, c.direction, ct.name AS contact_name`
+    : `r.id, r.call_id, r.total_score, r.notes, r.status, r.created_at,
+       c.from_number, c.to_number, c.started_at, c.direction, ct.name AS contact_name`;
   try {
     const { rows } = await pg.query(
-      `SELECT r.*, s.name AS scorecard_name, u.display_name AS reviewer_name,
-              c.from_number, c.to_number, c.started_at, c.direction,
-              ct.name AS contact_name
+      `SELECT ${selectFields}
        FROM qa_reviews r
        LEFT JOIN qa_scorecards s ON s.id = r.scorecard_id
        LEFT JOIN users u ON u.id = r.reviewer_id
@@ -1099,7 +1409,7 @@ const reviewSchema = z.object({
 phoneRouter.post('/qa/reviews', validate(reviewSchema), async (req: AuthenticatedRequest, res: Response) => {
   const pg = req.app.locals.pg as Pool;
   const auth = req.auth!;
-  if (!isAdminRole(auth.role)) { res.status(403).json({ error: 'QA / team lead access required to submit reviews' }); return; }
+  if (!canReviewQa(auth)) { res.status(403).json({ error: 'QA / team lead access required to submit reviews' }); return; }
   const body = req.body as {
     callId: string; scorecardId?: string;
     scores: Array<{ key?: string; label?: string; score: number; max?: number }>;

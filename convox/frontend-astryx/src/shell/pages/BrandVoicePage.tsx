@@ -107,9 +107,11 @@ function TagInput({ label, placeholder, tags, onChange, testId }: {
 export interface BrandVoicePageProps {
   mode?: 'dark' | 'light';
   onToggleMode?: () => void;
+  /** Render without the standalone page heading (AI hub tab content). */
+  embedded?: boolean;
 }
 
-export function BrandVoicePage(_props: BrandVoicePageProps) {
+export function BrandVoicePage({ embedded = false }: BrandVoicePageProps) {
   const toast = useToast();
   const [voice, setVoice] = useState<BrandVoice>(DEFAULTS);
   const [loading, setLoading] = useState(true);
@@ -203,13 +205,15 @@ export function BrandVoicePage(_props: BrandVoicePageProps) {
   };
 
   return (
-    <div className="ccx-templates ccx-page">
-      <div className="ccx-page__header" data-testid="ccx-templates-page-header">
-        <div className="ccx-page__title-wrap">
-          <h1 className="ccx-page__title">Brand Voice</h1>
-          <p className="ccx-page__desc">Example responses and tone the AI follows when drafting replies.</p>
+    <div className={embedded ? 'ccx-brandvoice__panel' : 'ccx-templates ccx-page'}>
+      {!embedded && (
+        <div className="ccx-page__header" data-testid="ccx-templates-page-header">
+          <div className="ccx-page__title-wrap">
+            <h1 className="ccx-page__title">Brand Voice</h1>
+            <p className="ccx-page__desc">Example responses and tone the AI follows when drafting replies.</p>
+          </div>
         </div>
-      </div>
+      )}
     {loading ? (
       <div className="ccx-channels__state" data-testid="brandvoice-loading">Loading brand voice…</div>
     ) : (

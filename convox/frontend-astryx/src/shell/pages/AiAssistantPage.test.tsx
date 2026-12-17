@@ -3,6 +3,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { Theme } from '@astryxdesign/core';
 import { convocx } from '../../theme/convocx';
 import { AiAssistantPage } from './AiAssistantPage';
+import { AiHubPage } from './AiHubPage';
 
 function Harness({ children }: { children: React.ReactNode }) {
   return <Theme theme={convocx} mode="light">{children}</Theme>;
@@ -30,6 +31,12 @@ describe('AiAssistantPage', () => {
       }
       if (url.startsWith('/api/settings/workspace')) {
         return json({ aiAssistant: { autoReplyEnabled: false, autoReplyChannels: ['website'], useMemories: true, useKnowledgeBase: true } });
+      }
+      if (url.startsWith('/api/ai/usage')) {
+        return json({
+          summary: { calls: 4, tokenCalls: 3, ruleCalls: 1, promptTokens: 1200, completionTokens: 300, totalTokens: 1500, creditsUsed: 3 },
+          rows: [{ id: 'u1', created_at: '2026-12-17T10:00:00Z', feature: 'reply_suggest', mode: 'token', provider: 'openai', model: 'gpt-4o-mini', prompt_tokens: 900, completion_tokens: 200, total_tokens: 1100, credits_used: 1, latency_ms: 420, success: true }],
+        });
       }
       if (url.startsWith('/api/ai/memories/learn') && method === 'POST') return json({ memories: [], mode: 'rules', saved: 2 });
       if (url.startsWith('/api/ai/memories') && method === 'POST') {
@@ -79,5 +86,25 @@ describe('AiAssistantPage', () => {
 
     fireEvent.click(screen.getByTestId('ai-memory-delete-mem-1'));
     await waitFor(() => expect(fetchMock.mock.calls.some(([u, i]) => String(u) === '/api/ai/memories/mem-1' && (i?.method ?? 'GET') === 'DELETE')).toBe(true), { timeout: 3000 });
+  });
+
+  it('consolidates Assistant, Brand Voice, Memories and Usage under one AI hub', async () => {
+    render(<Harness><AiHubPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('ccx-ai-hub-header')).toBeTruthy(), { timeout: 3000 });
+    expect(screen.getByTestId('ai-hub-tab-assistant').getAttribute('aria-selected')).toBe('true');
+    await waitFor(() => expect(screen.getByTestId('ai-settings-card')).toBeTruthy(), { timeout: 3000 });
+
+    fireEvent.click(screen.getByTestId('ai-hub-tab-brandvoice'));
+    await waitFor(() => expect(screen.getByTestId('brandvoice-identity')).toBeTruthy(), { timeout: 3000 });
+    expect(screen.queryByTestId('ai-settings-card')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('ai-hub-tab-memories'));
+    await waitFor(() => expect(screen.getByTestId('ai-memory-mem-1')).toBeTruthy(), { timeout: 3000 });
+
+    fireEvent.click(screen.getByTestId('ai-hub-tab-usage'));
+    await waitFor(() => expect(screen.getByTestId('ai-hub-usage-summary').textContent).toContain('1,500'), { timeout: 3000 });
+    expect(screen.getByTestId('ai-hub-usage-summary').textContent).toContain('4');
+    expect(screen.getByTestId('ai-hub-usage-row').textContent).toContain('reply_suggest');
+    expect(screen.getByTestId('ai-hub-usage-row').textContent).toContain('gpt-4o-mini');
   });
 });

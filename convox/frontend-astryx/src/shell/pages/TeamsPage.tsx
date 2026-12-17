@@ -39,6 +39,7 @@ function roleTone(role: string): 'success' | 'error' | 'neutral' {
 }
 
 function roleName(role: string): string {
+  if (role === 'qa_reviewer') return 'QA Reviewer';
   return role.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
@@ -56,7 +57,7 @@ export function TeamsPage(_props: TeamsPageProps) {
   const [search, setSearch] = useState('');
   const [inviteOpen, setInviteOpen] = useState(false);
   const [inviteEmail, setInviteEmail] = useState('');
-  const [inviteRole, setInviteRole] = useState<'admin' | 'agent'>('agent');
+  const [inviteRole, setInviteRole] = useState<'admin' | 'agent' | 'qa_reviewer'>('agent');
   const [inviteLink, setInviteLink] = useState('');
   const [inviting, setInviting] = useState(false);
   const [departments, setDepartments] = useState<Department[]>([]);
@@ -216,6 +217,10 @@ export function TeamsPage(_props: TeamsPageProps) {
               <label className="ccx-services__check">
                 <input type="radio" name="invite-role" checked={inviteRole === 'agent'} onChange={() => setInviteRole('agent')} />
                 <span>Agent</span>
+              </label>
+              <label className="ccx-services__check">
+                <input type="radio" name="invite-role" checked={inviteRole === 'qa_reviewer'} onChange={() => setInviteRole('qa_reviewer')} data-testid="teams-invite-role-qa" />
+                <span>QA Reviewer</span>
               </label>
               <label className="ccx-services__check">
                 <input type="radio" name="invite-role" checked={inviteRole === 'admin'} onChange={() => setInviteRole('admin')} />

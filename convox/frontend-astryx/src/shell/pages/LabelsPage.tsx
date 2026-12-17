@@ -94,7 +94,6 @@ export function LabelsPage(_props: LabelsPageProps) {
 
   useEffect(() => {
     void load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [load]);
 
   const visible = useMemo(() => {

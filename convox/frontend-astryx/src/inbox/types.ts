@@ -158,6 +158,11 @@ export interface LoginResponse {
     email: string;
     displayName: string;
     role: string;
+    roleLabel?: string;
+    permissions?: string[];
+    isSuperAdmin?: boolean;
+    superAdminStage?: number | null;
+    canImpersonate?: boolean;
     accountId: string;
     accountName: string;
     plan: string;
@@ -173,6 +178,8 @@ export interface MeResponse {
     displayName: string;
     role: string;
     roleLabel?: string;
+    permissions?: string[];
+    canImpersonate?: boolean;
     isSuperAdmin?: boolean;
     superAdminStage?: number | null;
     avatarUrl?: string | null;
@@ -412,6 +419,69 @@ export interface PhoneCall {
   has_transcript?: boolean;
   has_summary?: boolean;
   recording_count?: number;
+}
+
+export interface CallContextContact {
+  id: string;
+  name?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  lifecycle_stage?: string | null;
+  lead_source?: string | null;
+  company_role?: string | null;
+  owner_name?: string | null;
+  created_at?: string | null;
+}
+
+export interface CallContextCompany {
+  id: string;
+  name?: string | null;
+  industry?: string | null;
+  website?: string | null;
+  domain?: string | null;
+  phone?: string | null;
+  email?: string | null;
+}
+
+export interface CallHistoryStats {
+  totalCalls: number;
+  missedCalls: number;
+  totalConversations: number;
+  openTasks: number;
+  avgQaScore: number | null;
+  lastCallAt?: string | null;
+}
+
+export interface CallBusinessContext {
+  contact: CallContextContact;
+  company: CallContextCompany | null;
+  stats: CallHistoryStats;
+  recentCalls: Array<{
+    id: string; direction: string; status: string; started_at: string;
+    duration_seconds?: number | null; answered_at?: string | null;
+    recording_available?: boolean; agent_name?: string | null; summary?: string | null;
+  }>;
+  recentConversations: Array<{
+    id: string; subject?: string | null; status?: string | null;
+    channel_name?: string | null; channel_platform?: string | null;
+    last_message_at?: string | null; created_at?: string | null; last_message?: string | null;
+  }>;
+  openTasks: Array<{
+    id: string; title: string; status: string; priority?: string | null;
+    due_at?: string | null; created_at?: string | null; assigned_name?: string | null;
+  }>;
+  memories: Array<{ id: string; kind: string; content: string; source?: string | null; created_at?: string | null }>;
+  recentRecords: Array<{
+    id: string; created_at?: string | null; provider?: string; kind?: string; title?: string;
+    detail?: string; amount?: number | null; currency?: string | null;
+    status?: string | null; reference?: string | null;
+  }>;
+}
+
+export interface PhoneActiveCall extends PhoneCall {
+  talk_seconds?: number;
+  answered_at?: string | null;
+  context?: CallBusinessContext | null;
 }
 
 export interface CallRecording {

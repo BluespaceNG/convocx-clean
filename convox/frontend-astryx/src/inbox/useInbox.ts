@@ -144,7 +144,6 @@ export function useInbox(token: string | null) {
     } catch { /* keep current page */ } finally {
       setLoadingMore(false);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentUserId, loadingMore]);
 
   /** Bulk-by-filter: apply to the whole filtered view. */
