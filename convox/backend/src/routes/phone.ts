@@ -624,21 +624,37 @@ phoneRouter.get('/active-calls', async (req: AuthenticatedRequest, res: Response
       };
       if (!contactId) return { ...base, context: null };
       const companyId = typeof row.company_record_id === 'string' ? row.company_record_id : null;
+      const contactEmail = typeof row.contact_email === 'string' ? row.contact_email : null;
+      const contactPhone = typeof row.contact_phone === 'string' ? row.contact_phone : null;
       const [statsRes, recentCallsRes, recentConvosRes, tasksRes, memoriesRes, recordsRes] = await Promise.all([
         pg.query(
           `SELECT
-             (SELECT COUNT(*)::int FROM calls c2 WHERE c2.contact_id = $1::uuid AND c2.account_id = $2) AS total_calls,
-             (SELECT COUNT(*)::int FROM calls c2 WHERE c2.contact_id = $1::uuid AND c2.account_id = $2 AND c2.status IN ('missed','failed','no-answer')) AS missed_calls,
+             (SELECT COUNT(*)::int FROM calls c2 WHERE c2.contact_id = $1::uuid AND c2.account_id = $2 AND c2.id <> $4::uuid) AS total_calls,
+             (SELECT COUNT(*)::int FROM calls c2 WHERE c2.contact_id = $1::uuid AND c2.account_id = $2 AND c2.id <> $4::uuid AND c2.status IN ('missed','failed','no-answer')) AS missed_calls,
              (SELECT COUNT(*)::int FROM conversations cv
-              WHERE cv.account_id = $2 AND cv.workspace_id IS NOT DISTINCT FROM $3::uuid AND EXISTS (
-                SELECT 1 FROM contact_identities ci WHERE ci.contact_id = $1::uuid AND ci.channel_id = cv.channel_id
+              WHERE cv.account_id = $2 AND cv.workspace_id IS NOT DISTINCT FROM $3::uuid AND (
+                EXISTS (
+                  SELECT 1 FROM contact_identities ci
+                  WHERE ci.contact_id = $1::uuid AND ci.channel_id = cv.channel_id
+                    AND (
+                      ci.source_id = cv.external_id
+                      OR cv.external_id LIKE '%' || ci.source_id
+                      OR COALESCE(cv.participant_data->>'phone', '') = ci.source_id
+                      OR lower(COALESCE(cv.participant_data->>'email', '')) = lower(ci.source_id)
+                    )
+                )
+                OR ($5::text IS NOT NULL AND lower(COALESCE(cv.participant_data->>'email', '')) = lower($5::text))
+                OR (
+                  length(regexp_replace(COALESCE($6::text, ''), '\\D', '', 'g')) > 5
+                  AND regexp_replace(COALESCE(cv.participant_data->>'phone', ''), '\\D', '', 'g') = regexp_replace(COALESCE($6::text, ''), '\\D', '', 'g')
+                )
               )) AS total_conversations,
              (SELECT COUNT(*)::int FROM crm_tasks t WHERE t.contact_id = $1::uuid AND t.account_id = $2 AND t.status <> 'done') AS open_tasks,
              (SELECT ROUND(AVG(r.total_score)::numeric, 1)::float FROM qa_reviews r
               JOIN calls c3 ON c3.id = r.call_id
               WHERE c3.contact_id = $1::uuid AND r.account_id = $2 AND r.status = 'completed') AS avg_qa_score,
              (SELECT MAX(c2.started_at) FROM calls c2 WHERE c2.contact_id = $1::uuid AND c2.account_id = $2 AND c2.id <> $4::uuid) AS last_call_at`,
-          [contactId, auth.accountId, workspaceId, callId],
+          [contactId, auth.accountId, workspaceId, callId, contactEmail, contactPhone],
         ).catch(() => ({ rows: [] })),
         pg.query(
           `SELECT c2.id, c2.direction, c2.status, c2.started_at, c2.duration_seconds, c2.answered_at, c2.recording_available,
@@ -673,7 +689,7 @@ phoneRouter.get('/active-calls', async (req: AuthenticatedRequest, res: Response
                )
              )
            ORDER BY cv.last_message_at DESC NULLS LAST, cv.created_at DESC LIMIT 5`,
-          [auth.accountId, workspaceId, contactId, row.contact_email ?? null, row.contact_phone ?? null],
+          [auth.accountId, workspaceId, contactId, contactEmail, contactPhone],
         ).catch(() => ({ rows: [] })),
         pg.query(
           `SELECT t.id, t.title, t.status, t.priority, t.due_at, t.created_at, u.display_name AS assigned_name

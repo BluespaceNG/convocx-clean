@@ -65,6 +65,16 @@ function relativeWhen(iso?: string | null): string {
   const t = new Date(iso).getTime();
   if (Number.isNaN(t)) return iso;
   const diff = Date.now() - t;
+  if (diff < 0) {
+    // Future timestamps (e.g. task due dates): "in 2h", "in 1d".
+    const futureMins = Math.max(1, Math.round(-diff / 60000));
+    if (futureMins < 60) return `in ${futureMins}m`;
+    const futureHours = Math.round(futureMins / 60);
+    if (futureHours < 24) return `in ${futureHours}h`;
+    const futureDays = Math.round(futureHours / 24);
+    if (futureDays < 30) return `in ${futureDays}d`;
+    return new Date(iso).toLocaleDateString([], { month: 'short', day: 'numeric' });
+  }
   const mins = Math.round(diff / 60000);
   if (mins < 1) return 'just now';
   if (mins < 60) return `${mins}m ago`;
