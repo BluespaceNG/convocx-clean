@@ -3322,3 +3322,73 @@
   .ccx-rtk-modal { padding: 0; }
   .ccx-rtk-modal__panel { width: 100%; height: 100%; border-radius: 0; }
 }
+
+/* ── Mobile customer profile: visible Profile button + Back to conversation ── */
+.ccx-contact__convo.is-current {
+  border-color: color-mix(in srgb, var(--color-primary-500) 55%, var(--color-border));
+  background: color-mix(in srgb, var(--color-primary-500) 7%, var(--color-background-body));
+}
+.ccx-contact__convo-subject {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ccx-contact__convo-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ccx-contact__convo-current {
+  flex-shrink: 0;
+  font-size: 9.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-primary-500) 16%, transparent);
+  color: var(--color-primary-700, var(--color-primary-500));
+}
+.ccx-side__mobilebar { display: none; }
+.ccx-side__back {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--color-border);
+  background: var(--color-background-card);
+  color: var(--color-text-primary);
+  border-radius: 10px;
+  min-height: 42px;
+  padding: 0 14px;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.ccx-side__back:hover { background: var(--color-background-muted); }
+
+@media (max-width: 1024px) {
+  .ccx-side__mobilebar {
+    display: flex;
+    align-items: center;
+    position: sticky;
+    top: 0;
+    z-index: 7;
+    padding: calc(10px + env(safe-area-inset-top)) 12px 10px;
+    background: color-mix(in srgb, var(--color-background-card) 96%, transparent);
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--color-border);
+  }
+  .ccx-thread__profile-btn {
+    margin-left: auto;
+    flex-shrink: 0;
+    padding-left: 9px;
+    padding-right: 9px;
+  }
+}
+@media (max-width: 420px) {
+  .ccx-thread__identity { gap: 6px; padding-left: 8px; padding-right: 8px; }
+  .ccx-thread__back button { padding-left: 3px; padding-right: 5px; font-size: 12px; }
+  .ccx-thread__profile-btn { padding-left: 7px; padding-right: 7px; font-size: 12px; }
+}

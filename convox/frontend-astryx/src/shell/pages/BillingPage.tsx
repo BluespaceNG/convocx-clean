@@ -7,6 +7,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Button, useToast } from '@astryxdesign/core';
 import { api } from '../../inbox/api';
 import type { PlanInfo, PlanTier } from '../../inbox/types';
+import { isAllPostBundleHost } from '../../brand/hostMode';
 import './pages.css';
 
 const stroke = (children: React.ReactNode, size = 20) => (
@@ -50,6 +51,7 @@ const LIMIT_ROWS: { key: string; label: string }[] = [
 
 export function BillingPage(_props: BillingPageProps) {
   const toast = useToast();
+  const bundleHost = isAllPostBundleHost();
   const [plans, setPlans] = useState<PlanInfo[]>([]);
   const [account, setAccount] = useState<AccountState | null>(null);
   const [loading, setLoading] = useState(true);
@@ -127,7 +129,7 @@ export function BillingPage(_props: BillingPageProps) {
           <p className="ccx-page__desc">Plans, current subscription and checkout.</p>
         </div>
       </div>
-      {ssoLinked && (
+      {bundleHost && ssoLinked && (
         <section className="ccx-wssettings__card" data-testid="billing-allpost-managed" style={{ margin: '0 24px 16px' }}>
           <h2 className="ccx-templates__wa-title">Managed by AllPost</h2>
           <p className="ccx-channels__cred-desc">

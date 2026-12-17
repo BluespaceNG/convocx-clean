@@ -10,6 +10,7 @@ import { Theme } from '@astryxdesign/core';
 import { convocx } from '../theme/convocx';
 import { AuthProvider, useAuth } from '../inbox/auth';
 import { App, type ThemeMode } from '../App';
+import { setHostModeForTests } from '../brand/hostMode';
 
 let loginRole = 'agent';
 
@@ -107,12 +108,14 @@ describe('ConvoCX app shell (CON-853)', () => {
     document.documentElement.setAttribute('data-theme', 'light');
     localStorage.clear();
     window.location.hash = '';
+    setHostModeForTests(null);
     fetchMock = mockApi();
     vi.stubGlobal('fetch', fetchMock);
   });
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    setHostModeForTests(null);
     window.location.hash = '';
   });
 
@@ -126,7 +129,15 @@ describe('ConvoCX app shell (CON-853)', () => {
     expect(screen.getByTestId('shell-nav-reports')).toBeTruthy();
   });
 
-  it('shows the AllPost back-nav link to every role (bundle, Option A)', async () => {
+  it('hides the AllPost back-nav on standalone ConvoCX hosts', async () => {
+    render(<AuthenticatedHarness />);
+    await waitFor(() => expect(screen.getByTestId('shell-sidenav')).toBeTruthy(), { timeout: 3000 });
+    expect(screen.queryByTestId('shell-nav-allpost')).toBeNull();
+    expect(document.title).not.toContain('AllPost');
+  });
+
+  it('shows the AllPost back-nav link on the inbox.allpost.co bundle host', async () => {
+    setHostModeForTests('inbox.allpost.co');
     render(<AuthenticatedHarness />);
     await waitFor(() => expect(screen.getByTestId('shell-nav-allpost')).toBeTruthy(), { timeout: 3000 });
     const link = screen.getByTestId('shell-nav-allpost').closest('a');

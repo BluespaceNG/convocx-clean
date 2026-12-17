@@ -152,6 +152,12 @@ export const config = {
       .split(',')
       .map((h) => h.trim().toLowerCase())
       .filter(Boolean),
+    // Host(s) that run the AllPost bundle (shared SSO + billing). All other
+    // hosts are standalone ConvoCX with independent login and billing.
+    bundleHosts: (process.env.ALLPOST_BUNDLE_HOSTS || 'inbox.allpost.co')
+      .split(',')
+      .map((h) => h.trim().toLowerCase())
+      .filter(Boolean),
     mixpostDb: {
       host: process.env.MIXPOST_DB_HOST || '',
       port: parseInt(process.env.MIXPOST_DB_PORT || '3306', 10),

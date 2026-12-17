@@ -7,6 +7,7 @@ import { getAiCreditsUsed } from '../services/aiCredits';
 import { getStorageUsedBytes } from '../services/storageUsage';
 import { findLinkedMixpostWorkspace } from '../services/planResolution';
 import { getMixpostWorkspacePlan } from '../services/mixpostPlanSync';
+import { isAllPostBundleHostname } from '../services/deploymentMode';
 import { logger } from '../config/logger';
 import type { Db } from '../services/conversations';
 
@@ -52,17 +53,21 @@ accountRouter.get('/', async (req: AuthenticatedRequest, res: Response): Promise
     ? Math.max(0, Math.ceil((new Date(trialEndsAt).getTime() - now.getTime()) / (24 * 60 * 60 * 1000)))
     : 0;
 
-  // SSO linkage + Mixpost plan (best-effort; never breaks the account payload).
+  // SSO linkage + Mixpost plan (best-effort; never breaks the account
+  // payload). Only meaningful on the AllPost bundle host — standalone
+  // ConvoCX billing is entirely local.
   const ssoInfo: { linked: boolean; mixpostWorkspaceUuid: string | null; mixpostPlan: Awaited<ReturnType<typeof getMixpostWorkspacePlan>> } = { linked: false, mixpostWorkspaceUuid: null, mixpostPlan: null };
-  try {
-    const pgAcc = req.app.locals.pg as Pool;
-    const uuid = await findLinkedMixpostWorkspace(pgAcc, auth.accountId);
-    if (uuid) {
-      ssoInfo.linked = true;
-      ssoInfo.mixpostWorkspaceUuid = uuid;
-      ssoInfo.mixpostPlan = await getMixpostWorkspacePlan(uuid).catch(() => null);
-    }
-  } catch { /* advisory */ }
+  if (isAllPostBundleHostname(req.hostname || req.headers?.host)) {
+    try {
+      const pgAcc = req.app.locals.pg as Pool;
+      const uuid = await findLinkedMixpostWorkspace(pgAcc, auth.accountId);
+      if (uuid) {
+        ssoInfo.linked = true;
+        ssoInfo.mixpostWorkspaceUuid = uuid;
+        ssoInfo.mixpostPlan = await getMixpostWorkspacePlan(uuid).catch(() => null);
+      }
+    } catch { /* advisory */ }
+  }
 
   res.json({
     accountId: auth.accountId,

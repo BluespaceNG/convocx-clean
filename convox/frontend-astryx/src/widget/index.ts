@@ -35,6 +35,21 @@ import {
   type WidgetArticle,
 } from './api';
 import { appendToQueue, flushQueue, readQueue, isOnline, type QueuedWidgetMessage } from './offlineQueue';
+import { isAllPostBundleHost } from '../brand/hostMode';
+
+/** Footer co-brand only when the widget is served by the AllPost bundle host;
+ *  standalone ConvoCX shows the ConvoCX mark/name (same Chat Bubble logo). */
+function widgetBundleFooter(cfg: WidgetInitConfig): boolean {
+  try {
+    if (cfg.apiBase) {
+      const base = typeof window !== 'undefined' ? window.location.href : 'https://app.convocx.com/';
+      return isAllPostBundleHost(new URL(cfg.apiBase, base).hostname);
+    }
+  } catch {
+    // malformed apiBase — fall through to host detection
+  }
+  return typeof window !== 'undefined' && isAllPostBundleHost(window.location.hostname);
+}
 
 type WidgetAttachment = {
   name?: string;
@@ -134,6 +149,23 @@ export function init(cfg: WidgetInitConfig): void {
 
   const container = document.createElement('div');
   container.className = 'ccx-root';
+  const showBundleFooter = widgetBundleFooter(cfg);
+  const footerBrand = showBundleFooter
+    ? `
+        <a class="ccx-powered__brand" href="https://allpost.co" target="_blank" rel="noopener noreferrer">
+          <img class="ccx-powered__logo ccx-powered__logo--img" src="${ALLPOST_LOGO_DATA_URI}" alt="" width="14" height="14" aria-hidden="true" />
+          <span>AllPost</span>
+        </a>
+        <span class="ccx-powered__sep" aria-hidden="true">×</span>
+        <a class="ccx-powered__brand" href="https://allpost.co" target="_blank" rel="noopener noreferrer">
+          <span class="ccx-powered__logo ccx-powered__logo--mark">${CHAT_BUBBLE_SVG}</span>
+          <span>ConvoCX</span>
+        </a>`
+    : `
+        <a class="ccx-powered__brand" href="https://allpost.co" target="_blank" rel="noopener noreferrer">
+          <span class="ccx-powered__logo ccx-powered__logo--mark">${CHAT_BUBBLE_SVG}</span>
+          <span>ConvoCX</span>
+        </a>`;
   container.innerHTML = `
     <button class="ccx-sound-prompt ccx-hidden" type="button" aria-label="Enable reply sounds" data-testid="widget-sound-unlock">
       <span aria-hidden="true">🔔</span>
@@ -168,16 +200,7 @@ export function init(cfg: WidgetInitConfig): void {
       </div>
       <div class="ccx-attach-chips ccx-hidden"></div>
       <div class="ccx-powered">
-        <span class="ccx-powered__label">Powered by</span>
-        <a class="ccx-powered__brand" href="https://allpost.co" target="_blank" rel="noopener noreferrer">
-          <img class="ccx-powered__logo ccx-powered__logo--img" src="${ALLPOST_LOGO_DATA_URI}" alt="" width="14" height="14" aria-hidden="true" />
-          <span>AllPost</span>
-        </a>
-        <span class="ccx-powered__sep" aria-hidden="true">×</span>
-        <a class="ccx-powered__brand" href="https://allpost.co" target="_blank" rel="noopener noreferrer">
-          <span class="ccx-powered__logo ccx-powered__logo--mark">${CHAT_BUBBLE_SVG}</span>
-          <span>ConvoCX</span>
-        </a>
+        <span class="ccx-powered__label">Powered by</span>${footerBrand}
       </div>
     </div>
   `;

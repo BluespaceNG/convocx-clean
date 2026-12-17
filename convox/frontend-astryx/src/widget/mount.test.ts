@@ -53,18 +53,27 @@ describe('widget mount (jsdom smoke)', () => {
     expect(document.querySelectorAll('#convocx-widget')).toHaveLength(1);
   });
 
-  it('shows Powered by AllPost × ConvoCX with both small logos and a two-line composer', () => {
-    init({ siteKey: SITE_KEY, apiBase: '/api' });
+  it('shows standalone Powered by ConvoCX with the Chat Bubble logo and a two-line composer', () => {
+    init({ siteKey: SITE_KEY, apiBase: 'https://app.convocx.com/api' });
     const shadow = document.getElementById('convocx-widget')?.shadowRoot;
     const link = shadow?.querySelector('.ccx-powered a') as HTMLAnchorElement | null;
     expect(link?.getAttribute('href')).toBe('https://allpost.co');
-    expect(link?.textContent).toContain('AllPost');
+    expect(link?.textContent).toContain('ConvoCX');
+    const brandLinks = [...(shadow?.querySelectorAll('.ccx-powered a') ?? [])] as HTMLAnchorElement[];
+    expect(brandLinks).toHaveLength(1);
+    expect(shadow?.querySelector('.ccx-powered')?.textContent).not.toContain('AllPost');
+    expect(shadow?.querySelector('.ccx-powered__logo--mark svg')).not.toBeNull();
+    expect(shadow?.querySelector('.ccx-composer textarea')?.getAttribute('rows')).toBe('2');
+  });
+
+  it('keeps the AllPost × ConvoCX co-brand on the inbox.allpost.co bundle host', () => {
+    init({ siteKey: SITE_KEY, apiBase: 'https://inbox.allpost.co/api' });
+    const shadow = document.getElementById('convocx-widget')?.shadowRoot;
     const brandLinks = [...(shadow?.querySelectorAll('.ccx-powered a') ?? [])] as HTMLAnchorElement[];
     expect(brandLinks).toHaveLength(2);
     expect(brandLinks.every((a) => a.getAttribute('href') === 'https://allpost.co')).toBe(true);
+    expect(brandLinks[0]?.textContent).toContain('AllPost');
     expect(shadow?.querySelector('.ccx-powered img')?.getAttribute('src')).toContain('data:image/png;base64,');
-    expect(shadow?.querySelector('.ccx-powered__logo--mark svg')).not.toBeNull();
-    expect(shadow?.querySelector('.ccx-composer textarea')?.getAttribute('rows')).toBe('2');
   });
 
   it('places the launcher on the left when position=left', () => {

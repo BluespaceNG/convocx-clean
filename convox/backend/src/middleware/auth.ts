@@ -7,6 +7,7 @@ import { logger } from '../config/logger';
 import { PlanTier, PlanStatus } from '../services/paystack';
 import { getUserRbac, type UserRbac } from '../services/rbac';
 import { resolveEffectiveTier } from '../services/planResolution';
+import { isAllPostBundleHostname } from '../services/deploymentMode';
 import { AuthenticatedRequest, AuthInfo, PLAN_LEVEL } from './types';
 
 interface JwtPayload {
@@ -184,8 +185,10 @@ export function authMiddleware(required: boolean = true) {
         logger.warn({ err: rbacErr }, 'Failed to load RBAC for user; falling back to agent role');
       }
 
-      // Unified bundle billing: linked workspaces bill via AllPost.
-      const effectiveTier = await resolveEffectiveTier(pg, row.account_id, row.plan);
+      // Unified bundle billing: linked workspaces bill via AllPost only on
+      // the bundle host; standalone ConvoCX uses its local plan tier.
+      const bundleHost = isAllPostBundleHostname(req.hostname || req.headers?.host);
+      const effectiveTier = await resolveEffectiveTier(pg, row.account_id, row.plan, { bundle: bundleHost });
 
       auth = {
         userId: row.user_id,

@@ -2,6 +2,26 @@
 
 Date: 2026-12-15 · Status: implemented (staging; prod via normal promotion)
 
+## Hosts: AllPost bundle vs standalone ConvoCX
+
+Bundle behavior is scoped by hostname (`ALLPOST_BUNDLE_HOSTS`, default
+`inbox.allpost.co`; frontend mirror `src/brand/hostMode.ts`, backend
+`src/services/deploymentMode.ts`):
+
+| Host | Mode | Login | Billing | Brand |
+|---|---|---|---|---|
+| `inbox.allpost.co` | AllPost bundle (Mixpost) | AllPost SSO (button + silent resume) | Shared Mixpost plan (`ssoLinked` “Managed by AllPost” card) | AllPost × ConvoCX co-brand with the Chat Bubble logo |
+| `app.convocx.com` | Standalone ConvoCX | ConvoCX email + password only | Local ConvoCX plans + Paystack checkout; Mixpost plan resolution ignored | ConvoCX only, Chat Bubble logo |
+| `staging.convocx.com` | Staging for standalone ConvoCX | Same as `app.convocx.com` | Local plans + Paystack | ConvoCX only |
+
+On standalone hosts the AllPost SSO start/callback endpoints return
+“bundle only”, the login gate hides “Continue with AllPost” and never
+auto-resumes, `/api/account` reports no AllPost link, the auth middleware
+keeps the local plan tier, Billing hides the AllPost card, Channels skips
+the borrow catalog, and the nav hides the AllPost back-link. The chat
+widget footer reads “Powered by ConvoCX” on standalone and co-brands only
+when served by `inbox.allpost.co`.
+
 ## One subscription, two apps
 
 **AllPost (Mixpost) is the billing master for linked workspaces.** A
@@ -35,9 +55,10 @@ those two columns only). **Ops prerequisite:** provision that login on
 CT112 and set the env vars on staging/prod; until then the mirror
 reports `skipped` honestly and ConvoCX-side assignment still applies.
 
-In-product surface: Billing shows a **“Managed by AllPost”** card (current
-Mixpost plan + Open AllPost) for linked workspaces; standalone workspaces
-keep the native Paystack checkout (incl. plan discounts).
+In-product surface (bundle host only): Billing shows a **“Managed by
+AllPost”** card (current Mixpost plan + Open AllPost) for linked
+workspaces. Standalone hosts always use the native Paystack checkout
+(incl. plan discounts) and never resolve plans from Mixpost.
 
 ## Account creation
 

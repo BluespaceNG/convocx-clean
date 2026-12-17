@@ -26,6 +26,7 @@ import {
   verifyAllpostAccessToken,
   verifyAllpostState,
 } from '../services/allpost';
+import { isAllPostBundleHostname } from '../services/deploymentMode';
 import { validate } from '../validation';
 import { registerSchema, loginSchema, createWorkspaceSchema, forgotPasswordSchema, resetPasswordSchema } from '../validation/auth';
 import nodemailer from 'nodemailer';
@@ -707,6 +708,20 @@ authRouter.get('/sso/:provider/start', async (req: Request, res: Response): Prom
   // native OAuth2 server (authorize + token, PKCE S256, scope `api`). The
   // other three remain stubs until their integrations land.
   if (provider === 'allpost') {
+    // AllPost SSO belongs to the bundle host only. Standalone ConvoCX
+    // (app.convocx.com / staging) signs in with its own email + password.
+    if (!isAllPostBundleHostname(req.hostname || req.get('host'))) {
+      res.json({
+        provider,
+        configured: false,
+        message: 'AllPost SSO is only available in the AllPost bundle. Sign in with email and password.',
+        authUrl: `${config.allpost.issuer}/oauth/authorize`,
+        clientId: null,
+        redirectUri: null,
+        state: null,
+      });
+      return;
+    }
     if (!allpostEnabled()) {
       res.json({
         provider,
@@ -777,6 +792,10 @@ authRouter.get('/sso/:provider/callback', async (req: Request, res: Response): P
   // finish stay on the same host (per-host registered callbacks) so the token
   // and linked mark land on the origin the user is actually browsing.
   if (provider === 'allpost') {
+    if (!isAllPostBundleHostname(req.hostname || req.get('host'))) {
+      res.status(400).json({ provider, error: 'AllPost SSO is only available in the AllPost bundle.' });
+      return;
+    }
     if (!allpostEnabled()) {
       res.status(501).json({ provider, message: 'AllPost SSO is not configured yet — set ALLPOST_* env.' });
       return;

@@ -18,9 +18,11 @@ import {
 import { useAuth } from './auth';
 import { api, getToken } from './api';
 import { ChatBubbleLogo, CONVOX_WORDMARK } from '../brand/Logo';
+import { isAllPostBundleHost } from '../brand/hostMode';
 
 export function LoginGate() {
   const { login, register, loading, error, sessionExpired } = useAuth();
+  const bundleHost = isAllPostBundleHost();
   const [mode, setMode] = useState<'signin' | 'signup'>('signin');
   const [accountName, setAccountName] = useState('');
   const [email, setEmail] = useState('');
@@ -40,6 +42,9 @@ export function LoginGate() {
   // The redirect is delayed ~1.2s with a visible Cancel so a super admin can
   // stay on email login.
   useEffect(() => {
+    // Standalone ConvoCX (app.convocx.com / staging) uses its own email +
+    // password login — never bounce through AllPost SSO.
+    if (!bundleHost) return;
     if (autoTried.current) return;
     autoTried.current = true;
     let linked = false;
@@ -85,7 +90,7 @@ export function LoginGate() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, []);
+  }, [bundleHost]);
 
   const cancelAutoSso = () => {
     try {
@@ -136,20 +141,23 @@ export function LoginGate() {
           </VStack>
 
           <VStack gap={3} style={{ marginTop: 'var(--space-6)' }}>
-            <Button
-              label="Continue with AllPost"
-              variant="secondary"
-              size="md"
-              width="fill"
-              isDisabled={loading}
-              onClick={() => void handleAllPost()}
-            />
+            {bundleHost && (
+              <Button
+                label="Continue with AllPost"
+                variant="secondary"
+                size="md"
+                width="fill"
+                isDisabled={loading}
+                onClick={() => void handleAllPost()}
+                data-testid="login-allpost-sso"
+              />
+            )}
             {sessionExpired && (
               <Text role="alert" style={{ color: 'var(--color-error)', textAlign: 'center' }} data-testid="login-session-expired">
                 Your session expired — please sign in again.
               </Text>
             )}
-            {ssoNotice && (
+            {bundleHost && ssoNotice && (
               <Text type="supporting" role="status" style={{ textAlign: 'center' }}>
                 {ssoNotice}{' '}
                 <button type="button" className="ccx-login__link" onClick={cancelAutoSso}>
@@ -157,14 +165,19 @@ export function LoginGate() {
                 </button>
               </Text>
             )}
-            {mode === 'signup' && (
+            {bundleHost && mode === 'signup' && (
               <Text type="supporting" color="secondary" style={{ textAlign: 'center' }}>
                 One account works for everything —{' '}
                 <a href="https://app.allpost.co/in/register" style={{ fontWeight: 600 }}>create an AllPost account</a>
                 {' '}and your inbox, plan and login come with it. Prefer standalone? Use the form below.
               </Text>
             )}
-            <Divider label="or" />
+            {bundleHost && <Divider label="or" />}
+            {!bundleHost && mode === 'signup' && (
+              <Text type="supporting" color="secondary" style={{ textAlign: 'center' }}>
+                Create your ConvoCX workspace — your login, workspace and subscription are managed here.
+              </Text>
+            )}
           </VStack>
 
           <form onSubmit={submit} noValidate>
