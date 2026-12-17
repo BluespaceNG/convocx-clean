@@ -992,6 +992,13 @@ select.ccx-services__field .ccx-input,
   background: var(--color-background-body);
 }
 
+/* CRM is a master-detail workspace: fill the available width instead of the
+   generic 1080px page cap (which left a large blank right side on wide screens). */
+.ccx-contacts.ccx-page {
+  max-width: none;
+  width: 100%;
+}
+
 .ccx-contacts__body {
   display: flex;
   flex: 1;
