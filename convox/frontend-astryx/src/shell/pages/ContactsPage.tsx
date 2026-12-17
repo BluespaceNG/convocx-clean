@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Dialog, DialogHeader, Layout, LayoutContent, TextArea, TextInput, useToast } from '@astryxdesign/core';
 import { api } from '../../inbox/api';
-import type { Company, CompanyContact, ContactDetail, ContactTimelineEvent, CrmTask, TeamMember, UnifiedContact } from '../../inbox/types';
+import type { AiMemory, Company, CompanyContact, ContactDetail, ContactTimelineEvent, CrmTask, TeamMember, UnifiedContact } from '../../inbox/types';
 import { useAuth } from '../../inbox/auth';
 import { platformIcon } from '../../brand/platformIcons';
 import { AppLogo } from '../../brand/AppLogo';
@@ -59,6 +59,14 @@ const TASK_PRIORITIES = [
   { value: 'normal', label: 'Normal' },
   { value: 'high', label: 'High' },
   { value: 'urgent', label: 'Urgent' },
+] as const;
+
+const MEMORY_KINDS = [
+  { value: 'fact', label: 'Fact' },
+  { value: 'preference', label: 'Preference' },
+  { value: 'objection', label: 'Objection / issue' },
+  { value: 'commitment', label: 'Commitment' },
+  { value: 'identity', label: 'Identity' },
 ] as const;
 
 function lifecycleLabel(value?: string | null): string {
@@ -163,7 +171,13 @@ export function ContactsPage(_props: ContactsPageProps) {
   const [taskSaving, setTaskSaving] = useState(false);
   const [timeline, setTimeline] = useState<ContactTimelineEvent[]>([]);
   const [timelineLoading, setTimelineLoading] = useState(false);
-  const [timelineFilter, setTimelineFilter] = useState<'all' | 'conversation' | 'task' | 'note' | 'app'>('all');
+  const [timelineFilter, setTimelineFilter] = useState<'all' | 'conversation' | 'task' | 'note' | 'app' | 'call'>('all');
+  const [memories, setMemories] = useState<AiMemory[]>([]);
+  const [memoriesLoading, setMemoriesLoading] = useState(false);
+  const [memoryInput, setMemoryInput] = useState('');
+  const [memoryKind, setMemoryKind] = useState('fact');
+  const [memorySaving, setMemorySaving] = useState(false);
+  const [learningMemories, setLearningMemories] = useState(false);
   const [tab, setTab] = useState<'contacts' | 'companies'>('contacts');
   const [companies, setCompanies] = useState<Company[]>([]);
   const [companiesLoading, setCompaniesLoading] = useState(false);
@@ -301,19 +315,35 @@ export function ContactsPage(_props: ContactsPageProps) {
     }
   }, []);
 
+  const loadContactMemories = useCallback(async (id: string) => {
+    setMemoriesLoading(true);
+    try {
+      const res = await api.listAiMemories({ contactId: id, limit: 100 });
+      setMemories(res.memories ?? []);
+    } catch {
+      setMemories([]);
+    } finally {
+      setMemoriesLoading(false);
+    }
+  }, []);
+
   const openDetail = useCallback(async (id: string) => {
     setSelectedId(id);
     setDetailLoading(true);
     setAppEvents([]);
     setTasks([]);
     setTimeline([]);
+    setMemories([]);
     setTaskTitle('');
     setTaskDueAt('');
     setTaskPriority('normal');
     setTimelineFilter('all');
+    setMemoryInput('');
+    setMemoryKind('fact');
     void loadContactApps(id);
     void loadContactTasks(id);
     void loadContactTimeline(id);
+    void loadContactMemories(id);
     try {
       const res = await api.getContact(id);
       const row = res.contact as unknown as UnifiedContact & { additional_attributes?: Record<string, unknown> };
@@ -340,7 +370,7 @@ export function ContactsPage(_props: ContactsPageProps) {
     } finally {
       setDetailLoading(false);
     }
-  }, [toast, loadContactApps, loadContactTasks, loadContactTimeline, currentUser?.id]);
+  }, [toast, loadContactApps, loadContactTasks, loadContactTimeline, loadContactMemories, currentUser?.id]);
 
   useEffect(() => {
     if (selectedId) void openDetail(selectedId);
@@ -485,6 +515,44 @@ export function ContactsPage(_props: ContactsPageProps) {
       void loadContactTimeline(detail.id);
     } catch (err: unknown) {
       toast({ body: err instanceof Error ? err.message : 'Could not delete task', type: 'error' });
+    }
+  };
+
+  const addMemory = async () => {
+    if (!detail || !memoryInput.trim()) return;
+    setMemorySaving(true);
+    try {
+      const res = await api.createAiMemory({ content: memoryInput.trim(), kind: memoryKind, contactId: detail.id });
+      setMemories((prev) => [res.memory, ...prev]);
+      setMemoryInput('');
+      toast({ body: 'Memory added' });
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not add memory', type: 'error' });
+    } finally {
+      setMemorySaving(false);
+    }
+  };
+
+  const removeMemory = async (id: string) => {
+    try {
+      await api.deleteAiMemory(id);
+      setMemories((prev) => prev.filter((m) => m.id !== id));
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not delete memory', type: 'error' });
+    }
+  };
+
+  const learnFromChats = async () => {
+    if (!detail) return;
+    setLearningMemories(true);
+    try {
+      const res = await api.learnAiMemories({ contactId: detail.id });
+      await loadContactMemories(detail.id);
+      toast({ body: res.saved > 0 ? `Learned ${res.saved} new memor${res.saved === 1 ? 'y' : 'ies'} from chats` : 'No new memories found in recent chats' });
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not learn from chats', type: 'error' });
+    } finally {
+      setLearningMemories(false);
     }
   };
 
@@ -742,7 +810,7 @@ export function ContactsPage(_props: ContactsPageProps) {
     return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
   });
   const visibleTimeline = timelineFilter === 'all' ? timeline : timeline.filter((ev) => ev.type === timelineFilter);
-  const TIMELINE_LABELS: Record<string, string> = { conversation: 'Conversation', note: 'Note', task: 'Task', app: 'App record' };
+  const TIMELINE_LABELS: Record<string, string> = { conversation: 'Conversation', note: 'Note', task: 'Task', app: 'App record', call: 'Call' };
 
   return (
     <div className="ccx-contacts ccx-page">
@@ -1251,6 +1319,7 @@ export function ContactsPage(_props: ContactsPageProps) {
                   { value: 'conversation', label: 'Conversations' },
                   { value: 'task', label: 'Tasks' },
                   { value: 'note', label: 'Notes' },
+                  { value: 'call', label: 'Calls' },
                   { value: 'app', label: 'App records' },
                 ] as const).map((f) => (
                   <button
@@ -1283,6 +1352,69 @@ export function ContactsPage(_props: ContactsPageProps) {
                         </div>
                         {ev.description && <p className="ccx-contact-timeline__desc">{ev.description}</p>}
                       </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </PreviewCard>
+
+            <PreviewCard
+              title="AI memories"
+              count={memories.length}
+              testId="contact-ai-memories-card"
+              description="Durable facts and preferences the AI learned from this customer's chats and calls. Used in auto-replies and call summaries."
+              action={<Button label={learningMemories ? 'Learning…' : 'Learn from chats'} variant="ghost" size="sm" isDisabled={learningMemories} onClick={() => void learnFromChats()} data-testid="contact-ai-learn" />}
+            >
+              <div className="ccx-ai-memory-composer">
+                <select
+                  className="ccx-ui-select ccx-ai-memory-composer__kind"
+                  value={memoryKind}
+                  onChange={(e) => setMemoryKind(e.target.value)}
+                  aria-label="Memory kind"
+                  data-testid="contact-memory-kind"
+                >
+                  {MEMORY_KINDS.map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}
+                </select>
+                <input
+                  className="ccx-contact-tasks__input"
+                  placeholder="Add a customer memory…"
+                  value={memoryInput}
+                  onChange={(e) => setMemoryInput(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void addMemory(); } }}
+                  aria-label="New memory"
+                  data-testid="contact-memory-input"
+                />
+                <Button
+                  label={memorySaving ? 'Saving…' : 'Add memory'}
+                  variant="primary"
+                  size="sm"
+                  isDisabled={memorySaving || !memoryInput.trim()}
+                  onClick={() => void addMemory()}
+                  data-testid="contact-memory-add"
+                />
+              </div>
+              {memoriesLoading ? (
+                <div className="ccx-contact-preview__empty">Loading memories…</div>
+              ) : memories.length === 0 ? (
+                <div className="ccx-contact-preview__empty" data-testid="contact-ai-memories-empty">No memories yet — add one manually, resolve a chat, or click Learn from chats.</div>
+              ) : (
+                <div className="ccx-ai-memory-list">
+                  {memories.map((m) => (
+                    <div className="ccx-ai-memory" key={m.id} data-testid={`contact-memory-${m.id}`}>
+                      <div className="ccx-ai-memory__head">
+                        <span className={`ccx-ai-memory__kind ccx-ai-memory__kind--${m.kind}`}>{m.kind}</span>
+                        <span className="ccx-ai-memory__source">from {m.source}</span>
+                        <button
+                          type="button"
+                          className="ccx-contact-task__remove"
+                          aria-label="Delete memory"
+                          onClick={() => void removeMemory(m.id)}
+                          data-testid={`contact-memory-delete-${m.id}`}
+                        >
+                          ×
+                        </button>
+                      </div>
+                      <p className="ccx-ai-memory__content">{m.content}</p>
                     </div>
                   ))}
                 </div>

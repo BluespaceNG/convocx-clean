@@ -122,6 +122,7 @@ describe('ConvoCX app shell (CON-853)', () => {
     expect(screen.getByTestId('shell-nav-inbox')).toBeTruthy();
     expect(screen.getByTestId('shell-nav-contacts')).toBeTruthy();
     expect(screen.getByTestId('shell-nav-tasks')).toBeTruthy();
+    expect(screen.getByTestId('shell-nav-phone')).toBeTruthy();
     expect(screen.getByTestId('shell-nav-reports')).toBeTruthy();
   });
 
@@ -212,6 +213,7 @@ describe('ConvoCX app shell (CON-853)', () => {
     expect(screen.queryByTestId('shell-nav-settings')).toBeNull();
     expect(screen.queryByTestId('shell-nav-billing')).toBeNull();
     expect(screen.getByTestId('shell-nav-audit')).toBeTruthy();
+    expect(screen.getByTestId('shell-nav-ai-assistant')).toBeTruthy();
     fireEvent.click(screen.getByTestId('shell-nav-audit'));
     await waitFor(() => expect(screen.getByTestId('ccx-audit-page-header')).toBeTruthy(), { timeout: 3000 });
     expect(document.title).toContain('Audit Log');

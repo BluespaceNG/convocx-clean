@@ -24,6 +24,7 @@ import { resolveContactForConversation } from './contacts';
 import { getPlanLimits, hasPlanFeature } from './planLimits';
 import { consumeAiCredit } from './aiCredits';
 import { recordAiUsage, usageFromOpenAi } from './aiUsageLedger';
+import { buildMemoryContext } from './aiMemory';
 
 export interface WidgetAiContext {
   siteKey: string;
@@ -67,6 +68,29 @@ async function buildKnowledgeContext(pg: Pool, ctx: WidgetAiContext, enabled: bo
   } catch (err) {
     logger.warn({ err }, 'Widget AI knowledge-base lookup failed');
     return [];
+  }
+}
+
+async function buildRulesWidgetReply(pg: Pool, ctx: WidgetAiContext, useKb: boolean): Promise<string | null> {
+  if (!useKb) return null;
+  try {
+    const { rows } = await pg.query<{ title: string; category: string; body: string }>(
+      `SELECT title, category, body FROM knowledge_articles
+       WHERE account_id = $1 AND workspace_id IS NOT DISTINCT FROM $2::uuid
+       ORDER BY updated_at DESC LIMIT 60`,
+      [ctx.accountId, ctx.workspaceId],
+    );
+    const words = ctx.message.toLowerCase().split(/\W+/).filter((w) => w.length > 3);
+    if (rows.length === 0 || words.length === 0) return null;
+    const scored = rows.map((r) => {
+      const hay = `${r.title} ${r.category} ${r.body}`.toLowerCase();
+      return { ...r, score: words.reduce((n, w) => n + (hay.includes(w) ? 1 : 0), 0) };
+    }).filter((r) => r.score > 0).sort((a, b) => b.score - a.score);
+    const best = scored[0];
+    if (!best) return null;
+    return `Here's what I found in our help centre — ${best.title}:\n\n${truncate(best.body.replace(/\s+/g, ' ').trim(), 420)}\n\nIf this doesn't fully answer your question, a teammate will follow up.`;
+  } catch {
+    return null;
   }
 }
 
@@ -132,7 +156,21 @@ export async function maybeWidgetAiReply(
     if (!channel) return { replied: false, reason: 'channel-missing' };
     const meta = (channel.platform_metadata ?? {}) as Record<string, unknown>;
     const aiCfg = (meta.ai ?? {}) as { enabled?: unknown; knowledgeBase?: unknown; customerRecords?: unknown };
-    if (aiCfg.enabled !== true) return { replied: false, reason: 'disabled' };
+    let assistantCfg: { autoReplyEnabled?: boolean; autoReplyChannels?: string[]; useMemories?: boolean; useKnowledgeBase?: boolean; useCustomerRecords?: boolean } = {};
+    try {
+      const setting = await pg.query<{ value: unknown }>(
+        "SELECT value FROM workspace_settings WHERE workspace_id IS NOT DISTINCT FROM $1::uuid AND key = 'aiAssistant' LIMIT 1",
+        [ctx.workspaceId],
+      ).catch(() => ({ rows: [] as Array<{ value: unknown }> }));
+      let raw = setting.rows[0]?.value;
+      if (typeof raw === 'string') { try { raw = JSON.parse(raw); } catch { raw = null; } }
+      if (raw && typeof raw === 'object' && !Array.isArray(raw)) assistantCfg = raw as typeof assistantCfg;
+    } catch { /* optional setting */ }
+    const globalWebsiteEnabled = assistantCfg.autoReplyEnabled === true
+      && (Array.isArray(assistantCfg.autoReplyChannels) ? assistantCfg.autoReplyChannels.includes('website') : true);
+    const enabled = aiCfg.enabled === true || globalWebsiteEnabled;
+    if (!enabled) return { replied: false, reason: 'disabled' };
+    if (aiCfg.enabled === false && !globalWebsiteEnabled) return { replied: false, reason: 'disabled' };
 
     // Plan gate + credit metering (AI assist is a paid feature).
     const accRes = await pg.query<{ plan: string }>('SELECT plan FROM accounts WHERE id = $1 LIMIT 1', [ctx.accountId]);
@@ -141,11 +179,6 @@ export async function maybeWidgetAiReply(
     if (!hasPlanFeature(limits, 'ai_assist')) return { replied: false, reason: 'feature-not-included' };
 
     const apiKey = await resolveOpenAiKey(pg, ctx.accountId);
-    if (!apiKey) return { replied: false, reason: 'no-ai-key' };
-    if (limits.aiCredits !== Infinity) {
-      const verdict = await consumeAiCredit(pg, ctx.workspaceId, limits.aiCredits);
-      if (verdict === 'exhausted') return { replied: false, reason: 'credits-exhausted' };
-    }
 
     const bvRes = await pg.query<{ value: unknown }>(
       "SELECT value FROM workspace_settings WHERE workspace_id IS NOT DISTINCT FROM $1::uuid AND key = 'brandvoice' LIMIT 1",
@@ -154,8 +187,23 @@ export async function maybeWidgetAiReply(
     const brandVoice = parseJson<Record<string, unknown> | null>(bvRes.rows[0]?.value, null);
     const voicePrompt = buildBrandVoicePrompt(brandVoice);
 
-    const kbLines = await buildKnowledgeContext(pg, ctx, aiCfg.knowledgeBase !== false);
-    const recordLines = await buildCustomerContext(pg, ctx, aiCfg.customerRecords !== false);
+    const kbLines = await buildKnowledgeContext(pg, ctx, aiCfg.knowledgeBase !== false && assistantCfg.useKnowledgeBase !== false);
+    const recordLines = await buildCustomerContext(pg, ctx, aiCfg.customerRecords !== false && assistantCfg.useCustomerRecords !== false);
+    const memoryLines: string[] = [];
+    if (assistantCfg.useMemories !== false) {
+      try {
+        const contact = await resolveContactForConversation(pg, ctx.accountId, ctx.workspaceId, ctx.conversationId);
+        if (contact) {
+          memoryLines.push(...await buildMemoryContext(pg, {
+            accountId: ctx.accountId, workspaceId: ctx.workspaceId,
+            contactId: contact.id,
+            companyId: (contact as unknown as { company_id?: string | null }).company_id ?? null,
+          }));
+        }
+      } catch (err) {
+        logger.warn({ err }, 'Widget AI memory lookup failed');
+      }
+    }
 
     const recentRes = await pg.query<{ direction: string; body: string | null }>(
       `SELECT direction, body FROM messages
@@ -175,34 +223,62 @@ export async function maybeWidgetAiReply(
     if (recordLines.length > 0) {
       systemParts.push(`Customer records matched from the details they submitted (PII matched to CRM and connected apps):\n${recordLines.join('\n')}`);
     }
+    if (memoryLines.length > 0) {
+      systemParts.push(`Learned customer memories (use when relevant, do not contradict newer explicit information):\n${memoryLines.join('\n')}`);
+    }
 
-    const startedAt = Date.now();
-    const model = process.env.OPENAI_MODEL ?? 'gpt-4o-mini';
-    const aiRes = await fetch('https://api.openai.com/v1/chat/completions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify({
-        model,
-        messages: [
-          { role: 'system', content: systemParts.join('\n\n') },
-          { role: 'user', content: `Recent conversation:\n${transcript || 'No previous messages.'}\n\nLatest customer message:\n${ctx.message}` },
-        ],
-        max_tokens: 260,
-      }),
-      signal: AbortSignal.timeout(30_000),
-    });
-    const json = (await aiRes.json().catch(() => ({}))) as { choices?: Array<{ message?: { content?: string } }> };
-    const text = json.choices?.[0]?.message?.content?.trim();
-    await recordAiUsage(pg, {
-      accountId: ctx.accountId, workspaceId: ctx.workspaceId, conversationId: ctx.conversationId,
-      feature: 'widget_reply', mode: 'token', provider: 'openai', model,
-      ...usageFromOpenAi(json), creditsUsed: limits.aiCredits === Infinity ? 0 : 1,
-      success: Boolean(aiRes.ok && text), error: aiRes.ok && text ? null : `HTTP ${aiRes.status}`,
-      latencyMs: Date.now() - startedAt,
-    });
-    if (!aiRes.ok || !text) {
-      logger.warn({ status: aiRes.status, conversationId: ctx.conversationId }, 'Widget AI reply failed');
-      return { replied: false, reason: 'ai-failed' };
+    let text = '';
+    let mode: 'token' | 'rules' = 'rules';
+    let model: string | null = null;
+    if (apiKey) {
+      let creditOk = true;
+      if (limits.aiCredits !== Infinity) {
+        const verdict = await consumeAiCredit(pg, ctx.workspaceId, limits.aiCredits);
+        creditOk = verdict === 'ok';
+      }
+      if (creditOk) {
+        const startedAt = Date.now();
+        model = process.env.OPENAI_MODEL ?? 'gpt-4o-mini';
+        const aiRes = await fetch('https://api.openai.com/v1/chat/completions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+          body: JSON.stringify({
+            model,
+            messages: [
+              { role: 'system', content: systemParts.join('\n\n') },
+              { role: 'user', content: `Recent conversation:\n${transcript || 'No previous messages.'}\n\nLatest customer message:\n${ctx.message}` },
+            ],
+            max_tokens: 260,
+            temperature: 0.2,
+          }),
+          signal: AbortSignal.timeout(30_000),
+        });
+        const json = (await aiRes.json().catch(() => ({}))) as { choices?: Array<{ message?: { content?: string } }> };
+        text = json.choices?.[0]?.message?.content?.trim() ?? '';
+        await recordAiUsage(pg, {
+          accountId: ctx.accountId, workspaceId: ctx.workspaceId, conversationId: ctx.conversationId,
+          feature: 'widget_reply', mode: 'token', provider: 'openai', model,
+          ...usageFromOpenAi(json), creditsUsed: limits.aiCredits === Infinity ? 0 : 1,
+          success: Boolean(aiRes.ok && text), error: aiRes.ok && text ? null : `HTTP ${aiRes.status}`,
+          latencyMs: Date.now() - startedAt,
+        });
+        if (!aiRes.ok || !text) {
+          logger.warn({ status: aiRes.status, conversationId: ctx.conversationId }, 'Widget AI reply failed; trying rules fallback');
+          text = '';
+        } else {
+          mode = 'token';
+        }
+      }
+    }
+    if (!text) {
+      const fallback = await buildRulesWidgetReply(pg, ctx, aiCfg.knowledgeBase !== false && assistantCfg.useKnowledgeBase !== false);
+      if (!fallback) return { replied: false, reason: apiKey ? 'ai-failed' : 'no-ai-key' };
+      text = fallback;
+      await recordAiUsage(pg, {
+        accountId: ctx.accountId, workspaceId: ctx.workspaceId, conversationId: ctx.conversationId,
+        feature: 'widget_reply', mode: 'rules', provider: 'rules', creditsUsed: 0, success: true,
+        metadata: { source: 'widget_rules_fallback' },
+      }).catch(() => undefined);
     }
 
     const inserted = await pg.query<{ id: string }>(
@@ -212,7 +288,7 @@ export async function maybeWidgetAiReply(
         ctx.conversationId,
         text,
         JSON.stringify({ name: 'AI Assistant', type: 'system' }),
-        JSON.stringify({ ai: true, aiAssistant: true }),
+        JSON.stringify({ ai: true, aiAssistant: true, mode, ...(model ? { model } : {}) }),
         ctx.workspaceId,
       ],
     );
@@ -226,7 +302,7 @@ export async function maybeWidgetAiReply(
           direction: 'outbound',
           body: text,
           sender_data: { name: 'AI Assistant', type: 'system' },
-          metadata: { ai: true, aiAssistant: true },
+          metadata: { ai: true, aiAssistant: true, mode, ...(model ? { model } : {}) },
           created_at: new Date().toISOString(),
         },
       });

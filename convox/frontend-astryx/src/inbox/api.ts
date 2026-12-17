@@ -1608,6 +1608,169 @@ export const api = {
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return downloadCsvFile(`/api/conversations/export${suffix}`, 'conversations.csv');
   },
+
+  // ── Phone & call QA ───────────────────────────────────────────────────
+  phoneDashboard(): Promise<{
+    provider: { provider: string; configured: boolean };
+    stats: {
+      callsToday: number; missedToday: number; voicemailsToday: number; minutesToday: number;
+      activeCalls: number; totalCalls: number; recordings: number;
+      qaPending: number; avgQaScore: number | null; completedReviews: number;
+    };
+    recentCalls: import('./types').PhoneCall[];
+  }> {
+    return request('/api/phone/dashboard');
+  },
+
+  listPhoneNumbers(): Promise<{ numbers: import('./types').PhoneNumber[]; provider: { provider: string; configured: boolean } }> {
+    return request('/api/phone/numbers');
+  },
+
+  createPhoneNumber(payload: {
+    provider?: string; phoneNumber: string; friendlyName?: string | null;
+    forwardingTo?: string | null; config?: Record<string, unknown>;
+  }): Promise<{ number: import('./types').PhoneNumber; webhookUrls: Record<string, string> }> {
+    return request('/api/phone/numbers', { method: 'POST', body: JSON.stringify(payload) });
+  },
+
+  updatePhoneNumber(id: string, patch: {
+    friendlyName?: string | null; forwardingTo?: string | null;
+    status?: string; config?: Record<string, unknown>;
+  }): Promise<{ number: import('./types').PhoneNumber; webhookUrls: Record<string, string> }> {
+    return request(`/api/phone/numbers/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) });
+  },
+
+  deletePhoneNumber(id: string): Promise<{ deleted: boolean }> {
+    return request(`/api/phone/numbers/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+
+  listPhoneCalls(params?: {
+    status?: string; direction?: string; qa?: string; search?: string; limit?: number; offset?: number;
+  }): Promise<{ calls: import('./types').PhoneCall[]; limit: number; offset: number }> {
+    const qs = new URLSearchParams();
+    if (params?.status) qs.set('status', params.status);
+    if (params?.direction) qs.set('direction', params.direction);
+    if (params?.qa) qs.set('qa', params.qa);
+    if (params?.search) qs.set('search', params.search);
+    if (params?.limit != null) qs.set('limit', String(params.limit));
+    if (params?.offset != null) qs.set('offset', String(params.offset));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request(`/api/phone/calls${suffix}`);
+  },
+
+  getPhoneCall(id: string): Promise<{
+    call: import('./types').PhoneCall;
+    recordings: import('./types').CallRecording[];
+    transcript: import('./types').CallTranscript | null;
+    summary: import('./types').CallSummary | null;
+    qaReviews: import('./types').QaReview[];
+  }> {
+    return request(`/api/phone/calls/${encodeURIComponent(id)}`);
+  },
+
+  startOutboundCall(payload: { to: string; phoneNumberId?: string; contactId?: string | null }): Promise<{ call: import('./types').PhoneCall }> {
+    return request('/api/phone/calls/outbound', { method: 'POST', body: JSON.stringify(payload) });
+  },
+
+  transferPhoneCall(id: string, payload: { target: string; mode?: 'cold' | 'warm' }): Promise<{ transferred: boolean; call: import('./types').PhoneCall }> {
+    return request(`/api/phone/calls/${encodeURIComponent(id)}/transfer`, { method: 'POST', body: JSON.stringify(payload) });
+  },
+
+  savePhoneTranscript(id: string, payload: {
+    transcript: string; segments?: unknown; language?: string; provider?: string; autoSummarize?: boolean;
+  }): Promise<{ transcript: import('./types').CallTranscript; summary: import('./types').CallSummary | null; memories?: import('./types').AiMemory[] }> {
+    return request(`/api/phone/calls/${encodeURIComponent(id)}/transcript`, { method: 'POST', body: JSON.stringify(payload) });
+  },
+
+  summarizePhoneCall(id: string): Promise<{ summary: import('./types').CallSummary; memories: import('./types').AiMemory[]; mode: string; followUpTaskId?: string | null }> {
+    return request(`/api/phone/calls/${encodeURIComponent(id)}/summarize`, { method: 'POST', body: '{}' });
+  },
+
+  transcribePhoneCall(id: string): Promise<{ ok: boolean; transcript?: import('./types').CallTranscript; summary?: import('./types').CallSummary | null; memories?: import('./types').AiMemory[] }> {
+    return request(`/api/phone/calls/${encodeURIComponent(id)}/transcribe`, { method: 'POST', body: '{}' });
+  },
+
+  async phoneRecordingBlob(id: string): Promise<Blob> {
+    const token = getToken();
+    const res = await fetch(`/api/phone/calls/${encodeURIComponent(id)}/recording`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) {
+      const body = await res.json().catch(() => null);
+      throw new ApiError(
+        typeof body === 'object' && body && 'error' in body ? String((body as { error: unknown }).error) : `Recording unavailable (${res.status})`,
+        res.status,
+        body,
+      );
+    }
+    return res.blob();
+  },
+
+  listQaScorecards(): Promise<{ scorecards: import('./types').QaScorecard[] }> {
+    return request('/api/phone/qa/scorecards');
+  },
+
+  createQaScorecard(payload: {
+    name: string; description?: string | null;
+    criteria?: Array<{ key?: string; label: string; max?: number }>;
+  }): Promise<{ scorecard: import('./types').QaScorecard }> {
+    return request('/api/phone/qa/scorecards', { method: 'POST', body: JSON.stringify(payload) });
+  },
+
+  listQaReviews(params?: { callId?: string; status?: string }): Promise<{ reviews: import('./types').QaReview[] }> {
+    const qs = new URLSearchParams();
+    if (params?.callId) qs.set('call_id', params.callId);
+    if (params?.status) qs.set('status', params.status);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request(`/api/phone/qa/reviews${suffix}`);
+  },
+
+  createQaReview(payload: {
+    callId: string; scorecardId?: string;
+    scores: Array<{ key?: string; label?: string; score: number; max?: number }>;
+    notes?: string | null; status?: 'completed' | 'draft';
+  }): Promise<{ review: import('./types').QaReview }> {
+    return request('/api/phone/qa/reviews', { method: 'POST', body: JSON.stringify(payload) });
+  },
+
+  // ── AI memories ───────────────────────────────────────────────────────
+  listAiMemories(params?: {
+    contactId?: string; companyId?: string; source?: string; kind?: string; search?: string; limit?: number;
+  }): Promise<{
+    memories: import('./types').AiMemory[];
+    summary: { total: number; byKind: Record<string, number>; bySource: Record<string, number> };
+  }> {
+    const qs = new URLSearchParams();
+    if (params?.contactId) qs.set('contact_id', params.contactId);
+    if (params?.companyId) qs.set('company_id', params.companyId);
+    if (params?.source) qs.set('source', params.source);
+    if (params?.kind) qs.set('kind', params.kind);
+    if (params?.search) qs.set('search', params.search);
+    if (params?.limit != null) qs.set('limit', String(params.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request(`/api/ai/memories${suffix}`);
+  },
+
+  createAiMemory(payload: {
+    content: string; kind?: string; contactId?: string | null; companyId?: string | null;
+    conversationId?: string | null; callId?: string | null; confidence?: number;
+  }): Promise<{ memory: import('./types').AiMemory }> {
+    return request('/api/ai/memories', { method: 'POST', body: JSON.stringify(payload) });
+  },
+
+  updateAiMemory(id: string, patch: { content?: string; kind?: string; active?: boolean }): Promise<{ memory: import('./types').AiMemory }> {
+    return request(`/api/ai/memories/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) });
+  },
+
+  deleteAiMemory(id: string): Promise<{ deleted: boolean }> {
+    return request(`/api/ai/memories/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+
+  learnAiMemories(payload: { contactId?: string; conversationId?: string; callId?: string; text?: string; source?: string }): Promise<{
+    memories: import('./types').AiMemory[]; mode: string; saved: number;
+  }> {
+    return request('/api/ai/memories/learn', { method: 'POST', body: JSON.stringify(payload) });
+  },
 };
 /** Decode the JWT payload of the stored session token (no verification —
  *  the server verifies on every request; this is for UI hints like the
