@@ -87,6 +87,42 @@ describe('ConversationThread folding', () => {
   });
 });
 
+describe('ConversationThread mobile header', () => {
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ data: [], total: 0 }), {
+      status: 200, headers: { 'Content-Type': 'application/json' },
+    })));
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('renders a compact icon back button with accessible name and the Profile toggle', () => {
+    const onBack = vi.fn();
+    const onToggleDetails = vi.fn();
+    render(
+      <Harness>
+        <ConversationThread
+          conversation={conversation}
+          messages={messages}
+          loading={false}
+          sending={false}
+          onSend={() => {}}
+          onBack={onBack}
+          onToggleDetails={onToggleDetails}
+          canSend
+          privateNote={false}
+          onPrivateNoteChange={() => {}}
+        />
+      </Harness>,
+    );
+    const back = screen.getByRole('button', { name: 'Back to inbox' });
+    expect(back.className).toContain('ccx-thread__back-btn');
+    fireEvent.click(back);
+    expect(onBack).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByTestId('thread-profile-toggle'));
+    expect(onToggleDetails).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('ConversationThread Cloudflare RealtimeKit call requests', () => {
   function websiteConvoWithRequest() {
     const convo = { ...conversation, id: 'conv-rtk', channel_platform: 'website', channel_name: 'Website widget' } as unknown as Conversation;

@@ -624,7 +624,18 @@ export function ConversationThread({ conversation, messages, loading, sending, o
         <div className="ccx-thread__identity">
           {onBack && (
             <span className="ccx-thread__back">
-              <Button label="Back to inbox" variant="ghost" size="sm" onClick={onBack} />
+              <button
+                type="button"
+                className="ccx-thread__back-btn"
+                onClick={onBack}
+                aria-label="Back to inbox"
+                title="Back to inbox"
+              >
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M15 18l-6-6 6-6" />
+                </svg>
+                <span className="ccx-thread__back-label">Back to inbox</span>
+              </button>
             </span>
           )}
           <AvatarCircle name={displayName} size={36} tone="customer" src={participantAvatar(conversation)} />
