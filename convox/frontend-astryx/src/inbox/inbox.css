@@ -995,11 +995,10 @@
   width: 100%;
   max-width: 100%;
   min-width: 0;
-  flex: 1 1 auto;
+  flex: 0 0 auto;
   border-left: none;
   background: transparent;
   overflow: visible;
-  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 0;
