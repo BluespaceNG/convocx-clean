@@ -95,7 +95,7 @@ async function toParsed(mail: ParsedMail, uidHint: number): Promise<GmailParsedM
 export async function pollImapChannel(
   pg: Db,
   channel: EmailChannelRow,
-  opts: { maxResults?: number } = {},
+  opts: { maxResults?: number; publish?: (channel: string, message: string) => Promise<unknown> } = {},
 ): Promise<EmailPollResult> {
   const creds = parseImapCredentials(channel);
   const client = imapClient(creds);
@@ -130,7 +130,7 @@ export async function pollImapChannel(
             'SELECT COUNT(*)::int AS count FROM messages WHERE conversation_id = $1',
             [convo.id],
           );
-          await upsertEmailMessage(pg, convo.id, channel, parsed);
+          await upsertEmailMessage(pg, convo.id, channel, parsed, { publish: opts.publish });
           const after = await pg.query<{ count: number }>(
             'SELECT COUNT(*)::int AS count FROM messages WHERE conversation_id = $1',
             [convo.id],

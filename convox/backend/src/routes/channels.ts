@@ -682,7 +682,11 @@ channelsRouter.post('/sync/email', async (req: AuthenticatedRequest, res: Respon
   try {
     const pg = req.db ?? (req.app.locals.pg as Pool);
     const since = req.query.since as string | undefined;
-    const results = await pollWorkspaceEmailChannels(pg, { since });
+    const redis = req.app.locals.redis as { publish: (ch: string, msg: string) => Promise<unknown> } | undefined;
+    const results = await pollWorkspaceEmailChannels(pg, {
+      since,
+      publish: redis ? (ch, msg) => redis.publish(ch, msg) : undefined,
+    });
     const totals = results.reduce(
       (acc, r) => ({ newConversations: acc.newConversations + r.newConversations, newMessages: acc.newMessages + r.newMessages }),
       { newConversations: 0, newMessages: 0 },

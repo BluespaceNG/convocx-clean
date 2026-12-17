@@ -370,6 +370,55 @@
   color: var(--color-text-secondary);
 }
 
+/* Thread folding: day groups collapse individually or all at once. */
+.ccx-thread__fold-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-1) 0 var(--space-2);
+}
+
+.ccx-thread__fold-label {
+  font-size: 11px;
+  color: var(--color-text-muted);
+}
+
+.ccx-thread__day-toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1p5);
+  width: 100%;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  padding: var(--space-1) var(--space-1p5);
+  margin: var(--space-2) 0 var(--space-2p5);
+  cursor: pointer;
+  text-align: left;
+}
+
+.ccx-thread__day-toggle:hover {
+  background: var(--control-nav-hover);
+}
+
+.ccx-thread__day-toggle.is-collapsed {
+  background: var(--color-background-muted);
+}
+
+.ccx-thread__day-toggle .ccx-thread__day-chevron {
+  font-size: 10px;
+  color: var(--color-text-muted);
+}
+
+.ccx-thread__day-toggle .ccx-thread__day-count {
+  margin-left: auto;
+  font-size: 10px;
+  letter-spacing: 0.2px;
+  color: var(--color-text-muted);
+  text-transform: none;
+}
+
 .ccx-thread__empty {
   height: 100%;
   display: flex;

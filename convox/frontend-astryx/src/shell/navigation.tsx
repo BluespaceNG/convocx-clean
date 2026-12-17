@@ -65,6 +65,7 @@ export const NAV_ICONS = {
   integrations: svg(<path d="M13.5 6H5.25A2.25 2.25 0 0 0 3 8.25v10.5A2.25 2.25 0 0 0 5.25 21h10.5A2.25 2.25 0 0 0 18 18.75V10.5m-10.5 6L21 3m0 0h-5.25M21 3v5.25" />),
   brandvoice: svg(<path d="M12 3v18m0-18a9 9 0 0 1 9 9m-9-9a9 9 0 0 0-9 9m9-4c1.5 0 3-.5 3-2.5S13.5 7 12 7m0 10c1.5 0 3-.5 3-2.5" />),
   webhooks: svg(<path d="M12 3l8 3v5c0 5-3.4 8.6-8 10-4.6-1.4-8-5-8-10V6l8-3z" />),
+  audit: svg(<><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2" /><rect x="9" y="3" width="6" height="4" rx="1" /><path d="M9 12h6M9 16h4" /></>),
   shield: svg(<path d="M12 3l8 3v5c0 5-3.4 8.6-8 10-4.6-1.4-8-5-8-10V6l8-3z" />),
   allpost: svg(<path d="M13.5 6H5.25A2.25 2.25 0 0 0 3 8.25v10.5A2.25 2.25 0 0 0 5.25 21h10.5A2.25 2.25 0 0 0 18 18.75V10.5m-10.5 6L21 3m0 0h-5.25M21 3v5.25" />),
 } as const;
@@ -117,6 +118,7 @@ export const NAV_SECTIONS: ShellNavSection[] = [
       { name: 'automations', label: 'Automations', href: '#/automations', icon: NAV_ICONS.knowledge, adminOnly: true },
       { name: 'brandvoice', label: 'Brand Voice', href: '#/brandvoice', icon: NAV_ICONS.brandvoice, adminOnly: true },
       { name: 'webhooks', label: 'Webhooks', href: '#/webhooks', icon: NAV_ICONS.webhooks, adminOnly: true },
+      { name: 'audit', label: 'Audit Log', href: '#/audit', icon: NAV_ICONS.audit, adminOnly: true },
       { name: 'integrations', label: 'Apps', href: '#/integrations', icon: NAV_ICONS.integrations, adminOnly: true },
     ],
   },

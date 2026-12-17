@@ -51,6 +51,13 @@ interface MessageRow {
   id: string;
 }
 
+export type EmailPublishFn = (channel: string, message: string) => Promise<unknown>;
+export interface EmailPollOptions {
+  since?: string;
+  maxResults?: number;
+  publish?: EmailPublishFn;
+}
+
 const MAX_POLL_MESSAGES = 50;
 
 export async function listEmailChannels(pg: Db): Promise<EmailChannelRow[]> {
@@ -173,6 +180,7 @@ export async function upsertEmailMessage(
   conversationId: string,
   channel: EmailChannelRow,
   parsed: GmailParsedMessage,
+  opts: { publish?: EmailPublishFn } = {},
 ): Promise<MessageRow> {
   const existing = await pg.query<MessageRow>(
     `SELECT id FROM messages
@@ -228,6 +236,39 @@ export async function upsertEmailMessage(
   void notifyNewInboundMessage(pg as unknown as import('pg').Pool, { conversationId, accountId: channel.account_id, workspaceId: channel.workspace_id, senderName: senderData.name ?? 'New email', snippet: parsed.textBody ?? '' }).catch(() => undefined);
   void maybeAutoReply(pg as unknown as import('pg').Pool, undefined, { conversationId, accountId: channel.account_id, workspaceId: channel.workspace_id, channelId: channel.id }).catch(() => undefined);
 
+  if (opts.publish) {
+    try {
+      const nowIso = new Date().toISOString();
+      const message = {
+        id: result.rows[0].id,
+        conversation_id: conversationId,
+        external_id: parsed.id,
+        direction: 'inbound',
+        body: parsed.textBody ?? '',
+        html_body: parsed.htmlBody ?? null,
+        metadata,
+        sender_data: senderData,
+        delivered_at: nowIso,
+        created_at: nowIso,
+        is_private: false,
+      };
+      const convoEvent = JSON.stringify({
+        type: 'conversation_updated',
+        conversation: {
+          id: conversationId,
+          last_message_preview: String(parsed.textBody ?? '').slice(0, 120),
+          last_message_at: nowIso,
+          last_message_direction: 'inbound',
+        },
+      });
+      await Promise.all([
+        opts.publish(`conversation:${conversationId}:messages`, JSON.stringify({ type: 'new_message', message })),
+        opts.publish(`conversation:${conversationId}:updates`, convoEvent),
+        opts.publish(`account:${channel.account_id}:updates`, convoEvent),
+      ].map((p) => Promise.resolve(p).catch(() => undefined)));
+    } catch { /* live event is best-effort */ }
+  }
+
   // Fire-and-forget webhook (message.received) — needs a Pool, the caller may
   // pass a client; only dispatch when we can resolve the app pool.
   return result.rows[0];
@@ -247,7 +288,7 @@ export interface EmailPollResult {
  */
 export async function pollWorkspaceEmailChannels(
   pg: Db,
-  opts: { since?: string } = {},
+  opts: EmailPollOptions = {},
 ): Promise<EmailPollResult[]> {
   const channels = await listEmailChannels(pg);
   const results: EmailPollResult[] = [];
@@ -275,7 +316,7 @@ export async function pollWorkspaceEmailChannels(
 export async function pollEmailChannelAny(
   pg: Db,
   channel: EmailChannelRow,
-  opts: { since?: string; maxResults?: number } = {},
+  opts: EmailPollOptions = {},
 ): Promise<EmailPollResult> {
   if (isImapChannelShape(channel.credentials)) {
     const { pollImapChannel } = await import('./imapIngest');
@@ -321,7 +362,7 @@ function isImapChannelShape(credentials: Record<string, unknown>): boolean {
 export async function pollEmailChannel(
   pg: Db,
   channel: EmailChannelRow,
-  opts: { since?: string; maxResults?: number } = {},
+  opts: EmailPollOptions = {},
 ): Promise<EmailPollResult> {
   const { accessToken } = await getGmailCredentials(channel);
 
@@ -346,7 +387,7 @@ export async function pollEmailChannel(
         [convo.id],
       );
       const priorCount = parseInt(existingConvo.rows[0]?.count ?? '0', 10);
-      await upsertEmailMessage(pg, convo.id, channel, parsed);
+      await upsertEmailMessage(pg, convo.id, channel, parsed, { publish: opts.publish });
       const newCount = parseInt(
         (await pg.query<{ count: string }>('SELECT COUNT(*)::int AS count FROM messages WHERE conversation_id = $1', [convo.id])).rows[0]?.count ?? '0',
         10,
@@ -371,7 +412,7 @@ export async function pollEmailChannel(
  */
 export async function pollAllEmailChannels(
   pool: Pool,
-  opts: { since?: string } = {},
+  opts: EmailPollOptions = {},
 ): Promise<EmailPollResult[]> {
   const channels = await listEmailChannels(pool);
   const results: EmailPollResult[] = [];
@@ -383,7 +424,7 @@ export async function pollAllEmailChannels(
         const result = await withChannelSession(pool, channel, (client) =>
           (async () => {
             const { pollImapChannel } = await import('./imapIngest');
-            return pollImapChannel(client, channel, { maxResults: 25 });
+            return pollImapChannel(client, channel, { maxResults: 25, publish: opts.publish });
           })(),
         );
         results.push(result);

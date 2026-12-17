@@ -15,6 +15,7 @@ import { platformLabel } from '../../inbox/platformLabels';
 import { describeIntegrationRecord, formatRecordAmount } from '../../inbox/integrationRecords';
 import { parseContactsCsv, CONTACTS_CSV_TEMPLATE } from '../../inbox/csv';
 import { formatLocation } from '../../inbox/location';
+import { PageHeader, DialogActions } from '../ui';
 import './pages.css';
 
 const stroke = (children: React.ReactNode, size = 20) => (
@@ -87,6 +88,7 @@ export function ContactsPage(_props: ContactsPageProps) {
   const [mergeQuery, setMergeQuery] = useState('');
   const [mergeResults, setMergeResults] = useState<UnifiedContact[]>([]);
   const [importing, setImporting] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [appEvents, setAppEvents] = useState<Array<{ id: string; provider: string; event_type?: string | null; payload?: string | null; created_at: string; record?: Record<string, unknown> }>>([]);
   const [appLoading, setAppLoading] = useState(false);
   const importRef = useRef<HTMLInputElement | null>(null);
@@ -101,6 +103,18 @@ export function ContactsPage(_props: ContactsPageProps) {
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch { toast({ body: 'Could not create template', type: 'error' }); }
+  };
+
+  const exportCsv = async () => {
+    setExporting(true);
+    try {
+      const filename = await api.exportContactsCsv(search);
+      toast({ body: `Exported ${filename}` });
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'CSV export failed', type: 'error' });
+    } finally {
+      setExporting(false);
+    }
   };
 
   const importCsvFile = async (file: File) => {
@@ -336,6 +350,29 @@ export function ContactsPage(_props: ContactsPageProps) {
     }
   };
 
+  // Deep links from global search: ?contact=<id>, ?tab=companies&company=<id>.
+  useEffect(() => {
+    const apply = () => {
+      const hash = window.location.hash;
+      const queryIndex = hash.indexOf('?');
+      if (queryIndex < 0) return;
+      const params = new URLSearchParams(hash.slice(queryIndex + 1));
+      const tabParam = params.get('tab');
+      const contactId = params.get('contact');
+      const companyId = params.get('company');
+      if (tabParam === 'companies' || companyId) setTab('companies');
+      if (contactId) {
+        setTab('contacts');
+        setSelectedId(contactId);
+      }
+      if (companyId) void openCompanyDetail(companyId);
+    };
+    apply();
+    window.addEventListener('hashchange', apply);
+    return () => window.removeEventListener('hashchange', apply);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const openCompanyCreate = () => {
     setCompanyEditingId(null);
     setCompanyForm({ name: '', domain: '', website: '', email: '', phone: '', industry: '', address: '', notes: '' });
@@ -440,15 +477,15 @@ export function ContactsPage(_props: ContactsPageProps) {
 
   return (
     <div className="ccx-contacts ccx-page">
-      <div className="ccx-page__header" data-testid="ccx-contacts-page-header">
-        <div className="ccx-page__title-wrap">
-          <h1 className="ccx-page__title">Contacts &amp; CRM</h1>
-          <p className="ccx-page__desc">People across every channel — unified by identity, with notes and full conversation history.</p>
-        </div>
-        <div className="ccx-page__actions">
-          {tab === 'contacts' ? (
+      <PageHeader
+        title="Contacts & CRM"
+        description="People across every channel — unified by identity, with notes and full conversation history."
+        testId="ccx-contacts-page-header"
+        actions={
+          tab === 'contacts' ? (
             <>
               <Button label="CSV template" variant="ghost" size="sm" onClick={downloadTemplate} data-testid="contacts-import-template" />
+              <Button label={exporting ? 'Exporting…' : 'Export CSV'} variant="ghost" size="sm" isDisabled={exporting} onClick={() => void exportCsv()} data-testid="contacts-export" />
               <Button label={importing ? 'Importing…' : 'Import CSV'} variant="ghost" isDisabled={importing} onClick={() => importRef.current?.click()} data-testid="contacts-import" />
               <input
                 ref={importRef}
@@ -462,9 +499,9 @@ export function ContactsPage(_props: ContactsPageProps) {
             </>
           ) : (
             <Button label="Add company" variant="primary" onClick={openCompanyCreate} data-testid="companies-add" />
-          )}
-        </div>
-      </div>
+          )
+        }
+      />
 
       <div className="ccx-contacts__tabs" role="tablist" aria-label="CRM views">
         <button
@@ -866,10 +903,10 @@ export function ContactsPage(_props: ContactsPageProps) {
                     <option value="staff">Staff</option>
                   </select>
                 </label>
-                <div className="ccx-channels__cred-actions">
+                <DialogActions>
                   <Button label="Cancel" variant="ghost" onClick={() => setCreateOpen(false)} />
                   <Button label="Create contact" variant="primary" isDisabled={saving || !fName.trim()} onClick={() => void createContact()} data-testid="contacts-create-save" />
-                </div>
+                </DialogActions>
               </div>
             </LayoutContent>
           }
@@ -895,10 +932,10 @@ export function ContactsPage(_props: ContactsPageProps) {
                   </select>
                 </label>
                 <TextInput autoComplete="off" label="Location" value={fLocation} onChange={setFLocation} placeholder="City, Country (or discovered from visitor IP)" />
-                <div className="ccx-channels__cred-actions">
+                <DialogActions>
                   <Button label="Cancel" variant="ghost" onClick={() => setEditOpen(false)} />
                   <Button label="Save changes" variant="primary" isDisabled={saving} onClick={() => void saveEdit()} data-testid="contacts-edit-save" />
-                </div>
+                </DialogActions>
               </div>
             </LayoutContent>
           }
@@ -949,10 +986,10 @@ export function ContactsPage(_props: ContactsPageProps) {
             <LayoutContent>
               <div className="ccx-channels__dialog-body">
                 <p className="ccx-channels__cred-desc">This removes the CRM card and its notes. Future messages from this person recreate the card automatically.</p>
-                <div className="ccx-channels__cred-actions">
+                <DialogActions>
                   <Button label="Cancel" variant="ghost" onClick={() => setDeleteOpen(false)} />
                   <Button label="Delete contact" variant="destructive" isDisabled={saving} onClick={() => void destroy()} data-testid="contacts-delete-confirm" />
-                </div>
+                </DialogActions>
               </div>
             </LayoutContent>
           }
@@ -979,10 +1016,10 @@ export function ContactsPage(_props: ContactsPageProps) {
                   <TextInput autoComplete="off" label="Address" value={companyForm.address} onChange={(v) => setCompanyForm((f) => ({ ...f, address: v }))} data-testid="company-form-address" />
                 </div>
                 <TextArea label="Notes" value={companyForm.notes} onChange={(v) => setCompanyForm((f) => ({ ...f, notes: v }))} rows={3} data-testid="company-form-notes" />
-                <div className="ccx-channels__cred-actions">
+                <DialogActions>
                   <Button label="Cancel" variant="ghost" onClick={() => setCompanyFormOpen(false)} />
                   <Button label={companyEditingId ? 'Save changes' : 'Create company'} variant="primary" isDisabled={saving || !companyForm.name.trim()} onClick={() => void saveCompany()} data-testid="company-form-save" />
-                </div>
+                </DialogActions>
               </div>
             </LayoutContent>
           }
@@ -1029,10 +1066,10 @@ export function ContactsPage(_props: ContactsPageProps) {
             <LayoutContent>
               <div className="ccx-channels__dialog-body">
                 <p className="ccx-channels__cred-desc">Contacts stay in the CRM and are simply unlinked from this company.</p>
-                <div className="ccx-channels__cred-actions">
+                <DialogActions>
                   <Button label="Cancel" variant="ghost" onClick={() => setCompanyDeleteOpen(false)} />
                   <Button label="Delete company" variant="destructive" isDisabled={saving} onClick={() => void deleteCompany()} data-testid="companies-delete-confirm" />
-                </div>
+                </DialogActions>
               </div>
             </LayoutContent>
           }

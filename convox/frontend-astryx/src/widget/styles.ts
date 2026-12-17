@@ -204,6 +204,18 @@ export const WIDGET_CSS = `
   font-weight: 700; display: flex; align-items: center; justify-content: center; padding: 0 5px;
 }
 .ccx-badge.ccx-hidden { display: none; }
+.ccx-sound-prompt {
+  position: fixed; right: 92px; bottom: 30px; z-index: 2147483000;
+  display: inline-flex; align-items: center; gap: 6px;
+  border: 1px solid var(--ccx-border); border-radius: 999px;
+  background: var(--ccx-surface); color: var(--ccx-text);
+  box-shadow: var(--ccx-shadow); padding: 8px 12px;
+  font-family: var(--ccx-font); font-size: 12px; font-weight: 600;
+  cursor: pointer; line-height: 1.2;
+}
+.ccx-sound-prompt:hover { border-color: var(--ccx-primary); color: var(--ccx-primary); }
+.ccx-sound-prompt.ccx-hidden { display: none !important; }
+.ccx-root.ccx-left .ccx-sound-prompt { right: auto; left: 92px; }
 .ccx-powered { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px; text-align: center; font-size: 10px; color: var(--ccx-text-muted); padding: 6px 8px 8px; }
 .ccx-powered a { display: inline-flex; align-items: center; gap: 3px; color: var(--ccx-text-muted); text-decoration: none; font-weight: 600; }
 .ccx-powered a:hover { color: var(--ccx-primary); text-decoration: underline; }

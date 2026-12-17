@@ -8,6 +8,8 @@ export const config = {
   appName: process.env.APP_NAME || 'convox',
   port: parseInt(process.env.APP_PORT || '3001', 10),
   host: process.env.APP_HOST || '0.0.0.0',
+  // Fast inbound email polling (faster than the old 60s cadence, still gentle).
+  emailPollIntervalMs: Math.max(2_000, parseInt(process.env.EMAIL_POLL_INTERVAL_MS || '15000', 10) || 15000),
   frontendUrl: process.env.FRONTEND_URL || 'http://localhost:3000',
 
   postgres: {

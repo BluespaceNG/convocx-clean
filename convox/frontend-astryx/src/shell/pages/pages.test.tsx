@@ -283,7 +283,7 @@ describe('ChannelsPage (AllPost Social Accounts parity)', () => {
     expect((screen.getByTestId('widget-logo-select') as HTMLSelectElement).value).toBe('inverted');
     fireEvent.click(screen.getByTestId('widget-embed-copy'));
     await waitFor(() => expect(writeText).toHaveBeenCalled());
-    expect(String(writeText.mock.calls[0][0])).toContain('/widget/widget.js?v=8');
+    expect(String(writeText.mock.calls[0][0])).toContain('/widget/widget.js?v=9');
     delete (navigator as unknown as { clipboard?: unknown }).clipboard;
   });
 

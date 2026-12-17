@@ -15,6 +15,7 @@ import { getPlanLimits, hasPlanFeature } from '../services/planLimits';
 import { consumeAiCredit } from '../services/aiCredits';
 import { resolveOpenAiKey } from '../services/aiProvider';
 import { buildBrandVoicePrompt } from '../services/brandVoice';
+import { recordAiUsage, usageFromOpenAi, aiUsageLedger } from '../services/aiUsageLedger';
 
 const templatesRouter = Router();
 const campaignsRouter = Router();
@@ -559,6 +560,19 @@ async function aiGate(
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 aiRouter.use(authMiddleware(true));
 
+// GET /api/ai/usage — AI token-mode usage ledger + summary for this workspace.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+aiRouter.get('/usage', async (req: AuthenticatedRequest, res) => {
+  const pg: Pool = (req.db ?? (req.app.locals.pg as Pool)) as Pool;
+  try {
+    const data = await aiUsageLedger(pg, req.auth!.accountId, req.auth!.workspaceId ?? null, Number(req.query.limit ?? 100));
+    res.json(data);
+  } catch (err) {
+    logger.error({ err }, 'Failed to load AI usage ledger');
+    res.status(500).json({ error: 'Failed to load AI usage ledger' });
+  }
+});
+
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 aiRouter.post('/suggest', async (req: AuthenticatedRequest, res) => {
   const pg: Pool = (req.db ?? (req.app.locals.pg as Pool)) as Pool;
@@ -572,6 +586,8 @@ aiRouter.post('/suggest', async (req: AuthenticatedRequest, res) => {
     const lastText = String(lastInbound?.body ?? '').slice(0, 400);
 
     const apiKey = await resolveOpenAiKey(pg, req.auth!.accountId);
+    const startedAt = Date.now();
+    const model = process.env.OPENAI_MODEL ?? 'gpt-4o-mini';
     if (apiKey) {
       if (!(await aiGate(req, res, pg, { consume: true }))) return;
       // Brand Voice (workspace setting) shapes the assistant's system prompt.
@@ -586,7 +602,7 @@ ${voicePrompt}`
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
         body: JSON.stringify({
-          model: process.env.OPENAI_MODEL ?? 'gpt-4o-mini',
+          model,
           messages: [
             { role: 'system', content: systemPrompt },
             { role: 'user', content: lastText || 'Suggest a greeting for a new conversation.' },
@@ -594,13 +610,18 @@ ${voicePrompt}`
           max_tokens: 120,
         }),
       });
-      if (aiRes.ok) {
-        const json = (await aiRes.json()) as { choices?: Array<{ message?: { content?: string } }> };
-        const text = json.choices?.[0]?.message?.content?.trim();
-        if (text) {
-          res.json({ suggestions: [text], source: 'ai' });
-          return;
-        }
+      const json = (await aiRes.json().catch(() => ({}))) as { choices?: Array<{ message?: { content?: string } }>; usage?: Record<string, unknown> };
+      const text = json.choices?.[0]?.message?.content?.trim();
+      const usage = usageFromOpenAi(json);
+      await recordAiUsage(pg, {
+        accountId: req.auth!.accountId, workspaceId: req.auth!.workspaceId, userId: req.auth!.userId,
+        conversationId: conversationId ?? null, feature: 'reply_suggest', mode: 'token', provider: 'openai', model,
+        ...usage, creditsUsed: 1, success: Boolean(aiRes.ok && text),
+        error: aiRes.ok && text ? null : `HTTP ${aiRes.status}`, latencyMs: Date.now() - startedAt,
+      });
+      if (aiRes.ok && text) {
+        res.json({ suggestions: [text], source: 'ai' });
+        return;
       }
     }
 
@@ -611,6 +632,11 @@ ${voicePrompt}`
     const matches = t.rows.filter((r) => {
       const b = String(r.body).toLowerCase();
       return lastText.split(/\W+/).some((w) => w.length > 3 && b.includes(w));
+    });
+    await recordAiUsage(pg, {
+      accountId: req.auth!.accountId, workspaceId: req.auth!.workspaceId, userId: req.auth!.userId,
+      conversationId: conversationId ?? null, feature: 'reply_suggest', mode: 'rules', provider: 'rules',
+      creditsUsed: 0, success: true, latencyMs: Date.now() - startedAt, metadata: { matches: matches.length },
     });
     res.json({ suggestions: matches.slice(0, 3).map((r) => String(r.body)), source: 'rules' });
   } catch (err: unknown) {
@@ -628,7 +654,14 @@ aiRouter.post('/summarise', async (req: AuthenticatedRequest, res) => {
     const messages = await pg.query('SELECT direction, body FROM messages WHERE conversation_id = $1 ORDER BY created_at ASC LIMIT 50', [conversationId]);
     const transcript = messages.rows.map((m) => `${m.direction === 'inbound' ? 'Customer' : 'Agent'}: ${m.body}`).join('\n');
     const apiKey = await resolveOpenAiKey(pg, req.auth!.accountId);
+    const startedAt = Date.now();
+    const model = process.env.OPENAI_MODEL ?? 'gpt-4o-mini';
     if (!apiKey) {
+      await recordAiUsage(pg, {
+        accountId: req.auth!.accountId, workspaceId: req.auth!.workspaceId, userId: req.auth!.userId,
+        conversationId: conversationId ?? null, feature: 'summarise', mode: 'error', provider: 'none', model,
+        creditsUsed: 0, success: false, error: 'no-ai-key', latencyMs: Date.now() - startedAt,
+      });
       res.status(501).json({ error: 'AI summarisation requires a configured OpenAI key (Services → OpenAI or workspace OpenAI integration)', code: 'AI_NOT_CONFIGURED' });
       return;
     }
@@ -637,7 +670,7 @@ aiRouter.post('/summarise', async (req: AuthenticatedRequest, res) => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
       body: JSON.stringify({
-        model: process.env.OPENAI_MODEL ?? 'gpt-4o-mini',
+        model,
         messages: [
           { role: 'system', content: 'Summarise this customer conversation in 2-3 sentences. Note any open issues.' },
           { role: 'user', content: transcript },
@@ -645,8 +678,14 @@ aiRouter.post('/summarise', async (req: AuthenticatedRequest, res) => {
         max_tokens: 160,
       }),
     });
-    const json = (await aiRes.json()) as { choices?: Array<{ message?: { content?: string } }> };
+    const json = (await aiRes.json().catch(() => ({}))) as { choices?: Array<{ message?: { content?: string } }> };
     const summary = json.choices?.[0]?.message?.content?.trim();
+    await recordAiUsage(pg, {
+      accountId: req.auth!.accountId, workspaceId: req.auth!.workspaceId, userId: req.auth!.userId,
+      conversationId: conversationId ?? null, feature: 'summarise', mode: 'token', provider: 'openai', model,
+      ...usageFromOpenAi(json), creditsUsed: 1, success: Boolean(aiRes.ok && summary),
+      error: aiRes.ok && summary ? null : `HTTP ${aiRes.status}`, latencyMs: Date.now() - startedAt,
+    });
     if (!summary) {
       res.status(502).json({ error: 'AI summarisation failed' });
       return;
@@ -673,11 +712,13 @@ aiRouter.post('/brandvoice/autocomplete', async (req: AuthenticatedRequest, res)
   }
   if (!(await aiGate(req, res, pg, { consume: true }))) return;
   try {
+    const startedAt = Date.now();
+    const model = process.env.OPENAI_MODEL ?? 'gpt-4o-mini';
     const aiRes = await fetch('https://api.openai.com/v1/chat/completions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
       body: JSON.stringify({
-        model: process.env.OPENAI_MODEL ?? 'gpt-4o-mini',
+        model,
         messages: [
           { role: 'system', content: 'Fill in a customer-support brand voice profile. Reply with ONLY a JSON object: {"mission": "...", "personality": "...", "targetAudience": "..."}. Keep each value under 40 words.' },
           { role: 'user', content: `Business: ${businessName ?? ''}. Industry: ${industry ?? ''}. Existing mission (may be empty): ${mission ?? ''}` },
@@ -685,9 +726,15 @@ aiRouter.post('/brandvoice/autocomplete', async (req: AuthenticatedRequest, res)
         max_tokens: 220,
       }),
     });
-    const json = (await aiRes.json()) as { choices?: Array<{ message?: { content?: string } }> };
+    const json = (await aiRes.json().catch(() => ({}))) as { choices?: Array<{ message?: { content?: string } }>; usage?: Record<string, unknown> };
     const text = json.choices?.[0]?.message?.content?.trim() ?? '';
     const match = text.match(/\{[\s\S]*\}/);
+    await recordAiUsage(pg, {
+      accountId: req.auth!.accountId, workspaceId: req.auth!.workspaceId, userId: req.auth!.userId,
+      feature: 'brandvoice_autocomplete', mode: 'token', provider: 'openai', model,
+      ...usageFromOpenAi(json), creditsUsed: 1, success: Boolean(aiRes.ok && match),
+      error: aiRes.ok && match ? null : `HTTP ${aiRes.status}`, latencyMs: Date.now() - startedAt,
+    });
     if (!match) {
       res.status(502).json({ error: 'AI autocomplete failed' });
       return;
@@ -713,13 +760,15 @@ aiRouter.post('/brandvoice/test', async (req: AuthenticatedRequest, res) => {
   }
   if (!(await aiGate(req, res, pg, { consume: true }))) return;
   try {
+    const startedAt = Date.now();
+    const model = process.env.OPENAI_MODEL ?? 'gpt-4o-mini';
     const bv = await getWorkspaceSetting<Record<string, unknown> | null>(pg, req.auth!.workspaceId, 'brandvoice', null);
     const voicePrompt = buildBrandVoicePrompt(bv);
     const aiRes = await fetch('https://api.openai.com/v1/chat/completions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
       body: JSON.stringify({
-        model: process.env.OPENAI_MODEL ?? 'gpt-4o-mini',
+        model,
         messages: [
           { role: 'system', content: `Write a customer response in this brand's voice. Reply with the response text only.${voicePrompt ? `
 
@@ -729,8 +778,14 @@ ${voicePrompt}` : ''}` },
         max_tokens: 200,
       }),
     });
-    const json = (await aiRes.json()) as { choices?: Array<{ message?: { content?: string } }> };
+    const json = (await aiRes.json().catch(() => ({}))) as { choices?: Array<{ message?: { content?: string } }>; usage?: Record<string, unknown> };
     const text = json.choices?.[0]?.message?.content?.trim();
+    await recordAiUsage(pg, {
+      accountId: req.auth!.accountId, workspaceId: req.auth!.workspaceId, userId: req.auth!.userId,
+      feature: 'brandvoice_test', mode: 'token', provider: 'openai', model,
+      ...usageFromOpenAi(json), creditsUsed: 1, success: Boolean(aiRes.ok && text),
+      error: aiRes.ok && text ? null : `HTTP ${aiRes.status}`, latencyMs: Date.now() - startedAt,
+    });
     if (!text) {
       res.status(502).json({ error: 'AI generation failed' });
       return;

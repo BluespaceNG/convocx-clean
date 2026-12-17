@@ -55,6 +55,47 @@ workspaceSettingsRouter.patch('/', async (req: AuthenticatedRequest, res: Respon
     res.status(422).json({ error: 'No workspace on this session' });
     return;
   }
+  // Runtime per-workspace appearance: validate/sanitize before storing.
+  if (updates.appearance !== undefined) {
+    const raw = updates.appearance;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      res.status(422).json({ error: 'appearance must be an object' });
+      return;
+    }
+    const a = raw as Record<string, unknown>;
+    const clean: Record<string, unknown> = {};
+    const hex = /^#[0-9a-fA-F]{6}$/;
+    for (const key of ['primaryColor', 'accentColor'] as const) {
+      if (a[key] === undefined || a[key] === null || a[key] === '') continue;
+      if (typeof a[key] !== 'string' || !hex.test(a[key] as string)) {
+        res.status(422).json({ error: `${key} must be a #rrggbb colour` });
+        return;
+      }
+      clean[key] = a[key];
+    }
+    if (a.radius !== undefined) {
+      if (!['sharp', 'default', 'rounded'].includes(String(a.radius))) {
+        res.status(422).json({ error: 'radius must be sharp, default or rounded' });
+        return;
+      }
+      clean.radius = a.radius;
+    }
+    if (a.density !== undefined) {
+      if (!['comfortable', 'compact'].includes(String(a.density))) {
+        res.status(422).json({ error: 'density must be comfortable or compact' });
+        return;
+      }
+      clean.density = a.density;
+    }
+    if (a.defaultMode !== undefined && a.defaultMode !== '') {
+      if (!['light', 'dark'].includes(String(a.defaultMode))) {
+        res.status(422).json({ error: 'defaultMode must be light or dark' });
+        return;
+      }
+      clean.defaultMode = a.defaultMode;
+    }
+    updates.appearance = clean;
+  }
   // CSAT configuration is a plan feature ('csat' toggle).
   if (Object.keys(updates).some((k) => k === 'csat' || k.startsWith('csat.'))) {
     const limits = await getPlanLimits(req.app.locals.pg as Pool, req.auth!.plan.tier, req.auth!.accountId);

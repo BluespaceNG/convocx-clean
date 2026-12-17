@@ -350,6 +350,55 @@ describe('widget mount (jsdom smoke)', () => {
     vi.unstubAllGlobals();
   });
 
+  it('shows a sound unlock prompt when autoplay is blocked, then replays the pending chime on click', async () => {
+    localStorage.setItem(`convocx-widget:${SITE_KEY}`, JSON.stringify({
+      conversationId: 'c-blocked', visitorToken: 'tok-blocked', visitor: { email: 'jane@example.com' },
+    }));
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/widget/config')) {
+        return { ok: true, status: 200, json: async () => ({ config: { enabled: true, name: 'Acme', greeting: 'Hi', primaryColor: '#1db954', chatBubble: '', siteKey: SITE_KEY, preChat: { enabled: true, fields: [{ key: 'email', label: 'Email', required: true }] } } }) } as Response;
+      }
+      if (url.includes('/widget/conversation')) {
+        return { ok: true, status: 200, json: async () => ({
+          status: 'open', options: { allowAttachments: false, allowScreenShare: false },
+          messages: [{ id: 'agent-blocked', direction: 'in', body: 'Are you there?', at: new Date().toISOString() }],
+        }) } as Response;
+      }
+      return { ok: false, status: 404, json: async () => ({}) } as Response;
+    }));
+    let gesture = false;
+    let audioStarts = 0;
+    class FakeOsc { frequency = { value: 0 }; connect() {} start() { audioStarts += 1; } stop() {} }
+    class FakeGain { gain = { setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} }; connect() {} }
+    class FakeBlockedAudioContext {
+      state: AudioContextState = 'suspended';
+      currentTime = 0;
+      destination = {};
+      createOscillator() { return new FakeOsc(); }
+      createGain() { return new FakeGain(); }
+      resume() {
+        if (gesture) this.state = 'running';
+        return Promise.resolve();
+      }
+    }
+    vi.stubGlobal('AudioContext', FakeBlockedAudioContext);
+    init({ siteKey: SITE_KEY, apiBase: '/api' });
+    await new Promise((r) => setTimeout(r, 80));
+    const shadow = document.getElementById('convocx-widget')?.shadowRoot;
+    const prompt = shadow?.querySelector('.ccx-sound-prompt') as HTMLButtonElement;
+    expect(prompt).not.toBeNull();
+    expect(prompt.classList.contains('ccx-hidden')).toBe(false);
+    expect(prompt.textContent).toContain('Enable reply sounds');
+    expect(audioStarts).toBe(0);
+    gesture = true;
+    prompt.click();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(audioStarts).toBeGreaterThan(0);
+    expect(prompt.classList.contains('ccx-hidden')).toBe(true);
+    vi.unstubAllGlobals();
+  });
+
   it('throws when siteKey is missing', () => {
     expect(() => init({} as never)).toThrow(/siteKey/);
   });
