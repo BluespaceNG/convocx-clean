@@ -5,6 +5,7 @@
 // Icons are inline stroke SVGs (24px, currentColor) matching the mockup.
 
 import type { ReactNode } from 'react';
+import { isAllPostBundleHost } from '../brand/hostMode';
 
 export type AgentRole = string | null | undefined;
 
@@ -19,6 +20,8 @@ export interface ShellNavItem {
   superAdminOnly?: boolean;
   /** External cross-app link (full navigation, never handled by the hash router). */
   external?: boolean;
+  /** Only shown on the AllPost bundle host (inbox.allpost.co). */
+  bundleOnly?: boolean;
 }
 
 export interface ShellNavSection {
@@ -119,7 +122,7 @@ export const NAV_SECTIONS: ShellNavSection[] = [
       // Bundle back-nav (Option A): cross-app link to AllPost. Absolute URL so
       // the hash router never intercepts it; visible to every role (agents too)
       // because every inbox user needs a way home. Never depends on AllPost files.
-      { name: 'allpost', label: 'AllPost', href: ALLPOST_URL, icon: NAV_ICONS.allpost, external: true },
+      { name: 'allpost', label: 'AllPost', href: ALLPOST_URL, icon: NAV_ICONS.allpost, external: true, bundleOnly: true },
     ],
   },
   {
@@ -155,16 +158,18 @@ export const NAV_SECTIONS: ShellNavSection[] = [
 export function visibleNavSections(role: AgentRole): ShellNavSection[] {
   const admin = isAdminRole(role);
   const superAdmin = isSuperAdminRole(role);
+  const bundleHost = isAllPostBundleHost();
+  const hostAllowed = (item: ShellNavItem) => !item.bundleOnly || bundleHost;
   if (isQaReviewerRole(role)) {
     const allowed = new Set(['phone', 'notifications', 'help', 'allpost']);
     return NAV_SECTIONS.map((section) => ({
       ...section,
-      items: section.items.filter((item) => allowed.has(item.name)),
+      items: section.items.filter((item) => allowed.has(item.name) && hostAllowed(item)),
     })).filter((section) => section.items.length > 0);
   }
   return NAV_SECTIONS.map((section) => ({
     ...section,
     items: section.items.filter((item) =>
-      (item.superAdminOnly ? superAdmin : true) && (!item.adminOnly || admin)),
+      hostAllowed(item) && (item.superAdminOnly ? superAdmin : true) && (!item.adminOnly || admin)),
   })).filter((section) => section.items.length > 0);
 }

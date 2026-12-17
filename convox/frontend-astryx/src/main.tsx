@@ -16,6 +16,7 @@ import { convocx, CONVOX_DEFAULT_THEME_MODE, registerConvocxTheme } from './them
 import { initErrorForwarder } from './telemetry/errorForwarder';
 import { AuthProvider } from './inbox/auth';
 import { App } from './App';
+import { applyHostBrandMeta } from './shell/usePageMeta';
 import '@astryxdesign/core/reset.css';
 import '@astryxdesign/core/astryx.css';
 // Brand tokens LAST: our overrides must win over the Astryx core cascade
@@ -25,6 +26,7 @@ import './theme/design-tokens.css';
 
 registerConvocxTheme();
 initErrorForwarder();
+applyHostBrandMeta();
 
 type ThemeMode = 'dark' | 'light';
 

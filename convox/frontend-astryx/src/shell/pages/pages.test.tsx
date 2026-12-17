@@ -22,6 +22,7 @@ import { AdminConsolePage } from './AdminConsolePage';
 import { IntegrationsPage } from './IntegrationsPage';
 import { ComposeConversationDialog } from './ComposeConversation';
 import { ContactsPage } from './ContactsPage';
+import { setHostModeForTests } from '../../brand/hostMode';
 
 let fetchMock: ReturnType<typeof vi.fn>;
 let patchedSettings: Record<string, unknown> | null = null;
@@ -86,11 +87,15 @@ function Harness({ children }: { children: React.ReactNode }) {
 
 describe('ChannelsPage (AllPost Social Accounts parity)', () => {
   beforeEach(() => {
+    setHostModeForTests(null);
     fetchMock = mockApi();
     patchedSettings = null;
     vi.stubGlobal('fetch', fetchMock);
   });
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    setHostModeForTests(null);
+  });
 
   it('renders the account grid with cards, badges and the connect toolbar', async () => {
     render(<Harness><ChannelsPage /></Harness>);
@@ -320,6 +325,7 @@ describe('ChannelsPage (AllPost Social Accounts parity)', () => {
   });
 
   it('borrow section surfaces AllPost accounts with one-click link', async () => {
+    setHostModeForTests('inbox.allpost.co');
     const withBorrow = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.startsWith('/api/channels/allpost-accounts')) {
@@ -344,6 +350,7 @@ describe('ChannelsPage (AllPost Social Accounts parity)', () => {
   });
 
   it('borrow section explains publishing-only accounts instead of hiding them', async () => {
+    setHostModeForTests('inbox.allpost.co');
     const withTik = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.startsWith('/api/channels/allpost-accounts')) {
@@ -363,6 +370,7 @@ describe('ChannelsPage (AllPost Social Accounts parity)', () => {
   });
 
   it('borrow section explains when SSO was never linked', async () => {
+    setHostModeForTests('inbox.allpost.co');
     const denied = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.startsWith('/api/channels/allpost-accounts')) {
@@ -374,6 +382,17 @@ describe('ChannelsPage (AllPost Social Accounts parity)', () => {
     render(<Harness><ChannelsPage /></Harness>);
     await waitFor(() => expect(screen.getByTestId('borrow-section')).toBeTruthy(), { timeout: 3000 });
     expect(screen.getByText(/Link AllPost SSO first/)).toBeTruthy();
+  });
+
+  it('hidden on standalone hosts: no AllPost borrow fetch or section', async () => {
+    const bare = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      return (fetchMock as ReturnType<typeof vi.fn>)(input, init);
+    });
+    vi.stubGlobal('fetch', bare);
+    render(<Harness><ChannelsPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('channels-grid')).toBeTruthy(), { timeout: 3000 });
+    expect(screen.queryByTestId('borrow-section')).toBeNull();
+    expect(bare.mock.calls.some(([u]) => String(u).includes('/api/channels/allpost-accounts'))).toBe(false);
   });
 
   it('update dialog shows Meta granted scopes when the channel has them', async () => {

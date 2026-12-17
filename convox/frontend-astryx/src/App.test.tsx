@@ -10,6 +10,7 @@ import { Theme } from '@astryxdesign/core';
 import { convocx, CONVOX_DEFAULT_THEME_MODE, registerConvocxTheme } from './theme/convocx';
 import { AuthProvider, useAuth } from './inbox/auth';
 import { App, type ThemeMode } from './App';
+import { setHostModeForTests } from './brand/hostMode';
 
 // Mock the fetch layer so the inbox renders deterministically in jsdom.
 function mockApi() {
@@ -94,12 +95,14 @@ describe('ConvoCX Astryx app (CON-845)', () => {
   beforeEach(() => {
     document.documentElement.setAttribute('data-theme', 'light');
     localStorage.clear();
+    setHostModeForTests(null);
     fetchMock = mockApi();
     vi.stubGlobal('fetch', fetchMock);
   });
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    setHostModeForTests(null);
   });
 
   it('defaults to light mode per PRD D8', () => {
@@ -125,7 +128,28 @@ describe('ConvoCX Astryx app (CON-845)', () => {
     expect(screen.getByRole('button', { name: 'Sign in' })).toBeTruthy();
   });
 
-  it('exposes SSO, forgot-password, save-login, and sign-up on the login gate', () => {
+  it('standalone ConvoCX login uses email/password only — no AllPost SSO button', () => {
+    render(
+      <Theme theme={convocx} mode="light">
+        <AuthProvider>
+          <App mode="light" onToggleMode={() => {}} />
+        </AuthProvider>
+      </Theme>,
+    );
+    expect(screen.queryByRole('button', { name: 'Continue with AllPost' })).toBeNull();
+    expect(screen.queryByText(/AllPost/i)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Continue with Google' })).toBeNull();
+    expect(screen.getByLabelText(/Save login/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Forgot password?' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Create an account' }));
+    expect(screen.getByLabelText(/Workspace \/ company name/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Create account' })).toBeTruthy();
+    expect(screen.getByText(/Create your ConvoCX workspace/i)).toBeTruthy();
+  });
+
+  it('shows Continue with AllPost on the inbox.allpost.co bundle host', () => {
+    setHostModeForTests('inbox.allpost.co');
     render(
       <Theme theme={convocx} mode="light">
         <AuthProvider>
@@ -134,16 +158,12 @@ describe('ConvoCX Astryx app (CON-845)', () => {
       </Theme>,
     );
     expect(screen.getByRole('button', { name: 'Continue with AllPost' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Continue with Google' })).toBeNull();
-    expect(screen.getByLabelText(/Save login/)).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Forgot password?' })).toBeTruthy();
-
     fireEvent.click(screen.getByRole('button', { name: 'Create an account' }));
-    expect(screen.getByLabelText(/Workspace \/ company name/)).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Create account' })).toBeTruthy();
+    expect(screen.getByText(/create an AllPost account/i)).toBeTruthy();
   });
 
-  it('silently resumes AllPost SSO only for previously linked browsers', async () => {
+  it('silently resumes AllPost SSO only for previously linked browsers on the bundle host', async () => {
+    setHostModeForTests('inbox.allpost.co');
     window.localStorage.setItem('convox_sso_allpost_linked', '1');
     render(
       <Theme theme={convocx} mode="light">
@@ -179,7 +199,25 @@ describe('ConvoCX Astryx app (CON-845)', () => {
       String(input).includes('/api/auth/sso/'),
     );
     expect(ssoCalls).toHaveLength(0);
-    expect(screen.getByRole('button', { name: 'Continue with AllPost' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Continue with AllPost' })).toBeNull();
+  });
+
+  it('never auto-starts AllPost SSO on standalone hosts even with a linked browser flag', async () => {
+    window.localStorage.setItem('convox_sso_allpost_linked', '1');
+    setHostModeForTests('app.convocx.com');
+    render(
+      <Theme theme={convocx} mode="light">
+        <AuthProvider>
+          <App mode="light" onToggleMode={() => {}} />
+        </AuthProvider>
+      </Theme>,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const ssoCalls = fetchMock.mock.calls.filter(([input]) =>
+      String(input).includes('/api/auth/sso/'),
+    );
+    expect(ssoCalls).toHaveLength(0);
+    expect(screen.getByRole('button', { name: 'Sign in' })).toBeTruthy();
   });
 
   it('shows a session-expired notice on the gate (no silent looping)', async () => {
@@ -194,7 +232,7 @@ describe('ConvoCX Astryx app (CON-845)', () => {
     // the gate explains instead of looping. Dispatch post-mount so the
     // provider is listening.
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Continue with AllPost' })).toBeTruthy(),
+      expect(screen.getByRole('button', { name: 'Sign in' })).toBeTruthy(),
     );
     window.dispatchEvent(new Event('convox:session-expired'));
     await waitFor(() =>
@@ -216,6 +254,12 @@ describe('ConvoCX Astryx app (CON-845)', () => {
     expect(screen.getByTestId('inbox-shortcuts')).toBeTruthy();
     expect(screen.getByTestId('inbox-contact')).toBeTruthy();
     expect(await screen.findByTestId('contact-name')).toBeTruthy();
+    // Mobile profile sheet has an explicit back control to the conversation.
+    expect(screen.getByTestId('inbox-side-back').textContent).toMatch(/Back to conversation/i);
+    fireEvent.click(screen.getByTestId('thread-profile-toggle'));
+    await waitFor(() => expect(screen.getByTestId('ccx-inbox').className).toContain('details-collapsed'));
+    fireEvent.click(screen.getByTestId('inbox-side-back'));
+    await waitFor(() => expect(screen.getByTestId('ccx-inbox').className).not.toContain('details-collapsed'));
     // Reply / Private note tabs (LibreDesk parity).
     expect(screen.getByTestId('composer-tab-reply')).toBeTruthy();
     expect(screen.getByTestId('composer-tab-note')).toBeTruthy();

@@ -3,9 +3,11 @@
 // every FR-12.5 app page carries a unique, meaningful title + description.
 
 import { useEffect } from 'react';
+import { brandName } from '../brand/hostMode';
 
-const BRAND = 'AllPost x ConvoCX';
-const DEFAULT_TITLE = 'AllPost x ConvoCX — Every customer message in one inbox';
+function defaultTitle(): string {
+  return `${brandName()} — Every customer message in one inbox`;
+}
 
 function upsertMeta(attr: 'name' | 'property', key: string, content: string): void {
   let el = document.head.querySelector<HTMLMetaElement>(`meta[${attr}="${key}"]`);
@@ -17,18 +19,32 @@ function upsertMeta(attr: 'name' | 'property', key: string, content: string): vo
   el.setAttribute('content', content);
 }
 
+/** Apply the host-appropriate site name to static index.html tags before
+ *  React mounts (standalone hosts keep ConvoCX; bundle host shows Co-brand). */
+export function applyHostBrandMeta(): void {
+  const brand = brandName();
+  document.title = defaultTitle();
+  upsertMeta('property', 'og:site_name', brand);
+  upsertMeta('property', 'og:title', brand);
+  upsertMeta('property', 'og:image:alt', `${brand} — unified inbox`);
+  upsertMeta('name', 'twitter:title', brand);
+  const apple = document.head.querySelector<HTMLMetaElement>('meta[name="apple-mobile-web-app-title"]');
+  if (apple) apple.setAttribute('content', brand);
+}
+
 /** Set document.title + description + Open Graph tags for a route. */
 export function usePageMeta(title: string, description?: string): void {
   useEffect(() => {
-    document.title = title ? `${title} — ${BRAND}` : DEFAULT_TITLE;
+    const brand = brandName();
+    document.title = title ? `${title} — ${brand}` : defaultTitle();
     if (description) {
       upsertMeta('name', 'description', description);
       upsertMeta('property', 'og:description', description);
       upsertMeta('name', 'twitter:description', description);
     }
     if (title) {
-      upsertMeta('property', 'og:title', `${title} — ${BRAND}`);
-      upsertMeta('name', 'twitter:title', `${title} — ${BRAND}`);
+      upsertMeta('property', 'og:title', `${title} — ${brand}`);
+      upsertMeta('name', 'twitter:title', `${title} — ${brand}`);
     }
   }, [title, description]);
 }

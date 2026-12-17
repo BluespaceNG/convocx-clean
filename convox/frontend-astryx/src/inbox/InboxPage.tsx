@@ -158,6 +158,15 @@ export function InboxPage({ mode }: InboxPageProps) {
     setDragging(null);
   };
 
+  // Mobile profile sheet: opening a conversation from the profile must close
+  // the overlay and land on that conversation's thread (and "Back to
+  // conversation" closes it on tablet/mobile where it is an overlay).
+  const handleGoConversation = useCallback((id: string) => {
+    inbox.selectConversation(id);
+    setDetailsCollapsed(false);
+  }, [inbox]);
+  const closeSidePanel = useCallback(() => setDetailsCollapsed(false), []);
+
   return (
     <>
       {/* B-3.2 fit-and-finish: surface realtime connectivity instead of
@@ -276,9 +285,21 @@ export function InboxPage({ mode }: InboxPageProps) {
         {/* Single side pane (Chatwoot ContactPanel parity): contact
             identity first, then conversation details — one scroll column. */}
         <div className="ccx-inbox__side" data-testid="inbox-side">
+          <div className="ccx-side__mobilebar">
+            <button
+              type="button"
+              className="ccx-side__back"
+              onClick={closeSidePanel}
+              data-testid="inbox-side-back"
+            >
+              <span aria-hidden="true">←</span>
+              <span>Back to conversation</span>
+            </button>
+          </div>
           <ContactPanel
             conversationId={selectedId}
-            onGoConversation={inbox.selectConversation}
+            onGoConversation={handleGoConversation}
+            onClose={closeSidePanel}
           />
           <ConversationDetails
             conversation={selectedConversation}

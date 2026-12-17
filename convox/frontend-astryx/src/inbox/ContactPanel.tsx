@@ -18,6 +18,8 @@ interface ContactPanelProps {
   conversationId: string | null;
   accountName?: string;
   onGoConversation: (id: string) => void;
+  /** Mobile/tablet sheet: close the profile overlay (back to conversation). */
+  onClose?: () => void;
   onContactResolved?: (contactId: string) => void;
 }
 
@@ -57,7 +59,7 @@ export function countryFlag(countryCode: string | null | undefined, location?: s
   return cc.split('').map((c) => String.fromCodePoint(127397 + c.charCodeAt(0))).join('');
 }
 
-export function ContactPanel({ conversationId, onGoConversation }: ContactPanelProps) {
+export function ContactPanel({ conversationId, onGoConversation, onClose }: ContactPanelProps) {
   const toast = useToast();
   const [detail, setDetail] = useState<ContactDetail | null>(null);
   const [loading, setLoading] = useState(false);
@@ -83,8 +85,9 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
   const [macroLabelId, setMacroLabelId] = useState('');
   const [macroLabels, setMacroLabels] = useState<Array<{ id: string; name: string }>>([]);
   const composerInputRef = useRef<HTMLTextAreaElement | null>(null);
-  // Conversations / Notes / Macros sections are collapsible, closed by default.
-  const [openSections, setOpenSections] = useState<Record<string, boolean>>({});
+  // Conversations are open by default so the customer's history (and the
+  // current conversation) is visible in the profile; notes/macros stay closed.
+  const [openSections, setOpenSections] = useState<Record<string, boolean>>({ history: true });
   const toggleSection = (key: string) => setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
 
   const load = useCallback(async () => {
@@ -309,9 +312,14 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
   };
 
   const focusComposer = () => {
-    composerInputRef.current = document.querySelector<HTMLTextAreaElement>('[data-testid="inbox-composer"] textarea');
-    composerInputRef.current?.focus();
-    composerInputRef.current?.scrollIntoView({ block: 'nearest' });
+    onClose?.();
+    const focus = () => {
+      composerInputRef.current = document.querySelector<HTMLTextAreaElement>('[data-testid="inbox-composer"] textarea');
+      composerInputRef.current?.focus();
+      composerInputRef.current?.scrollIntoView({ block: 'nearest' });
+    };
+    if (onClose) window.setTimeout(focus, 0);
+    else focus();
   };
 
   if (!conversationId) {
@@ -600,19 +608,29 @@ export function ContactPanel({ conversationId, onGoConversation }: ContactPanelP
           <div className="ccx-contact__section" data-testid="contact-history">
             <button type="button" className={`ccx-contact__section-toggle${openSections.history ? ' is-open' : ''}`} aria-expanded={!!openSections.history} onClick={() => toggleSection('history')} data-testid="contact-history-toggle"><h4>Conversations ({detail.conversations.length})</h4><span className="ccx-contact__section-chevron">▸</span></button>
             {openSections.history && (<>
-            {detail.conversations.length === 0 && <div className="ccx-contact__empty">No other conversations.</div>}
-            {detail.conversations.map((c) => (
-              <button
-                key={c.id}
-                type="button"
-                className="ccx-contact__convo"
-                onClick={() => onGoConversation(c.id)}
-                data-testid={`contact-convo-${c.id}`}
-              >
-                <span className="ccx-contact__convo-subject">{c.subject || c.channel_name || c.channel_platform || 'Conversation'}</span>
-                <span className="ccx-contact__convo-meta">{platformLabel(c.channel_platform)} · {c.status}</span>
-              </button>
-            ))}
+            {detail.conversations.length === 0 && <div className="ccx-contact__empty">No conversations yet.</div>}
+            {detail.conversations.map((c) => {
+              const current = c.id === conversationId;
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  className={`ccx-contact__convo${current ? ' is-current' : ''}`}
+                  onClick={() => onGoConversation(c.id)}
+                  aria-current={current ? 'true' : undefined}
+                  data-testid={`contact-convo-${c.id}`}
+                >
+                  <span className="ccx-contact__convo-subject">
+                    <span className="ccx-contact__convo-title">{c.subject || c.channel_name || c.channel_platform || 'Conversation'}</span>
+                    {current && <span className="ccx-contact__convo-current">Current</span>}
+                  </span>
+                  <span className="ccx-contact__convo-meta">
+                    {platformLabel(c.channel_platform)} · {c.status}
+                    {c.last_message_at ? ` · ${new Date(c.last_message_at).toLocaleDateString([], { month: 'short', day: 'numeric' })}` : ''}
+                  </span>
+                </button>
+              );
+            })}
             </>)}
           </div>
 

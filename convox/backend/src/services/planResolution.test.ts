@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest';
-import { mapMixpostPlanToTier, type MixpostPlanRow } from './planResolution';
+import { describe, it, expect, vi } from 'vitest';
+import { mapMixpostPlanToTier, resolveEffectiveTier, type MixpostPlanRow } from './planResolution';
 
 const plans: MixpostPlanRow[] = [
   { id: 6, name: 'Free Plan', monthlyAmount: 0 },
@@ -27,5 +27,21 @@ describe('mapMixpostPlanToTier', () => {
   it('unknown plan falls back to starter', () => {
     expect(mapMixpostPlanToTier(plans, { planId: 999, planName: 'Nope', free: false })).toBe('starter');
     expect(mapMixpostPlanToTier(plans, { planId: null, planName: null, free: false })).toBe('starter');
+  });
+});
+
+describe('resolveEffectiveTier standalone host', () => {
+  it('returns the local tier without querying Mixpost when bundle=false', async () => {
+    const query = vi.fn(async () => ({ rows: [] }));
+    const tier = await resolveEffectiveTier({ query }, 'acct-standalone', 'growth', { bundle: false });
+    expect(tier).toBe('growth');
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  it('still honors a local unlimited comp without querying Mixpost', async () => {
+    const query = vi.fn(async () => ({ rows: [] }));
+    const tier = await resolveEffectiveTier({ query }, 'acct-comp', 'unlimited', { bundle: true });
+    expect(tier).toBe('unlimited');
+    expect(query).not.toHaveBeenCalled();
   });
 });
