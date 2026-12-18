@@ -117,10 +117,10 @@ export function bookingManageUrl(bookingToken: string, meeting: InviteMeeting): 
   return `${base}/#/book/${encodeURIComponent(bookingToken)}?meeting=${encodeURIComponent(meeting.id)}&manage=${encodeURIComponent(meeting.manage_token ?? '')}`;
 }
 
-async function resolveMailbox(pg: Db, accountId: string, workspaceId: string | null): Promise<EmailChannelRow | null> {
+export async function resolveMailbox(pg: Db, accountId: string, workspaceId: string | null): Promise<EmailChannelRow | null> {
   try {
     const { rows } = await pg.query<EmailChannelRow>(
-      `SELECT id, name, credentials, account_id, workspace_id, created_by, platform_metadata
+      `SELECT id, name, credentials, account_id, workspace_id, NULL::uuid AS created_by, platform_metadata
        FROM channels
        WHERE account_id = $1 AND workspace_id IS NOT DISTINCT FROM $2::uuid
          AND platform = 'email' AND is_active = TRUE
