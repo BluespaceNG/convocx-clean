@@ -180,7 +180,7 @@ export async function pollImapChannel(
 /** Send an outbound email through the channel's SMTP server. */
 export async function sendImapEmail(
   channel: EmailChannelRow,
-  opts: { to: string; subject: string; body: string; inReplyTo?: string; references?: string; cc?: string[]; bcc?: string[] },
+  opts: { to: string; subject: string; body: string; inReplyTo?: string; references?: string; cc?: string[]; bcc?: string[]; listUnsubscribe?: string },
 ): Promise<{ messageId: string }> {
   const creds = parseImapCredentials(channel);
   const port = Number(creds.smtpPort ?? 587);
@@ -200,6 +200,7 @@ export async function sendImapEmail(
     text: opts.body,
     inReplyTo: opts.inReplyTo,
     references: opts.references,
+    headers: opts.listUnsubscribe ? { 'List-Unsubscribe': opts.listUnsubscribe } : undefined,
   });
   return { messageId: info.messageId ?? '' };
 }

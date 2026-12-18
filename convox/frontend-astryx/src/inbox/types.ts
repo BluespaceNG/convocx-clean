@@ -358,6 +358,84 @@ export interface OutreachOverview {
   generated_at: string;
 }
 
+export interface GrowthPlaybook {
+  idealCustomer: string;
+  offer: string;
+  proofPoints: string;
+  tone: string;
+  cta: string;
+  bannedClaims: string;
+  language: string;
+  aiMode: 'ai' | 'templates';
+  dailySendLimit: number;
+}
+
+export interface OutreachSuppression {
+  id: string;
+  email?: string | null;
+  domain?: string | null;
+  reason: string;
+  note?: string | null;
+  source: string;
+  created_at: string;
+}
+
+export interface OutreachInsights {
+  pipeline: {
+    total_leads: number;
+    qualified: number;
+    approved: number;
+    contacted: number;
+    replied: number;
+    hot: number;
+    unsubscribed: number;
+    rejected: number;
+    reply_rate: number;
+    hot_rate: number;
+    unsubscribe_rate: number;
+  };
+  drafts: {
+    total: number;
+    sent: number;
+    approved: number;
+    edited: number;
+    total_edits: number;
+    edit_rate: number;
+  };
+  steps: Array<{
+    step: number;
+    leads_contacted: number;
+    replied: number;
+    hot: number;
+    unsubscribed: number;
+  }>;
+  recent_replies: Array<{
+    id: string;
+    company_name: string;
+    contact_name?: string | null;
+    is_hot: boolean;
+    last_reply_at?: string | null;
+    first_subject?: string | null;
+  }>;
+  ai: {
+    calls: number;
+    token_calls: number;
+    fallback_calls: number;
+    error_calls: number;
+    prompt_tokens: number;
+    completion_tokens: number;
+    total_tokens: number;
+    credits_used: number;
+    credits_limit: number | null;
+  };
+  safety: {
+    suppressed: number;
+    sent_last_24h: number;
+    daily_send_limit: number;
+  };
+  generated_at: string;
+}
+
 export interface OutreachImportRow {
   company?: string;
   companyName?: string;

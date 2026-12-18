@@ -84,6 +84,7 @@ export interface GmailSendOptions {
   from: string;
   cc?: string[];
   bcc?: string[];
+  listUnsubscribe?: string;
 }
 
 export function isGmailConfigured(): boolean {
@@ -312,6 +313,7 @@ export function buildRawMessage(opts: GmailSendOptions): string {
   if (opts.bcc?.length) headers.push(`Bcc: ${opts.bcc.join(', ')}`);
   if (opts.inReplyTo) headers.push(`In-Reply-To: ${opts.inReplyTo}`);
   if (opts.references) headers.push(`References: ${opts.references}`);
+  if (opts.listUnsubscribe) headers.push(`List-Unsubscribe: ${opts.listUnsubscribe}`);
   const date = new Date().toUTCString();
   headers.push(`Date: ${date}`);
 

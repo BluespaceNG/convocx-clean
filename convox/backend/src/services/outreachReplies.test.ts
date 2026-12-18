@@ -32,6 +32,7 @@ describe('recordOutreachReply', () => {
     const activity = calls.find((c) => c.sql.includes('INSERT INTO outreach_activities'));
     expect(activity?.params[4]).toBe('reply.received');
     expect(String(activity?.params[5])).toContain('Hot reply');
+    expect(calls.some((c) => c.sql.includes('INSERT INTO outreach_suppressions'))).toBe(false);
   });
 
   it('treats an opt-out / not interested reply as unsubscribed, not hot', async () => {
@@ -46,6 +47,9 @@ describe('recordOutreachReply', () => {
     expect(res).toEqual({ leadId: 'lead-2', status: 'unsubscribed', isHot: false });
     const activity = calls.find((c) => c.sql.includes('INSERT INTO outreach_activities'));
     expect(activity?.params[4]).toBe('reply.unsubscribed');
+    const suppression = calls.find((c) => c.sql.includes('INSERT INTO outreach_suppressions'));
+    expect(suppression).toBeTruthy();
+    expect(suppression?.params).toEqual(expect.arrayContaining(['acct-1', null, 'x@example.com', 'example.com', 'reply_unsubscribed', 'inbound_reply']));
   });
 
   it('ignores inbound messages with no matching sent outreach lead', async () => {

@@ -21,11 +21,14 @@ import { api } from '../../inbox/api';
 import { useAuth } from '../../inbox/auth';
 import { parseOutreachInput, OUTREACH_CSV_TEMPLATE } from '../../inbox/csv';
 import type {
+  GrowthPlaybook,
   OutreachActivity,
   OutreachCampaign,
   OutreachDraft,
+  OutreachInsights,
   OutreachLead,
   OutreachOverview,
+  OutreachSuppression,
 } from '../../inbox/types';
 import { PageHeader } from '../ui';
 import './pages.css';
@@ -91,6 +94,10 @@ function timeAgo(iso?: string | null): string {
   return new Date(t).toLocaleDateString([], { month: 'short', day: 'numeric' });
 }
 
+function pct(value?: number | null): string {
+  return `${Math.round((value ?? 0) * 100)}%`;
+}
+
 function StatusPill({ status, hot }: { status: string; hot?: boolean }) {
   return (
     <span className="ccx-growth__pills">
@@ -107,7 +114,7 @@ export interface GrowthPageProps {
   onToggleMode?: () => void;
 }
 
-type GrowthTab = 'home' | 'leads' | 'campaigns';
+type GrowthTab = 'home' | 'leads' | 'campaigns' | 'playbook' | 'insights';
 
 const LEAD_FILTERS: Array<{ value: string; label: string }> = [
   { value: 'all', label: 'All' },
@@ -148,6 +155,22 @@ export function GrowthPage(_props: GrowthPageProps) {
   const [importing, setImporting] = useState(false);
   const importFileRef = useRef<HTMLInputElement | null>(null);
 
+  // Phase 2: playbook (agent skills), suppression list, insights.
+  const [playbook, setPlaybook] = useState<GrowthPlaybook | null>(null);
+  const [playbookLoading, setPlaybookLoading] = useState(false);
+  const [playbookError, setPlaybookError] = useState<string | null>(null);
+  const [savingPlaybook, setSavingPlaybook] = useState(false);
+  const [suppressions, setSuppressions] = useState<OutreachSuppression[]>([]);
+  const [suppressionsLoading, setSuppressionsLoading] = useState(false);
+  const [suppEmail, setSuppEmail] = useState('');
+  const [suppDomain, setSuppDomain] = useState('');
+  const [suppReason, setSuppReason] = useState('requested');
+  const [suppNote, setSuppNote] = useState('');
+  const [addingSuppression, setAddingSuppression] = useState(false);
+  const [insights, setInsights] = useState<OutreachInsights | null>(null);
+  const [insightsLoading, setInsightsLoading] = useState(false);
+  const [insightsError, setInsightsError] = useState<string | null>(null);
+
   const loadOverview = useCallback(async () => {
     const data = await api.getOutreachOverview();
     setOverview(data);
@@ -186,6 +209,43 @@ export function GrowthPage(_props: GrowthPageProps) {
     return () => { cancelled = true; window.clearTimeout(timer); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab, statusFilter, campaignFilter, search, refreshTick]);
+
+  // Load the workspace playbook + suppression list when the tab opens.
+  useEffect(() => {
+    if (tab !== 'playbook') return;
+    let cancelled = false;
+    setPlaybookLoading(true);
+    setSuppressionsLoading(true);
+    setPlaybookError(null);
+    Promise.all([api.getGrowthPlaybook(), api.listOutreachSuppressions()])
+      .then(([p, s]) => {
+        if (cancelled) return;
+        setPlaybook(p.playbook);
+        setSuppressions(s.suppressions ?? []);
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setPlaybookError(err instanceof Error ? err.message : 'Failed to load Growth playbook');
+      })
+      .finally(() => {
+        if (cancelled) return;
+        setPlaybookLoading(false);
+        setSuppressionsLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [tab]);
+
+  // Load learning / AI usage / safety insights when Results opens.
+  useEffect(() => {
+    if (tab !== 'insights') return;
+    let cancelled = false;
+    setInsightsLoading(true);
+    setInsightsError(null);
+    api.getOutreachInsights()
+      .then((data) => { if (!cancelled) setInsights(data); })
+      .catch((err: unknown) => { if (!cancelled) setInsightsError(err instanceof Error ? err.message : 'Failed to load Growth insights'); })
+      .finally(() => { if (!cancelled) setInsightsLoading(false); });
+    return () => { cancelled = true; };
+  }, [tab, refreshTick]);
 
   const refreshAfterAction = useCallback(async (leadId?: string | null) => {
     await loadOverview().catch(() => undefined);
@@ -465,6 +525,55 @@ export function GrowthPage(_props: GrowthPageProps) {
     } catch { toast({ body: 'Could not create template', type: 'error' }); }
   };
 
+  const savePlaybook = async () => {
+    if (!playbook) return;
+    setSavingPlaybook(true);
+    try {
+      const res = await api.saveGrowthPlaybook({ ...playbook });
+      setPlaybook(res.playbook);
+      toast({ body: 'Playbook saved — future research and drafts will follow it' });
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not save playbook', type: 'error' });
+    } finally {
+      setSavingPlaybook(false);
+    }
+  };
+
+  const addSuppression = async () => {
+    if (!suppEmail.trim() && !suppDomain.trim()) {
+      toast({ body: 'Enter an email or domain to add to the do-not-contact list', type: 'error' });
+      return;
+    }
+    setAddingSuppression(true);
+    try {
+      const res = await api.addOutreachSuppression({
+        email: suppEmail.trim() || undefined,
+        domain: suppDomain.trim() || undefined,
+        reason: suppReason,
+        note: suppNote.trim() || undefined,
+      });
+      setSuppressions((prev) => [res.suppression, ...prev.filter((s) => s.id !== res.suppression.id)]);
+      setSuppEmail('');
+      setSuppDomain('');
+      setSuppNote('');
+      toast({ body: 'Added to the do-not-contact list' });
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not add suppression', type: 'error' });
+    } finally {
+      setAddingSuppression(false);
+    }
+  };
+
+  const removeSuppression = async (id: string) => {
+    try {
+      await api.deleteOutreachSuppression(id);
+      setSuppressions((prev) => prev.filter((s) => s.id !== id));
+      toast({ body: 'Removed from the do-not-contact list' });
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not remove suppression', type: 'error' });
+    }
+  };
+
   const visibleQualifiedCount = leads.filter((l) => l.status === 'qualified').length;
 
   return (
@@ -488,6 +597,12 @@ export function GrowthPage(_props: GrowthPageProps) {
         </button>
         <button type="button" role="tab" aria-selected={tab === 'campaigns'} className={`ccx-growth__tab${tab === 'campaigns' ? ' is-active' : ''}`} onClick={() => setTab('campaigns')} data-testid="growth-tab-campaigns">
           Campaigns {metrics ? <span className="ccx-growth__tab-count">{campaigns.length}</span> : null}
+        </button>
+        <button type="button" role="tab" aria-selected={tab === 'playbook'} className={`ccx-growth__tab${tab === 'playbook' ? ' is-active' : ''}`} onClick={() => setTab('playbook')} data-testid="growth-tab-playbook">
+          Playbook
+        </button>
+        <button type="button" role="tab" aria-selected={tab === 'insights'} className={`ccx-growth__tab${tab === 'insights' ? ' is-active' : ''}`} onClick={() => setTab('insights')} data-testid="growth-tab-insights">
+          Insights
         </button>
       </div>
 
@@ -865,6 +980,274 @@ export function GrowthPage(_props: GrowthPageProps) {
                   ))}
                 </div>
               )}
+            </div>
+          )}
+
+          {tab === 'playbook' && (
+            <div className="ccx-growth__playbook" data-testid="growth-playbook">
+              {playbookLoading && !playbook ? (
+                <div className="ccx-growth__state" data-testid="growth-playbook-loading">Loading playbook…</div>
+              ) : playbookError && !playbook ? (
+                <div className="ccx-growth__state ccx-growth__state--error" data-testid="growth-playbook-error">{playbookError}</div>
+              ) : playbook ? (
+                <>
+                  <div className="ccx-growth__playbook-grid">
+                    <section className="ccx-growth__card" data-testid="growth-playbook-card">
+                      <div className="ccx-growth__card-head">
+                        <div>
+                          <h3 className="ccx-growth__card-title">Agent playbook (skills)</h3>
+                          <p className="ccx-growth__card-desc">Your business context guides research, qualification and every draft. It is structured and bounded so prompts stay consistent and token use stays predictable.</p>
+                        </div>
+                        <Button
+                          label={savingPlaybook ? 'Saving…' : 'Save playbook'}
+                          variant="primary"
+                          size="sm"
+                          isDisabled={savingPlaybook}
+                          onClick={() => void savePlaybook()}
+                          data-testid="growth-playbook-save"
+                        />
+                      </div>
+                      <div className="ccx-growth__form-grid">
+                        <TextArea
+                          label="Ideal customer (ICP)"
+                          value={playbook.idealCustomer}
+                          onChange={(v) => setPlaybook((p) => (p ? { ...p, idealCustomer: v } : p))}
+                          rows={2}
+                          placeholder="e.g. Multi-location dental clinics with 2+ front-desk staff"
+                          data-testid="growth-playbook-ideal"
+                        />
+                        <TextArea
+                          label="What you offer"
+                          value={playbook.offer}
+                          onChange={(v) => setPlaybook((p) => (p ? { ...p, offer: v } : p))}
+                          rows={2}
+                          placeholder="e.g. An AI front desk that answers every call and books appointments"
+                          data-testid="growth-playbook-offer"
+                        />
+                        <TextArea
+                          label="Proof points (one per line — real facts only)"
+                          value={playbook.proofPoints}
+                          onChange={(v) => setPlaybook((p) => (p ? { ...p, proofPoints: v } : p))}
+                          rows={3}
+                          placeholder={'Replies in under 30 seconds\nWorks with existing phone lines'}
+                          data-testid="growth-playbook-proof"
+                        />
+                      </div>
+                      <div className="ccx-growth__form-grid ccx-growth__form-grid--2">
+                        <TextInput autoComplete="off" label="Tone / style" value={playbook.tone} onChange={(v) => setPlaybook((p) => (p ? { ...p, tone: v } : p))} placeholder="Warm, concise, no hype" data-testid="growth-playbook-tone" />
+                        <TextInput autoComplete="off" label="Preferred call to action" value={playbook.cta} onChange={(v) => setPlaybook((p) => (p ? { ...p, cta: v } : p))} placeholder="Reply “demo” for a 10-minute walkthrough" data-testid="growth-playbook-cta" />
+                        <TextArea
+                          label="Claims / phrases to avoid (one per line or comma separated)"
+                          value={playbook.bannedClaims}
+                          onChange={(v) => setPlaybook((p) => (p ? { ...p, bannedClaims: v } : p))}
+                          rows={2}
+                          placeholder="guaranteed results, cheapest in the world"
+                          data-testid="growth-playbook-banned"
+                        />
+                        <div className="ccx-growth__form-field">
+                          <label className="ccx-templates__field-label" htmlFor="growth-playbook-language">Language</label>
+                          <input
+                            id="growth-playbook-language"
+                            className="ccx-growth__text-input"
+                            value={playbook.language}
+                            onChange={(e) => setPlaybook((p) => (p ? { ...p, language: e.target.value } : p))}
+                            data-testid="growth-playbook-language"
+                          />
+                        </div>
+                        <label className="ccx-templates__field">
+                          <span className="ccx-templates__field-label">AI mode</span>
+                          <select
+                            className="ccx-growth__select ccx-growth__select--full"
+                            value={playbook.aiMode}
+                            onChange={(e) => setPlaybook((p) => (p ? { ...p, aiMode: e.target.value === 'templates' ? 'templates' : 'ai' } : p))}
+                            data-testid="growth-playbook-ai-mode"
+                          >
+                            <option value="ai">AI drafts + template fallback</option>
+                            <option value="templates">Templates only (0 AI credits/tokens)</option>
+                          </select>
+                        </label>
+                        <div className="ccx-growth__form-field">
+                          <label className="ccx-templates__field-label" htmlFor="growth-playbook-cap">Daily send cap (rolling 24h)</label>
+                          <input
+                            id="growth-playbook-cap"
+                            type="number"
+                            min={1}
+                            max={200}
+                            className="ccx-growth__text-input"
+                            value={playbook.dailySendLimit}
+                            onChange={(e) => setPlaybook((p) => (p ? { ...p, dailySendLimit: Number(e.target.value) || 1 } : p))}
+                            data-testid="growth-playbook-cap"
+                          />
+                        </div>
+                      </div>
+                    </section>
+
+                    <section className="ccx-growth__card" data-testid="growth-suppressions-card">
+                      <div className="ccx-growth__card-head">
+                        <div>
+                          <h3 className="ccx-growth__card-title">Do-not-contact list</h3>
+                          <p className="ccx-growth__card-desc">Suppressed emails/domains are skipped on import and blocked at send. Opt-out replies and manual unsubscribes are added automatically.</p>
+                        </div>
+                        <span className="ccx-growth__pill ccx-growth__pill--muted">{suppressions.length} suppressed</span>
+                      </div>
+                      <div className="ccx-growth__suppression-form">
+                        <TextInput autoComplete="off" label="Email" value={suppEmail} onChange={setSuppEmail} placeholder="person@company.com" data-testid="growth-suppression-email" />
+                        <TextInput autoComplete="off" label="or whole domain" value={suppDomain} onChange={setSuppDomain} placeholder="company.com" data-testid="growth-suppression-domain" />
+                        <label className="ccx-templates__field">
+                          <span className="ccx-templates__field-label">Reason</span>
+                          <select className="ccx-growth__select ccx-growth__select--full" value={suppReason} onChange={(e) => setSuppReason(e.target.value)} data-testid="growth-suppression-reason">
+                            <option value="requested">Requested</option>
+                            <option value="reply_unsubscribed">Unsubscribed reply</option>
+                            <option value="complaint">Complaint</option>
+                            <option value="legal">Legal / compliance</option>
+                            <option value="manual">Other</option>
+                          </select>
+                        </label>
+                        <TextInput autoComplete="off" label="Note (optional)" value={suppNote} onChange={setSuppNote} data-testid="growth-suppression-note" />
+                        <Button
+                          label={addingSuppression ? 'Adding…' : 'Suppress contact'}
+                          variant="primary"
+                          size="sm"
+                          isDisabled={addingSuppression}
+                          onClick={() => void addSuppression()}
+                          data-testid="growth-suppression-add"
+                        />
+                      </div>
+                      {suppressionsLoading ? (
+                        <div className="ccx-growth__empty">Loading suppression list…</div>
+                      ) : suppressions.length === 0 ? (
+                        <div className="ccx-growth__empty" data-testid="growth-suppressions-empty">No suppressed contacts yet. Opt-out replies will appear here automatically.</div>
+                      ) : (
+                        <ul className="ccx-growth__suppression-list" data-testid="growth-suppression-list">
+                          {suppressions.map((s) => (
+                            <li key={s.id} className="ccx-growth__suppression-row" data-testid={`growth-suppression-${s.id}`}>
+                              <div>
+                                <strong>{s.email || s.domain}</strong>
+                                <span className="ccx-growth__muted">{s.email && s.domain ? `${s.domain} · ` : ''}{s.reason.replace(/_/g, ' ')} · {timeAgo(s.created_at)}</span>
+                              </div>
+                              <Button label="Remove" variant="ghost" size="sm" onClick={() => void removeSuppression(s.id)} data-testid={`growth-suppression-remove-${s.id}`} />
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </section>
+                  </div>
+
+                  <section className="ccx-growth__card ccx-growth__guide" data-testid="growth-guide-card">
+                    <h3 className="ccx-growth__card-title">How the agent works</h3>
+                    <ol className="ccx-growth__guide-list">
+                      <li><strong>Research is local, AI is bounded:</strong> the agent fetches your prospect’s public homepage and one relevant internal page itself (0 tokens), extracts a small text excerpt, then makes at most one small AI call per lead for qualification + 3 drafts. AI mode uses 1 credit per lead; templates mode uses 0 credits/tokens.</li>
+                      <li><strong>Skills come from your playbook:</strong> the ICP, offer, proof, tone, CTA, banned claims and language above are injected into every draft and template fallback, so the agent improves by better context instead of huge prompts.</li>
+                      <li><strong>Learning stays transparent:</strong> human edits, approvals and replies are recorded. Positive-reply drafts become compact style examples for future prompts, while the Insights tab shows reply rates, edits, token usage and credits.</li>
+                      <li><strong>Human approval + your mailbox:</strong> nothing sends until you approve. Emails always go through the mailbox you connected in Channels (Gmail or IMAP/SMTP) — never a ConvoCX address — and replies land in the regular Inbox for a human to answer.</li>
+                      <li><strong>Trust guardrails:</strong> every send checks the do-not-contact list, requires an opt-out footer + List-Unsubscribe header, blocks banned/scam phrases, respects the daily cap and requires an admin (or granted <code>growth.manage</code>) role.</li>
+                    </ol>
+                  </section>
+                </>
+              ) : null}
+            </div>
+          )}
+
+          {tab === 'insights' && (
+            <div className="ccx-growth__insights" data-testid="growth-insights">
+              {insightsLoading && !insights ? (
+                <div className="ccx-growth__state" data-testid="growth-insights-loading">Loading insights…</div>
+              ) : insightsError && !insights ? (
+                <div className="ccx-growth__state ccx-growth__state--error" data-testid="growth-insights-error">{insightsError}</div>
+              ) : insights ? (
+                <>
+                  <div className="ccx-growth__insight-grid">
+                    <section className="ccx-growth__card" data-testid="growth-insight-pipeline">
+                      <div className="ccx-growth__card-head"><h3 className="ccx-growth__card-title">Pipeline & outcomes</h3></div>
+                      <div className="ccx-growth__insight-stats">
+                        <span><em>Leads</em><strong>{insights.pipeline.total_leads}</strong></span>
+                        <span><em>Qualified</em><strong>{insights.pipeline.qualified}</strong></span>
+                        <span><em>Contacted</em><strong>{insights.pipeline.contacted}</strong></span>
+                        <span><em>Replied</em><strong>{insights.pipeline.replied}</strong></span>
+                        <span><em>Reply rate</em><strong>{pct(insights.pipeline.reply_rate)}</strong></span>
+                        <span><em>Hot rate</em><strong>{pct(insights.pipeline.hot_rate)}</strong></span>
+                        <span><em>Unsubscribed</em><strong>{insights.pipeline.unsubscribed}</strong></span>
+                        <span><em>Unsub rate</em><strong>{pct(insights.pipeline.unsubscribe_rate)}</strong></span>
+                      </div>
+                    </section>
+
+                    <section className="ccx-growth__card" data-testid="growth-insight-ai">
+                      <div className="ccx-growth__card-head"><h3 className="ccx-growth__card-title">AI usage & cost</h3></div>
+                      <div className="ccx-growth__insight-stats">
+                        <span><em>Total tokens</em><strong>{insights.ai.total_tokens.toLocaleString()}</strong></span>
+                        <span><em>Prompt / completion</em><strong>{insights.ai.prompt_tokens.toLocaleString()} / {insights.ai.completion_tokens.toLocaleString()}</strong></span>
+                        <span><em>AI calls</em><strong>{insights.ai.calls}</strong></span>
+                        <span><em>Token calls</em><strong>{insights.ai.token_calls}</strong></span>
+                        <span><em>Template / fallback</em><strong>{insights.ai.fallback_calls}</strong></span>
+                        <span><em>AI credits this month</em><strong>{insights.ai.credits_used}{insights.ai.credits_limit != null ? ` / ${insights.ai.credits_limit}` : ' (unlimited)'}</strong></span>
+                      </div>
+                      <p className="ccx-growth__muted">
+                        Website fetching costs 0 tokens. Each AI lead sends a condensed page excerpt + playbook + up to 2 short winning examples, capped at ~1,400 output tokens. When credits/keys are unavailable or you choose Templates only, drafts fall back to local templates with 0 tokens.
+                      </p>
+                    </section>
+
+                    <section className="ccx-growth__card" data-testid="growth-insight-learning">
+                      <div className="ccx-growth__card-head"><h3 className="ccx-growth__card-title">How the agent learns</h3></div>
+                      <p className="ccx-growth__muted">
+                        {insights.drafts.edited} of {insights.drafts.total} drafts were edited by your team ({pct(insights.drafts.edit_rate)}), with {insights.drafts.total_edits} human edits recorded.
+                        Research summaries, playbook rules and positive-reply examples are combined for future drafts — no model training, no hidden learning.
+                      </p>
+                      {insights.recent_replies.length === 0 ? (
+                        <div className="ccx-growth__empty">No replies yet. Replies and edits will start shaping future drafts automatically.</div>
+                      ) : (
+                        <ul className="ccx-growth__reply-examples" data-testid="growth-insight-replies">
+                          {insights.recent_replies.map((r) => (
+                            <li key={r.id}>
+                              <strong>{r.company_name}</strong>{r.is_hot ? ' · Hot' : ''}
+                              <span className="ccx-growth__muted">{r.first_subject ? ` “${r.first_subject}”` : ''}{r.last_reply_at ? ` · ${timeAgo(r.last_reply_at)}` : ''}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </section>
+
+                    <section className="ccx-growth__card" data-testid="growth-insight-safety">
+                      <div className="ccx-growth__card-head"><h3 className="ccx-growth__card-title">Safety & deliverability</h3></div>
+                      <div className="ccx-growth__insight-stats">
+                        <span><em>Suppressed contacts</em><strong>{insights.safety.suppressed}</strong></span>
+                        <span><em>Sent last 24h</em><strong>{insights.safety.sent_last_24h}</strong></span>
+                        <span><em>Daily cap</em><strong>{insights.safety.daily_send_limit}</strong></span>
+                        <span><em>Drafts sent</em><strong>{insights.drafts.sent}</strong></span>
+                      </div>
+                      <p className="ccx-growth__muted">
+                        Every send requires human approval and an admin/granted role, is sent solely from your connected mailbox, passes banned/scam phrase checks, carries an opt-out footer + List-Unsubscribe header, and stops immediately on unsubscribe or reply.
+                      </p>
+                    </section>
+                  </div>
+
+                  <section className="ccx-growth__card" data-testid="growth-insight-steps">
+                    <div className="ccx-growth__card-head">
+                      <div>
+                        <h3 className="ccx-growth__card-title">Performance by first-touch step</h3>
+                        <p className="ccx-growth__card-desc">Which sequence step produced the first contact for replied leads.</p>
+                      </div>
+                    </div>
+                    {insights.steps.length === 0 ? (
+                      <div className="ccx-growth__empty">No sent outreach yet.</div>
+                    ) : (
+                      <div className="ccx-growth__insight-table">
+                        <div className="ccx-growth__insight-table-row ccx-growth__insight-table-row--head">
+                          <span>Step</span><span>Contacted</span><span>Replied</span><span>Hot</span><span>Unsubscribed</span>
+                        </div>
+                        {insights.steps.map((s) => (
+                          <div className="ccx-growth__insight-table-row" key={s.step} data-testid={`growth-insight-step-${s.step}`}>
+                            <span>{s.step === 1 ? 'Email 1' : s.step === 2 ? 'Follow-up 1' : `Step ${s.step}`}</span>
+                            <span>{s.leads_contacted}</span>
+                            <span>{s.replied}</span>
+                            <span>{s.hot}</span>
+                            <span>{s.unsubscribed}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                </>
+              ) : null}
             </div>
           )}
         </>

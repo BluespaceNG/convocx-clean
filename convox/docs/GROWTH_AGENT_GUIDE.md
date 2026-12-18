@@ -1,0 +1,84 @@
+# Growth Agent — plain-language guide
+
+This guide explains what exists today, what it costs, how it learns, where emails come from, how abuse is blocked, and why this is different from just typing a prompt into a regular AI chat.
+
+## 1. Where the phases stand
+
+| Phase | Status | What it covers |
+|---|---|---|
+| **Phase 1** | **Shipped** | Import leads (CSV/domains), safe public website research, AI or template qualification + 3-email drafts, approval-first review, send via connected mailbox, reply detection → Inbox hand-off, Growth Home/Leads/Campaigns UI. |
+| **Phase 2** | **Shipped in this cycle** | Workspace Playbook (agent skills), edit/reply learning loop + Insights tab, do-not-contact suppression list, opt-out footer + `List-Unsubscribe`, banned/scam phrase lint, daily send cap, plan gating (`campaigns`) + `growth.manage` permission, token/credit transparency. |
+| **Phase 3** | **Not built yet** | Scheduled follow-up timing/windows, multi-mailbox rotation + warm-up, sequence A/B testing, discovery sources, deeper deliverability analytics. |
+
+The product is **not finished** yet; Phase 3 above is the remaining Growth work. Existing Inbox, Contacts/CRM, channels, billing and mobile work remain intact.
+
+## 2. Ten-minute walkthrough
+
+1. **Connect your mailbox** in Channels (Gmail OAuth or IMAP/SMTP). This is the only address Growth uses to send.
+2. Open **Growth → Playbook** and fill your real business context: ideal customer, offer, proof points, tone, CTA, claims to avoid, language, AI mode and daily cap. Save.
+3. Click **Import leads**; paste domains/websites (one per line) or upload a CSV. Suppressed and duplicate contacts are skipped.
+4. The agent researches each public website locally and drafts qualification reasons + 3 emails. In AI mode this uses 1 credit per lead; in Templates mode it uses 0 credits.
+5. Review in **Leads**: read why the lead was picked, edit contact details or any draft, then **Approve**. Nothing sends automatically.
+6. Pick the connected mailbox and **Send Email 1**. Follow-ups 1 and 2 stay ready for later sends.
+7. When the prospect replies, the email lands in the normal **Inbox**. The lead turns **Replied/Hot**, remaining drafts are skipped, and the Growth Home shows an **Answer in Inbox** link. Opt-out replies mark the lead **Unsubscribed** and add them to the do-not-contact list automatically.
+8. **Insights** shows reply/hot/unsubscribe rates, human edits, step performance, token/credit usage, suppression count and today's send volume.
+
+## 3. Tokens and cost — designed to stay small
+
+- **Website research is local → 0 tokens.** ConvoCX fetches the public homepage + one relevant internal page itself, strips scripts/boilerplate and keeps a short excerpt and headings.
+- **One bounded AI call per lead.** The condensed research + lead fields + compact playbook + at most two short winning examples go to the model. The response (score, reasons, summary, 3 drafts) is capped at about 1,400 output tokens. It is one call per lead, not a long chat.
+- **Explicit budget controls.** Each AI lead consumes 1 AI credit from your plan (only when `ai_assist` is enabled, AI mode is on and an OpenAI key exists). If credits/key are unavailable, Growth silently and honestly falls back to deterministic templates recorded as `rules`/`fallback` in the AI usage ledger.
+- **Zero-token mode.** Set Playbook → AI mode = **Templates only** to generate drafts with no model spend at all.
+- **Visible usage.** Insights shows calls, prompt/completion tokens, total tokens and monthly credit usage vs limit. Staging currently reports `ai_configured:false`, so it runs template mode until a key is configured.
+
+## 4. Skills and learning
+
+**Skills = your Playbook.** Instead of repeating instructions in every chat, the workspace stores structured rules: ICP, offer, proof, tone, CTA, banned claims, language. Every AI prompt and template draft reads the same playbook, so quality improves through better context, not gigantic prompts.
+
+**Learning = recorded feedback, not magic.** The agent has no hidden fine-tuning:
+- Human edits preserve the original agent draft and count (`edit_count`) and are logged as `draft.edited`.
+- Replies are classified as hot/neutral/negative and attached to the lead.
+- Up to two sent drafts from prospects who replied positively become compact style examples in future prompts (structure/tone only; capped at 450 body chars each to control tokens).
+- Insights shows the edit rate, reply rates by first-touch step and the reply examples being used as signals.
+This is explainable, cheap and safe — you can see exactly what shaped a draft.
+
+## 5. Human channels are untouched; sender identity is your mailbox
+
+- The normal human-to-human Inbox (Gmail OAuth, IMAP/SMTP, email pollers, threads, assignments, replies) keeps working as before.
+- Growth creates a real conversation + outbound message so replies arrive in the same Inbox thread. Until the prospect replies, outreach conversations are hidden from the Inbox list so bulk sends don't bury real chats; on the first inbound reply the conversation appears normally and the remaining drafts stop.
+- **Every outreach email is sent through the mailbox you connected in Channels** using the existing `sendEmailReply` path — Gmail OAuth or your IMAP/SMTP credentials. ConvoCX does not provide its own sending address and does not send from a `@convocx.com` mailbox.
+- Replies go to that mailbox and are polled into ConvoCX; your team can answer directly in Inbox or from the mailbox itself.
+
+## 6. Anti-abuse and unethical-use guardrails
+
+What we enforce now:
+1. **Human approval gate** — no send until a person approves the lead/drafts; nothing auto-sends.
+2. **Role + plan control** — Growth requires the `campaigns` plan feature; approve/send/playbook/suppression actions require `growth.manage` (workspace admins/super admins by default, or a custom role explicitly granted it). Plain agents stay read-only.
+3. **Do-not-contact list** — suppressed emails/domains are skipped on import and blocked at send. Opt-out replies and manual unsubscribes are added automatically. Admins can add/remove entries; every change is logged.
+4. **Mandatory opt-out** — an opt-out footer is appended when a draft lacks one, and `List-Unsubscribe: <mailto:...?subject=unsubscribe>` is added on Gmail + SMTP when the mailbox address is known. Draft 3 templates include an opt-out; AI prompts require one.
+5. **Banned/scam phrase lint** — hard-blocks baseline scam patterns (get rich quick, guaranteed returns/profit, risk-free investment, wire transfer, gift cards, seed phrase, SSN, lottery/inheritance, crypto investment/doubling) plus any custom banned claims from your playbook. The sender must edit the draft.
+6. **Daily send cap** — rolling 24h workspace cap from the playbook (default 30, max 200) prevents runaway blasts.
+7. **Safe research** — SSRF guard blocks private/local IPs before fetch, re-checks DNS on every redirect, limits redirects, response size (350KB) and timeout (4.5s). Research only reads public HTTP(S) pages.
+8. **Audit trail** — import, qualification, approval, edits, sends, replies, unsubscribes, playbook and suppression changes are recorded in `outreach_activities` and `ai_usage_ledger`.
+9. **Reply stop** — any reply stops follow-ups; negative/opt-out replies also suppress the recipient.
+
+Important limits: no software can guarantee legal compliance in every jurisdiction. Teams must still follow applicable anti-spam/privacy laws, have a legitimate basis to contact prospects, and avoid deceptive claims. The guardrails reduce risk and make abuse visible/reviewable; they are not a substitute for your own policies and acceptable-use terms.
+
+## 7. Why a regular AI chat can't do this
+
+A normal chat window can write a nice email, but it cannot safely run an outbound workflow. ConvoCX pairs AI with deterministic software around it:
+
+| Real-world need | Regular AI chat | ConvoCX Growth Agent |
+|---|---|---|
+| Access your actual lead list/CRM | You paste fragments manually | Workspace leads linked to Contacts/CRM and deduped |
+| Read a prospect's website accurately | You copy-paste or it hallucinates | SSRF-safe local fetcher reads the live public site; extracts evidence |
+| Send from your real identity | No mailbox/thread | Uses your connected Gmail/IMAP/SMTP mailbox, creates a real Inbox thread |
+| Handle replies | You check another app | Pollers detect replies, mark Hot/Unsubscribed, stop follow-ups, link to Inbox |
+| Human control/audit | None | Approval gate, `growth.manage` permission, activity + AI usage ledger |
+| Respect do-not-contact | You might forget | Persistent suppression list checked on import + send, auto-filled on opt-out |
+| Stay on-brand/truthful | Re-explain every chat | Structured Playbook skills + banned-claim lint + truthfulness rules |
+| Learn from outcomes | Starts fresh every chat | Edit provenance + reply analysis + compact winning-example retrieval |
+| Cost predictability | Unpredictable long chats | Local research, one bounded call per lead, 1 credit, template fallback, caps |
+| Abuse resistance | None | Plan/role gates, scam lint, caps, opt-out headers/footer, audit trail |
+
+That is the core idea: **AI is one bounded component inside an accountable workflow.** The durable value is the CRM context, connected mailbox, safety controls, learning loop and human hand-off around it — things a stateless chat window cannot own.

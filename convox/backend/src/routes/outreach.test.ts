@@ -14,6 +14,7 @@ vi.mock('../middleware/auth', () => ({
 }));
 vi.mock('../config/logger', () => ({ logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() } }));
 vi.mock('../services/aiProvider', () => ({ resolveOpenAiKey: vi.fn(async () => '') }));
+import { clearPlanLimitsCacheForTests } from '../services/planLimits';
 
 async function richApp(queryMock: ReturnType<typeof vi.fn>): Promise<Express> {
   const { outreachRouter } = await import('./outreach');
@@ -36,7 +37,7 @@ const lead = {
 };
 
 describe('outreach routes', () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => { vi.clearAllMocks(); clearPlanLimitsCacheForTests(); });
 
   it('GET /overview returns metrics, campaigns, activity, replies, mailbox and AI mode', async () => {
     const queryMock = vi.fn(async (sql: string) => {
@@ -97,7 +98,8 @@ describe('outreach routes', () => {
     const res = await request(app).get('/api/outreach/leads?status=needs_review&campaign_id=22222222-2222-4222-8222-222222222222&search=harbor');
     expect(res.status).toBe(200);
     expect(res.body.leads).toHaveLength(1);
-    const params = queryMock.mock.calls[0][1] as unknown[];
+    const leadCall = queryMock.mock.calls.find((c) => String(c[0]).includes('FROM outreach_leads l JOIN outreach_campaigns c'));
+    const params = leadCall?.[1] as unknown[];
     expect(params).toEqual(['acct-1', 'ws-1', 'qualified', '22222222-2222-4222-8222-222222222222', '%harbor%']);
   });
 
@@ -129,5 +131,90 @@ describe('outreach routes', () => {
     const res = await request(app).post(`/api/outreach/leads/${lead.id}/send`).send({});
     expect(res.status).toBe(422);
     expect(res.body.code).toBe('OUTREACH_MAILBOX_REQUIRED');
+  });
+
+  it('GET/PUT /playbook loads and saves normalized skills', async () => {
+    let saved: Record<string, unknown> | null = null;
+    const queryMock = vi.fn(async (sql: string, params: unknown[] = []) => {
+      if (sql.includes('FROM workspace_settings')) return { rows: [{ value: { offer: 'Old offer', dailySendLimit: 30 } }] };
+      if (sql.includes('INSERT INTO workspace_settings')) {
+        saved = JSON.parse(String(params[2]));
+        return { rows: [] };
+      }
+      return { rows: [] };
+    });
+    const app = await richApp(queryMock);
+    const getRes = await request(app).get('/api/outreach/playbook');
+    expect(getRes.status).toBe(200);
+    expect(getRes.body.playbook.offer).toBe('Old offer');
+    const putRes = await request(app).put('/api/outreach/playbook').send({
+      offer: 'New front-desk offer', proofPoints: '3x faster replies', tone: 'Direct',
+      bannedClaims: 'guaranteed results', dailySendLimit: 75, aiMode: 'templates',
+    });
+    expect(putRes.status).toBe(200);
+    expect(putRes.body.playbook).toMatchObject({
+      offer: 'New front-desk offer', proofPoints: '3x faster replies', tone: 'Direct',
+      bannedClaims: 'guaranteed results', dailySendLimit: 75, aiMode: 'templates',
+    });
+    expect(saved).toMatchObject({ offer: 'New front-desk offer', dailySendLimit: 75 });
+    expect(queryMock.mock.calls.some((c) => String(c[0]).includes('playbook.updated'))).toBe(true);
+  });
+
+  it('supports the suppression / do-not-contact list', async () => {
+    const row = { id: '33333333-3333-4333-8333-333333333333', email: 'maya@example.com', domain: null, reason: 'requested', source: 'growth_ui' };
+    const queryMock = vi.fn(async (sql: string) => {
+      if (sql.includes('INSERT INTO outreach_suppressions')) return { rows: [row] };
+      if (sql.includes('DELETE FROM outreach_suppressions')) return { rows: [{ id: row.id }] };
+      if (sql.includes('SELECT * FROM outreach_suppressions')) return { rows: [row] };
+      return { rows: [] };
+    });
+    const app = await richApp(queryMock);
+    const listRes = await request(app).get('/api/outreach/suppressions');
+    expect(listRes.status).toBe(200);
+    expect(listRes.body.suppressions).toHaveLength(1);
+    const addRes = await request(app).post('/api/outreach/suppressions').send({ email: 'Maya@Example.com', reason: 'requested' });
+    expect(addRes.status).toBe(201);
+    expect(addRes.body.suppression.email).toBe('maya@example.com');
+    const addCall = queryMock.mock.calls.find((c) => String(c[0]).includes('INSERT INTO outreach_suppressions'));
+    expect(addCall?.[1]).toEqual(expect.arrayContaining(['acct-1', 'ws-1', 'maya@example.com']));
+    const delRes = await request(app).delete(`/api/outreach/suppressions/${row.id}`);
+    expect(delRes.status).toBe(200);
+    expect(delRes.body.deleted).toBe(true);
+    const bad = await request(app).post('/api/outreach/suppressions').send({ email: 'not-an-email' });
+    expect(bad.status).toBe(422);
+  });
+
+  it('GET /insights returns learning, AI usage and safety metrics', async () => {
+    const queryMock = vi.fn(async (sql: string) => {
+      if (sql.includes('FROM workspace_settings')) return { rows: [{ value: { dailySendLimit: 40 } }] };
+      if (sql.includes('AS total_leads')) return { rows: [{ total_leads: 8, qualified: 5, approved: 4, contacted: 4, replied: 2, hot: 1, unsubscribed: 1, rejected: 1 }] };
+      if (sql.includes('COALESCE(SUM(COALESCE(d.edit_count, 0)), 0)')) return { rows: [{ total: 9, sent: 4, approved: 2, edited: 2, total_edits: 3 }] };
+      if (sql.includes('WITH first_sent AS')) return { rows: [{ step: 1, leads_contacted: 4, replied: 2, hot: 1, unsubscribed: 1 }] };
+      if (sql.includes("AND l.status = 'replied'")) return { rows: [{ id: lead.id, company_name: 'Harbor Physio', contact_name: 'Maya Chen', is_hot: true, last_reply_at: null, first_subject: 'Quick idea' }] };
+      if (sql.includes("feature = 'outreach_agent'")) return { rows: [{ calls: 3, token_calls: 1, fallback_calls: 2, error_calls: 0, prompt_tokens: 900, completion_tokens: 400, total_tokens: 1300, credits_used: 1 }] };
+      if (sql.includes('FROM ai_credit_usage')) return { rows: [{ credits_used: 1 }] };
+      if (sql.includes('FROM outreach_suppressions')) return { rows: [{ count: 1 }] };
+      if (sql.includes("INTERVAL '24 hours'")) return { rows: [{ count: 2 }] };
+      return { rows: [] };
+    });
+    const app = await richApp(queryMock);
+    const res = await request(app).get('/api/outreach/insights');
+    expect(res.status).toBe(200);
+    expect(res.body.pipeline).toMatchObject({ contacted: 4, replied: 2, reply_rate: 0.5 });
+    expect(res.body.drafts).toMatchObject({ edited: 2, total_edits: 3 });
+    expect(res.body.ai).toMatchObject({ calls: 3, total_tokens: 1300 });
+    expect(res.body.safety).toEqual({ suppressed: 1, sent_last_24h: 2, daily_send_limit: 40 });
+  });
+
+  it('paywalls Growth routes when the plan lacks campaigns', async () => {
+    const queryMock = vi.fn(async (sql: string) => {
+      if (sql.includes('FROM enterprise_plans')) return { rows: [{ limits: { features: [] } }] };
+      return { rows: [] };
+    });
+    const app = await richApp(queryMock);
+    const res = await request(app).get('/api/outreach/overview');
+    expect(res.status).toBe(402);
+    expect(res.body.code).toBe('FEATURE_NOT_INCLUDED');
+    expect(res.body.feature).toBe('campaigns');
   });
 });
