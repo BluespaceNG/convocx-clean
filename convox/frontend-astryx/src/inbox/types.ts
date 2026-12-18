@@ -288,6 +288,10 @@ export interface OutreachResearch {
   pages?: Array<{ url: string; title?: string; description?: string; headings?: string[] }>;
   fetchedAt?: string;
   error?: string;
+  note?: string;
+  qualificationSource?: string;
+  qualifyThreshold?: number;
+  scoreBreakdown?: Array<{ label: string; points: number }> | null;
 }
 
 export interface OutreachLead {
@@ -435,6 +439,9 @@ export interface GrowthPlaybook {
   language: string;
   aiMode: 'ai' | 'templates';
   dailySendLimit: number;
+  qualifyThreshold: number;
+  firstEmailSubject: string;
+  firstEmailBody: string;
 }
 
 export interface OutreachSuppression {
@@ -567,6 +574,40 @@ export interface BookingLink {
 
 export interface PublicBookingSlot { start: string; label: string; }
 export interface PublicBookingDay { date: string; label: string; slots: PublicBookingSlot[]; }
+export interface AgentBookingMeeting {
+  id: string;
+  title: string;
+  scheduled_at: string;
+  duration_minutes: number;
+  timezone: string;
+  status: string;
+  lead_id?: string | null;
+  contact_id?: string | null;
+  conversation_id?: string | null;
+}
+
+export interface AgentBookingBlock {
+  id: string;
+  title: string;
+  kind: string;
+  start_at: string;
+  end_at: string;
+}
+
+export interface AgentBookingAvailability {
+  userId: string;
+  agentName: string;
+  workspaceName: string;
+  timezone: string;
+  slotMinutes: number;
+  openDays: number[];
+  windowStart: string;
+  windowEnd: string;
+  days: PublicBookingDay[];
+  meetings: AgentBookingMeeting[];
+  blocks: AgentBookingBlock[];
+}
+
 export interface PublicBookingInfo {
   agentName: string;
   workspaceName: string;

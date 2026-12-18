@@ -607,6 +607,10 @@ export const api = {
     });
   },
 
+  conversationUnreadCount(): Promise<{ unread: number }> {
+    return request<{ unread: number }>('/api/conversations/unread-count');
+  },
+
   toggleArchive(id: string): Promise<Conversation> {
     return request<Conversation>(`/api/conversations/${encodeURIComponent(id)}/archive`, {
       method: 'POST',
@@ -913,6 +917,10 @@ export const api = {
   // Growth Phase 3B — booking link, meetings, reminders, reassignment
   getBookingLink(userId?: string): Promise<{ bookingLink: import('./types').BookingLink; urlPath: string }> {
     return request(`/api/outreach/booking-link${userId ? `?userId=${encodeURIComponent(userId)}` : ''}`);
+  },
+
+  getBookingAvailability(userId?: string): Promise<{ availability: import('./types').AgentBookingAvailability }> {
+    return request(`/api/outreach/booking-availability${userId ? `?userId=${encodeURIComponent(userId)}` : ''}`);
   },
   updateBookingLink(patch: Partial<Pick<import('./types').BookingLink, 'timezone' | 'avail_days' | 'window_start' | 'window_end' | 'slot_minutes' | 'active'>> & {
     availDays?: number[]; windowStart?: string; windowEnd?: string; slotMinutes?: number; userId?: string;

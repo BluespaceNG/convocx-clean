@@ -7,7 +7,7 @@ import { logger } from '../config/logger';
 import { dispatchWebhook } from './outgoingWebhooks';
 import type { Pool as PgPool } from 'pg';
 // LEGAL: native inbox only - external provider removed.
-import { listConversations as localListConversations, getConversation as localGetConversation, updateConversation as localUpdateConversation, markConversationRead as localMarkConversationRead, sendMessage as localSendMessage, getMessages as localGetMessages, resolveNoteMentions } from '../services/conversations';
+import { listConversations as localListConversations, getConversation as localGetConversation, updateConversation as localUpdateConversation, markConversationRead as localMarkConversationRead, sendMessage as localSendMessage, getMessages as localGetMessages, resolveNoteMentions, countUnreadInbound } from '../services/conversations';
 import { sendEmailReply } from '../services/emailIngest';
 import { sendWhatsAppReply } from '../services/whatsappIngest';
 import { sendWhatsAppReaction } from '../services/whatsapp';
@@ -296,6 +296,19 @@ conversationsRouter.post('/bulk-status', async (req: AuthenticatedRequest, res: 
   } catch (err: unknown) {
     logger.error({ err }, 'Bulk conversation status failed');
     res.status(500).json({ error: 'Bulk action failed' });
+  }
+});
+
+// GET /unread-count — total unread inbound customer messages for the nav badge.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+conversationsRouter.get('/unread-count', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const pg = req.db ?? (req.app.locals.pg as Pool);
+    const unread = await countUnreadInbound(pg, req.auth!.accountId, req.auth!.workspaceId ?? null);
+    res.json({ unread });
+  } catch (err: unknown) {
+    logger.error({ err }, 'Failed to count unread conversations');
+    res.status(500).json({ error: 'Failed to count unread messages' });
   }
 });
 

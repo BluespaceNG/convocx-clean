@@ -130,3 +130,10 @@ A normal chat window can write a nice email, but it cannot safely run an outboun
 | Abuse resistance | None | Plan/role gates, scam lint, caps, opt-out headers/footer, audit trail |
 
 That is the core idea: **AI is one bounded component inside an accountable workflow.** The durable value is the CRM context, connected mailbox, safety controls, learning loop and human hand-off around it — things a stateless chat window cannot own.
+
+### Lead score, first email template, research quality and calendar booking
+
+- **Lead score** — local scoring starts at 42 points, adds 18 for a reachable public website with title/description/text, 8 for at least 40 words of extracted site text, 12 for a contact email, 5 for a named contact, 5 for industry/location context and 6 when site language matches outreach intent words. The result is capped at 96 (floor 10). AI mode asks the model for a 0-100 fit score from the research and playbook. The lead detail shows the score breakdown and the active qualification threshold.
+- **Configuration** — Growth → Playbook now includes **Qualify lead at score** (0-100, default 35) and optional **First email subject/body templates**. Template placeholders: `{{first_name}}`, `{{company}}`, `{{finding}}`, `{{evidence}}`, `{{problem}}`, `{{offer}}`, `{{proof}}`, `{{cta}}`, `{{agenda}}`, `{{sender}}`, `{{booking_link}}`. Templates apply to the local fallback and are included in the AI prompt; blank fields use the built-in specific research draft.
+- **Research extraction** — public page scraping strips unclosed script/style blocks, CSS rules and stylesheet leftovers so truncated pages do not leak CSS into drafts. Pages that redirect to a sign-in wall are marked as limited research instead of citing login UI text.
+- **Book meeting dialog** — shows the agent's real open slots from their booking availability (same maths as the public booking page), lists booked meetings and calendar blocks, and replaces blind date entry. Selecting an existing booked meeting or hitting a backend conflict switches to **Reschedule meeting** mode for that same meeting instead of creating a second meeting.

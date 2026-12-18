@@ -58,6 +58,24 @@ const stroke = (children: React.ReactNode, size = 20) => (
   </svg>
 );
 
+function cleanResearchText(value: unknown): string {
+  let text = String(value ?? '');
+  text = text.replace(/[^{}]{0,200}\{[^{}]{0,4000}\}/g, ' ');
+  text = text.replace(/\b(?:display|position|margin|padding|font(?:-[a-z]+)?|line-height|letter-spacing|background(?:-[a-z]+)?|color|border(?:-[a-z]+)?|transform|transition|box-shadow|opacity|overflow|width|height|flex|grid|gap|align-items|justify-content|place-[a-z]+)\s*:[^;{}]{1,300};?/gi, ' ');
+  text = text.replace(/\s+/g, ' ').trim();
+  if (!text || /[{}]|(?:webkit-|var\(--|font-variation-settings)/i.test(text)) return '';
+  return text;
+}
+
+function normalizePlaybookUi(p: GrowthPlaybook): GrowthPlaybook {
+  return {
+    ...p,
+    qualifyThreshold: Number.isFinite(Number(p.qualifyThreshold)) ? Math.max(0, Math.min(100, Math.round(Number(p.qualifyThreshold)))) : 35,
+    firstEmailSubject: p.firstEmailSubject ?? '',
+    firstEmailBody: p.firstEmailBody ?? '',
+  };
+}
+
 function isLegacyGenericDraft(draft: OutreachDraft): boolean {
   if (draft.step !== 1) return false;
   const body = String(draft.body ?? '');
@@ -382,7 +400,7 @@ export function GrowthPage(_props: GrowthPageProps) {
     Promise.all([api.getGrowthPlaybook(), api.listOutreachSuppressions()])
       .then(([p, s]) => {
         if (cancelled) return;
-        setPlaybook(p.playbook);
+        setPlaybook(normalizePlaybookUi(p.playbook));
         setSuppressions(s.suppressions ?? []);
       })
       .catch((err: unknown) => {
@@ -770,6 +788,15 @@ export function GrowthPage(_props: GrowthPageProps) {
   };
 
   const activeDraft = detail?.drafts.find((d) => d.step === activeStep) ?? detail?.drafts[0] ?? null;
+  const detailResearchDescription = cleanResearchText(detail?.lead.research?.description);
+  const detailResearchExcerpt = cleanResearchText(detail?.lead.research?.textExcerpt);
+  const detailResearchHeadings = (detail?.lead.research?.headings ?? []).map((h) => cleanResearchText(h)).filter(Boolean);
+  const detailScoreBreakdown = Array.isArray(detail?.lead.research?.scoreBreakdown)
+    ? detail!.lead.research!.scoreBreakdown!.filter((r) => r && typeof r.label === 'string' && Number.isFinite(Number(r.points)))
+    : null;
+  const detailQualifyThreshold = Number.isFinite(Number(detail?.lead.research?.qualifyThreshold))
+    ? Number(detail?.lead.research?.qualifyThreshold)
+    : 35;
   const activeEdit = activeDraft ? (draftEdits[activeDraft.id] ?? { subject: activeDraft.subject, body: activeDraft.body }) : { subject: '', body: '' };
 
   const saveDraft = async (draft: OutreachDraft) => {
@@ -836,7 +863,7 @@ export function GrowthPage(_props: GrowthPageProps) {
     setSavingPlaybook(true);
     try {
       const res = await api.saveGrowthPlaybook({ ...playbook });
-      setPlaybook(res.playbook);
+      setPlaybook(normalizePlaybookUi(res.playbook));
       toast({ body: 'Playbook saved — future research and drafts will follow it' });
     } catch (err: unknown) {
       toast({ body: err instanceof Error ? err.message : 'Could not save playbook', type: 'error' });
@@ -2079,6 +2106,49 @@ export function GrowthPage(_props: GrowthPageProps) {
                           />
                         </div>
                       </div>
+                      <div className="ccx-growth__score-config" data-testid="growth-score-config">
+                        <h4>Lead scoring &amp; first email</h4>
+                        <p className="ccx-growth__muted">
+                          Local scoring starts at 42, adds up to 22 for a reachable site with useful detail, 12 for a contact email, 5 for a named contact, 5 for industry/location and 6 for matching site intent words, capped at 96 (and floored at 10). AI mode returns a 0-100 fit score from research and this playbook. Set the qualify threshold below, and optionally define the first email template with placeholders.
+                        </p>
+                        <div className="ccx-growth__form-grid ccx-growth__form-grid--2">
+                          <div className="ccx-growth__form-field">
+                            <label className="ccx-templates__field-label" htmlFor="growth-playbook-threshold">Qualify lead at score (0-100)</label>
+                            <input
+                              id="growth-playbook-threshold"
+                              type="number"
+                              min={0}
+                              max={100}
+                              className="ccx-growth__text-input"
+                              value={playbook.qualifyThreshold ?? 35}
+                              onChange={(e) => setPlaybook((p) => (p ? { ...p, qualifyThreshold: Math.max(0, Math.min(100, Number(e.target.value) || 0)) } : p))}
+                              data-testid="growth-playbook-threshold"
+                            />
+                          </div>
+                          <div className="ccx-growth__form-field">
+                            <label className="ccx-templates__field-label" htmlFor="growth-playbook-first-subject">First email subject template (optional)</label>
+                            <input
+                              id="growth-playbook-first-subject"
+                              className="ccx-growth__text-input"
+                              value={playbook.firstEmailSubject ?? ''}
+                              onChange={(e) => setPlaybook((p) => (p ? { ...p, firstEmailSubject: e.target.value } : p))}
+                              placeholder="e.g. {{company}}: note on {{finding}}"
+                              data-testid="growth-playbook-first-subject"
+                            />
+                          </div>
+                        </div>
+                        <TextArea
+                          label="First email body template (optional)"
+                          value={playbook.firstEmailBody ?? ''}
+                          onChange={(v) => setPlaybook((p) => (p ? { ...p, firstEmailBody: v } : p))}
+                          rows={5}
+                          placeholder={'Hi {{first_name}},\n\nI looked at {{company}} and noticed {{finding}}.\n\n{{offer}} {{problem}}\n\n{{cta}} {{agenda}}\n\nBest,\n{{sender}}'}
+                          data-testid="growth-playbook-first-body"
+                        />
+                        <p className="ccx-growth__muted">
+                          Placeholders: <code>{'{{first_name}}'}</code>, <code>{'{{company}}'}</code>, <code>{'{{finding}}'}</code>, <code>{'{{evidence}}'}</code>, <code>{'{{problem}}'}</code>, <code>{'{{offer}}'}</code>, <code>{'{{proof}}'}</code>, <code>{'{{cta}}'}</code>, <code>{'{{agenda}}'}</code>, <code>{'{{sender}}'}</code>, <code>{'{{booking_link}}'}</code>. Leave blank to use the built-in specific research draft.
+                        </p>
+                      </div>
                     </section>
 
                     <section className="ccx-growth__card" data-testid="growth-suppressions-card">
@@ -2827,16 +2897,32 @@ export function GrowthPage(_props: GrowthPageProps) {
                             Source: <a href={detail.lead.research.url || detail.lead.website_url || '#'} target="_blank" rel="noreferrer">{detail.lead.research.title}</a>
                           </p>
                         )}
-                        {(detail.lead.research?.headings?.length || detail.lead.research?.description || detail.lead.research?.textExcerpt) && (
+                        {(detailResearchHeadings.length > 0 || detailResearchDescription || detailResearchExcerpt || detail.lead.research?.note) && (
                           <div className="ccx-growth__research-box" data-testid="growth-research-facts">
                             <strong>Website research used for Email 1</strong>
-                            {detail.lead.research?.headings?.length ? (
-                              <p><em>Headings:</em> {detail.lead.research.headings.slice(0, 3).join(' · ')}</p>
+                            {detailResearchHeadings.length > 0 ? (
+                              <p><em>Headings:</em> {detailResearchHeadings.slice(0, 3).join(' · ')}</p>
                             ) : null}
-                            {detail.lead.research?.description ? <p><em>Meta description:</em> {detail.lead.research.description}</p> : null}
-                            {detail.lead.research?.textExcerpt ? <p><em>Page excerpt:</em> {String(detail.lead.research.textExcerpt).slice(0, 220)}…</p> : null}
+                            {detailResearchDescription ? <p><em>Meta description:</em> {detailResearchDescription}</p> : null}
+                            {detailResearchExcerpt ? <p><em>Page excerpt:</em> {detailResearchExcerpt.slice(0, 220)}…</p> : null}
+                            {detail.lead.research?.note ? <p className="ccx-growth__warn-text" data-testid="growth-research-note">{detail.lead.research.note}</p> : null}
                           </div>
                         )}
+                        <details className="ccx-growth__score-breakdown" data-testid="growth-score-breakdown" open={Boolean(detailScoreBreakdown)}>
+                          <summary>How this fit score was calculated</summary>
+                          {detailScoreBreakdown && detailScoreBreakdown.length > 0 ? (
+                            <ul>
+                              {detailScoreBreakdown.map((r, i) => (
+                                <li key={i}><span>{r.label}</span><strong>{r.points > 0 ? `+${r.points}` : String(r.points)}</strong></li>
+                              ))}
+                            </ul>
+                          ) : (
+                            <p className="ccx-growth__muted">The AI reviewer scored fit from 0 to 100 using the website research, contact details and playbook.</p>
+                          )}
+                          <p className="ccx-growth__muted" data-testid="growth-score-threshold">
+                            Total fit score: {detail.lead.score ?? '—'}/100. Leads at {detailQualifyThreshold} or above qualify. Change the threshold, scoring context and first email template in Playbook.
+                          </p>
+                        </details>
                         {detail.lead.research_error && <p className="ccx-growth__warn-text">Research note: {detail.lead.research_error}</p>}
                       </div>
 
@@ -2897,12 +2983,12 @@ export function GrowthPage(_props: GrowthPageProps) {
                                     />
                                   </div>
                                 )}
-                                {activeDraft.step === 1 && (detail.lead.research?.headings?.length || detail.lead.research?.description) && (
+                                {activeDraft.step === 1 && (detailResearchHeadings.length > 0 || detailResearchDescription || detailResearchExcerpt) && (
                                   <p className="ccx-growth__draft-research" data-testid="growth-draft-research-used">
                                     <strong>Research used:</strong>{' '}
                                     {[
-                                      detail.lead.research?.headings?.[0] ? `heading “${detail.lead.research.headings[0]}”` : '',
-                                      detail.lead.research?.description || detail.lead.research?.textExcerpt?.slice(0, 140) || '',
+                                      detailResearchHeadings[0] ? `heading “${detailResearchHeadings[0]}”` : '',
+                                      detailResearchDescription || detailResearchExcerpt.slice(0, 140) || '',
                                     ].filter(Boolean).join(' · ')}
                                   </p>
                                 )}
