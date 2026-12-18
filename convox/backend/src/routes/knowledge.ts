@@ -5,6 +5,7 @@
 import { Router, Response } from 'express';
 import type { Pool } from 'pg';
 import { authMiddleware } from '../middleware/auth';
+import { moduleGate } from '../services/workspaceModules';
 import { AuthenticatedRequest } from '../middleware/types';
 import { logger } from '../config/logger';
 import { validate } from '../validation';
@@ -14,6 +15,7 @@ export const knowledgeRouter: Router = Router();
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 knowledgeRouter.use(authMiddleware(true));
+knowledgeRouter.use(moduleGate('knowledge'));
 
 const articleSchema = z.object({
   title: z.string().min(1).max(255),

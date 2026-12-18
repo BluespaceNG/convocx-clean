@@ -13,6 +13,7 @@ import { Router, Request, Response } from 'express';
 import type { Pool } from 'pg';
 import { z } from 'zod';
 import { authMiddleware } from '../middleware/auth';
+import { moduleGate } from '../services/workspaceModules';
 import { AuthenticatedRequest } from '../middleware/types';
 import { validate } from '../validation';
 import { logger } from '../config/logger';
@@ -380,6 +381,7 @@ phoneWebhooksRouter.post('/twilio/transcription', async (req: Request, res: Resp
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 phoneRouter.use(authMiddleware(true));
+phoneRouter.use(moduleGate('phone'));
 
 const numberCreateSchema = z.object({
   provider: z.enum(['twilio', 'telnyx', 'plivo', 'vonage', 'manual']).optional(),

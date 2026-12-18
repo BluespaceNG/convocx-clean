@@ -55,6 +55,23 @@ workspaceSettingsRouter.patch('/', async (req: AuthenticatedRequest, res: Respon
     res.status(422).json({ error: 'No workspace on this session' });
     return;
   }
+  // Runtime per-workspace module switches (workspace admin/super admin only).
+  if (updates.disabledModules !== undefined) {
+    const auth = req.auth!;
+    const roleKey = String(auth.role ?? '');
+    const canManageModules = ['workspace_admin', 'super_admin_s1', 'super_admin_s2', 'admin'].includes(roleKey)
+      || (auth.permissions ?? []).includes('settings.manage');
+    if (!canManageModules) {
+      res.status(403).json({ error: 'Workspace admin access required to change workspace features.', code: 'MODULE_SETTINGS_FORBIDDEN' });
+      return;
+    }
+    if (!Array.isArray(updates.disabledModules)) {
+      res.status(422).json({ error: 'disabledModules must be an array of module keys.' });
+      return;
+    }
+    const { normalizeDisabledModules } = await import('../services/workspaceModules');
+    updates.disabledModules = normalizeDisabledModules(updates.disabledModules);
+  }
   // Runtime per-workspace appearance: validate/sanitize before storing.
   if (updates.appearance !== undefined) {
     const raw = updates.appearance;

@@ -166,6 +166,8 @@ export interface LoginResponse {
     accountId: string;
     accountName: string;
     plan: string;
+    /** Optional workspace modules disabled by admins or bundle host. */
+    disabledModules?: string[];
   };
 }
 
@@ -183,6 +185,7 @@ export interface MeResponse {
     isSuperAdmin?: boolean;
     superAdminStage?: number | null;
     avatarUrl?: string | null;
+    disabledModules?: string[];
   };
   account: {
     id: string;
@@ -190,6 +193,7 @@ export interface MeResponse {
     plan: string;
     planStatus?: string;
   };
+  disabledModules?: string[];
 }
 /** Workspace message template (email / SMS / canned reply / broadcast body). */
 export interface MessageTemplate {

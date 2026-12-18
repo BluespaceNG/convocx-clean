@@ -2,6 +2,7 @@ import { Router, Response } from 'express';
 import type { Pool } from 'pg';
 import { z } from 'zod';
 import { authMiddleware } from '../middleware/auth';
+import { moduleGate } from '../services/workspaceModules';
 import { AuthenticatedRequest } from '../middleware/types';
 import { validate } from '../validation';
 import { logger } from '../config/logger';
@@ -10,6 +11,7 @@ export const crmTasksRouter: Router = Router();
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 crmTasksRouter.use(authMiddleware(true));
+crmTasksRouter.use(moduleGate('tasks'));
 
 const createTaskSchema = z.object({
   title: z.string().trim().min(1).max(255),

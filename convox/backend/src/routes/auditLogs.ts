@@ -1,6 +1,7 @@
 import { Router, Response } from 'express';
 import type { Pool } from 'pg';
 import { authMiddleware } from '../middleware/auth';
+import { moduleGate } from '../services/workspaceModules';
 import type { AuthenticatedRequest } from '../middleware/types';
 import { logger } from '../config/logger';
 
@@ -8,6 +9,7 @@ export const auditLogsRouter: Router = Router();
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 auditLogsRouter.use(authMiddleware(true));
+auditLogsRouter.use(moduleGate('audit'));
 
 const ADMIN_ROLES = new Set(['workspace_admin', 'super_admin_s1', 'super_admin_s2']);
 

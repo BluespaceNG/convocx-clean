@@ -6835,3 +6835,16 @@ button.ccx-growth__action-link { background: transparent; font-family: inherit; 
   color: color-mix(in srgb, var(--color-warning) 75%, var(--color-text-primary));
 }
 .ccx-growth__block-scope { font-weight: 500; color: var(--color-text-secondary); }
+
+/* Workspace feature toggles */
+.ccx-wssettings__modules { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+.ccx-wssettings__module {
+  display: flex; align-items: flex-start; gap: 9px; padding: 10px 12px;
+  border: 1px solid var(--color-border); border-radius: var(--radius-md);
+  background: var(--color-background-muted); cursor: pointer;
+}
+.ccx-wssettings__module input { margin-top: 2px; }
+.ccx-wssettings__module > span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ccx-wssettings__module strong { font-size: 12.5px; color: var(--color-text-primary); }
+.ccx-wssettings__module small { font-size: 11px; color: var(--color-text-secondary); line-height: 1.4; }
+@media (max-width: 760px) { .ccx-wssettings__modules { grid-template-columns: minmax(0, 1fr); } }

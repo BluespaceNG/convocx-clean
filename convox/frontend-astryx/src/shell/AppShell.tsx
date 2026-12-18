@@ -26,7 +26,7 @@ import { useAuth } from '../inbox/auth';
 import { api, tokenPayload, setToken } from '../inbox/api';
 import { useHashRoute, routeByName, DEFAULT_ROUTE, type ShellRoute } from './router';
 import { usePageMeta } from './usePageMeta';
-import { visibleNavSections, isAdminRole, isSuperAdminRole, NAV_ICONS } from './navigation';
+import { visibleNavSections, isAdminRole, isSuperAdminRole, moduleForRoute, NAV_ICONS } from './navigation';
 import { pageFor } from './pages';
 import { ComposeConversationDialog } from './pages/ComposeConversation';
 import { GlobalSearch } from './GlobalSearch';
@@ -177,7 +177,10 @@ function SideActions({ onNewConversation }: { onNewConversation: () => void }) {
 
 function NavContent({ currentPath, counts }: { currentPath: string; counts?: Record<string, number> }) {
   const { user } = useAuth();
-  const sections = useMemo(() => visibleNavSections(user?.role), [user?.role]);
+  const sections = useMemo(
+    () => visibleNavSections(user?.role, user?.disabledModules),
+    [user?.role, user?.disabledModules],
+  );
 
   return (
     <>
@@ -501,6 +504,12 @@ export function Shell({ mode, onToggleMode }: ShellProps) {
   if (['services', 'super', 'enterprise'].includes(route.name) && !isSuperAdminRole(user?.role)) {
     route = { ...routeByName(DEFAULT_ROUTE) };
   }
+  // Workspace/host disabled modules: hide from nav + bounce deep links home.
+  const disabledModules = user?.disabledModules ?? [];
+  const routeModule = moduleForRoute(route.name);
+  if (routeModule && disabledModules.includes(routeModule)) {
+    route = routeByName(DEFAULT_ROUTE);
+  }
   usePageMeta(route.title, route.description);
 
   // A role-gated nav item may be hidden for the current role; fall back to the
@@ -605,7 +614,7 @@ export function Shell({ mode, onToggleMode }: ShellProps) {
               { name: 'contacts', label: 'Contacts', href: '#/contacts', icon: NAV_ICONS.contacts },
               { name: 'phone', label: 'Phone', href: '#/phone', icon: NAV_ICONS.phone },
               { name: 'tasks', label: 'Tasks', href: '#/tasks', icon: NAV_ICONS.tasks },
-            ];
+            ].filter((item) => !disabledModules.includes(moduleForRoute(item.name) ?? ''));
         const left = mobileItems.slice(0, 2);
         const right = mobileItems.slice(2);
         return (

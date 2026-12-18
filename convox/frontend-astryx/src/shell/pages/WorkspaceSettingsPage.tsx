@@ -25,12 +25,15 @@ import { api, setToken } from '../../inbox/api';
 import type { Department, TeamMember } from '../../inbox/types';
 import { AddMemberDialog, DepartmentsPanel, MemberRowActions } from './DepartmentsPanel';
 import { PageHeader } from '../ui';
+import { MODULE_KEYS, MODULE_LABELS } from '../navigation';
+import { useAuth } from '../../inbox/auth';
 import { applyWorkspaceAppearance, normalizeWorkspaceAppearance, type WorkspaceAppearance } from '../../theme/appearance';
 import './pages.css';
 
 const SECTIONS = [
   { group: 'Workspace', items: [
     { key: 'settings', label: 'Settings' },
+    { key: 'modules', label: 'Features' },
     { key: 'team', label: 'Team' },
     { key: 'appearance', label: 'Appearance' },
   ] },
@@ -96,6 +99,7 @@ export function WorkspaceSettingsPage(_props: WorkspaceSettingsPageProps) {
     </aside>
     <div className="ccx-wssettings__content">
       {section === 'settings' && <SettingsSection />}
+      {section === 'modules' && <ModulesSection />}
       {section === 'team' && <TeamSection />}
       {section === 'appearance' && <AppearanceSection />}
       {section === 'subscription' && <SubscriptionSection />}
@@ -104,6 +108,92 @@ export function WorkspaceSettingsPage(_props: WorkspaceSettingsPageProps) {
       {section === 'security' && <SecuritySection />}
     </div>
   </div>
+  );
+}
+
+/* ── Workspace feature toggles (module visibility / enterprise focus) ── */
+function ModulesSection() {
+  const toast = useToast();
+  const { refreshUser } = useAuth();
+  const [disabled, setDisabled] = useState<string[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    api.workspaceSettings()
+      .then((settings) => {
+        if (cancelled) return;
+        const raw = (settings as { disabledModules?: unknown }).disabledModules;
+        const list = Array.isArray(raw) ? raw.map((v) => String(v)) : [];
+        setDisabled(list.filter((key) => MODULE_KEYS.includes(key)));
+      })
+      .catch(() => { if (!cancelled) setDisabled([]); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, []);
+
+  const toggle = (key: string) => {
+    setDisabled((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
+  };
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      await api.updateWorkspaceSettings({ disabledModules: disabled });
+      await refreshUser().catch(() => undefined);
+      toast({ body: 'Workspace features updated' });
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not update workspace features', type: 'error' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <section className="ccx-wssettings__card" data-testid="ws-modules">
+      <div className="ccx-wssettings__card-head">
+        <div>
+          <h2 className="ccx-templates__wa-title">Workspace features</h2>
+          <p className="ccx-channels__cred-desc">
+            Turn off optional modules to keep the workspace focused. Disabled modules disappear from navigation,
+            deep links return to Inbox, and their APIs return 403 MODULE_DISABLED. Core Inbox, Contacts, Channels
+            and Workspace settings always stay on. On the AllPost bundle host, the platform can also disable
+            modules with <code>ALLPOST_DISABLED_MODULES</code>.
+          </p>
+        </div>
+        <Button
+          label={saving ? 'Saving…' : 'Save features'}
+          variant="primary"
+          isDisabled={saving || loading}
+          onClick={() => void save()}
+          data-testid="ws-modules-save"
+        />
+      </div>
+      {loading ? (
+        <div className="ccx-channels__state">Loading workspace features…</div>
+      ) : (
+        <div className="ccx-wssettings__modules" data-testid="ws-modules-list">
+          {MODULE_LABELS.map((m) => {
+            const enabled = !disabled.includes(m.key);
+            return (
+              <label key={m.key} className="ccx-wssettings__module">
+                <input
+                  type="checkbox"
+                  checked={enabled}
+                  onChange={() => toggle(m.key)}
+                  data-testid={`ws-module-${m.key}`}
+                />
+                <span>
+                  <strong>{m.label}</strong>
+                  <small>{m.description}</small>
+                </span>
+              </label>
+            );
+          })}
+        </div>
+      )}
+    </section>
   );
 }
 

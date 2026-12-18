@@ -17,6 +17,7 @@ import { Router, Response } from 'express';
 import type { Pool } from 'pg';
 import jwt from 'jsonwebtoken';
 import { authMiddleware } from '../middleware/auth';
+import { moduleGate } from '../services/workspaceModules';
 import { hasPermission } from '../middleware/permissions';
 import { AuthenticatedRequest } from '../middleware/types';
 import { config } from '../config';
@@ -131,6 +132,8 @@ integrationsRouter.use(((req: AuthenticatedRequest, res: Response, next: () => v
   if (req.path.endsWith('/callback')) return next();
   return (authMiddleware(true) as unknown as (r: AuthenticatedRequest, s: Response, n: () => void) => void)(req, res, next);
 }) as never);
+
+integrationsRouter.use(moduleGate('apps'));
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 integrationsRouter.get('/', async (req: AuthenticatedRequest, res: Response) => {

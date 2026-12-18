@@ -4,7 +4,7 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { api, getToken, setToken } from './api';
-import type { LoginResponse } from './types';
+import type { LoginResponse, MeResponse } from './types';
 
 // Silent SSO bookkeeping (PRD B-1.1): after the first explicit AllPost
 // connection we remember it per browser (localStorage survives tabs) and
@@ -25,6 +25,8 @@ interface AuthContextValue {
   register: (payload: { accountName: string; email: string; password: string; displayName?: string }) => Promise<boolean>;
   createWorkspace: (name: string) => Promise<boolean>;
   logout: () => void;
+  /** Re-fetch /api/auth/me so workspace changes (e.g. disabled modules) apply immediately. */
+  refreshUser: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue>({
@@ -37,7 +39,30 @@ const AuthContext = createContext<AuthContextValue>({
   register: async () => false,
   createWorkspace: async () => false,
   logout: () => {},
+  refreshUser: async () => {},
 });
+
+function mapMeUser(res: MeResponse): NonNullable<AuthContextValue['user']> {
+  return {
+    id: res.user.id,
+    email: res.user.email,
+    displayName: res.user.displayName || res.user.email,
+    // Belt-and-braces: derive the super role from stage flags even if
+    // an older backend returns the raw workspace_admin column.
+    role: res.user.isSuperAdmin
+      ? (res.user.superAdminStage === 2 ? 'super_admin_s2' : 'super_admin_s1')
+      : res.user.role,
+    roleLabel: res.user.roleLabel,
+    permissions: res.user.permissions ?? [],
+    isSuperAdmin: res.user.isSuperAdmin,
+    superAdminStage: res.user.superAdminStage ?? null,
+    canImpersonate: res.user.canImpersonate,
+    accountId: res.account.id,
+    accountName: res.account.name,
+    plan: res.account.plan,
+    disabledModules: res.disabledModules ?? res.user.disabledModules ?? [],
+  };
+}
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [token, setTokenState] = useState<string | null>(() => getToken());
@@ -99,24 +124,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const res = await api.me();
         if (cancelled || getToken() !== token) return;
         attempt = 0;
-        setUser({
-          id: res.user.id,
-          email: res.user.email,
-          displayName: res.user.displayName || res.user.email,
-          // Belt-and-braces: derive the super role from stage flags even if
-          // an older backend returns the raw workspace_admin column.
-          role: res.user.isSuperAdmin
-            ? (res.user.superAdminStage === 2 ? 'super_admin_s2' : 'super_admin_s1')
-            : res.user.role,
-          roleLabel: res.user.roleLabel,
-          permissions: res.user.permissions ?? [],
-          isSuperAdmin: res.user.isSuperAdmin,
-          superAdminStage: res.user.superAdminStage ?? null,
-          canImpersonate: res.user.canImpersonate,
-          accountId: res.account.id,
-          accountName: res.account.name,
-          plan: res.account.plan,
-        });
+        setUser(mapMeUser(res));
       } catch (err: unknown) {
         if (cancelled || getToken() !== token) return;
         const status = (err as { status?: number })?.status;
@@ -152,7 +160,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const res = await api.login(email, password);
       setToken(res.token, remember);
       setTokenState(res.token);
-      setUser(res.user);
+      setUser({ ...res.user, disabledModules: res.user.disabledModules ?? [] });
       try {
         // Email login (e.g. super admin) opts this tab out of silent SSO so
         // a browser-level AllPost link never hijacks the session back.
@@ -176,7 +184,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const res = await api.register(payload);
       setToken(res.token, true);
       setTokenState(res.token);
-      setUser(res.user);
+      setUser({ ...res.user, disabledModules: res.user.disabledModules ?? [] });
       return true;
     } catch (err: any) {
       setError(err?.message ?? 'Sign-up failed');
@@ -193,7 +201,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const res = await api.createWorkspace(name);
       setToken(res.token, true);
       setTokenState(res.token);
-      setUser(res.user);
+      setUser({ ...res.user, disabledModules: res.user.disabledModules ?? [] });
       return true;
     } catch (err: any) {
       setError(err?.message ?? 'Workspace creation failed');
@@ -239,9 +247,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener('convox:session-expired', onExpired);
   }, []);
 
+  const refreshUser = useCallback(async () => {
+    const res = await api.me();
+    setUser(mapMeUser(res));
+  }, []);
+
   const value = useMemo(
-    () => ({ token, user, loading, error, sessionExpired, login, register, createWorkspace, logout }),
-    [token, user, loading, error, sessionExpired, login, register, createWorkspace, logout],
+    () => ({ token, user, loading, error, sessionExpired, login, register, createWorkspace, logout, refreshUser }),
+    [token, user, loading, error, sessionExpired, login, register, createWorkspace, logout, refreshUser],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -73,6 +73,29 @@ describe('WorkspaceSettingsPage runtime appearance + AI ledger', () => {
     expect(document.documentElement.style.getPropertyValue('--color-primary-500')).toBe('');
   });
 
+  it('shows and saves workspace feature toggles', async () => {
+    window.location.hash = '#/workspace?section=modules';
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? 'GET').toUpperCase();
+      const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+      if (url.startsWith('/api/settings/workspace') && method === 'PATCH') {
+        lastPatch = JSON.parse(String(init?.body ?? '{}'));
+        return json({ updated: true });
+      }
+      if (url.startsWith('/api/settings/workspace')) return json({ disabledModules: ['phone'] });
+      return json({ error: 'Not found' }, 404);
+    });
+    render(<Harness><WorkspaceSettingsPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('ws-modules-list')).toBeTruthy(), { timeout: 3000 });
+    expect((screen.getByTestId('ws-module-growth') as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByTestId('ws-module-phone') as HTMLInputElement).checked).toBe(false);
+    fireEvent.click(screen.getByTestId('ws-module-growth'));
+    fireEvent.click(screen.getByTestId('ws-module-phone'));
+    fireEvent.click(screen.getByTestId('ws-modules-save'));
+    await waitFor(() => expect(lastPatch).toEqual({ disabledModules: ['growth'] }), { timeout: 3000 });
+  });
+
   it('shows the AI token-mode usage ledger in Usage', async () => {
     window.location.hash = '#/workspace?section=usage';
     render(<Harness><WorkspaceSettingsPage /></Harness>);

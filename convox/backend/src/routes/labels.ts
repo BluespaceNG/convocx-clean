@@ -1,6 +1,7 @@
 import { Router, Response } from 'express';
 import type { Pool } from 'pg';
 import { authMiddleware } from '../middleware/auth';
+import { moduleGate } from '../services/workspaceModules';
 import { AuthenticatedRequest } from '../middleware/types';
 import { logger } from '../config/logger';
 import {
@@ -21,6 +22,7 @@ export const labelsRouter: Router = Router();
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 labelsRouter.use(authMiddleware(true));
+labelsRouter.use(moduleGate('labels'));
 
 // GET /api/labels — list workspace labels (FR-2.10)
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
