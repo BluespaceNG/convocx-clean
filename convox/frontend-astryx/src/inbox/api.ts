@@ -22,6 +22,12 @@ import type {
   Department,
   PlanInfo,
   Campaign,
+  OutreachOverview,
+  OutreachLead,
+  OutreachDraft,
+  OutreachActivity,
+  OutreachCampaign,
+  OutreachImportRow,
   UnifiedContact,
   WhatsAppTemplate,
 } from './types';
@@ -794,6 +800,64 @@ export const api = {
     return request<{ connected: boolean; status: string }>(
       `/api/channels/${encodeURIComponent(id)}/health`,
     );
+  },
+
+  // ── Growth / outreach agent ───────────────────────────────────────────
+  getOutreachOverview(): Promise<OutreachOverview> {
+    return request('/api/outreach/overview');
+  },
+
+  listOutreachLeads(params?: { status?: string; campaign_id?: string; search?: string }): Promise<{ leads: OutreachLead[]; total: number }> {
+    const qs = new URLSearchParams();
+    if (params?.status) qs.set('status', params.status);
+    if (params?.campaign_id) qs.set('campaign_id', params.campaign_id);
+    if (params?.search) qs.set('search', params.search);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request(`/api/outreach/leads${suffix}`);
+  },
+
+  getOutreachLead(id: string): Promise<{ lead: OutreachLead; drafts: OutreachDraft[]; activities: OutreachActivity[] }> {
+    return request(`/api/outreach/leads/${encodeURIComponent(id)}`);
+  },
+
+  importOutreach(payload: { campaignName?: string; channelId?: string | null; rows: OutreachImportRow[] }): Promise<{ campaign: OutreachCampaign; imported: number; skipped: number; leads: OutreachLead[] }> {
+    return request('/api/outreach/import', { method: 'POST', body: JSON.stringify(payload) });
+  },
+
+  runOutreachCampaign(id: string): Promise<{ processed: number; qualified: number; rejected: number; failed: number; remaining: number; message?: string }> {
+    return request(`/api/outreach/campaigns/${encodeURIComponent(id)}/run`, { method: 'POST', body: JSON.stringify({}) });
+  },
+
+  researchOutreachLead(id: string): Promise<{ lead: OutreachLead; drafts: OutreachDraft[] }> {
+    return request(`/api/outreach/leads/${encodeURIComponent(id)}/research`, { method: 'POST', body: JSON.stringify({}) });
+  },
+
+  approveOutreachLead(id: string): Promise<{ lead: OutreachLead; drafts: OutreachDraft[] }> {
+    return request(`/api/outreach/leads/${encodeURIComponent(id)}/approve`, { method: 'POST', body: JSON.stringify({}) });
+  },
+
+  bulkApproveOutreach(leadIds: string[]): Promise<{ approved: number; leadIds?: string[] }> {
+    return request('/api/outreach/leads/bulk-approve', { method: 'POST', body: JSON.stringify({ leadIds }) });
+  },
+
+  rejectOutreachLead(id: string): Promise<{ lead: OutreachLead }> {
+    return request(`/api/outreach/leads/${encodeURIComponent(id)}/reject`, { method: 'POST', body: JSON.stringify({}) });
+  },
+
+  unsubscribeOutreachLead(id: string): Promise<{ lead: OutreachLead }> {
+    return request(`/api/outreach/leads/${encodeURIComponent(id)}/unsubscribe`, { method: 'POST', body: JSON.stringify({}) });
+  },
+
+  updateOutreachLead(id: string, patch: { companyName?: string; contactName?: string | null; contactTitle?: string | null; contactEmail?: string | null; location?: string | null; industry?: string | null }): Promise<{ lead: OutreachLead }> {
+    return request(`/api/outreach/leads/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) });
+  },
+
+  updateOutreachDraft(id: string, patch: { subject?: string; body?: string }): Promise<{ draft: OutreachDraft }> {
+    return request(`/api/outreach/drafts/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) });
+  },
+
+  sendOutreachLead(id: string, payload: { draftId?: string | null; channelId?: string | null }): Promise<{ lead: OutreachLead; draft: OutreachDraft; conversationId: string; providerMessageId: string }> {
+    return request(`/api/outreach/leads/${encodeURIComponent(id)}/send`, { method: 'POST', body: JSON.stringify(payload) });
   },
 
   // ── Team invites ──────────────────────────────────────────────────────

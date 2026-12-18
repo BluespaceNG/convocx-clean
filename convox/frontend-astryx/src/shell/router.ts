@@ -17,6 +17,7 @@ export const DEFAULT_ROUTE = 'inbox';
 
 export const ROUTES: ShellRoute[] = [
   { name: 'inbox', path: '/inbox', title: 'Inbox', description: 'Unified inbox — all social, chat, web and email conversations in one place.' },
+  { name: 'growth', path: '/growth', title: 'Growth Agent', description: 'AI lead research, qualification, approval-first outreach sequences and reply hand-off to Inbox.' },
   { name: 'contacts', path: '/contacts', title: 'Contacts & CRM', description: 'Contacts and CRM — people, organisations and deal context across every channel.' },
   { name: 'tasks', path: '/tasks', title: 'Tasks & Follow-ups', description: 'CRM tasks and follow-ups — due dates, owners and status across contacts.' },
   { name: 'phone', path: '/phone', title: 'Phone & QA', description: 'Business phone, call recordings, transcripts, AI summaries and QA review.' },

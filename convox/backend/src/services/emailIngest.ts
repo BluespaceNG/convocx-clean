@@ -52,10 +52,23 @@ interface MessageRow {
 }
 
 export type EmailPublishFn = (channel: string, message: string) => Promise<unknown>;
+export interface EmailInboundEvent {
+  accountId: string;
+  workspaceId: string | null;
+  channelId: string;
+  conversationId: string;
+  fromEmail?: string;
+  subject?: string;
+  body?: string;
+  messageId?: string;
+}
+
 export interface EmailPollOptions {
   since?: string;
   maxResults?: number;
   publish?: EmailPublishFn;
+  /** Called after a new inbound message is stored (best-effort). */
+  onInbound?: (event: EmailInboundEvent) => void | Promise<void>;
 }
 
 const MAX_POLL_MESSAGES = 50;
@@ -180,7 +193,7 @@ export async function upsertEmailMessage(
   conversationId: string,
   channel: EmailChannelRow,
   parsed: GmailParsedMessage,
-  opts: { publish?: EmailPublishFn } = {},
+  opts: { publish?: EmailPublishFn; onInbound?: EmailPollOptions['onInbound'] } = {},
 ): Promise<MessageRow> {
   const existing = await pg.query<MessageRow>(
     `SELECT id FROM messages
@@ -267,6 +280,26 @@ export async function upsertEmailMessage(
         opts.publish(`account:${channel.account_id}:updates`, convoEvent),
       ].map((p) => Promise.resolve(p).catch(() => undefined)));
     } catch { /* live event is best-effort */ }
+  }
+
+  if (opts.onInbound) {
+    try {
+      const out = opts.onInbound({
+        accountId: channel.account_id,
+        workspaceId: channel.workspace_id,
+        channelId: channel.id,
+        conversationId,
+        fromEmail: parsed.fromEmail,
+        subject: parsed.subject,
+        body: parsed.textBody,
+        messageId: parsed.messageId,
+      });
+      if (out && typeof (out as Promise<void>).then === 'function') {
+        await (out as Promise<void>).catch((err) => logger.warn({ err, conversationId }, 'Inbound email callback failed'));
+      }
+    } catch (err) {
+      logger.warn({ err, conversationId }, 'Inbound email callback failed');
+    }
   }
 
   // Fire-and-forget webhook (message.received) — needs a Pool, the caller may
@@ -387,7 +420,7 @@ export async function pollEmailChannel(
         [convo.id],
       );
       const priorCount = parseInt(existingConvo.rows[0]?.count ?? '0', 10);
-      await upsertEmailMessage(pg, convo.id, channel, parsed, { publish: opts.publish });
+      await upsertEmailMessage(pg, convo.id, channel, parsed, { publish: opts.publish, onInbound: opts.onInbound });
       const newCount = parseInt(
         (await pg.query<{ count: string }>('SELECT COUNT(*)::int AS count FROM messages WHERE conversation_id = $1', [convo.id])).rows[0]?.count ?? '0',
         10,
@@ -424,7 +457,7 @@ export async function pollAllEmailChannels(
         const result = await withChannelSession(pool, channel, (client) =>
           (async () => {
             const { pollImapChannel } = await import('./imapIngest');
-            return pollImapChannel(client, channel, { maxResults: 25, publish: opts.publish });
+            return pollImapChannel(client, channel, { maxResults: 25, publish: opts.publish, onInbound: opts.onInbound });
           })(),
         );
         results.push(result);
@@ -471,7 +504,7 @@ export async function sendEmailReply(
   // message so the reply lands in the same thread on every transport.
   const lastMsg = await pg.query<{ metadata: Record<string, unknown> }>(
     `SELECT metadata FROM messages
-     WHERE conversation_id = $1 AND direction = 'inbound'
+     WHERE conversation_id = $1
      ORDER BY created_at DESC LIMIT 1`,
     [conversation.id],
   );

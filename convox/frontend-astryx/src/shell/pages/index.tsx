@@ -30,6 +30,7 @@ import { EnterpriseConsolePage, type EnterpriseConsolePageProps } from './Enterp
 import { IntegrationsPage, type IntegrationsPageProps } from './IntegrationsPage';
 import { WebhooksPage, type WebhooksPageProps } from './WebhooksPage';
 import { AuditLogPage, type AuditLogPageProps } from './AuditLogPage';
+import { GrowthPage, type GrowthPageProps } from './GrowthPage';
 
 export interface RoutedPageProps {
   mode: 'dark' | 'light';
@@ -40,6 +41,7 @@ type PageMap = Record<string, ComponentType<RoutedPageProps>>;
 
 export const PAGES: PageMap = {
   inbox: (props: RoutedPageProps) => <InboxPage {...(props as InboxPageProps)} />,
+  growth: (props: RoutedPageProps) => <GrowthPage {...(props as GrowthPageProps)} />,
   channels: (props: RoutedPageProps) => <ChannelsPage {...(props as ChannelsPageProps)} />,
   services: (props: RoutedPageProps) => <ServicesPage {...(props as ServicesPageProps)} />,
   contacts: (props: RoutedPageProps) => <ContactsPage {...(props as ContactsPageProps)} />,

@@ -61,3 +61,58 @@ export function parseContactsCsv(text: string): ParsedRecipient[] {
 }
 
 export const CONTACTS_CSV_TEMPLATE = 'name,email,phone\nAda Obi,ada@example.com,+2348031112233\nTunde Ade,tunde@example.com,+2348054445566\n';
+
+export interface OutreachCsvRow {
+  company?: string;
+  domain?: string;
+  website?: string;
+  name?: string;
+  email?: string;
+  title?: string;
+  location?: string;
+  industry?: string;
+}
+
+/** Parse a Growth import: either a CSV with headers (company, domain/website,
+ *  name, email, title, location, industry) or a plain one-per-line domain /
+ *  website list. */
+export function parseOutreachInput(text: string): OutreachCsvRow[] {
+  const raw = String(text ?? '').replace(/^\uFEFF/, '').trim();
+  if (!raw) return [];
+  const trimmedLines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (trimmedLines.length > 0 && trimmedLines.every((l) => !l.includes(','))) {
+    return trimmedLines.map((line) => ({ website: line, domain: line }));
+  }
+  const rows = parseCsv(raw);
+  if (rows.length === 0) return [];
+  const header = rows[0].map((h) => h.trim().toLowerCase());
+  const pick = (names: string[]) => header.findIndex((h) => names.includes(h));
+  const idx = {
+    company: pick(['company', 'company name', 'companyname', 'organization', 'business']),
+    domain: pick(['domain', 'website', 'url', 'site', 'website url', 'websiteurl']),
+    name: pick(['name', 'contact', 'contact name', 'full name', 'fullname']),
+    email: pick(['email', 'contact email', 'e-mail', 'email address', 'mail']),
+    title: pick(['title', 'job title', 'role', 'contact title']),
+    location: pick(['location', 'city', 'country']),
+    industry: pick(['industry', 'sector', 'niche']),
+  };
+  const hasHeader = Object.values(idx).some((i) => i >= 0);
+  if (!hasHeader) return [];
+  const out: OutreachCsvRow[] = [];
+  for (const r of rows.slice(1)) {
+    const get = (i: number) => (i >= 0 ? (r[i] ?? '').trim() : '');
+    const row: OutreachCsvRow = {
+      company: get(idx.company) || undefined,
+      website: get(idx.domain) || undefined,
+      name: get(idx.name) || undefined,
+      email: get(idx.email) || undefined,
+      title: get(idx.title) || undefined,
+      location: get(idx.location) || undefined,
+      industry: get(idx.industry) || undefined,
+    };
+    if (row.company || row.website || row.email) out.push(row);
+  }
+  return out;
+}
+
+export const OUTREACH_CSV_TEMPLATE = 'company,domain,name,email,title,location,industry\nHarbor Physio,harborphysio.com,Maya Chen,maya@harborphysio.com,Owner,Westfield,Physiotherapy\nBrightSmile Dental,brightsmile.co,Grace Kim,grace@brightsmile.co,Practice Manager,Lagos,Dental\n';
