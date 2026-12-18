@@ -66,7 +66,8 @@ describe('meeting invite .ics', () => {
     const mailbox = await resolveMailbox(pg as never, 'acct-1', 'ws-1');
     expect(mailbox?.id).toBe('ch-1');
     const sql = String(pg.query.mock.calls[0][0]);
-    expect(sql).not.toContain('created_by');
+    expect(sql).toContain('NULL::uuid AS created_by');
+    expect(sql).not.toContain('workspace_id, created_by');
     expect(sql).toContain('platform = \'email\'');
     const failing = { query: vi.fn().mockRejectedValueOnce(new Error('column does not exist')) };
     expect(await resolveMailbox(failing as never, 'acct-1', 'ws-1')).toBeNull();
