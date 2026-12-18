@@ -199,12 +199,14 @@ describe('gmail', () => {
         textBody: 'Hi',
         inReplyTo: '<abc@example.com>',
         references: '<parent@example.com>',
+        listUnsubscribe: '<mailto:team@convocx.com?subject=unsubscribe>',
       });
       expect(raw).toContain('To: ada@example.com');
       expect(raw).toContain('From: team@convocx.com');
       expect(raw).toContain('Subject: Re: Hello');
       expect(raw).toContain('In-Reply-To: <abc@example.com>');
       expect(raw).toContain('References: <parent@example.com>');
+      expect(raw).toContain('List-Unsubscribe: <mailto:team@convocx.com?subject=unsubscribe>');
       expect(raw).toContain('Hi');
     });
   });

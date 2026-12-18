@@ -860,6 +860,31 @@ export const api = {
     return request(`/api/outreach/leads/${encodeURIComponent(id)}/send`, { method: 'POST', body: JSON.stringify(payload) });
   },
 
+  // Growth Phase 2 — playbook (skills), insights/learning, suppression list
+  getGrowthPlaybook(): Promise<{ playbook: import('./types').GrowthPlaybook }> {
+    return request('/api/outreach/playbook');
+  },
+
+  saveGrowthPlaybook(patch: Partial<import('./types').GrowthPlaybook>): Promise<{ playbook: import('./types').GrowthPlaybook }> {
+    return request('/api/outreach/playbook', { method: 'PUT', body: JSON.stringify(patch) });
+  },
+
+  getOutreachInsights(): Promise<import('./types').OutreachInsights> {
+    return request('/api/outreach/insights');
+  },
+
+  listOutreachSuppressions(): Promise<{ suppressions: import('./types').OutreachSuppression[] }> {
+    return request('/api/outreach/suppressions');
+  },
+
+  addOutreachSuppression(payload: { email?: string; domain?: string; reason?: string; note?: string }): Promise<{ suppression: import('./types').OutreachSuppression }> {
+    return request('/api/outreach/suppressions', { method: 'POST', body: JSON.stringify(payload) });
+  },
+
+  deleteOutreachSuppression(id: string): Promise<{ deleted: boolean }> {
+    return request(`/api/outreach/suppressions/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+
   // ── Team invites ──────────────────────────────────────────────────────
   listInvites(): Promise<{ invites: { id: string; email: string; role: string; expiresAt: string; createdAt: string }[] }> {
     return request('/api/teams/invites');

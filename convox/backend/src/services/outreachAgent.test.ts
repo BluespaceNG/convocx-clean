@@ -93,6 +93,23 @@ describe('heuristic qualification + drafts', () => {
     expect(result.drafts[2].body).toContain('not interested');
     expect(result.drafts[0].body).toContain('Jordan');
   });
+
+  it('uses playbook offer, proof, CTA and language in template drafts', () => {
+    const result = heuristicQualification(
+      { company_name: 'Harbor Physio', contact_name: 'Maya Chen', contact_email: 'maya@harborphysio.com' },
+      { url: 'https://harborphysio.com', title: 'Harbor Physio', description: 'Evening physiotherapy and booking', textExcerpt: 'Evening appointments and sports therapy.' },
+      null,
+      'Jordan',
+      {
+        idealCustomer: 'Physio clinics', offer: 'We help clinics answer every patient within 30 seconds.',
+        proofPoints: 'Clinics reply 3x faster.\nNo new hardware.', tone: 'Warm', cta: 'Reply “demo” and I will send a 2-minute overview.',
+        bannedClaims: 'guaranteed results', language: 'English', aiMode: 'ai', dailySendLimit: 30,
+      },
+    );
+    expect(result.drafts[0].body).toContain('answer every patient within 30 seconds');
+    expect(result.drafts[0].body).toContain('Clinics reply 3x faster.');
+    expect(result.drafts[0].body).toContain('Reply “demo”');
+  });
 });
 
 describe('processOutreachLead fallback', () => {

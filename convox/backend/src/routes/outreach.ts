@@ -17,7 +17,22 @@ import { logger } from '../config/logger';
 import { getPlanLimits, hasPlanFeature } from '../services/planLimits';
 import { consumeAiCredit } from '../services/aiCredits';
 import { resolveOpenAiKey } from '../services/aiProvider';
+import { canManageGrowth } from '../services/rbac';
 import { getWorkspaceSetting } from './workspaceSettings';
+import {
+  GROWTH_PLAYBOOK_SETTING_KEY,
+  loadGrowthPlaybook,
+  normalizeGrowthPlaybook,
+  type GrowthPlaybook,
+} from '../services/growthPlaybook';
+import {
+  addOutreachSuppression,
+  listOutreachSuppressions,
+  normalizeSuppressionDomain,
+  normalizeSuppressionEmail,
+  removeOutreachSuppression,
+} from '../services/outreachSuppression';
+import { getGrowthInsights } from '../services/growthInsights';
 import {
   OutreachError,
   normalizeDomainValue,
@@ -30,6 +45,44 @@ export const outreachRouter: Router = Router();
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 outreachRouter.use(authMiddleware(true));
+
+/** Growth belongs to paid plans that include campaign/outreach automation. */
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+outreachRouter.use(async (req: AuthenticatedRequest, res: Response, next) => {
+  try {
+    const limits = await getPlanLimits(poolOf(req), req.auth!.plan.tier, req.auth!.accountId);
+    if (!hasPlanFeature(limits, 'campaigns')) {
+      res.status(402).json({
+        error: 'Growth Agent is available on the Growth plan and above. Upgrade to unlock outreach.',
+        code: 'FEATURE_NOT_INCLUDED',
+        feature: 'campaigns',
+      });
+      return;
+    }
+    res.locals.growthLimits = limits;
+    next();
+  } catch (err) {
+    logger.error({ err }, 'Failed to resolve Growth plan limits');
+    res.status(500).json({ error: 'Could not verify plan access' });
+  }
+});
+
+/** Approvals, sending, playbook/suppression config and live mutations are
+ *  limited to workspace admins or roles granted `growth.manage`. */
+function growthManagerOnly(req: AuthenticatedRequest, res: Response, next: () => void): void {
+  if (!canManageGrowth(req.auth)) {
+    res.status(403).json({
+      error: 'Growth admin access required. Ask a workspace admin to grant the growth.manage permission.',
+      code: 'GROWTH_FORBIDDEN',
+    });
+    return;
+  }
+  next();
+}
+
+function growthLimitsOf(res: Response): Awaited<ReturnType<typeof getPlanLimits>> {
+  return res.locals.growthLimits as Awaited<ReturnType<typeof getPlanLimits>>;
+}
 
 function pgOf(req: AuthenticatedRequest): Db {
   return req.db ?? (req.app.locals.pg as Pool);
@@ -59,7 +112,10 @@ async function aiContextForLead(
   pg: Db,
   apiKey: string,
   limits: Awaited<ReturnType<typeof getPlanLimits>>,
+  playbook: GrowthPlaybook,
 ): Promise<{ apiKey: string | null; aiAllowed: boolean }> {
+  // Template-only mode skips OpenAI + credit consumption entirely.
+  if (playbook.aiMode === 'templates') return { apiKey: null, aiAllowed: false };
   if (!apiKey || !hasPlanFeature(limits, 'ai_assist')) return { apiKey: null, aiAllowed: false };
   try {
     const verdict = await consumeAiCredit(poolOf(req), req.auth!.workspaceId, limits.aiCredits);
@@ -278,7 +334,7 @@ function titleCaseDomain(domain: string): string {
 }
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
-outreachRouter.post('/import', validate(importSchema), async (req: AuthenticatedRequest, res: Response) => {
+outreachRouter.post('/import', growthManagerOnly, validate(importSchema), async (req: AuthenticatedRequest, res: Response) => {
   const pg = pgOf(req);
   const [accountId, workspaceId] = scopeParams(req);
   const { rows, channelId = null } = req.body as z.infer<typeof importSchema>;
@@ -295,7 +351,7 @@ outreachRouter.post('/import', validate(importSchema), async (req: Authenticated
         return;
       }
     }
-    const normalized: Array<{
+    let normalized: Array<{
       company_name: string; domain: string | null; website_url: string | null;
       contact_name: string | null; contact_title: string | null; contact_email: string | null;
       location: string | null; industry: string | null; source_ref: string;
@@ -336,6 +392,38 @@ outreachRouter.post('/import', validate(importSchema), async (req: Authenticated
     }
     const emails = normalized.map((r) => r.contact_email).filter((v): v is string => Boolean(v));
     const domains = normalized.map((r) => r.domain).filter((v): v is string => Boolean(v));
+    // Do-not-contact list is checked before dedupe so suppressed contacts can
+    // never be re-imported into a new campaign.
+    let suppressedSkipped = 0;
+    try {
+      const suppressedRes = await pg.query<{ email: string | null; domain: string | null }>(
+        `SELECT lower(email) AS email, lower(domain) AS domain FROM outreach_suppressions
+         WHERE account_id = $1 AND workspace_id IS NOT DISTINCT FROM $2::uuid
+           AND ((email IS NOT NULL AND lower(email) = ANY($3::text[]))
+             OR (domain IS NOT NULL AND lower(domain) = ANY($4::text[])))`,
+        [accountId, workspaceId, emails, domains],
+      );
+      if (suppressedRes.rows.length > 0) {
+        const blockedEmails = new Set(suppressedRes.rows.map((r) => r.email).filter((v): v is string => Boolean(v)));
+        const blockedDomains = new Set(suppressedRes.rows.map((r) => r.domain).filter((v): v is string => Boolean(v)));
+        normalized = normalized.filter((row) => {
+          if ((row.contact_email && blockedEmails.has(row.contact_email)) || (row.domain && blockedDomains.has(row.domain))) {
+            suppressedSkipped += 1;
+            return false;
+          }
+          return true;
+        });
+        skipped += suppressedSkipped;
+        if (normalized.length === 0) {
+          res.status(422).json({
+            error: `All of these contacts are on the do-not-contact list (${suppressedSkipped} skipped).`,
+            code: 'OUTREACH_SUPPRESSED',
+            skipped,
+          });
+          return;
+        }
+      }
+    } catch { /* deploy lag: send-time suppression check remains authoritative */ }
     const existingRes = await pg.query<{ email: string | null; domain: string | null }>(
       `SELECT lower(contact_email) AS email, lower(domain) AS domain FROM outreach_leads
        WHERE account_id = $1 AND workspace_id IS NOT DISTINCT FROM $2::uuid
@@ -380,11 +468,11 @@ outreachRouter.post('/import', validate(importSchema), async (req: Authenticated
        VALUES ($1, $2, $3, $4, 'campaign.imported', $5, $6::jsonb)`,
       [
         accountId, workspaceId, campaign.id, req.auth!.userId,
-        `Imported ${leads.length} lead${leads.length === 1 ? '' : 's'} into ${campaignName}${skipped ? ` (${skipped} duplicate${skipped === 1 ? '' : 's'} skipped)` : ''}`,
-        JSON.stringify({ imported: leads.length, skipped }),
+        `Imported ${leads.length} lead${leads.length === 1 ? '' : 's'} into ${campaignName}${skipped ? ` (${skipped} skipped${suppressedSkipped ? `, including ${suppressedSkipped} suppressed` : ''})` : ''}`,
+        JSON.stringify({ imported: leads.length, skipped, suppressedSkipped }),
       ],
     ).catch(() => undefined);
-    res.status(201).json({ campaign: { ...campaign, lead_count: leads.length, pending_count: leads.length }, imported: leads.length, skipped, leads });
+    res.status(201).json({ campaign: { ...campaign, lead_count: leads.length, pending_count: leads.length }, imported: leads.length, skipped, suppressed: suppressedSkipped, leads });
   } catch (err) {
     logger.error({ err }, 'Failed to import outreach leads');
     res.status(500).json({ error: 'Failed to import leads' });
@@ -392,7 +480,7 @@ outreachRouter.post('/import', validate(importSchema), async (req: Authenticated
 });
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
-outreachRouter.post('/campaigns/:id/run', async (req: AuthenticatedRequest, res: Response) => {
+outreachRouter.post('/campaigns/:id/run', growthManagerOnly, async (req: AuthenticatedRequest, res: Response) => {
   const pg = pgOf(req);
   const [accountId, workspaceId] = scopeParams(req);
   try {
@@ -416,10 +504,11 @@ outreachRouter.post('/campaigns/:id/run', async (req: AuthenticatedRequest, res:
       res.json({ processed: 0, qualified: 0, rejected: 0, failed: 0, remaining: 0, message: 'No new leads to research in this campaign.' });
       return;
     }
-    const limits = await getPlanLimits(poolOf(req), req.auth!.plan.tier, accountId);
+    const limits = growthLimitsOf(res);
     let apiKey = '';
     try { apiKey = await resolveOpenAiKey(poolOf(req), accountId); } catch { apiKey = ''; }
     const brandVoice = await getWorkspaceSetting<Record<string, unknown> | null>(pg, workspaceId, 'brandvoice', null);
+    const playbook = await loadGrowthPlaybook(pg, workspaceId);
     const senderName = await senderNameOf(pg, req);
     let processed = 0; let qualified = 0; let rejected = 0; let failed = 0;
     let cursor = 0;
@@ -427,10 +516,10 @@ outreachRouter.post('/campaigns/:id/run', async (req: AuthenticatedRequest, res:
       while (cursor < ids.length) {
         const leadId = ids[cursor++];
         try {
-          const ai = await aiContextForLead(req, pg, apiKey, limits);
+          const ai = await aiContextForLead(req, pg, apiKey, limits, playbook);
           const result = await processOutreachLead(pg, leadId, {
             accountId, workspaceId, userId: req.auth!.userId, campaignName: campaign.name,
-            senderName, apiKey: ai.apiKey, aiAllowed: ai.aiAllowed, brandVoice,
+            senderName, apiKey: ai.apiKey, aiAllowed: ai.aiAllowed, brandVoice, playbook,
           });
           if (result) {
             processed += 1;
@@ -460,18 +549,19 @@ outreachRouter.post('/campaigns/:id/run', async (req: AuthenticatedRequest, res:
 });
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
-outreachRouter.post('/leads/:id/research', async (req: AuthenticatedRequest, res: Response) => {
+outreachRouter.post('/leads/:id/research', growthManagerOnly, async (req: AuthenticatedRequest, res: Response) => {
   const pg = pgOf(req);
   const [accountId, workspaceId] = scopeParams(req);
   try {
-    const limits = await getPlanLimits(poolOf(req), req.auth!.plan.tier, accountId);
+    const limits = growthLimitsOf(res);
     let apiKey = '';
     try { apiKey = await resolveOpenAiKey(poolOf(req), accountId); } catch { apiKey = ''; }
-    const ai = await aiContextForLead(req, pg, apiKey, limits);
     const brandVoice = await getWorkspaceSetting<Record<string, unknown> | null>(pg, workspaceId, 'brandvoice', null);
+    const playbook = await loadGrowthPlaybook(pg, workspaceId);
+    const ai = await aiContextForLead(req, pg, apiKey, limits, playbook);
     const senderName = await senderNameOf(pg, req);
     const result = await processOutreachLead(pg, req.params.id, {
-      accountId, workspaceId, userId: req.auth!.userId, senderName, apiKey: ai.apiKey, aiAllowed: ai.aiAllowed, brandVoice,
+      accountId, workspaceId, userId: req.auth!.userId, senderName, apiKey: ai.apiKey, aiAllowed: ai.aiAllowed, brandVoice, playbook,
     });
     if (!result) {
       res.status(404).json({ error: 'Lead not found' });
@@ -499,7 +589,7 @@ const leadPatchSchema = z.object({
 }).refine((v) => Object.keys(v).length > 0, { message: 'No fields to update' });
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
-outreachRouter.patch('/leads/:id', validate(leadPatchSchema), async (req: AuthenticatedRequest, res: Response) => {
+outreachRouter.patch('/leads/:id', growthManagerOnly, validate(leadPatchSchema), async (req: AuthenticatedRequest, res: Response) => {
   const pg = pgOf(req);
   const [accountId, workspaceId] = scopeParams(req);
   const body = req.body as z.infer<typeof leadPatchSchema>;
@@ -580,7 +670,7 @@ async function approveLead(pg: Db, req: AuthenticatedRequest, leadId: string): P
 }
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
-outreachRouter.post('/leads/bulk-approve', validate(z.object({ leadIds: z.array(z.string().uuid()).min(1).max(100) })), async (req: AuthenticatedRequest, res: Response) => {
+outreachRouter.post('/leads/bulk-approve', growthManagerOnly, validate(z.object({ leadIds: z.array(z.string().uuid()).min(1).max(100) })), async (req: AuthenticatedRequest, res: Response) => {
   const pg = pgOf(req);
   const [accountId, workspaceId] = scopeParams(req);
   const { leadIds } = req.body as { leadIds: string[] };
@@ -620,7 +710,7 @@ outreachRouter.post('/leads/bulk-approve', validate(z.object({ leadIds: z.array(
 });
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
-outreachRouter.post('/leads/:id/approve', async (req: AuthenticatedRequest, res: Response) => {
+outreachRouter.post('/leads/:id/approve', growthManagerOnly, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const result = await approveLead(pgOf(req), req, req.params.id);
     res.json(result);
@@ -637,7 +727,7 @@ outreachRouter.post('/leads/:id/approve', async (req: AuthenticatedRequest, res:
 async function closeLead(req: AuthenticatedRequest, status: 'rejected' | 'unsubscribed'): Promise<{ lead: Record<string, unknown> }> {
   const pg = pgOf(req);
   const [accountId, workspaceId] = scopeParams(req);
-  const leadRes = await pg.query<Record<string, unknown> & { company_name: string; campaign_id: string }>(
+  const leadRes = await pg.query<Record<string, unknown> & { id: string; company_name: string; campaign_id: string }>(
     `SELECT * FROM outreach_leads WHERE id = $1 AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $3::uuid LIMIT 1`,
     [req.params.id, accountId, workspaceId],
   );
@@ -648,6 +738,18 @@ async function closeLead(req: AuthenticatedRequest, status: 'rejected' | 'unsubs
      WHERE id = $1 RETURNING *`,
     [lead.id, status],
   );
+  if (status === 'unsubscribed') {
+    await addOutreachSuppression(pg, {
+      accountId,
+      workspaceId,
+      email: typeof lead.contact_email === 'string' ? lead.contact_email : null,
+      domain: typeof lead.domain === 'string' ? lead.domain : null,
+      reason: 'manual_unsubscribe',
+      source: 'growth_ui',
+      leadId: lead.id,
+      createdBy: req.auth!.userId,
+    });
+  }
   await pg.query(
     `UPDATE outreach_drafts SET status = 'skipped', updated_at = NOW() WHERE lead_id = $1 AND status IN ('draft','approved')`,
     [lead.id],
@@ -665,7 +767,7 @@ async function closeLead(req: AuthenticatedRequest, status: 'rejected' | 'unsubs
 }
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
-outreachRouter.post('/leads/:id/reject', async (req: AuthenticatedRequest, res: Response) => {
+outreachRouter.post('/leads/:id/reject', growthManagerOnly, async (req: AuthenticatedRequest, res: Response) => {
   try { res.json(await closeLead(req, 'rejected')); }
   catch (err) {
     if (err instanceof OutreachError) { res.status(err.status).json({ error: err.message, code: err.code }); return; }
@@ -675,7 +777,7 @@ outreachRouter.post('/leads/:id/reject', async (req: AuthenticatedRequest, res: 
 });
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
-outreachRouter.post('/leads/:id/unsubscribe', async (req: AuthenticatedRequest, res: Response) => {
+outreachRouter.post('/leads/:id/unsubscribe', growthManagerOnly, async (req: AuthenticatedRequest, res: Response) => {
   try { res.json(await closeLead(req, 'unsubscribed')); }
   catch (err) {
     if (err instanceof OutreachError) { res.status(err.status).json({ error: err.message, code: err.code }); return; }
@@ -691,13 +793,16 @@ const draftPatchSchema = z.object({
 }).refine((v) => Object.keys(v).length > 0, { message: 'No fields to update' });
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
-outreachRouter.patch('/drafts/:id', validate(draftPatchSchema), async (req: AuthenticatedRequest, res: Response) => {
+outreachRouter.patch('/drafts/:id', growthManagerOnly, validate(draftPatchSchema), async (req: AuthenticatedRequest, res: Response) => {
   const pg = pgOf(req);
   const [accountId, workspaceId] = scopeParams(req);
   const body = req.body as z.infer<typeof draftPatchSchema>;
   try {
-    const draftRes = await pg.query<Record<string, unknown> & { status: string; lead_id: string; lead_status: string }>(
-      `SELECT d.*, l.account_id, l.workspace_id, l.status AS lead_status
+    const draftRes = await pg.query<Record<string, unknown> & {
+      status: string; lead_id: string; lead_status: string; campaign_id: string; lead_company_name: string;
+    }>(
+      `SELECT d.*, l.account_id, l.workspace_id, l.status AS lead_status,
+              l.campaign_id, l.company_name AS lead_company_name
        FROM outreach_drafts d JOIN outreach_leads l ON l.id = d.lead_id
        WHERE d.id = $1 AND l.account_id = $2 AND l.workspace_id IS NOT DISTINCT FROM $3::uuid LIMIT 1`,
       [req.params.id, accountId, workspaceId],
@@ -715,19 +820,32 @@ outreachRouter.patch('/drafts/:id', validate(draftPatchSchema), async (req: Auth
       res.status(409).json({ error: 'This lead is closed — drafts can no longer be edited.' });
       return;
     }
-    const sets: string[] = [];
-    const values: unknown[] = [];
-    let i = 1;
-    if (body.subject !== undefined) { sets.push(`subject = $${i++}`); values.push(body.subject.trim()); }
-    if (body.body !== undefined) { sets.push(`body = $${i++}`); values.push(body.body.trim()); }
-    values.push(req.params.id);
+    const nextSubject = body.subject !== undefined ? body.subject.trim() : null;
+    const nextBody = body.body !== undefined ? body.body.trim() : null;
     const updated = await pg.query<Record<string, unknown>>(
-      `UPDATE outreach_drafts SET ${sets.join(', ')}, updated_at = NOW() WHERE id = $${i} RETURNING *`,
-      values,
+      `UPDATE outreach_drafts SET
+         original_subject = COALESCE(original_subject, subject),
+         original_body = COALESCE(original_body, body),
+         subject = COALESCE($1, subject),
+         body = COALESCE($2, body),
+         edit_count = COALESCE(edit_count, 0) + 1,
+         edited_at = NOW(),
+         updated_at = NOW()
+       WHERE id = $3 RETURNING *`,
+      [nextSubject, nextBody, req.params.id],
     );
     await pg.query(
       `UPDATE outreach_leads SET last_activity_at = NOW(), updated_at = NOW() WHERE id = $1`,
       [draft.lead_id],
+    ).catch(() => undefined);
+    await pg.query(
+      `INSERT INTO outreach_activities (account_id, workspace_id, campaign_id, lead_id, actor_user_id, type, detail, metadata)
+       VALUES ($1, $2, $3, $4, $5, 'draft.edited', $6, $7::jsonb)`,
+      [
+        accountId, workspaceId, draft.campaign_id, draft.lead_id, req.auth!.userId,
+        `Edited draft ${Number(draft.step) === 1 ? 'Email 1' : `step ${Number(draft.step)}`} for ${draft.lead_company_name || 'lead'} — human edits help future drafts`,
+        JSON.stringify({ draftId: draft.id, step: draft.step, subjectChanged: nextSubject !== null, bodyChanged: nextBody !== null }),
+      ],
     ).catch(() => undefined);
     res.json({ draft: updated.rows[0] });
   } catch (err) {
@@ -737,7 +855,7 @@ outreachRouter.patch('/drafts/:id', validate(draftPatchSchema), async (req: Auth
 });
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
-outreachRouter.post('/leads/:id/send', validate(z.object({ draftId: z.string().uuid().nullable().optional(), channelId: z.string().uuid().nullable().optional() })), async (req: AuthenticatedRequest, res: Response) => {
+outreachRouter.post('/leads/:id/send', growthManagerOnly, validate(z.object({ draftId: z.string().uuid().nullable().optional(), channelId: z.string().uuid().nullable().optional() })), async (req: AuthenticatedRequest, res: Response) => {
   const [accountId, workspaceId] = scopeParams(req);
   const { draftId = null, channelId = null } = req.body as { draftId?: string | null; channelId?: string | null };
   try {
@@ -753,5 +871,158 @@ outreachRouter.post('/leads/:id/send', validate(z.object({ draftId: z.string().u
     }
     logger.error({ err }, 'Failed to send outreach email');
     res.status(500).json({ error: 'Failed to send email' });
+  }
+});
+
+// ── Phase 2: Playbook (agent skills) ────────────────────────────────
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+outreachRouter.get('/playbook', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const workspaceId = req.auth!.workspaceId ?? null;
+    const playbook = await loadGrowthPlaybook(pgOf(req), workspaceId);
+    res.json({ playbook });
+  } catch (err) {
+    logger.error({ err }, 'Failed to load Growth playbook');
+    res.status(500).json({ error: 'Failed to load Growth playbook' });
+  }
+});
+
+const playbookPatchSchema = z.object({
+  idealCustomer: z.string().max(1000).optional(),
+  offer: z.string().max(1000).optional(),
+  proofPoints: z.string().max(2000).optional(),
+  tone: z.string().max(500).optional(),
+  cta: z.string().max(500).optional(),
+  bannedClaims: z.string().max(1000).optional(),
+  language: z.string().max(80).optional(),
+  aiMode: z.enum(['ai', 'templates']).optional(),
+  dailySendLimit: z.number().int().min(1).max(200).optional(),
+}).refine((v) => Object.keys(v).length > 0, { message: 'No playbook fields to update' });
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+outreachRouter.put('/playbook', growthManagerOnly, validate(playbookPatchSchema), async (req: AuthenticatedRequest, res: Response) => {
+  const pg = pgOf(req);
+  const accountId = req.auth!.accountId;
+  const workspaceId = req.auth!.workspaceId ?? null;
+  if (!workspaceId) {
+    res.status(422).json({ error: 'Select a workspace before saving a Growth playbook.' });
+    return;
+  }
+  try {
+    const current = await loadGrowthPlaybook(pg, workspaceId);
+    const playbook = normalizeGrowthPlaybook({ ...current, ...(req.body as Partial<GrowthPlaybook>) });
+    await pg.query(
+      `INSERT INTO workspace_settings (workspace_id, key, value, updated_at)
+       VALUES ($1, $2, $3::jsonb, NOW())
+       ON CONFLICT (workspace_id, key) DO UPDATE SET value = $3::jsonb, updated_at = NOW()`,
+      [workspaceId, GROWTH_PLAYBOOK_SETTING_KEY, JSON.stringify(playbook)],
+    );
+    await pg.query(
+      `INSERT INTO outreach_activities (account_id, workspace_id, actor_user_id, type, detail, metadata)
+       VALUES ($1, $2, $3, 'playbook.updated', $4, $5::jsonb)`,
+      [accountId, workspaceId, req.auth!.userId, 'Updated Growth playbook (agent skills, AI mode and daily send cap)', JSON.stringify({ aiMode: playbook.aiMode, dailySendLimit: playbook.dailySendLimit })],
+    ).catch(() => undefined);
+    res.json({ playbook });
+  } catch (err) {
+    logger.error({ err }, 'Failed to save Growth playbook');
+    res.status(500).json({ error: 'Failed to save Growth playbook' });
+  }
+});
+
+// ── Phase 2: Insights (learning + cost transparency) ───────────────
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+outreachRouter.get('/insights', async (req: AuthenticatedRequest, res: Response) => {
+  const [accountId, workspaceId] = scopeParams(req);
+  try {
+    const limits = growthLimitsOf(res);
+    const insights = await getGrowthInsights(pgOf(req), {
+      accountId, workspaceId, limits: { aiCredits: limits.aiCredits },
+    });
+    res.json(insights);
+  } catch (err) {
+    logger.error({ err }, 'Failed to load Growth insights');
+    res.status(500).json({ error: 'Failed to load Growth insights' });
+  }
+});
+
+// ── Phase 2: Suppression / do-not-contact list ──────────────────────
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+outreachRouter.get('/suppressions', async (req: AuthenticatedRequest, res: Response) => {
+  const [accountId, workspaceId] = scopeParams(req);
+  try {
+    const suppressions = await listOutreachSuppressions(pgOf(req), accountId, workspaceId);
+    res.json({ suppressions });
+  } catch (err) {
+    logger.error({ err }, 'Failed to list Growth suppressions');
+    res.status(500).json({ error: 'Failed to load the do-not-contact list' });
+  }
+});
+
+const suppressionSchema = z.object({
+  email: z.string().max(320).optional(),
+  domain: z.string().max(255).optional(),
+  reason: z.string().max(80).optional(),
+  note: z.string().max(500).optional(),
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+outreachRouter.post('/suppressions', growthManagerOnly, validate(suppressionSchema), async (req: AuthenticatedRequest, res: Response) => {
+  const pg = pgOf(req);
+  const [accountId, workspaceId] = scopeParams(req);
+  const input = req.body as z.infer<typeof suppressionSchema>;
+  const email = normalizeSuppressionEmail(input.email);
+  const domain = normalizeSuppressionDomain(input.domain);
+  if (!email && !domain) {
+    res.status(422).json({ error: 'Enter a valid email address or domain to suppress.' });
+    return;
+  }
+  try {
+    const suppression = await addOutreachSuppression(pg, {
+      accountId, workspaceId, email, domain,
+      reason: input.reason || 'manual', note: input.note || null, source: 'growth_ui',
+      createdBy: req.auth!.userId,
+    });
+    if (!suppression) {
+      res.status(422).json({ error: 'Could not add this contact to the do-not-contact list.' });
+      return;
+    }
+    await pg.query(
+      `INSERT INTO outreach_activities (account_id, workspace_id, actor_user_id, type, detail, metadata)
+       VALUES ($1, $2, $3, 'suppression.added', $4, $5::jsonb)`,
+      [
+        accountId, workspaceId, req.auth!.userId,
+        `Added ${email || domain} to the do-not-contact list${input.reason ? ` (${input.reason})` : ''}`,
+        JSON.stringify({ suppressionId: suppression.id, email, domain }),
+      ],
+    ).catch(() => undefined);
+    res.status(201).json({ suppression });
+  } catch (err) {
+    logger.error({ err }, 'Failed to add Growth suppression');
+    res.status(500).json({ error: 'Failed to add the suppression' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+outreachRouter.delete('/suppressions/:id', growthManagerOnly, async (req: AuthenticatedRequest, res: Response) => {
+  const [accountId, workspaceId] = scopeParams(req);
+  if (!/^[0-9a-f-]{36}$/i.test(String(req.params.id))) {
+    res.status(404).json({ error: 'Suppression not found' });
+    return;
+  }
+  try {
+    const deleted = await removeOutreachSuppression(pgOf(req), req.params.id, accountId, workspaceId);
+    if (!deleted) {
+      res.status(404).json({ error: 'Suppression not found' });
+      return;
+    }
+    await pgOf(req).query(
+      `INSERT INTO outreach_activities (account_id, workspace_id, actor_user_id, type, detail, metadata)
+       VALUES ($1, $2, $3, 'suppression.removed', $4, $5::jsonb)`,
+      [accountId, workspaceId, req.auth!.userId, 'Removed a contact from the do-not-contact list', JSON.stringify({ suppressionId: req.params.id })],
+    ).catch(() => undefined);
+    res.json({ deleted: true });
+  } catch (err) {
+    logger.error({ err }, 'Failed to remove Growth suppression');
+    res.status(500).json({ error: 'Failed to remove the suppression' });
   }
 });

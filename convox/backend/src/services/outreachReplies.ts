@@ -6,6 +6,7 @@
  */
 import type { Db } from './conversations';
 import { logger } from '../config/logger';
+import { addOutreachSuppression, domainFromEmail } from './outreachSuppression';
 
 export interface OutreachInboundEvent {
   accountId: string;
@@ -33,9 +34,9 @@ export async function recordOutreachReply(pg: Db, event: OutreachInboundEvent): 
   try {
     const { rows } = await pg.query<{
       id: string; campaign_id: string; contact_id: string | null; contact_email: string | null;
-      conversation_id: string | null; status: string; is_hot: boolean; company_name: string;
+      domain: string | null; conversation_id: string | null; status: string; is_hot: boolean; company_name: string;
     }>(
-      `SELECT l.id, l.campaign_id, l.contact_id, l.contact_email, l.conversation_id, l.status, l.is_hot, l.company_name
+      `SELECT l.id, l.campaign_id, l.contact_id, l.contact_email, l.domain, l.conversation_id, l.status, l.is_hot, l.company_name
        FROM outreach_leads l
        WHERE l.account_id = $1 AND l.workspace_id IS NOT DISTINCT FROM $2::uuid
          AND (
@@ -94,6 +95,19 @@ export async function recordOutreachReply(pg: Db, event: OutreachInboundEvent): 
         }),
       ],
     ).catch(() => undefined);
+    if (negative) {
+      const recipient = from || lead.contact_email || '';
+      await addOutreachSuppression(pg, {
+        accountId: event.accountId,
+        workspaceId: event.workspaceId,
+        email: recipient || null,
+        domain: recipient ? domainFromEmail(recipient) : lead.domain,
+        reason: 'reply_unsubscribed',
+        source: 'inbound_reply',
+        leadId: lead.id,
+        note: body.slice(0, 300) || null,
+      });
+    }
     return { leadId: lead.id, status, isHot: negative ? false : hot };
   } catch (err) {
     logger.warn({ err, conversationId: event.conversationId }, 'Outreach reply detection failed');

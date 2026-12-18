@@ -20,6 +20,8 @@ import { sendEmailReply } from './emailIngest';
 import { decryptCredentials } from '../utils/crypto';
 import { logger } from '../config/logger';
 import { buildBrandVoicePrompt } from './brandVoice';
+import { buildGrowthPlaybookPrompt, loadGrowthPlaybook, splitPlaybookList, type GrowthPlaybook } from './growthPlaybook';
+import { domainFromEmail, isSuppressed } from './outreachSuppression';
 import { recordAiUsage, usageFromOpenAi } from './aiUsageLedger';
 
 export class OutreachError extends Error {
@@ -146,6 +148,7 @@ export interface ProcessLeadContext {
   apiKey?: string | null;
   aiAllowed?: boolean;
   brandVoice?: Record<string, unknown> | null;
+  playbook?: GrowthPlaybook | null;
 }
 
 const BLOCKED_EMAIL_RE = /^(no-?reply|do-?not-?reply|postmaster|abuse)@/i;
@@ -426,6 +429,7 @@ export function heuristicQualification(
   research: OutreachResearch | null,
   brandVoice?: Record<string, unknown> | null,
   senderName?: string,
+  playbook?: GrowthPlaybook | null,
 ): QualificationDraft {
   const reasons: string[] = [];
   let score = 42;
@@ -477,16 +481,22 @@ export function heuristicQualification(
   const sender = senderName?.trim() || senderBusiness || 'The team';
   const evidence = (research?.description || research?.title || '').trim().slice(0, 180);
   const evidenceLine = evidence ? `I had a look at ${company} — “${evidence}” stood out.` : `I came across ${company} and thought this could be relevant.`;
-  const valueLine = mission
-    ? mission
-    : `We help teams like ${company} turn more conversations into booked customers without adding manual follow-up work.`;
+  const playbookOffer = playbook?.offer?.trim() ?? '';
+  const proofPoint = splitPlaybookList(playbook?.proofPoints, 2)[0] ?? '';
+  const valueLine = playbookOffer
+    ? `${playbookOffer}${proofPoint ? ` ${proofPoint}` : ''}`
+    : mission
+      ? mission
+      : proofPoint || `We help teams like ${company} turn more conversations into booked customers without adding manual follow-up work.`;
+  const ctaLine = playbook?.cta?.trim()
+    || `Would it be worth a quick 15-minute call this week to see if this could help ${company}?`;
 
   const drafts: DraftSpec[] = [
     {
       step: 1,
       kind: 'email',
       subject: `Quick idea for ${company}`.slice(0, 250),
-      body: `Hi ${firstName},\n\n${evidenceLine}\n\n${valueLine}\n\nWould it be worth a quick 15-minute call this week to see if this could help ${company}?\n\nBest,\n${sender}`,
+      body: `Hi ${firstName},\n\n${evidenceLine}\n\n${valueLine}\n\n${ctaLine}\n\nBest,\n${sender}`,
     },
     {
       step: 2,
@@ -534,6 +544,45 @@ function parseAiOutreach(raw: string): Partial<QualificationDraft> | null {
   }
 }
 
+export interface WinningDraftExample {
+  step: number;
+  subject: string;
+  body: string;
+}
+
+/**
+ * Lightweight learning loop: pull a tiny set of sent drafts from prospects
+ * who replied positively in this workspace and use them as style references
+ * in future prompts. No fine-tuning and capped at two short examples so token
+ * cost stays predictable. Email content is never copied verbatim as claims.
+ */
+export async function getWinningExamples(
+  pg: Db,
+  accountId: string,
+  workspaceId: string | null,
+  limit = 2,
+): Promise<WinningDraftExample[]> {
+  try {
+    const safeLimit = Math.max(1, Math.min(3, limit));
+    const { rows } = await pg.query<WinningDraftExample>(
+      `SELECT d.step, d.subject, d.body
+       FROM outreach_drafts d JOIN outreach_leads l ON l.id = d.lead_id
+       WHERE l.account_id = $1 AND l.workspace_id IS NOT DISTINCT FROM $2::uuid
+         AND d.status = 'sent' AND l.status = 'replied'
+       ORDER BY l.is_hot DESC, COALESCE(l.last_reply_at, l.updated_at) DESC
+       LIMIT $3`,
+      [accountId, workspaceId, safeLimit],
+    );
+    return rows.map((row) => ({
+      step: Number(row.step) || 1,
+      subject: String(row.subject ?? '').trim().slice(0, 200),
+      body: String(row.body ?? '').trim().slice(0, 450),
+    }));
+  } catch {
+    return [];
+  }
+}
+
 async function aiQualifyAndDraft(
   pg: Db,
   ctx: ProcessLeadContext,
@@ -545,6 +594,8 @@ async function aiQualifyAndDraft(
   const startedAt = Date.now();
   const model = process.env.OPENAI_MODEL ?? 'gpt-4o-mini';
   const voicePrompt = buildBrandVoicePrompt(ctx.brandVoice);
+  const playbookPrompt = buildGrowthPlaybookPrompt(ctx.playbook);
+  const examples = await getWinningExamples(pg, ctx.accountId, ctx.workspaceId);
   const sender = ctx.senderName?.trim() || (typeof ctx.brandVoice?.businessName === 'string' ? ctx.brandVoice.businessName : 'our team');
   const leadContext = {
     company: lead.company_name,
@@ -556,18 +607,23 @@ async function aiQualifyAndDraft(
     location: lead.location,
     industry: lead.industry,
   };
+  // Keep the prompt bounded: only a condensed excerpt + headings reach the
+  // model (research fetching itself is local and consumes 0 tokens).
   const researchContext = research ? {
     website: research.url ?? lead.website_url,
     title: research.title,
     description: research.description,
-    headings: research.headings,
-    textExcerpt: research.textExcerpt,
-    publicEmails: research.emails,
+    headings: (research.headings ?? []).slice(0, 8),
+    textExcerpt: (research.textExcerpt ?? '').slice(0, 1800),
+    publicEmails: (research.emails ?? []).slice(0, 5),
   } : null;
+  const learningBlock = examples.length
+    ? `\nThis workspace's replies — style references from prospects who replied (mirror structure/tone only; never copy names or claims):\n${JSON.stringify(examples, null, 2)}\n`
+    : '';
   const userPrompt = `Research these two sections and produce a JSON object only.
 
 Outreach sender: ${sender}
-${voicePrompt ? `${voicePrompt}\n` : ''}
+${voicePrompt ? `${voicePrompt}\n` : ''}${playbookPrompt ? `${playbookPrompt}\n` : ''}${learningBlock}
 Prospect:
 ${JSON.stringify(leadContext, null, 2)}
 
@@ -589,8 +645,9 @@ Return JSON with this exact shape:
 }
 
 Rules:
-- Be truthful: only use facts in the prospect/research context; never invent clients, results, metrics, or prices.
-- Emails should be concise, human, specific, and ready for a human to approve/edit.
+- Be truthful: only use facts in the prospect/research context or the workspace playbook; never invent clients, results, metrics, or prices.
+- Follow the workspace playbook's ideal customer, offer, proof points, tone, CTA, language and banned claims (never use a banned phrase).
+- Emails should be concise (under ~160 words each), human, specific, and ready for a human to approve/edit.
 - Address the contact by first name when available.
 - Email 1 should mention one concrete detail from the website research and a clear soft call to action.
 - Follow-ups should be shorter reminders; follow-up 2 must include a polite opt-out line.
@@ -621,10 +678,11 @@ Rules:
       provider: 'openai', model, ...usageFromOpenAi(json),
       creditsUsed: aiRes.ok && parsed ? 1 : 0, success: Boolean(aiRes.ok && parsed),
       error: aiRes.ok && parsed ? null : `HTTP ${aiRes.status} or invalid JSON`,
-      latencyMs: Date.now() - startedAt, metadata: { source: 'ai', company: lead.company_name },
+      latencyMs: Date.now() - startedAt,
+      metadata: { source: 'ai', company: lead.company_name, playbook: Boolean(playbookPrompt), examples: examples.length },
     }).catch(() => undefined);
     if (!parsed) return null;
-    const base = heuristicQualification(lead, research, ctx.brandVoice, ctx.senderName);
+    const base = heuristicQualification(lead, research, ctx.brandVoice, ctx.senderName, ctx.playbook);
     const drafts = [...base.drafts];
     for (const d of parsed.drafts ?? []) {
       const idx = drafts.findIndex((x) => x.step === d.step);
@@ -646,7 +704,7 @@ Rules:
       accountId: ctx.accountId, workspaceId: ctx.workspaceId, userId: ctx.userId,
       feature: 'outreach_agent', mode: 'error', provider: 'openai', model,
       creditsUsed: 0, success: false, error: err instanceof Error ? err.message.slice(0, 400) : 'AI request failed',
-      latencyMs: Date.now() - startedAt, metadata: { source: 'ai-failed', company: lead.company_name },
+      latencyMs: Date.now() - startedAt, metadata: { source: 'ai-failed', company: lead.company_name, playbook: Boolean(playbookPrompt), examples: examples.length },
     }).catch(() => undefined);
     return null;
   }
@@ -754,12 +812,16 @@ export async function processOutreachLead(
   };
   let qualification = await aiQualifyAndDraft(pg, ctx, input, research);
   if (!qualification) {
-    qualification = heuristicQualification(input, research, ctx.brandVoice, ctx.senderName);
+    qualification = heuristicQualification(input, research, ctx.brandVoice, ctx.senderName, ctx.playbook);
     await recordAiUsage(pg as unknown as Pool, {
       accountId: ctx.accountId, workspaceId: ctx.workspaceId, userId: ctx.userId,
       feature: 'outreach_agent', mode: ctx.apiKey && ctx.aiAllowed ? 'fallback' : 'rules', provider: 'heuristic',
       creditsUsed: 0, success: true, latencyMs: 0,
-      metadata: { source: qualification.source, company: lead.company_name, ...(researchError ? { researchError } : {}) },
+      metadata: {
+        source: qualification.source, company: lead.company_name,
+        playbook: Boolean(buildGrowthPlaybookPrompt(ctx.playbook)),
+        ...(researchError ? { researchError } : {}),
+      },
     }).catch(() => undefined);
   }
 
@@ -831,6 +893,50 @@ function isEmailChannelUsable(channel: { platform?: string; is_active?: boolean;
   return channel.platform === 'email' && channel.is_active !== false && (channel.connection_status ?? 'connected') !== 'unauthorized';
 }
 
+// High-signal abuse/scam phrases that are hard-blocked at send time. Teams
+// can add their own banned claims in the Growth playbook as well.
+const SCAM_PATTERNS: Array<{ label: string; re: RegExp }> = [
+  { label: 'get rich quick', re: /get[\s-]+rich[\s-]+quick/i },
+  { label: 'guaranteed returns/profit', re: /guaranteed\s+(?:returns?|profits?|income|results?)/i },
+  { label: 'risk-free investment', re: /risk[\s-]*free\s+(?:investment|returns?|profit)/i },
+  { label: 'wire transfer', re: /wire\s+transfer/i },
+  { label: 'gift cards', re: /gift\s*cards?/i },
+  { label: 'seed phrase', re: /seed\s+phrase/i },
+  { label: 'social security number', re: /\b(?:ssn|social security number)\b/i },
+  { label: 'lottery/inheritance', re: /\b(?:lottery|inheritance)\b/i },
+  { label: 'crypto investment/doubling', re: /crypto(?:currency)?\s+(?:investment|doubling)/i },
+];
+
+/** Return a human-readable disallowed claim reason, or null when clean. */
+export function findDisallowedClaim(
+  subject: string,
+  body: string,
+  playbook?: GrowthPlaybook | null,
+): string | null {
+  const text = `${subject}\n${body}`.toLowerCase();
+  for (const claim of splitPlaybookList(playbook?.bannedClaims, 20)) {
+    if (text.includes(claim.toLowerCase())) return `playbook banned phrase “${claim}”`;
+  }
+  for (const pattern of SCAM_PATTERNS) {
+    if (pattern.re.test(text)) return pattern.label;
+  }
+  return null;
+}
+
+const OPT_OUT_RE = /\b(unsubscribe|opt[\s-]?out|not interested|do not (?:contact|email)|stop emailing|remove me)\b|\breply\s+["'“]?unsubscribe/i;
+
+/**
+ * Append a plain-text opt-out footer when the draft doesn't already contain a
+ * clear opt-out. The approved draft row keeps the human copy; the actual sent
+ * message gets this compliance footer (and a List-Unsubscribe header when the
+ * mailbox address is known).
+ */
+export function appendComplianceFooter(body: string): string {
+  const clean = String(body ?? '').trim();
+  if (OPT_OUT_RE.test(clean)) return clean;
+  return `${clean}\n\n--\nThis one-to-one note was sent from a connected mailbox. If it isn't relevant, reply "unsubscribe" and no further emails will be sent.`;
+}
+
 /** Send the next approved draft (Email 1 or follow-up) via a connected mailbox. */
 export async function sendOutreachDraft(
   pg: Db,
@@ -851,6 +957,7 @@ export async function sendOutreachDraft(
   );
   const lead = leadRes.rows[0];
   if (!lead) throw new OutreachError(404, 'OUTREACH_LEAD_NOT_FOUND', 'Lead not found');
+  const playbook = await loadGrowthPlaybook(pg, opts.workspaceId);
   if (lead.status === 'replied' || lead.status === 'unsubscribed') {
     throw new OutreachError(409, 'OUTREACH_LEAD_CLOSED', lead.status === 'replied'
       ? 'This lead already replied — continue the conversation in Inbox.'
@@ -863,6 +970,10 @@ export async function sendOutreachDraft(
   const email = lead.contact_email?.trim().toLowerCase();
   if (!email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
     throw new OutreachError(422, 'OUTREACH_EMAIL_MISSING', 'Add a valid contact email before sending.');
+  }
+  const domain = lead.domain || domainFromEmail(email);
+  if (await isSuppressed(pg, { accountId: opts.accountId, workspaceId: opts.workspaceId, email, domain })) {
+    throw new OutreachError(422, 'OUTREACH_SUPPRESSED', 'This contact is on the do-not-contact/suppression list. Remove the suppression only if you have a legitimate reason to contact them again.');
   }
 
   const draftRes = opts.draftId
@@ -893,6 +1004,31 @@ export async function sendOutreachDraft(
       throw new OutreachError(409, 'OUTREACH_NOT_APPROVED', 'Approve the remaining drafts before sending.');
     }
     throw new OutreachError(409, 'OUTREACH_SEQUENCE_COMPLETE', 'All three sequence emails have already been sent.');
+  }
+
+  // Content safety + deliverability guardrails run right before any spend.
+  const violation = findDisallowedClaim(draft.subject, draft.body, playbook);
+  if (violation) {
+    throw new OutreachError(
+      422,
+      'OUTREACH_BANNED_CLAIM',
+      `This draft contains a blocked phrase (${violation}). Edit the draft before sending.`,
+    );
+  }
+  const sentWindow = await pg.query<{ count: number }>(
+    `SELECT COUNT(*)::int AS count
+     FROM outreach_drafts d JOIN outreach_leads l ON l.id = d.lead_id
+     WHERE l.account_id = $1 AND l.workspace_id IS NOT DISTINCT FROM $2::uuid
+       AND d.status = 'sent' AND d.sent_at >= NOW() - INTERVAL '24 hours'`,
+    [opts.accountId, opts.workspaceId],
+  );
+  const sentLast24h = Number(sentWindow.rows[0]?.count ?? 0);
+  if (sentLast24h >= playbook.dailySendLimit) {
+    throw new OutreachError(
+      429,
+      'OUTREACH_DAILY_CAP',
+      `Daily send cap of ${playbook.dailySendLimit} emails reached for this workspace. Raise the cap in the Growth playbook or try again later.`,
+    );
   }
 
   const preferredChannel = opts.channelId || lead.campaign_channel_id || null;
@@ -940,6 +1076,14 @@ export async function sendOutreachDraft(
   if (!convo) throw new OutreachError(500, 'OUTREACH_CONVERSATION_FAILED', 'Could not create the outreach conversation');
 
   try {
+    const bodyToSend = appendComplianceFooter(draft.body);
+    let senderEmail: string | null = null;
+    try {
+      const creds = decryptCredentials(channel.credentials) as Record<string, unknown>;
+      const candidate = typeof creds.email === 'string' ? creds.email.trim() : '';
+      if (candidate && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(candidate)) senderEmail = candidate;
+    } catch { /* footer still present even without a known mailbox address */ }
+    const listUnsubscribe = senderEmail ? `<mailto:${senderEmail}?subject=unsubscribe>` : undefined;
     const sent = await sendEmailReply(
       pg,
       {
@@ -947,7 +1091,7 @@ export async function sendOutreachDraft(
         account_id: opts.accountId, workspace_id: opts.workspaceId, created_by: null,
       },
       { id: convo.id, external_id: convo.external_id, subject: convo.subject ?? draft.subject },
-      { to: email, body: draft.body, subject: draft.subject },
+      { to: email, body: bodyToSend, subject: draft.subject, listUnsubscribe },
     );
 
     let externalId = convo.external_id;
@@ -970,7 +1114,7 @@ export async function sendOutreachDraft(
       [convo.id, externalId, draft.subject.slice(0, 500), JSON.stringify({ name: lead.contact_name || lead.company_name, email, company: lead.company_name })],
     );
 
-    const message = await localSendMessage(pg, convo.id, opts.accountId, opts.workspaceId, { body: draft.body, direction: 'outbound' }, opts.userId);
+    const message = await localSendMessage(pg, convo.id, opts.accountId, opts.workspaceId, { body: bodyToSend, direction: 'outbound' }, opts.userId);
     await pg.query(
       `UPDATE messages SET external_id = $2, delivered_at = NOW(),
          metadata = metadata || $3::jsonb

@@ -47,13 +47,14 @@ describe('sendEmailReply — IMAP channel', () => {
     } as never;
     const res = await sendEmailReply(pg, channel as never,
       { id: 'c1', external_id: '<orig@test>', subject: 'Testing ConvoCX' },
-      { to: 'cust@example.com', body: 'Reply body', subject: 'Custom subject', cc: ['cc@example.com'] });
+      { to: 'cust@example.com', body: 'Reply body', subject: 'Custom subject', cc: ['cc@example.com'], listUnsubscribe: '<mailto:events@afcokearo.org?subject=unsubscribe>' });
     expect(mockSendImapEmail).toHaveBeenCalledTimes(1);
     const opts = mockSendImapEmail.mock.calls[0][1];
     expect(opts.to).toBe('cust@example.com');
     expect(opts.subject).toBe('Custom subject');
     expect(opts.cc).toEqual(['cc@example.com']);
     expect(opts.inReplyTo).toBe('<orig@test>');
+    expect(opts.listUnsubscribe).toBe('<mailto:events@afcokearo.org?subject=unsubscribe>');
     expect(res.gmailMessageId).toBe('<m1@afcokearo.org>');
   });
 

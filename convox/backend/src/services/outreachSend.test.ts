@@ -7,7 +7,7 @@ vi.mock('./conversations', () => ({ sendMessage: (...args: unknown[]) => mockSen
 vi.mock('../utils/crypto', () => ({ decryptCredentials: (c: unknown) => c }));
 vi.mock('../config/logger', () => ({ logger: { warn: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 
-import { sendOutreachDraft, OutreachError } from './outreachAgent';
+import { sendOutreachDraft, OutreachError, appendComplianceFooter, findDisallowedClaim } from './outreachAgent';
 
 const lead = {
   id: 'lead-1', campaign_id: 'camp-1', account_id: 'acct-1', workspace_id: 'ws-1', contact_id: 'ct-1',
@@ -24,7 +24,14 @@ const draft = {
   created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
 };
 
-function makeDb(overrides: { lead?: Partial<typeof lead>; channel?: boolean; draft?: Partial<typeof draft> | null } = {}) {
+function makeDb(overrides: {
+  lead?: Partial<typeof lead>;
+  channel?: boolean;
+  draft?: Partial<typeof draft> | null;
+  playbook?: Record<string, unknown>;
+  sentCount?: number;
+  suppressed?: boolean;
+} = {}) {
   const leadRow = { ...lead, ...(overrides.lead ?? {}) };
   const draftRow = overrides.draft === null ? null : { ...draft, ...(overrides.draft ?? {}) };
   const calls: Array<{ sql: string; params: unknown[] }> = [];
@@ -32,6 +39,9 @@ function makeDb(overrides: { lead?: Partial<typeof lead>; channel?: boolean; dra
     query: vi.fn(async (sql: string, params: unknown[] = []) => {
       calls.push({ sql, params });
       if (sql.includes('FROM outreach_leads l JOIN outreach_campaigns c') && sql.includes('LIMIT 1')) return { rows: [leadRow] };
+      if (sql.includes('FROM workspace_settings')) return { rows: overrides.playbook ? [{ value: overrides.playbook }] : [] };
+      if (sql.includes('FROM outreach_suppressions')) return { rows: overrides.suppressed ? [{ found: 1 }] : [] };
+      if (sql.includes("INTERVAL '24 hours'")) return { rows: [{ count: overrides.sentCount ?? 0 }] };
       if (sql.includes('FROM outreach_drafts WHERE') && sql.includes("status = 'approved'")) return { rows: draftRow ? [draftRow] : [] };
       if (sql.includes('COUNT(*) FILTER (WHERE status = \'approved\')')) {
         return { rows: [{ approved: 0, drafts: draftRow ? 1 : 0 }] };
@@ -75,9 +85,15 @@ describe('sendOutreachDraft', () => {
     const [, , convoArg, optsArg] = mockSendEmailReply.mock.calls[0];
     expect(convoArg).toMatchObject({ id: 'conv-out-1', external_id: null });
     expect(optsArg).toMatchObject({ to: 'maya@harborphysio.com', subject: 'Quick idea for Harbor Physio' });
+    expect(optsArg.body).toContain(draft.body);
+    expect(optsArg.body).toContain('reply "unsubscribe"');
+    expect(optsArg.listUnsubscribe).toBe('<mailto:hello@harborphysio.com?subject=unsubscribe>');
     const convoUpdate = calls.find((c) => c.sql.includes('UPDATE conversations SET'));
     expect(convoUpdate?.params[1]).toBe('gmail-thread-1');
-    expect(mockSendMessage).toHaveBeenCalledWith(pg, 'conv-out-1', 'acct-1', 'ws-1', { body: draft.body, direction: 'outbound' }, 'user-1');
+    expect(mockSendMessage).toHaveBeenCalledWith(
+      pg, 'conv-out-1', 'acct-1', 'ws-1',
+      { body: appendComplianceFooter(draft.body), direction: 'outbound' }, 'user-1',
+    );
     const channelSelect = calls.find((c) => c.sql.includes('FROM channels'));
     expect(channelSelect?.sql).not.toContain('created_by');
   });
@@ -104,5 +120,45 @@ describe('sendOutreachDraft', () => {
     const noEmail = makeDb({ lead: { contact_email: null } });
     await expect(sendOutreachDraft(noEmail.pg as never, { accountId: 'acct-1', workspaceId: 'ws-1', userId: 'user-1', leadId: 'lead-1' }))
       .rejects.toMatchObject({ code: 'OUTREACH_EMAIL_MISSING' });
+  });
+
+  it('blocks recipients on the do-not-contact list before any send', async () => {
+    const { pg } = makeDb({ suppressed: true });
+    await expect(sendOutreachDraft(pg as never, { accountId: 'acct-1', workspaceId: 'ws-1', userId: 'user-1', leadId: 'lead-1' }))
+      .rejects.toMatchObject({ status: 422, code: 'OUTREACH_SUPPRESSED' });
+    expect(mockSendEmailReply).not.toHaveBeenCalled();
+  });
+
+  it('blocks drafts containing banned or high-risk scam claims', async () => {
+    const custom = makeDb({ playbook: { bannedClaims: 'secret guarantee' }, draft: { body: 'This is a secret guarantee for you.' } });
+    await expect(sendOutreachDraft(custom.pg as never, { accountId: 'acct-1', workspaceId: 'ws-1', userId: 'user-1', leadId: 'lead-1' }))
+      .rejects.toMatchObject({ status: 422, code: 'OUTREACH_BANNED_CLAIM' });
+    const scam = makeDb({ draft: { body: 'Guaranteed returns with a small wire transfer today.' } });
+    await expect(sendOutreachDraft(scam.pg as never, { accountId: 'acct-1', workspaceId: 'ws-1', userId: 'user-1', leadId: 'lead-1' }))
+      .rejects.toMatchObject({ status: 422, code: 'OUTREACH_BANNED_CLAIM' });
+    expect(mockSendEmailReply).not.toHaveBeenCalled();
+  });
+
+  it('enforces the workspace rolling 24h daily send cap', async () => {
+    const { pg } = makeDb({ playbook: { dailySendLimit: 2, aiMode: 'ai' }, sentCount: 2 });
+    await expect(sendOutreachDraft(pg as never, { accountId: 'acct-1', workspaceId: 'ws-1', userId: 'user-1', leadId: 'lead-1' }))
+      .rejects.toMatchObject({ status: 429, code: 'OUTREACH_DAILY_CAP' });
+    expect(mockSendEmailReply).not.toHaveBeenCalled();
+  });
+});
+
+describe('outreach compliance helpers', () => {
+  it('adds a plain opt-out footer once and never duplicates it', () => {
+    const once = appendComplianceFooter('Hi Maya, quick idea.');
+    expect(once).toContain('reply "unsubscribe"');
+    expect(appendComplianceFooter(once)).toBe(once);
+    const already = 'Hi Maya, if not interested just reply and I will stop.';
+    expect(appendComplianceFooter(already)).toBe(already);
+  });
+
+  it('flags custom banned phrases and baseline scam phrases', () => {
+    expect(findDisallowedClaim('Quick idea', 'A guaranteed result for you.', { idealCustomer: '', offer: '', proofPoints: '', tone: '', cta: '', bannedClaims: 'world-class\nguaranteed', language: 'English', aiMode: 'ai', dailySendLimit: 30 })).toContain('playbook banned phrase');
+    expect(findDisallowedClaim('Hello', 'Get rich quick with crypto investment doubling.')).toContain('get rich quick');
+    expect(findDisallowedClaim('Quick idea for Harbor', 'A normal honest note.')).toBeNull();
   });
 });
