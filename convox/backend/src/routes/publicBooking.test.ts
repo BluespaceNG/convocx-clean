@@ -37,6 +37,16 @@ describe('public booking routes', () => {
     expect(res.body.error).toContain('unavailable');
   });
 
+  it('validates manage/reschedule endpoints before touching storage', async () => {
+    const pg = { query: vi.fn(), connect: vi.fn() };
+    const app = makeApp(pg);
+    const badManage = await request(app).get('/api/booking/tok-1234567890/meetings/meet-1?manage=short');
+    expect(badManage.status).toBe(404);
+    const badReschedule = await request(app).post('/api/booking/tok-1234567890/meetings/meet-1/reschedule').send({ manageToken: '', scheduledAt: '' });
+    expect(badReschedule.status).toBe(422);
+    expect(pg.connect).not.toHaveBeenCalled();
+  });
+
   it('POST /:token validates body before touching the booking transaction', async () => {
     const pg = { query: vi.fn(), connect: vi.fn() };
     const res = await request(makeApp(pg)).post('/api/booking/tok-1234567890').send({ scheduledAt: 'x', name: '', email: 'bad' });

@@ -209,6 +209,22 @@ describe('gmail', () => {
       expect(raw).toContain('List-Unsubscribe: <mailto:team@convocx.com?subject=unsubscribe>');
       expect(raw).toContain('Hi');
     });
+
+    it('encodes .ics attachments as multipart/mixed base64', () => {
+      const raw = buildRawMessage({
+        to: 'ada@example.com',
+        from: '"Ada Agent" <team@convocx.com>',
+        subject: 'Meeting confirmed',
+        textBody: 'See attached.',
+        attachments: [{ filename: 'meeting.ics', mimeType: 'text/calendar; method=REQUEST', data: Buffer.from('BEGIN:VCALENDAR\r\nEND:VCALENDAR') }],
+      });
+      expect(raw).toContain('Content-Type: multipart/mixed; boundary="convox-');
+      expect(raw).toContain('Content-Type: text/calendar; method=REQUEST; name="meeting.ics"');
+      expect(raw).toContain('Content-Disposition: attachment; filename="meeting.ics"');
+      expect(raw).toContain('Content-Transfer-Encoding: base64');
+      expect(raw).toContain(Buffer.from('BEGIN:VCALENDAR\r\nEND:VCALENDAR').toString('base64').slice(0, 12));
+      expect(raw).toContain('"Ada Agent" <team@convocx.com>');
+    });
   });
 
   describe('base64urlEncode', () => {

@@ -20,7 +20,7 @@ import { sendEmailReply } from './emailIngest';
 import { decryptCredentials } from '../utils/crypto';
 import { logger } from '../config/logger';
 import { buildBrandVoicePrompt } from './brandVoice';
-import { buildGrowthPlaybookPrompt, loadGrowthPlaybook, splitPlaybookList, type GrowthPlaybook } from './growthPlaybook';
+import { buildGrowthPlaybookPrompt, humanizeAiCopy, loadGrowthPlaybook, splitPlaybookList, type GrowthPlaybook } from './growthPlaybook';
 import { autoScheduleNextFollowUp } from './outreachSchedule';
 import { ensureBookingLink } from './meetings';
 import { domainFromEmail, isSuppressed } from './outreachSuppression';
@@ -422,8 +422,8 @@ function cleanReasons(list: unknown, fallback: string[]): string[] {
 function sanitizeDraft(d: unknown, step: number, fallback?: DraftSpec): DraftSpec | null {
   if (!d || typeof d !== 'object') return fallback ?? null;
   const obj = d as Record<string, unknown>;
-  const subject = String(obj.subject ?? '').trim().slice(0, 250);
-  const body = String(obj.body ?? '').trim().slice(0, 12000);
+  const subject = humanizeAiCopy(String(obj.subject ?? '')).slice(0, 250);
+  const body = humanizeAiCopy(String(obj.body ?? '')).slice(0, 12000);
   if (!subject || !body) return fallback ?? null;
   return { step, kind: step === 1 ? 'email' : `follow_up_${step - 1}`, subject, body };
 }
@@ -441,10 +441,10 @@ export function heuristicQualification(
   const hasSite = Boolean(research?.title || research?.description || research?.textExcerpt);
   if (hasSite) {
     score += 18;
-    const titleBits = [research?.title, research?.description].filter(Boolean).join(' — ');
+    const titleBits = [research?.title, research?.description].filter(Boolean).join(', ');
     reasons.push(`Public website reachable${titleBits ? `: ${String(titleBits).slice(0, 110)}` : ` (${research?.domain ?? 'site'})`}`);
   } else {
-    reasons.push('No public website content was found — qualification uses the imported company/contact details');
+    reasons.push('No public website content was found, so qualification uses the imported company and contact details');
   }
   const wordCount = (research?.textExcerpt ?? '').split(/\s+/).filter(Boolean).length;
   if (wordCount >= 40) {
@@ -457,7 +457,7 @@ export function heuristicQualification(
     score += 12;
     reasons.push(`Contact email available (${email})`);
   } else {
-    reasons.push('No public email found yet — add a contact email before sending');
+    reasons.push('No public email found yet; add a contact email before sending');
   }
   if (lead.contact_name) score += 5;
   if (lead.location || lead.industry) {
@@ -484,7 +484,7 @@ export function heuristicQualification(
   const mission = typeof bv.mission === 'string' && bv.mission.trim() ? bv.mission.trim() : '';
   const sender = senderName?.trim() || senderBusiness || 'The team';
   const evidence = (research?.description || research?.title || '').trim().slice(0, 180);
-  const evidenceLine = evidence ? `I had a look at ${company} — “${evidence}” stood out.` : `I came across ${company} and thought this could be relevant.`;
+  const evidenceLine = evidence ? `I had a look at ${company}. “${evidence}” stood out.` : `I came across ${company} and thought this could be relevant.`;
   const playbookOffer = playbook?.offer?.trim() ?? '';
   const proofPoint = splitPlaybookList(playbook?.proofPoints, 2)[0] ?? '';
   const valueLine = playbookOffer
@@ -512,7 +512,7 @@ export function heuristicQualification(
       step: 3,
       kind: 'follow_up_2',
       subject: `Re: Quick idea for ${company}`.slice(0, 250),
-      body: `Hi ${firstName},\n\nOne last nudge on this — if now isn’t the right time, no problem at all. If it’s useful later, just reply and I’ll send over a quick overview.\n\nIf this isn’t relevant, reply “not interested” and I won’t follow up again.\n\nBest,\n${sender}`,
+      body: `Hi ${firstName},\n\nOne last note on this. If now isn’t the right time, no problem at all. If it’s useful later, just reply and I’ll send over a quick overview.\n\nIf this isn’t relevant, reply “not interested” and I won’t follow up again.\n\nBest,\n${sender}`,
     },
   ];
   return { score, summary: summary.slice(0, 500), reasons, industry, location, contactEmail: email || null, drafts, source: 'heuristic' };
@@ -652,9 +652,10 @@ Rules:
 - Be truthful: only use facts in the prospect/research context or the workspace playbook; never invent clients, results, metrics, or prices.
 - Follow the workspace playbook's ideal customer, offer, proof points, tone, CTA, language and banned claims (never use a banned phrase).
 - Emails should be concise (under ~160 words each), human, specific, and ready for a human to approve/edit.
+- Write like a busy person typing a short note. Plain words, contractions, varied sentence lengths. No em dashes (—) or en dashes (–). No AI clichés (leverage, utilize, delve, seamless, robust, vibrant, unlock, elevate, "I hope this email finds you well", "in today's fast-paced world", "not just X but Y"). No bullets or markdown.
 - Address the contact by first name when available.
 - Email 1 should mention one concrete detail from the website research and a clear soft call to action.
-- If a scheduling link would help, include the literal placeholder {{booking_link}} — it is replaced with the sender's booking link when sent; do not invent URLs.
+- If a scheduling link would help, include the literal placeholder {{booking_link}}. It is replaced with the sender's booking link when sent; do not invent URLs.
 - Follow-ups should be shorter reminders; follow-up 2 must include a polite opt-out line.
 - No markdown, no placeholders like [Name] (only {{booking_link}} is allowed).`;
 

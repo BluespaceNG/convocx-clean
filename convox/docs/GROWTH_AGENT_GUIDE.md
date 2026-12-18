@@ -11,6 +11,7 @@ This guide explains what exists today, what it costs, how it learns, where email
 | **Phase 3A** | **Shipped in this cycle** | Follow-up scheduling + Calendar tab, campaign timezone/send windows/send days, auto follow-ups for already-approved drafts, scheduled-send worker with leases/retries, extended Nigerian/African scam-pattern lint. |
 | **Phase 3B** | **Shipped in this cycle** | Agent meeting calendar, public customer booking link, double-book protection, meeting reminders + prep view (customer record pulled up before calling/messaging), reschedule, reassign meeting/customer/contact/conversation to another active agent, `{{booking_link}}` placeholder in outreach emails. |
 | **Phase 3C** | **Shipped in this cycle** | Global (everyone) and per-agent calendar blocks/leave; booking availability excludes blocked dates; out-of-office auto-replies on inbound shared-mailbox email (agent display name, return date, backup, 12h throttle); shared-mailbox inbound routing to the customer’s owner; agent sender display name that changes on reassignment; supervisor-only reassignment (`growth.reassign`). |
+| **Phase 3C follow-up** | **Shipped** | Booking reschedule on the same meeting with manage link + `.ics` invite emails (and downloadable `.ics`); Inbox/Contacts people not yet in Growth surfaced with one-click “Add to Growth”; calendar 2/3 grid + 1/3 meetings/scheduled rail; OOO templates prefilled per block type and signed by agent; supervisor agent-calendar selector + per-agent availability editing; plain, non-AI writing style guidance in drafts. |
 | **Phase 3D** | **Not built yet** | Multi-mailbox rotation + warm-up, sequence A/B tests, lead discovery sources, deeper deliverability analytics. |
 
 The product is **not finished** yet; **Phase 3D** above is the remaining Growth work. Existing Inbox, Contacts/CRM, channels, billing and mobile work remain intact.
@@ -45,6 +46,22 @@ The product is **not finished** yet; **Phase 3D** above is the remaining Growth 
 **Skills = your Playbook.** Instead of repeating instructions in every chat, the workspace stores structured rules: ICP, offer, proof, tone, CTA, banned claims, language. Every AI prompt and template draft reads the same playbook, so quality improves through better context, not gigantic prompts.
 
 **Booking link placeholder:** drafts may include `{{booking_link}}` (the AI prompt allows it); it is replaced on send with the sender's public booking link (`https://<host>/#/book/<token>`).
+
+
+### Booking reschedule and calendar invites
+
+- Every public booking returns a manage link in the confirmation email and on the confirmation card. The customer can **Change date** on the same meeting; the server re-validates slot availability (excluding the current meeting), increments the calendar sequence and logs `meeting.rescheduled`.
+- A plain-text confirmation/reschedule email is sent from the connected shared mailbox with the agent display name and an attached `meeting.ics`. The confirmation card also has a downloadable `.ics` link. If no mailbox is connected, the booking still succeeds and the `.ics` download still works.
+- In the Calendar tab the month grid takes roughly two thirds of the width and the **Meetings** + **Scheduled sends** rail takes one third. Supervisors (`growth.manage` / `growth.reassign`) get a **Calendar** selector to view an agent’s calendar, booking link and availability, and can edit that agent’s availability or add leave for them.
+- OOO auto-reply text is prefilled according to the block type (leave, holiday, training, busy) and signed with `{{agent_name}}`, which the backend replaces with the actual agent display name at send time.
+
+### Existing Inbox contacts
+
+Growth → Leads shows **Contacts in Inbox not in Growth** for contacts that already have an email and conversation history but no Growth lead. **Add to Growth** (or **Add all**) links the existing contact and latest conversation, files them under the **Inbox contacts** campaign and puts them in Needs review (or Queued if there is no conversation yet). This is why a customer who previously emailed the shared mailbox can be surfaced in Growth instead of appearing invisible.
+
+### Writing style
+
+Growth drafts follow a plain, human style: short specific notes, contractions, varied sentences, no bullet lists or markdown, no em/en dashes and no common AI clichés. The rules are applied in the Growth playbook prompt (`GROWTH_WRITING_STYLE`), the deterministic template fallback and a post-processing normalizer for model output. The long-dash rule is based on the patterns catalogued by the MIT-licensed [avoid-ai-writing](https://github.com/conorbronsdon/avoid-ai-writing) project; no code is copied from it.
 
 **Brand Voice vs Growth Playbook:** they are different layers and both remain.
 - **Brand Voice** (AI hub) is the long-lived workspace voice for *inbound AI replies, widget AI and general assistant tone*: business identity, mission, audience, tone sliders and example responses.
