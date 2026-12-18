@@ -31,6 +31,7 @@ function makeDb(overrides: {
   playbook?: Record<string, unknown>;
   sentCount?: number;
   suppressed?: boolean;
+  senderName?: string;
 } = {}) {
   const leadRow = { ...lead, ...(overrides.lead ?? {}) };
   const draftRow = overrides.draft === null ? null : { ...draft, ...(overrides.draft ?? {}) };
@@ -40,6 +41,7 @@ function makeDb(overrides: {
       calls.push({ sql, params });
       if (sql.includes('FROM outreach_leads l JOIN outreach_campaigns c') && sql.includes('LIMIT 1')) return { rows: [leadRow] };
       if (sql.includes('FROM outreach_booking_links')) return { rows: [{ id: 'bl-1', account_id: 'acct-1', workspace_id: 'ws-1', user_id: 'user-1', token: 'booktok-123456', timezone: 'UTC', avail_days: [1, 2, 3, 4, 5], window_start: '09:00', window_end: '17:00', slot_minutes: 30, active: true }] };
+      if (sql.includes('SELECT display_name, email FROM users')) return { rows: overrides.senderName ? [{ display_name: overrides.senderName, email: 'agent@example.com' }] : [] };
       if (sql.includes('FROM workspace_settings')) return { rows: overrides.playbook ? [{ value: overrides.playbook }] : [] };
       if (sql.includes('FROM outreach_suppressions')) return { rows: overrides.suppressed ? [{ found: 1 }] : [] };
       if (sql.includes("INTERVAL '24 hours'")) return { rows: [{ count: overrides.sentCount ?? 0 }] };
@@ -138,6 +140,13 @@ describe('sendOutreachDraft', () => {
     await expect(sendOutreachDraft(scam.pg as never, { accountId: 'acct-1', workspaceId: 'ws-1', userId: 'user-1', leadId: 'lead-1' }))
       .rejects.toMatchObject({ status: 422, code: 'OUTREACH_BANNED_CLAIM' });
     expect(mockSendEmailReply).not.toHaveBeenCalled();
+  });
+
+  it('sends from the shared mailbox with the lead owner/agent display name', async () => {
+    const { pg } = makeDb({ senderName: 'Ada Okafor', lead: { owner_id: '11111111-1111-4111-8111-111111111111' } });
+    await sendOutreachDraft(pg as never, { accountId: 'acct-1', workspaceId: 'ws-1', userId: '22222222-2222-4222-8222-222222222222', leadId: 'lead-1' });
+    const opts = mockSendEmailReply.mock.calls[0][3] as { senderName?: string };
+    expect(opts.senderName).toBe('Ada Okafor');
   });
 
   it('replaces {{booking_link}} with the sender booking link before sending', async () => {

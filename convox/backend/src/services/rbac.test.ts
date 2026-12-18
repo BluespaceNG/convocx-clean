@@ -12,6 +12,7 @@ import {
   canReviewQa,
   canManagePhone,
   canManageGrowth,
+  canReassignGrowth,
 } from './rbac';
 
 type MockQuery = ReturnType<typeof vi.fn>;
@@ -159,5 +160,12 @@ describe('rbac service', () => {
     expect(canManageGrowth({ role: 'agent', permissions: [] })).toBe(false);
     expect(canManageGrowth({ role: 'qa_reviewer' })).toBe(false);
     expect(canManageGrowth(null)).toBe(false);
+    // Reassignment is supervisor-only: admin or explicit growth.reassign — growth.manage alone is not enough.
+    expect(canReassignGrowth({ role: 'workspace_admin' })).toBe(true);
+    expect(canReassignGrowth({ role: 'super_admin_s1' })).toBe(true);
+    expect(canReassignGrowth({ role: 'agent', permissions: ['growth.manage'] })).toBe(false);
+    expect(canReassignGrowth({ role: 'agent', permissions: ['growth.manage', 'growth.reassign'] })).toBe(true);
+    expect(canReassignGrowth({ role: 'agent', permissions: [] })).toBe(false);
+    expect(canReassignGrowth(null)).toBe(false);
   });
 });

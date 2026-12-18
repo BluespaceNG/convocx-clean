@@ -24,6 +24,7 @@ import { buildGrowthPlaybookPrompt, loadGrowthPlaybook, splitPlaybookList, type 
 import { autoScheduleNextFollowUp } from './outreachSchedule';
 import { ensureBookingLink } from './meetings';
 import { domainFromEmail, isSuppressed } from './outreachSuppression';
+import { resolveUserDisplayName } from './senderIdentity';
 import { recordAiUsage, usageFromOpenAi } from './aiUsageLedger';
 
 export class OutreachError extends Error {
@@ -44,6 +45,7 @@ export interface OutreachLeadRow {
   workspace_id: string | null;
   contact_id: string | null;
   conversation_id: string | null;
+  owner_id?: string | null;
   company_name: string;
   domain: string | null;
   website_url: string | null;
@@ -1130,6 +1132,7 @@ export async function sendOutreachDraft(
       if (candidate && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(candidate)) senderEmail = candidate;
     } catch { /* footer still present even without a known mailbox address */ }
     const listUnsubscribe = senderEmail ? `<mailto:${senderEmail}?subject=unsubscribe>` : undefined;
+    const senderName = (await resolveUserDisplayName(pg, opts.accountId, lead.owner_id || opts.userId)) || undefined;
     const sent = await sendEmailReply(
       pg,
       {
@@ -1137,7 +1140,7 @@ export async function sendOutreachDraft(
         account_id: opts.accountId, workspace_id: opts.workspaceId, created_by: null,
       },
       { id: convo.id, external_id: convo.external_id, subject: convo.subject ?? resolvedDraft.subject },
-      { to: email, body: bodyToSend, subject: resolvedDraft.subject, listUnsubscribe },
+      { to: email, body: bodyToSend, subject: resolvedDraft.subject, listUnsubscribe, senderName },
     );
 
     let externalId = convo.external_id;

@@ -17,7 +17,7 @@ import { logger } from '../config/logger';
 import { getPlanLimits, hasPlanFeature } from '../services/planLimits';
 import { consumeAiCredit } from '../services/aiCredits';
 import { resolveOpenAiKey } from '../services/aiProvider';
-import { canManageGrowth } from '../services/rbac';
+import { canManageGrowth, canReassignGrowth } from '../services/rbac';
 import { getWorkspaceSetting } from './workspaceSettings';
 import {
   GROWTH_PLAYBOOK_SETTING_KEY,
@@ -53,6 +53,13 @@ import {
   updateMeeting,
 } from '../services/meetings';
 import { normalizeBookingAvailability } from '../services/meetingSchedule';
+import {
+  CalendarBlockError,
+  createCalendarBlock,
+  deleteCalendarBlock,
+  listCalendarBlocks,
+  updateCalendarBlock,
+} from '../services/calendarBlocks';
 import {
   OutreachError,
   normalizeDomainValue,
@@ -98,6 +105,23 @@ function growthManagerOnly(req: AuthenticatedRequest, res: Response, next: () =>
     return;
   }
   next();
+}
+
+/** Reassignment is supervisor-only (admin/super-admin or `growth.reassign`);
+ *  `growth.manage` alone is intentionally not enough. */
+function growthSupervisorOnly(req: AuthenticatedRequest, res: Response, next: () => void): void {
+  if (!canReassignGrowth(req.auth)) {
+    res.status(403).json({
+      error: 'Supervisor access required to reassign customers or meetings.',
+      code: 'GROWTH_REASSIGN_FORBIDDEN',
+    });
+    return;
+  }
+  next();
+}
+
+function canManageOtherCalendars(req: AuthenticatedRequest): boolean {
+  return canManageGrowth(req.auth) || canReassignGrowth(req.auth);
 }
 
 function growthLimitsOf(res: Response): Awaited<ReturnType<typeof getPlanLimits>> {
@@ -1434,7 +1458,7 @@ outreachRouter.patch('/meetings/:id', validate(meetingPatchSchema), async (req: 
 });
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
-outreachRouter.post('/meetings/:id/reassign', growthManagerOnly, validate(z.object({
+outreachRouter.post('/meetings/:id/reassign', growthSupervisorOnly, validate(z.object({
   assignedTo: z.string().uuid(),
   reason: z.string().max(500).nullable().optional(),
 })), async (req: AuthenticatedRequest, res: Response) => {
@@ -1456,7 +1480,7 @@ outreachRouter.post('/meetings/:id/reassign', growthManagerOnly, validate(z.obje
 });
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
-outreachRouter.post('/leads/:id/reassign', growthManagerOnly, validate(z.object({
+outreachRouter.post('/leads/:id/reassign', growthSupervisorOnly, validate(z.object({
   ownerId: z.string().uuid(),
   reassignMeetings: z.boolean().optional(),
   reason: z.string().max(500).nullable().optional(),
@@ -1478,5 +1502,155 @@ outreachRouter.post('/leads/:id/reassign', growthManagerOnly, validate(z.object(
     }
     logger.error({ err }, 'Failed to reassign lead');
     res.status(500).json({ error: 'Failed to reassign lead' });
+  }
+});
+
+
+// ── Phase 3C: calendar blocks / leave / OOO auto-reply settings ──────
+const calendarBlockSchema = z.object({
+  userId: z.string().uuid().nullable().optional(),
+  title: z.string().trim().min(1).max(255),
+  kind: z.enum(['leave', 'holiday', 'blocked', 'training']).optional(),
+  startAt: z.string().min(1).max(64),
+  endAt: z.string().min(1).max(64),
+  timezone: z.string().max(64).optional(),
+  notes: z.string().max(2000).nullable().optional(),
+  autoReplyEnabled: z.boolean().optional(),
+  autoReplyMessage: z.string().max(3000).nullable().optional(),
+  backupUserId: z.string().uuid().nullable().optional(),
+});
+const calendarBlockPatchSchema = z.object({
+  title: z.string().trim().min(1).max(255).optional(),
+  kind: z.enum(['leave', 'holiday', 'blocked', 'training']).optional(),
+  startAt: z.string().min(1).max(64).optional(),
+  endAt: z.string().min(1).max(64).optional(),
+  timezone: z.string().max(64).optional(),
+  notes: z.string().max(2000).nullable().optional(),
+  autoReplyEnabled: z.boolean().optional(),
+  autoReplyMessage: z.string().max(3000).nullable().optional(),
+  backupUserId: z.string().uuid().nullable().optional(),
+}).refine((v) => Object.keys(v).length > 0, { message: 'No block fields to update' });
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+outreachRouter.get('/calendar-blocks', async (req: AuthenticatedRequest, res: Response) => {
+  const [accountId, workspaceId] = scopeParams(req);
+  const parse = (raw: unknown): Date | null => {
+    if (typeof raw !== 'string' || !raw.trim()) return null;
+    const d = new Date(raw);
+    return Number.isNaN(d.getTime()) ? null : d;
+  };
+  const from = parse(req.query.from);
+  const to = parse(req.query.to);
+  try {
+    const blocks = await listCalendarBlocks(pgOf(req), { accountId, workspaceId, from, to });
+    res.json({ blocks, from: from?.toISOString() ?? null, to: to?.toISOString() ?? null });
+  } catch (err) {
+    logger.error({ err }, 'Failed to list calendar blocks');
+    res.status(500).json({ error: 'Failed to load calendar blocks' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+outreachRouter.post('/calendar-blocks', validate(calendarBlockSchema), async (req: AuthenticatedRequest, res: Response) => {
+  const [accountId, workspaceId] = scopeParams(req);
+  const body = req.body as z.infer<typeof calendarBlockSchema>;
+  const actorId = req.auth!.userId;
+  const targetUserId = body.userId === undefined ? actorId : body.userId;
+  const isSelfOnly = targetUserId !== null && targetUserId === actorId;
+  if (!isSelfOnly && !canManageOtherCalendars(req)) {
+    res.status(403).json({
+      error: 'Admin/supervisor access required to block the whole workspace or another agent’s calendar.',
+      code: 'CALENDAR_BLOCK_FORBIDDEN',
+    });
+    return;
+  }
+  try {
+    const block = await createCalendarBlock(pgOf(req), {
+      accountId, workspaceId, actorUserId: actorId,
+      input: { ...body, userId: targetUserId },
+    });
+    res.status(201).json({ block });
+  } catch (err) {
+    if (err instanceof CalendarBlockError) {
+      res.status(err.status).json({ error: err.message, code: err.code });
+      return;
+    }
+    logger.error({ err }, 'Failed to create calendar block');
+    res.status(500).json({ error: 'Failed to create calendar block' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+outreachRouter.patch('/calendar-blocks/:id', validate(calendarBlockPatchSchema), async (req: AuthenticatedRequest, res: Response) => {
+  const pg = pgOf(req);
+  const [accountId, workspaceId] = scopeParams(req);
+  if (!/^[0-9a-f-]{36}$/i.test(req.params.id)) {
+    res.status(404).json({ error: 'Calendar block not found' });
+    return;
+  }
+  try {
+    const existing = await pg.query<{ user_id: string | null }>(
+      `SELECT user_id FROM outreach_calendar_blocks
+       WHERE id = $1::uuid AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $3::uuid LIMIT 1`,
+      [req.params.id, accountId, workspaceId],
+    );
+    if (!existing.rows[0]) {
+      res.status(404).json({ error: 'Calendar block not found' });
+      return;
+    }
+    const ownerId = existing.rows[0].user_id;
+    if (ownerId !== req.auth!.userId && !canManageOtherCalendars(req)) {
+      res.status(403).json({ error: 'Admin/supervisor access required to edit this calendar block.', code: 'CALENDAR_BLOCK_FORBIDDEN' });
+      return;
+    }
+    const block = await updateCalendarBlock(pg, {
+      accountId, workspaceId, actorUserId: req.auth!.userId, id: req.params.id,
+      input: req.body as z.infer<typeof calendarBlockPatchSchema>,
+    });
+    res.json({ block });
+  } catch (err) {
+    if (err instanceof CalendarBlockError) {
+      res.status(err.status).json({ error: err.message, code: err.code });
+      return;
+    }
+    logger.error({ err }, 'Failed to update calendar block');
+    res.status(500).json({ error: 'Failed to update calendar block' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+outreachRouter.delete('/calendar-blocks/:id', async (req: AuthenticatedRequest, res: Response) => {
+  const pg = pgOf(req);
+  const [accountId, workspaceId] = scopeParams(req);
+  if (!/^[0-9a-f-]{36}$/i.test(req.params.id)) {
+    res.status(404).json({ error: 'Calendar block not found' });
+    return;
+  }
+  try {
+    const existing = await pg.query<{ user_id: string | null }>(
+      `SELECT user_id FROM outreach_calendar_blocks
+       WHERE id = $1::uuid AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $3::uuid LIMIT 1`,
+      [req.params.id, accountId, workspaceId],
+    );
+    if (!existing.rows[0]) {
+      res.status(404).json({ error: 'Calendar block not found' });
+      return;
+    }
+    const ownerId = existing.rows[0].user_id;
+    if (ownerId !== req.auth!.userId && !canManageOtherCalendars(req)) {
+      res.status(403).json({ error: 'Admin/supervisor access required to remove this calendar block.', code: 'CALENDAR_BLOCK_FORBIDDEN' });
+      return;
+    }
+    const deleted = await deleteCalendarBlock(pg, {
+      accountId, workspaceId, actorUserId: req.auth!.userId, id: req.params.id,
+    });
+    if (!deleted) {
+      res.status(404).json({ error: 'Calendar block not found' });
+      return;
+    }
+    res.json({ deleted: true });
+  } catch (err) {
+    logger.error({ err }, 'Failed to delete calendar block');
+    res.status(500).json({ error: 'Failed to delete calendar block' });
   }
 });

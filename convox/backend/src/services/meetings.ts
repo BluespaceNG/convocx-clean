@@ -12,6 +12,8 @@ import type { Pool } from 'pg';
 import type { Db } from './conversations';
 import { logger } from '../config/logger';
 import { sendPushToUsers } from './push';
+import { isActiveWorkspaceUser } from './workspaceUsers';
+import { loadBookingBlocks } from './calendarBlocks';
 import {
   isSlotBookable,
   listAvailableSlots,
@@ -109,36 +111,7 @@ async function logActivity(
   }
 }
 
-/** True when the user belongs to the account and is active in the workspace. */
-export async function isActiveWorkspaceUser(
-  pg: Db,
-  accountId: string,
-  workspaceId: string | null,
-  userId: string,
-): Promise<boolean> {
-  if (!/^[0-9a-f-]{36}$/i.test(userId)) return false;
-  try {
-    const { rows } = await pg.query<{ id: string }>(
-      `SELECT u.id FROM users u JOIN accounts a ON a.id = u.account_id
-       WHERE u.id = $3::uuid AND u.account_id = $1
-         AND COALESCE(u.status, 'active') = 'active'
-         AND (
-           $2::uuid IS NULL
-           OR a.workspace_id IS NOT DISTINCT FROM $2::uuid
-           OR u.workspace_id IS NOT DISTINCT FROM $2::uuid
-           OR EXISTS (
-             SELECT 1 FROM workspace_members wm
-             WHERE wm.user_id = u.id AND wm.workspace_id = $2::uuid AND wm.status = 'active'
-           )
-         )
-       LIMIT 1`,
-      [accountId, workspaceId, userId],
-    );
-    return rows.length > 0;
-  } catch {
-    return false;
-  }
-}
+export { isActiveWorkspaceUser };
 
 // ── Booking links ─────────────────────────────────────────────────────
 export async function ensureBookingLink(
@@ -205,8 +178,17 @@ export async function getPublicBookingAvailability(pg: Db, token: string) {
        AND scheduled_at >= NOW() - INTERVAL '1 day' AND scheduled_at <= NOW() + INTERVAL '20 days'`,
     [link.user_id],
   );
+  const now = new Date();
+  const blocks = await loadBookingBlocks(pg, {
+    accountId: link.account_id, workspaceId: link.workspace_id, userId: link.user_id,
+    from: now, to: new Date(now.getTime() + 20 * 86_400_000),
+  });
+  const blockedBusy = blocks.map((b) => ({
+    scheduled_at: b.start_at,
+    duration_minutes: Math.max(1, Math.ceil((new Date(b.end_at).getTime() - new Date(b.start_at).getTime()) / 60_000)),
+  }));
   const avail = normalizeBookingAvailability(link);
-  const days = listAvailableSlots(avail, busy.rows, { from: new Date(), days: 14, minNoticeMinutes: 30 });
+  const days = listAvailableSlots(avail, [...busy.rows, ...blockedBusy], { from: now, days: 14, minNoticeMinutes: 30 });
   return {
     agentName: (link.user_name || 'Your host').trim(),
     workspaceName: (link.workspace_name || link.account_name || 'ConvoCX').trim(),
@@ -267,8 +249,17 @@ export async function bookMeetingFromToken(pool: Pool, token: string, input: Pub
          AND scheduled_at >= NOW() - INTERVAL '1 day' AND scheduled_at <= NOW() + INTERVAL '20 days'`,
       [link.user_id],
     );
+    const now = new Date();
+    const blocks = await loadBookingBlocks(client, {
+      accountId: link.account_id, workspaceId: link.workspace_id, userId: link.user_id,
+      from: now, to: new Date(now.getTime() + 20 * 86_400_000),
+    });
+    const blockedBusy = blocks.map((b) => ({
+      scheduled_at: b.start_at,
+      duration_minutes: Math.max(1, Math.ceil((new Date(b.end_at).getTime() - new Date(b.start_at).getTime()) / 60_000)),
+    }));
     const avail = normalizeBookingAvailability(link);
-    const days = listAvailableSlots(avail, busy.rows, { from: new Date(), days: 14, minNoticeMinutes: 30 });
+    const days = listAvailableSlots(avail, [...busy.rows, ...blockedBusy], { from: now, days: 14, minNoticeMinutes: 30 });
     if (!isSlotBookable(days, when)) {
       await client.query('ROLLBACK');
       return { ok: false, status: 422, error: 'That time is no longer available — choose another slot.', code: 'BOOKING_SLOT_TAKEN' };
