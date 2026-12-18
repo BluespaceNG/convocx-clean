@@ -1165,6 +1165,8 @@ export const api = {
     unassigned: number; unread: number; starred: number;
     open: number; resolved: number; resolutionRate: number;
     days: Array<{ label: string; iso: string; count: number }>;
+    byAgent: Array<{ agent_id: string; agent_name: string; total: number; open: number; resolved: number; resolution_rate: number }>;
+    byTeam: Array<{ team_id: string; team_name: string; total: number; open: number; resolved: number; resolution_rate: number }>;
   }> {
     return request('/api/reports/summary');
   },
@@ -1926,6 +1928,10 @@ export const api = {
     if (params?.status) qs.set('status', params.status);
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return request(`/api/phone/qa/reviews${suffix}`);
+  },
+
+  qaAggregate(days = 30): Promise<import('./types').QaAggregate> {
+    return request(`/api/phone/qa/aggregate?days=${encodeURIComponent(String(days))}`);
   },
 
   createQaReview(payload: {

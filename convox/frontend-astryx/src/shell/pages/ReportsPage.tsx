@@ -22,6 +22,9 @@ export function ReportsPage(_props: ReportsPageProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [perfView, setPerfView] = useState<'agent' | 'team'>('agent');
+  const [perfSort, setPerfSort] = useState<'name' | 'total' | 'open' | 'resolved' | 'resolution_rate'>('total');
+  const [perfDir, setPerfDir] = useState<'asc' | 'desc'>('desc');
 
   const exportConversations = async () => {
     setExporting(true);
@@ -70,6 +73,36 @@ export function ReportsPage(_props: ReportsPageProps) {
       total: summary.total,
     };
   }, [summary]);
+
+  const perfRows = useMemo(() => {
+    if (!summary) return [] as Array<{ id: string; name: string; total: number; open: number; resolved: number; resolution_rate: number }>;
+    const rows = perfView === 'agent'
+      ? (summary.byAgent ?? []).map((r) => ({ id: r.agent_id, name: r.agent_name, total: r.total, open: r.open, resolved: r.resolved, resolution_rate: r.resolution_rate }))
+      : (summary.byTeam ?? []).map((r) => ({ id: r.team_id, name: r.team_name, total: r.total, open: r.open, resolved: r.resolved, resolution_rate: r.resolution_rate }));
+    return [...rows].sort((a, b) => {
+      const cmp = perfSort === 'name'
+        ? a.name.localeCompare(b.name)
+        : Number(a[perfSort] ?? 0) - Number(b[perfSort] ?? 0) || a.name.localeCompare(b.name);
+      return perfDir === 'asc' ? cmp : -cmp;
+    });
+  }, [summary, perfView, perfSort, perfDir]);
+
+  const togglePerfSort = (key: typeof perfSort) => {
+    if (perfSort === key) {
+      setPerfDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setPerfSort(key);
+      setPerfDir(key === 'name' ? 'asc' : 'desc');
+    }
+  };
+
+  const perfColumns: Array<{ key: typeof perfSort; label: string }> = [
+    { key: 'name', label: perfView === 'agent' ? 'Agent' : 'Team' },
+    { key: 'total', label: 'Conversations' },
+    { key: 'open', label: 'Open' },
+    { key: 'resolved', label: 'Resolved' },
+    { key: 'resolution_rate', label: 'Resolution rate' },
+  ];
 
   return (
     <div className="ccx-reports ccx-page">
@@ -160,6 +193,62 @@ export function ReportsPage(_props: ReportsPageProps) {
               </div>
             ))}
           </div>
+        </div>
+        <div className="ccx-services__card ccx-reports__perf" data-testid="reports-performance">
+          <div className="ccx-reports__perf-head">
+            <h4 className="ccx-services__card-title">Performance by {perfView}</h4>
+            <div className="ccx-reports__perf-toggle" role="group" aria-label="Group performance by">
+              <button
+                type="button"
+                className={`ccx-reports__perf-tab${perfView === 'agent' ? ' is-active' : ''}`}
+                aria-pressed={perfView === 'agent'}
+                onClick={() => setPerfView('agent')}
+                data-testid="reports-perf-view-agent"
+              >By agent</button>
+              <button
+                type="button"
+                className={`ccx-reports__perf-tab${perfView === 'team' ? ' is-active' : ''}`}
+                aria-pressed={perfView === 'team'}
+                onClick={() => setPerfView('team')}
+                data-testid="reports-perf-view-team"
+              >By team</button>
+            </div>
+          </div>
+          {perfRows.length === 0 ? (
+            <div className="ccx-phone-empty" data-testid="reports-performance-empty">No conversation activity to group yet.</div>
+          ) : (
+            <div className="ccx-reports__perf-scroll">
+              <table className="ccx-reports__perf-table" data-testid="reports-performance-table">
+                <thead>
+                  <tr>
+                    {perfColumns.map((col) => (
+                      <th key={col.key} aria-sort={perfSort === col.key ? (perfDir === 'asc' ? 'ascending' : 'descending') : 'none'}>
+                        <button
+                          type="button"
+                          className={`ccx-reports__perf-sort${perfSort === col.key ? ' is-active' : ''}`}
+                          onClick={() => togglePerfSort(col.key)}
+                          data-testid={`reports-perf-sort-${col.key}`}
+                        >
+                          {col.label}{perfSort === col.key ? (perfDir === 'asc' ? ' ↑' : ' ↓') : ''}
+                        </button>
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {perfRows.map((row) => (
+                    <tr key={row.id} data-testid={`reports-perf-row-${row.id}`}>
+                      <td>{row.name}</td>
+                      <td>{row.total}</td>
+                      <td>{row.open}</td>
+                      <td>{row.resolved}</td>
+                      <td>{row.resolution_rate}%</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       </>
     )}

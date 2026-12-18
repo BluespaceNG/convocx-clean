@@ -20,6 +20,7 @@ import {
 import { api } from '../../inbox/api';
 import { useAuth } from '../../inbox/auth';
 import { parseOutreachInput, OUTREACH_CSV_TEMPLATE } from '../../inbox/csv';
+import { launchSoftphone } from '../../inbox/softphone';
 import type {
   BookingLink,
   CalendarBlock,
@@ -2382,7 +2383,12 @@ export function GrowthPage(_props: GrowthPageProps) {
 
                   <div className="ccx-growth__meeting-prep-actions">
                     {prepPhone && (
-                      <a className="ccx-growth__action-link" href={`tel:${prepPhone}`} data-testid="growth-meeting-prep-call">Call {prepPhone}</a>
+                      <button
+                        type="button"
+                        className="ccx-growth__action-link"
+                        onClick={() => launchSoftphone(prepPhone)}
+                        data-testid="growth-meeting-prep-call"
+                      >Call {prepPhone}</button>
                     )}
                     {prepConversationId && (
                       <Button label="Open Inbox conversation" variant="primary" size="sm" onClick={() => openInboxConversation(prepConversationId)} data-testid="growth-meeting-prep-inbox" />

@@ -928,6 +928,16 @@ export interface QaReview {
   contact_name?: string | null;
 }
 
+export interface QaAggregate {
+  days: number;
+  totalReviews: number;
+  avgScore: number | null;
+  pendingCalls: number;
+  agents: Array<{ agent_id: string | null; agent_name: string; reviews: number; avg_score: number | null }>;
+  criteria: Array<{ key: string; label: string; avg_score: number | null; avg_max: number | null; count: number }>;
+  trend: Array<{ day: string; avg_score: number | null; reviews: number }>;
+}
+
 export interface AiMemory {
   id: string;
   account_id?: string;

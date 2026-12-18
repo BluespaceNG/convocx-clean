@@ -209,7 +209,7 @@ describe('phone management API', () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ sid: 'CA123', status: 'in-progress' }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
     vi.stubGlobal('fetch', fetchMock);
     const queryMock = vi.fn(async (sql: string) => {
-      if (sql.includes('SELECT id, provider_call_id, status, provider, metadata FROM calls')) return { rows: [{ id: 'call-1', provider_call_id: 'CA123', status: 'in_progress', provider: 'twilio', metadata: {} }] };
+      if (sql.includes('SELECT id, provider_call_id') && sql.includes('FROM calls')) return { rows: [{ id: 'call-1', provider_call_id: 'CA123', status: 'in_progress', provider: 'twilio', metadata: {}, agent_id: 'user-1' }] };
       if (sql.includes('UPDATE calls SET transferred_to')) return { rows: [{ ...callRow, transferred_to: '+2348011111111', transfer_mode: 'cold' }] };
       return { rows: [] };
     });
@@ -331,6 +331,30 @@ describe('phone management API', () => {
     expect(detail.status).toBe(200);
     expect(detail.body.qaReviews[0].scores).toHaveLength(1);
     expect(detail.body.qaReviews[0].reviewer_name).toBe('Admin');
+  });
+
+  it('returns a QA performance aggregate for the selected period (reviewers only)', async () => {
+    const queryMock = vi.fn(async (sql: string) => {
+      if (sql.includes('AS total_reviews')) return { rows: [{ total_reviews: 4, avg_score: 84.5 }] };
+      if (sql.includes('AS agent_name')) return { rows: [{ agent_id: 'user-1', agent_name: 'Ada Agent', reviews: 4, avg_score: 84.5 }] };
+      if (sql.includes("s->>'key'")) return { rows: [{ key: 'opening', label: 'Professional opening', avg_score: 16, avg_max: 20, count: 4 }] };
+      if (sql.includes('to_char')) return { rows: [{ day: '2026-12-17', avg_score: 84.5, reviews: 4 }] };
+      if (sql.includes('AS pending')) return { rows: [{ pending: 2 }] };
+      return { rows: [] };
+    });
+    injectAuth('qa_reviewer');
+    const app = await phoneApp(queryMock);
+    const res = await request(app).get('/api/phone/qa/aggregate?days=7');
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ days: 7, totalReviews: 4, avgScore: 84.5, pendingCalls: 2 });
+    expect(res.body.agents[0].agent_name).toBe('Ada Agent');
+    expect(res.body.criteria[0].key).toBe('opening');
+    const bad = await request(app).get('/api/phone/qa/aggregate?days=9999');
+    expect(bad.body.days).toBe(30);
+
+    injectAuth('agent');
+    const agentApp = await phoneApp(queryMock);
+    expect((await request(agentApp).get('/api/phone/qa/aggregate')).status).toBe(403);
   });
 
   it('manages phone retention settings and purges expired calls with audit logging', async () => {

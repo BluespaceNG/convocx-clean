@@ -12,6 +12,7 @@ import type { AiMemory, Company, CompanyContact, ContactDetail, ContactTimelineE
 import { useAuth } from '../../inbox/auth';
 import { platformIcon } from '../../brand/platformIcons';
 import { BusinessContextSummary } from '../../inbox/BusinessContextSummary';
+import { launchSoftphone } from '../../inbox/softphone';
 import { platformLabel } from '../../inbox/platformLabels';
 import { parseContactsCsv, CONTACTS_CSV_TEMPLATE } from '../../inbox/csv';
 import { formatLocation } from '../../inbox/location';
@@ -1103,7 +1104,13 @@ export function ContactsPage(_props: ContactsPageProps) {
                   <div className="ccx-contact-fact__body">
                     <span className="ccx-contact-fact__label">Phone</span>
                     {detail.phone ? (
-                      <a className="ccx-contact-fact__value ccx-contact-fact__link" href={`tel:${detail.phone}`}>{detail.phone}</a>
+                      <button
+                        type="button"
+                        className="ccx-contact-fact__value ccx-contact-fact__link ccx-contact-fact__call"
+                        onClick={() => launchSoftphone(detail.phone ?? '')}
+                        title="Call from the ConvoCX softphone"
+                        data-testid="contact-phone-call"
+                      >{detail.phone}</button>
                     ) : (
                       <span className="ccx-contact-fact__value ccx-contact-fact__value--muted">Not provided</span>
                     )}

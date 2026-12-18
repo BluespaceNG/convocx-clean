@@ -124,8 +124,28 @@ working.
   queries already scope by `account_id` + `workspace_id`.
 - **Role least privilege** — agents can only view/listen to their own calls.
   QA Reviewers can view all calls but cannot manage numbers, start outbound
-  calls or transfer live calls. Only admins (or `phone.manage` custom roles)
-  can mutate business numbers.
+  calls or transfer live calls. Agents can cold-transfer their **own** live
+  call from the Call Log. Only admins (or `phone.manage` custom roles) can
+  mutate business numbers.
+
+## 4c. Softphone launch, QA performance & listen-and-grade
+
+- **In-app softphone launch** — phone numbers on the Contact preview and
+  Growth meeting prep open the Phone & QA dialpad prefilled instead of `tel:`
+  links (which triggered the desktop OS app chooser). The dialpad still dials
+  through the business number's Twilio forwarding leg when Twilio is configured.
+- **QA performance aggregate** — the QA Reviews tab shows `GET /api/phone/qa/aggregate?days=7|30|90`
+  totals (reviews, average score, calls awaiting review) plus per-agent scores
+  and per-criterion bars. Agents still only see My QA scores/notes.
+- **Listen and grade** — selecting a call from the QA queue loads its
+  recording automatically so reviewers can listen while scoring; saving a
+  review advances to the next queued call.
+- **Reports** — `/api/reports/summary` includes per-agent and per-team
+  conversation/resolution rollups; Reports lets you switch grouping and sort by
+  agent/team name, conversations, open, resolved or resolution rate.
+- **Apps vs Services** — platform services configured once by a super admin
+  (Google Translate, Cloudflare RealtimeKit) live in Services, not in the
+  workspace Apps catalogue.
 
 ## 4b. Calling UX (WhatsApp, RealtimeKit, dialpad)
 

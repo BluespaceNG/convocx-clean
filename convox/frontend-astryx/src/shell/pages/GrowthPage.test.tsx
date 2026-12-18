@@ -350,7 +350,7 @@ describe('GrowthPage', () => {
     expect(screen.getByTestId('growth-meeting-customer-record').textContent).toContain('Ada Okafor');
     expect(screen.getByTestId('growth-meeting-customer-record').textContent).toContain('+2348012345678');
     expect(screen.getByTestId('growth-meeting-customer-record').textContent).toContain('Brightsmile Clinic');
-    expect(screen.getByTestId('growth-meeting-prep-call').getAttribute('href')).toBe('tel:+2348012345678');
+    expect(screen.getByTestId('growth-meeting-prep-call').textContent).toBe('Call +2348012345678');
     expect(screen.getByTestId('growth-meeting-prep-inbox')).toBeTruthy();
     fireEvent.change(screen.getByTestId('growth-meeting-reassign-to'), { target: { value: 'user-2' } });
     fireEvent.change(screen.getByTestId('growth-meeting-reassign-reason'), { target: { value: 'Agent on sick leave' } });

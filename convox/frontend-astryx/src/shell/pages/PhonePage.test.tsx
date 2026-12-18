@@ -58,6 +58,15 @@ describe('PhonePage', () => {
         });
       }
       if (url.startsWith('/api/phone/qa/scorecards')) return json({ scorecards: [scorecard] });
+      if (url.startsWith('/api/phone/qa/aggregate')) {
+        return json({
+          days: 30, totalReviews: 3, avgScore: 84.5, pendingCalls: 1,
+          agents: [{ agent_id: 'user-1', agent_name: 'Ada Agent', reviews: 3, avg_score: 84.5 }],
+          criteria: [{ key: 'opening', label: 'Professional opening', avg_score: 16, avg_max: 20, count: 3 }],
+          trend: [],
+        });
+      }
+      if (url.startsWith('/api/phone/calls/call-1/recording')) return new Response(new Blob(['audio']), { status: 200, headers: { 'Content-Type': 'audio/wav' } });
       if (url.startsWith('/api/phone/qa/reviews') && method === 'POST') {
         const body = JSON.parse(String(init?.body ?? '{}'));
         return json({ review: { id: 'rev-1', call_id: body.callId, scorecard_id: body.scorecardId, scores: body.scores, total_score: 77.78, status: 'completed', notes: body.notes, scorecard_name: 'Support Call Quality', reviewer_name: 'Admin' } }, 201);
@@ -114,6 +123,9 @@ describe('PhonePage', () => {
     fireEvent.click(screen.getByTestId('phone-open-qa-tab'));
     await waitFor(() => expect(screen.getByTestId('phone-qa-review-panel')).toBeTruthy(), { timeout: 3000 });
     await waitFor(() => expect(screen.getByTestId('qa-call-call-1')).toBeTruthy(), { timeout: 3000 });
+    await waitFor(() => expect(screen.getByTestId('phone-qa-agg-avg').textContent).toBe('85%'), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('phone-qa-period-7'));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([u]) => String(u) === '/api/phone/qa/aggregate?days=7')).toBe(true), { timeout: 3000 });
     fireEvent.click(screen.getByTestId('qa-call-call-1'));
     await waitFor(() => expect(screen.getByTestId('phone-qa-score-opening')).toBeTruthy(), { timeout: 3000 });
 
@@ -172,7 +184,9 @@ describe('PhonePage', () => {
     await waitFor(() => expect(screen.getByTestId('phone-qa-review-rev-agent').textContent).toContain('88%'), { timeout: 3000 });
     expect(screen.getByTestId('phone-qa-review-rev-agent').textContent).toContain('Clear explanation and warm close');
     expect(screen.queryByTestId('phone-qa-score-opening')).toBeNull();
-    expect(screen.queryByTestId('phone-transfer-btn')).toBeNull();
+    expect(screen.queryByTestId('phone-qa-scorecards')).toBeNull();
+    // Agents can cold-transfer their own live call, but cannot score QA.
+    expect(screen.getByTestId('phone-transfer-btn')).toBeTruthy();
   });
 
   it('renders ongoing inbound/outbound calls with automatic historical business context', async () => {

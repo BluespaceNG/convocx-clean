@@ -314,7 +314,7 @@ conversationsRouter.get('/:id/integration-events', async (req: AuthenticatedRequ
       res.status(404).json({ error: 'Conversation not found' });
       return;
     }
-    const { rows } = await pg.query<{
+    let { rows } = await pg.query<{
       id: string; provider: string; event_type: string | null; payload: string | null; created_at: string;
     }>(
       `SELECT id, provider, event_type, payload, created_at
@@ -323,6 +323,43 @@ conversationsRouter.get('/:id/integration-events', async (req: AuthenticatedRequ
        ORDER BY created_at DESC LIMIT 30`,
       [req.auth!.accountId, contact.id],
     );
+    // On-the-fly fallback for contacts that only have a phone (e.g. a WhatsApp
+    // customer with no email): if nothing is linked yet, match recent
+    // unlinked app records by the conversation's email or phone digits and
+    // link them to the contact so Business context works immediately.
+    if (rows.length === 0) {
+      const convoMeta = await pg.query<{ participant_data: Record<string, unknown> | null; external_id: string | null }>(
+        'SELECT participant_data, external_id FROM conversations WHERE id = $1::uuid LIMIT 1',
+        [req.params.id],
+      );
+      const pd = (convoMeta.rows[0]?.participant_data ?? {}) as Record<string, unknown>;
+      const rawEmail = String(pd.email ?? contact.email ?? '').trim().toLowerCase();
+      const rawPhone = String(pd.phone ?? contact.phone ?? convoMeta.rows[0]?.external_id ?? '').trim();
+      const digits = rawPhone.replace(/\D/g, '');
+      if (rawEmail || digits.length >= 7) {
+        const fallback = await pg.query<{
+          id: string; provider: string; event_type: string | null; payload: string | null; created_at: string;
+        }>(
+          `SELECT id, provider, event_type, payload, created_at
+           FROM integration_events
+           WHERE account_id = $1 AND contact_id IS NULL
+             AND (
+               ($2 <> '' AND lower(COALESCE(payload, '')) LIKE '%' || lower($2) || '%')
+               OR ($3 <> '' AND regexp_replace(COALESCE(payload, ''), '\\D', '', 'g') LIKE '%' || $3 || '%')
+             )
+           ORDER BY created_at DESC LIMIT 30`,
+          [req.auth!.accountId, rawEmail, digits],
+        );
+        if (fallback.rows.length > 0) {
+          await pg.query(
+            `UPDATE integration_events SET contact_id = $2
+             WHERE account_id = $1 AND contact_id IS NULL AND id = ANY($3::uuid[])`,
+            [req.auth!.accountId, contact.id, fallback.rows.map((r) => r.id)],
+          ).catch(() => undefined);
+          rows = fallback.rows;
+        }
+      }
+    }
     res.json({
       contact: { id: contact.id, name: contact.name, email: contact.email, phone: contact.phone },
       events: rows.map((row) => ({
