@@ -320,6 +320,21 @@ export interface OutreachLead {
   approved_drafts?: number;
 }
 
+export interface OutreachInboxContact {
+  id: string;
+  contact_name?: string | null;
+  contact_email: string;
+  phone?: string | null;
+  lifecycle_stage?: string | null;
+  company_name?: string | null;
+  owner_id?: string | null;
+  conversation_id?: string | null;
+  conversation_subject?: string | null;
+  conversation_count: number;
+  last_message_at?: string | null;
+  created_at?: string;
+}
+
 export interface OutreachCampaign {
   id: string;
   name: string;

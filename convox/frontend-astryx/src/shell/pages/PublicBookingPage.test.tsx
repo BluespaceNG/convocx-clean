@@ -58,6 +58,43 @@ describe('PublicBookingPage', () => {
     expect(payload).toMatchObject({ scheduledAt: '2026-12-21T08:00:00.000Z', name: 'Ada Okafor', email: 'ada@example.com', company: 'Brightsmile' });
   });
 
+  it('shows .ics download and changes the same booking date instead of creating another booking', async () => {
+    const bookedMeeting = {
+      id: 'meet-1', title: 'Meeting with Ada Okafor', scheduled_at: '2026-12-21T08:00:00.000Z',
+      duration_minutes: 30, timezone: 'Africa/Lagos', agentName: 'Ada Agent', workspaceName: 'Brightsmile Clinic',
+      manageToken: 'manage-1234567890', emailSent: true,
+    };
+    const movedMeeting = { ...bookedMeeting, scheduled_at: '2026-12-22T09:00:00.000Z' };
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? 'GET').toUpperCase();
+      const json = (body: unknown, status = 200) => ({ ok: status < 400, status, json: async () => body });
+      if (url.includes('/reschedule') && method === 'POST') return json({ meeting: movedMeeting });
+      if (method === 'POST' && url.endsWith('/api/booking/tok-1234567890abcdef')) return json({ meeting: bookedMeeting }, 201);
+      return json(info);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<Harness><PublicBookingPage token="tok-1234567890abcdef" /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('public-booking-page')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('booking-slot-2026-12-21T08:00:00.000Z'));
+    fireEvent.change(screen.getByTestId('booking-name'), { target: { value: 'Ada Okafor' } });
+    fireEvent.change(screen.getByTestId('booking-email'), { target: { value: 'ada@example.com' } });
+    fireEvent.click(screen.getByTestId('public-booking-submit'));
+    await waitFor(() => expect(screen.getByTestId('public-booking-confirmed')).toBeTruthy());
+    expect(screen.getByTestId('public-booking-ics').getAttribute('href')).toContain('/api/booking/tok-1234567890abcdef/meetings/meet-1/ics?manage=manage-1234567890');
+    fireEvent.click(screen.getByTestId('public-booking-change'));
+    await waitFor(() => expect(screen.getByTestId('public-booking-reschedule')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('booking-slot-2026-12-22T09:00:00.000Z'));
+    fireEvent.click(screen.getByTestId('public-booking-reschedule-submit'));
+    await waitFor(() => expect(screen.getByTestId('public-booking-confirmed').textContent).toContain('Your meeting has moved'));
+    const rescheduleCall = fetchMock.mock.calls.find(([u]) => String(u).includes('/reschedule'));
+    expect(rescheduleCall).toBeTruthy();
+    expect(String(rescheduleCall![0])).toBe('/api/booking/tok-1234567890abcdef/meetings/meet-1/reschedule');
+    expect(JSON.parse(String((rescheduleCall![1] as RequestInit).body))).toEqual({
+      manageToken: 'manage-1234567890', scheduledAt: '2026-12-22T09:00:00.000Z',
+    });
+  });
+
   it('shows unavailable state when the link is inactive', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce({ ok: false, status: 404, json: async () => ({ error: 'This booking link is unavailable.' }) }));
     render(<Harness><PublicBookingPage token="tok-unavailable-12345" /></Harness>);

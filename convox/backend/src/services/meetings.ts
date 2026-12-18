@@ -19,6 +19,7 @@ import {
   listAvailableSlots,
   normalizeBookingAvailability,
 } from './meetingSchedule';
+import { bookingManageUrl, buildMeetingIcs, sendMeetingInviteEmail } from './meetingInvites';
 
 export class MeetingError extends Error {
   status: number;
@@ -67,6 +68,9 @@ export interface MeetingRow {
   notes: string | null;
   source: string;
   reminder_sent_at: string | null;
+  manage_token?: string;
+  ics_sequence?: number;
+  confirmation_sent_at?: string | null;
   created_by: string | null;
   created_at: string;
   updated_at: string;
@@ -339,10 +343,15 @@ export async function bookMeetingFromToken(pool: Pool, token: string, input: Pub
     });
     await client.query('COMMIT');
 
+    const workspaceName = (link.workspace_name || link.account_name || 'ConvoCX').trim();
+    const invite = await sendMeetingInviteEmail(pool, {
+      accountId, workspaceId, bookingToken: token, meeting, attendeeName: name,
+      attendeeEmail: email, workspaceName,
+    });
     // Agent push notification (best-effort; in-app banner polls upcoming meetings).
     void sendPushToUsers(pool, [assignedTo], {
       title: 'New meeting booked',
-      body: `${name}${company ? ` · ${company}` : ''} — ${when.toISOString()}`,
+      body: `${name}${company ? ` · ${company}` : ''} · ${when.toISOString()}`,
       url: `/#/growth?meeting=${meeting.id}`,
       tag: `meeting-${meeting.id}`,
     }).catch(() => 0);
@@ -358,14 +367,247 @@ export async function bookMeetingFromToken(pool: Pool, token: string, input: Pub
         timezone: meeting.timezone,
         status: meeting.status,
         agentName: (link.user_name || 'Your host').trim(),
-        workspaceName: (link.workspace_name || link.account_name || 'ConvoCX').trim(),
+        workspaceName,
         location: meeting.location,
+        manageToken: meeting.manage_token,
+        rescheduleUrl: invite.rescheduleUrl,
+        emailSent: invite.sent,
       },
     };
   } catch (err) {
     await client.query('ROLLBACK').catch(() => undefined);
     logger.error({ err }, 'Public meeting booking failed');
     return { ok: false, status: 500, error: 'Could not book this meeting. Please try again.', code: 'BOOKING_FAILED' };
+  } finally {
+    client.release();
+  }
+}
+
+export interface PublicMeetingInfo {
+  id: string;
+  title: string;
+  scheduled_at: string;
+  duration_minutes: number;
+  timezone: string;
+  status: string;
+  location: string | null;
+  agentName: string;
+  workspaceName: string;
+  attendeeName: string | null;
+}
+
+/** Load one booking for the public manage/reschedule flow (token + manage token). */
+export async function getPublicMeetingForManage(
+  pg: Db,
+  token: string,
+  meetingId: string,
+  manageToken: string,
+): Promise<PublicMeetingInfo | null> {
+  if (!token || token.length < 10 || !/^[0-9a-f-]{36}$/i.test(meetingId) || !/^[0-9a-f-]{36}$/i.test(manageToken)) return null;
+  try {
+    const { rows } = await pg.query<{
+      id: string; title: string; scheduled_at: string; duration_minutes: number; timezone: string;
+      status: string; location: string | null; booked_by_name: string | null;
+      user_name: string | null; account_name: string | null; workspace_name: string | null;
+    }>(
+      `SELECT m.id, m.title, m.scheduled_at, m.duration_minutes, m.timezone, m.status, m.location,
+              m.booked_by_name, u.display_name AS user_name, a.name AS account_name, w.name AS workspace_name
+       FROM outreach_meetings m
+       JOIN outreach_booking_links bl
+         ON bl.user_id = m.assigned_to AND bl.account_id = m.account_id AND bl.token = $1 AND bl.active = TRUE
+       JOIN users u ON u.id = m.assigned_to
+       JOIN accounts a ON a.id = m.account_id
+       LEFT JOIN workspaces w ON w.id = m.workspace_id
+       WHERE m.id = $2::uuid AND m.manage_token = $3::uuid
+       LIMIT 1`,
+      [token, meetingId, manageToken],
+    );
+    const row = rows[0];
+    if (!row) return null;
+    return {
+      id: row.id,
+      title: row.title,
+      scheduled_at: row.scheduled_at,
+      duration_minutes: Number(row.duration_minutes),
+      timezone: row.timezone,
+      status: row.status,
+      location: row.location,
+      agentName: (row.user_name || 'Your host').trim(),
+      workspaceName: (row.workspace_name || row.account_name || 'ConvoCX').trim(),
+      attendeeName: row.booked_by_name,
+    };
+  } catch (err) {
+    logger.warn({ err }, 'Failed to load public meeting for manage');
+    return null;
+  }
+}
+
+/** Render a downloadable .ics for a managed booking (same UID/sequence as the
+ *  emailed invite so importing it updates the calendar entry). */
+export async function getPublicMeetingIcs(
+  pg: Db,
+  token: string,
+  meetingId: string,
+  manageToken: string,
+): Promise<{ filename: string; ics: string } | null> {
+  if (!token || token.length < 10 || !/^[0-9a-f-]{36}$/i.test(meetingId) || !/^[0-9a-f-]{36}$/i.test(manageToken)) return null;
+  try {
+    const { rows } = await pg.query<MeetingRow & { user_name: string | null; user_email: string | null }>(
+      `SELECT m.*, u.display_name AS user_name, u.email AS user_email
+       FROM outreach_meetings m
+       JOIN outreach_booking_links bl
+         ON bl.user_id = m.assigned_to AND bl.account_id = m.account_id AND bl.token = $1 AND bl.active = TRUE
+       JOIN users u ON u.id = m.assigned_to
+       WHERE m.id = $2::uuid AND m.manage_token = $3::uuid
+       LIMIT 1`,
+      [token, meetingId, manageToken],
+    );
+    const meeting = rows[0];
+    if (!meeting) return null;
+    const rescheduleUrl = bookingManageUrl(token, meeting);
+    const ics = buildMeetingIcs({
+      meeting,
+      agentName: (meeting.user_name || 'Your host').trim(),
+      agentEmail: meeting.user_email || 'no-reply@convocx.com',
+      attendeeName: meeting.booked_by_name || 'Guest',
+      attendeeEmail: meeting.booked_by_email || '',
+      rescheduleUrl,
+    });
+    return { filename: 'meeting.ics', ics };
+  } catch (err) {
+    logger.warn({ err }, 'Failed to build public meeting .ics');
+    return null;
+  }
+}
+
+/** Reschedule the same booking (edit date) with slot re-validation, activity
+ *  log, updated .ics invite email (sequence incremented) and agent push. */
+export async function rescheduleMeetingFromToken(
+  pool: Pool,
+  token: string,
+  meetingId: string,
+  manageToken: string,
+  scheduledAtInput: string,
+): Promise<{
+  ok: boolean; status: number; error?: string; code?: string;
+  meeting?: Record<string, unknown>;
+}> {
+  const when = parseDate(scheduledAtInput);
+  if (!when) return { ok: false, status: 422, error: 'Choose a valid time slot', code: 'BOOKING_SLOT_INVALID' };
+  if (!token || token.length < 10 || !/^[0-9a-f-]{36}$/i.test(meetingId) || !/^[0-9a-f-]{36}$/i.test(manageToken)) {
+    return { ok: false, status: 404, error: 'This booking could not be found.', code: 'BOOKING_NOT_FOUND' };
+  }
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const found = await client.query<MeetingRow & {
+      link_user_id: string; user_name: string | null; account_name: string | null; workspace_name: string | null;
+    }>(
+      `SELECT m.*, bl.user_id AS link_user_id, u.display_name AS user_name,
+              a.name AS account_name, w.name AS workspace_name
+       FROM outreach_booking_links bl
+       JOIN outreach_meetings m
+         ON m.assigned_to = bl.user_id AND m.account_id = bl.account_id AND m.workspace_id IS NOT DISTINCT FROM bl.workspace_id
+       JOIN users u ON u.id = bl.user_id
+       JOIN accounts a ON a.id = bl.account_id
+       LEFT JOIN workspaces w ON w.id = bl.workspace_id
+       WHERE bl.token = $1 AND bl.active = TRUE
+         AND m.id = $2::uuid AND m.manage_token = $3::uuid
+       FOR UPDATE OF bl, m`,
+      [token, meetingId, manageToken],
+    );
+    const current = found.rows[0];
+    if (!current) {
+      await client.query('ROLLBACK');
+      return { ok: false, status: 404, error: 'This booking could not be found.', code: 'BOOKING_NOT_FOUND' };
+    }
+    if (current.status !== 'scheduled') {
+      await client.query('ROLLBACK');
+      return { ok: false, status: 409, error: 'This meeting can no longer be changed.', code: 'BOOKING_NOT_EDITABLE' };
+    }
+    const busy = await client.query<{ scheduled_at: string; duration_minutes: number }>(
+      `SELECT scheduled_at, duration_minutes FROM outreach_meetings
+       WHERE assigned_to = $1 AND status = 'scheduled' AND id <> $2::uuid
+         AND scheduled_at >= NOW() - INTERVAL '1 day' AND scheduled_at <= NOW() + INTERVAL '20 days'`,
+      [current.assigned_to, current.id],
+    );
+    const now = new Date();
+    const blocks = await loadBookingBlocks(client, {
+      accountId: current.account_id, workspaceId: current.workspace_id, userId: current.link_user_id,
+      from: now, to: new Date(now.getTime() + 20 * 86_400_000),
+    });
+    const blockedBusy = blocks.map((b) => ({
+      scheduled_at: b.start_at,
+      duration_minutes: Math.max(1, Math.ceil((new Date(b.end_at).getTime() - new Date(b.start_at).getTime()) / 60_000)),
+    }));
+    const link = await client.query<BookingLinkRow>(
+      'SELECT * FROM outreach_booking_links WHERE token = $1 LIMIT 1',
+      [token],
+    );
+    const avail = normalizeBookingAvailability(link.rows[0] ?? current);
+    const days = listAvailableSlots(avail, [...busy.rows, ...blockedBusy], { from: now, days: 14, minNoticeMinutes: 30 });
+    if (!isSlotBookable(days, when)) {
+      await client.query('ROLLBACK');
+      return { ok: false, status: 422, error: 'That time is no longer available. Choose another slot.', code: 'BOOKING_SLOT_TAKEN' };
+    }
+    const updatedRes = await client.query<MeetingRow>(
+      `UPDATE outreach_meetings
+       SET scheduled_at = $2, duration_minutes = $3, timezone = $4,
+           ics_sequence = COALESCE(ics_sequence, 0) + 1, reminder_sent_at = NULL,
+           confirmation_sent_at = NULL, updated_at = NOW()
+       WHERE id = $1::uuid RETURNING *`,
+      [current.id, when, avail.slotMinutes, avail.timezone],
+    );
+    const updated = updatedRes.rows[0];
+    await logActivity(client, {
+      accountId: current.account_id, workspaceId: current.workspace_id, leadId: current.lead_id,
+      actorUserId: null, type: 'meeting.rescheduled',
+      detail: `Customer rescheduled meeting “${updated.title}” to ${when.toISOString()}`,
+      metadata: { meetingId: current.id, previousScheduledAt: current.scheduled_at, scheduledAt: updated.scheduled_at, icssSequence: updated.ics_sequence },
+    });
+    await client.query('COMMIT');
+
+    const workspaceName = (current.workspace_name || current.account_name || 'ConvoCX').trim();
+    const invite = await sendMeetingInviteEmail(pool, {
+      accountId: updated.account_id,
+      workspaceId: updated.workspace_id,
+      bookingToken: token,
+      meeting: updated,
+      attendeeName: updated.booked_by_name || 'Guest',
+      attendeeEmail: updated.booked_by_email || '',
+      rescheduled: true,
+      workspaceName,
+    });
+    if (updated.assigned_to) {
+      void sendPushToUsers(pool, [updated.assigned_to], {
+        title: 'Meeting rescheduled',
+        body: `${updated.booked_by_name || 'Customer'} moved “${updated.title}” to ${when.toISOString()}`,
+        url: `/#/growth?meeting=${updated.id}`,
+        tag: `meeting-${updated.id}`,
+      }).catch(() => 0);
+    }
+    return {
+      ok: true,
+      status: 200,
+      meeting: {
+        id: updated.id,
+        title: updated.title,
+        scheduled_at: updated.scheduled_at,
+        duration_minutes: updated.duration_minutes,
+        timezone: updated.timezone,
+        status: updated.status,
+        agentName: (current.user_name || 'Your host').trim(),
+        workspaceName,
+        location: updated.location,
+        manageToken: updated.manage_token,
+        rescheduleUrl: invite.rescheduleUrl,
+        emailSent: invite.sent,
+      },
+    };
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    logger.error({ err }, 'Public meeting reschedule failed');
+    return { ok: false, status: 500, error: 'Could not change this meeting. Please try again.', code: 'BOOKING_RESCHEDULE_FAILED' };
   } finally {
     client.release();
   }

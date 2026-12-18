@@ -85,6 +85,7 @@ export interface GmailSendOptions {
   cc?: string[];
   bcc?: string[];
   listUnsubscribe?: string;
+  attachments?: Array<{ filename: string; mimeType: string; data: Buffer }>;
 }
 
 export function isGmailConfigured(): boolean {
@@ -300,24 +301,58 @@ function parseEmailHeader(header: string): [string | undefined, string | undefin
   return [header.trim() || undefined, undefined];
 }
 
+function mimeToken(value: string): string {
+  return value.replace(/[\r\n"\\]/g, '').slice(0, 200);
+}
+
+function mimeHeader(value: string): string {
+  return value.replace(/[\r\n]+/g, ' ').slice(0, 1000);
+}
+
 export function buildRawMessage(opts: GmailSendOptions): string {
-  const headers = [
-    `To: ${opts.to}`,
-    `From: ${opts.from}`,
-    `Subject: ${opts.subject}`,
+  const fromHeader = [
+    `To: ${mimeHeader(opts.to)}`,
+    `From: ${mimeHeader(opts.from)}`,
+    `Subject: ${mimeHeader(opts.subject)}`,
     'MIME-Version: 1.0',
+  ];
+  if (opts.cc?.length) fromHeader.push(`Cc: ${opts.cc.map(mimeHeader).join(', ')}`);
+  if (opts.bcc?.length) fromHeader.push(`Bcc: ${opts.bcc.map(mimeHeader).join(', ')}`);
+  if (opts.inReplyTo) fromHeader.push(`In-Reply-To: ${mimeHeader(opts.inReplyTo)}`);
+  if (opts.references) fromHeader.push(`References: ${mimeHeader(opts.references)}`);
+  if (opts.listUnsubscribe) fromHeader.push(`List-Unsubscribe: ${mimeHeader(opts.listUnsubscribe)}`);
+  fromHeader.push(`Date: ${new Date().toUTCString()}`);
+
+  const attachments = opts.attachments ?? [];
+  if (attachments.length === 0) {
+    fromHeader.push('Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: 8bit');
+    return `${fromHeader.join('\r\n')}\r\n\r\n${opts.textBody || opts.htmlBody || ''}`;
+  }
+
+  const boundary = `convox-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  fromHeader.push(`Content-Type: multipart/mixed; boundary="${boundary}"`);
+  const parts: string[] = [
+    `--${boundary}`,
     'Content-Type: text/plain; charset=UTF-8',
     'Content-Transfer-Encoding: 8bit',
+    '',
+    opts.textBody || opts.htmlBody || '',
   ];
-  if (opts.cc?.length) headers.push(`Cc: ${opts.cc.join(', ')}`);
-  if (opts.bcc?.length) headers.push(`Bcc: ${opts.bcc.join(', ')}`);
-  if (opts.inReplyTo) headers.push(`In-Reply-To: ${opts.inReplyTo}`);
-  if (opts.references) headers.push(`References: ${opts.references}`);
-  if (opts.listUnsubscribe) headers.push(`List-Unsubscribe: ${opts.listUnsubscribe}`);
-  const date = new Date().toUTCString();
-  headers.push(`Date: ${date}`);
-
-  return `${headers.join('\r\n')}\r\n\r\n${opts.textBody || opts.htmlBody || ''}`;
+  for (const att of attachments) {
+    const filename = mimeToken(att.filename || 'attachment');
+    const mimeType = mimeToken(att.mimeType || 'application/octet-stream');
+    const encoded = att.data.toString('base64').replace(/(.{76})/g, '$1\r\n').replace(/\r\n$/, '');
+    parts.push(
+      `--${boundary}`,
+      `Content-Type: ${mimeType}; name="${filename}"`,
+      `Content-Disposition: attachment; filename="${filename}"`,
+      'Content-Transfer-Encoding: base64',
+      '',
+      encoded,
+    );
+  }
+  parts.push(`--${boundary}--`);
+  return `${fromHeader.join('\r\n')}\r\n\r\n${parts.join('\r\n')}`;
 }
 
 export function base64urlEncode(input: string | Buffer): string {

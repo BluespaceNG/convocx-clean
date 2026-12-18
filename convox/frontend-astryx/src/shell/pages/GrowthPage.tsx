@@ -29,6 +29,7 @@ import type {
   OutreachCalendarItem,
   OutreachCampaign,
   OutreachDraft,
+  OutreachInboxContact,
   OutreachInsights,
   OutreachLead,
   OutreachMeeting,
@@ -111,6 +112,34 @@ const WEEKDAY_OPTIONS: Array<{ value: number; label: string }> = [
 
 const TIMEZONE_SUGGESTIONS = ['UTC', 'Africa/Lagos', 'Africa/Accra', 'Africa/Nairobi', 'Africa/Johannesburg', 'Africa/Cairo', 'Europe/London', 'Europe/Paris', 'America/New_York', 'America/Los_Angeles', 'Asia/Dubai', 'Asia/Singapore'];
 
+/** Human, non-templated out-of-office copy for each block type. The
+ *  {{agent_name}} placeholder is replaced server-side with the actual agent
+ *  display name when the reply is sent. */
+export function oooTemplateFor(kind: string, hasBackup = false): string {
+  const lines: Record<string, string> = {
+    leave: 'Thanks for your email. I am on leave until {{return_date}} and will reply when I am back.',
+    holiday: 'Thanks for your email. Our team is closed until {{return_date}}. I will get back to you once we reopen.',
+    training: 'Thanks for your email. I am in training until {{return_date}} and away from my inbox. I will reply when I am back.',
+    blocked: 'Thanks for your email. I am away from my inbox until {{return_date}} and will reply then.',
+  };
+  const backup = hasBackup ? '\n\nFor anything urgent, please contact {{backup_name}}.' : '';
+  return `Hi there,\n\n${lines[kind] ?? lines.leave}${backup}\n\nBest,\n{{agent_name}}`;
+}
+
+const DEFAULT_BLOCK_TITLES = new Set(['Out of office', 'Annual leave', 'Holiday closure', 'Training', 'Busy']);
+function defaultBlockTitle(kind: string): string {
+  if (kind === 'holiday') return 'Holiday closure';
+  if (kind === 'training') return 'Training';
+  if (kind === 'blocked') return 'Busy';
+  return 'Annual leave';
+}
+function isGeneratedOooTemplate(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed) return true;
+  return ['leave', 'holiday', 'training', 'blocked'].some((kind) =>
+    trimmed === oooTemplateFor(kind, false) || trimmed === oooTemplateFor(kind, true));
+}
+
 function toLocalDateTimeInput(iso?: string | null): string {
   if (!iso) return '';
   const d = new Date(iso);
@@ -179,6 +208,8 @@ export function GrowthPage(_props: GrowthPageProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [leads, setLeads] = useState<OutreachLead[]>([]);
+  const [inboxContacts, setInboxContacts] = useState<OutreachInboxContact[]>([]);
+  const [inboxImportBusy, setInboxImportBusy] = useState<string | null>(null);
   const [leadsLoading, setLeadsLoading] = useState(false);
   const [statusFilter, setStatusFilter] = useState('all');
   const [campaignFilter, setCampaignFilter] = useState('');
@@ -261,10 +292,11 @@ export function GrowthPage(_props: GrowthPageProps) {
   const [blockDialogOpen, setBlockDialogOpen] = useState(false);
   const [savingBlock, setSavingBlock] = useState(false);
   const [blockForm, setBlockForm] = useState({
-    scope: 'me', kind: 'leave', title: 'Out of office', startAt: '', endAt: '',
+    scope: 'me', kind: 'leave', title: 'Annual leave', startAt: '', endAt: '',
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
-    notes: '', autoReplyEnabled: true, autoReplyMessage: '', backupUserId: '',
+    notes: '', autoReplyEnabled: true, autoReplyMessage: oooTemplateFor('leave'), backupUserId: '',
   });
+  const [calendarAgentId, setCalendarAgentId] = useState<string>('all');
 
   const loadOverview = useCallback(async () => {
     const data = await api.getOutreachOverview();
@@ -304,6 +336,33 @@ export function GrowthPage(_props: GrowthPageProps) {
     return () => { cancelled = true; window.clearTimeout(timer); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab, statusFilter, campaignFilter, search, refreshTick]);
+
+  // Fetch Inbox/Contacts people with an email who are not in Growth yet, so
+  // existing conversations (e.g. a WhatsApp/email customer) are surfaced.
+  useEffect(() => {
+    if (tab !== 'leads' || typeof api.listInboxContacts !== 'function') return;
+    let cancelled = false;
+    api.listInboxContacts()
+      .then((res) => { if (!cancelled) setInboxContacts(res.contacts ?? []); })
+      .catch(() => { if (!cancelled) setInboxContacts([]); });
+    return () => { cancelled = true; };
+  }, [tab, refreshTick]);
+
+  const importInboxContacts = async (contactIds?: string[]) => {
+    setInboxImportBusy(contactIds?.length === 1 ? contactIds[0] : 'all');
+    try {
+      const res = await api.importInboxContacts(contactIds?.length ? { contactIds } : {});
+      toast({ body: `Added ${res.imported} contact${res.imported === 1 ? '' : 's'} to Growth${res.skipped ? ` (${res.skipped} skipped)` : ''}` });
+      setRefreshTick((n) => n + 1);
+      const ov = await loadOverview().catch(() => null);
+      if (ov) setLeads((prev) => prev);
+      setInboxContacts((prev) => prev.filter((c) => !(contactIds ?? prev.map((p) => p.id)).includes(c.id)));
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not add Inbox contacts', type: 'error' });
+    } finally {
+      setInboxImportBusy(null);
+    }
+  };
 
   // Load the workspace playbook + suppression list when the tab opens.
   useEffect(() => {
@@ -418,6 +477,30 @@ export function GrowthPage(_props: GrowthPageProps) {
       .catch(() => undefined);
     return () => { cancelled = true; };
   }, []);
+
+  // Supervisors can view another agent's calendar: load that agent's booking
+  // link + availability so the booking bar and availability dialog act on
+  // the selected agent instead of the supervisor's own link.
+  useEffect(() => {
+    if (tab !== 'calendar') return;
+    let cancelled = false;
+    const target = calendarAgentId !== 'all' && calendarAgentId !== 'me' ? calendarAgentId : undefined;
+    api.getBookingLink(target)
+      .then((res) => {
+        if (cancelled) return;
+        setBookingLink(res.bookingLink);
+        setBookingForm({
+          timezone: res.bookingLink.timezone || 'UTC',
+          availDays: res.bookingLink.avail_days?.length ? [...res.bookingLink.avail_days] : [1, 2, 3, 4, 5],
+          windowStart: res.bookingLink.window_start || '09:00',
+          windowEnd: res.bookingLink.window_end || '17:00',
+          slotMinutes: res.bookingLink.slot_minutes || 30,
+          active: res.bookingLink.active !== false,
+        });
+      })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [calendarAgentId, tab]);
 
   // Poll meetings that are starting soon so the in-app banner appears.
   useEffect(() => {
@@ -847,6 +930,20 @@ export function GrowthPage(_props: GrowthPageProps) {
   };
 
   const calendarDays = useMemo(() => calendarGridDays(calendarMonth), [calendarMonth]);
+  const visibleCalendarMeetings = useMemo(() => {
+    if (calendarAgentId === 'all') return meetings;
+    if (calendarAgentId === 'me') return meetings.filter((m) => m.assigned_to === user?.id);
+    return meetings.filter((m) => m.assigned_to === calendarAgentId);
+  }, [meetings, calendarAgentId, user?.id]);
+  const visibleCalendarBlocks = useMemo(() => {
+    if (calendarAgentId === 'all') return blocks;
+    if (calendarAgentId === 'me') return blocks.filter((b) => !b.user_id || b.user_id === user?.id);
+    return blocks.filter((b) => !b.user_id || b.user_id === calendarAgentId);
+  }, [blocks, calendarAgentId, user?.id]);
+  const selectedCalendarAgent = useMemo(
+    () => (calendarAgentId !== 'all' && calendarAgentId !== 'me' ? teamMembers.find((m) => m.id === calendarAgentId) ?? null : null),
+    [calendarAgentId, teamMembers],
+  );
   const calendarByDay = useMemo(() => {
     const map: Record<string, OutreachCalendarItem[]> = {};
     for (const item of calendarItems) {
@@ -857,12 +954,12 @@ export function GrowthPage(_props: GrowthPageProps) {
   }, [calendarItems]);
   const meetingByDay = useMemo(() => {
     const map: Record<string, OutreachMeeting[]> = {};
-    for (const meeting of meetings) {
+    for (const meeting of visibleCalendarMeetings) {
       const key = localDateKey(new Date(meeting.scheduled_at));
       (map[key] ??= []).push(meeting);
     }
     return map;
-  }, [meetings]);
+  }, [visibleCalendarMeetings]);
   const todayKey = localDateKey(new Date());
   const bookingUrl = bookingLink ? `${window.location.origin}/#/book/${bookingLink.token}` : '';
 
@@ -912,6 +1009,7 @@ export function GrowthPage(_props: GrowthPageProps) {
         windowEnd: bookingForm.windowEnd,
         slotMinutes: bookingForm.slotMinutes,
         active: bookingForm.active,
+        ...(calendarAgentId !== 'all' && calendarAgentId !== 'me' ? { userId: calendarAgentId } : {}),
       });
       setBookingLink(res.bookingLink);
       setBookingDialogOpen(false);
@@ -927,14 +1025,33 @@ export function GrowthPage(_props: GrowthPageProps) {
     const start = new Date(Date.now() + 60 * 60_000);
     start.setMinutes(0, 0, 0);
     const end = new Date(start.getTime() + 60 * 60_000);
+    const scope = calendarAgentId !== 'all' && calendarAgentId !== 'me' && canManageOtherCalendars ? calendarAgentId : 'me';
     setBlockForm({
-      scope: 'me', kind: 'leave', title: 'Out of office',
+      scope, kind: 'leave', title: 'Annual leave',
       startAt: toLocalDateTimeInput(start.toISOString()),
       endAt: toLocalDateTimeInput(end.toISOString()),
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
-      notes: '', autoReplyEnabled: true, autoReplyMessage: '', backupUserId: '',
+      notes: '', autoReplyEnabled: true,
+      autoReplyMessage: oooTemplateFor('leave', false), backupUserId: '',
     });
     setBlockDialogOpen(true);
+  };
+
+  const changeBlockKind = (kind: string) => {
+    setBlockForm((f) => ({
+      ...f,
+      kind,
+      title: DEFAULT_BLOCK_TITLES.has(f.title) ? defaultBlockTitle(kind) : f.title,
+      autoReplyMessage: isGeneratedOooTemplate(f.autoReplyMessage) ? oooTemplateFor(kind, Boolean(f.backupUserId)) : f.autoReplyMessage,
+    }));
+  };
+
+  const changeBlockBackup = (backupUserId: string) => {
+    setBlockForm((f) => ({
+      ...f,
+      backupUserId,
+      autoReplyMessage: isGeneratedOooTemplate(f.autoReplyMessage) ? oooTemplateFor(f.kind, Boolean(backupUserId)) : f.autoReplyMessage,
+    }));
   };
 
   const saveCalendarBlock = async () => {
@@ -1432,6 +1549,53 @@ export function GrowthPage(_props: GrowthPageProps) {
                 </div>
               </div>
 
+              {inboxContacts.length > 0 && (
+                <section className="ccx-growth__card ccx-growth__inbox-contacts" data-testid="growth-inbox-contacts">
+                  <div className="ccx-growth__card-head">
+                    <div>
+                      <h3 className="ccx-growth__card-title">Contacts in Inbox not in Growth <span className="ccx-growth__pill ccx-growth__pill--info">{inboxContacts.length}</span></h3>
+                      <p className="ccx-growth__card-desc">
+                        Existing customers with an email conversation. Add them to Growth so prior interactions are visible, then review or continue the thread in Inbox.
+                      </p>
+                    </div>
+                    <Button
+                      label={inboxImportBusy === 'all' ? 'Adding…' : 'Add all to Growth'}
+                      variant="primary"
+                      size="sm"
+                      isDisabled={inboxImportBusy !== null}
+                      onClick={() => void importInboxContacts()}
+                      data-testid="growth-inbox-import-all"
+                    />
+                  </div>
+                  <ul className="ccx-growth__inbox-list">
+                    {inboxContacts.slice(0, 8).map((c) => (
+                      <li key={c.id} className="ccx-growth__inbox-row" data-testid={`growth-inbox-contact-${c.id}`}>
+                        <div>
+                          <strong>{c.contact_name || c.contact_email}</strong>
+                          <span className="ccx-growth__muted">
+                            {[c.company_name, c.contact_email].filter(Boolean).join(' · ')}
+                            {c.conversation_count > 0 ? ` · ${c.conversation_count} conversation${c.conversation_count === 1 ? '' : 's'}` : ''}
+                            {c.last_message_at ? ` · ${timeAgo(c.last_message_at)}` : ''}
+                          </span>
+                          {c.conversation_subject && <span className="ccx-growth__muted">Latest: {c.conversation_subject}</span>}
+                        </div>
+                        <Button
+                          label={inboxImportBusy === c.id ? 'Adding…' : 'Add to Growth'}
+                          variant="ghost"
+                          size="sm"
+                          isDisabled={inboxImportBusy !== null}
+                          onClick={() => void importInboxContacts([c.id])}
+                          data-testid={`growth-inbox-import-${c.id}`}
+                        />
+                      </li>
+                    ))}
+                  </ul>
+                  {inboxContacts.length > 8 && (
+                    <p className="ccx-growth__muted">Showing 8 of {inboxContacts.length}. Use “Add all to Growth” to import the rest.</p>
+                  )}
+                </section>
+              )}
+
               {leadsLoading ? (
                 <div className="ccx-growth__state" data-testid="growth-leads-loading">Loading leads…</div>
               ) : leads.length === 0 ? (
@@ -1570,6 +1734,24 @@ export function GrowthPage(_props: GrowthPageProps) {
                   <Button label="Next →" variant="ghost" size="sm" onClick={() => shiftCalendarMonth(1)} data-testid="growth-calendar-next" />
                 </div>
                 <div className="ccx-growth__calendar-head-actions">
+                  {canManageOtherCalendars && (
+                    <label className="ccx-growth__calendar-agent">
+                      <span className="ccx-growth__muted">Calendar</span>
+                      <select
+                        className="ccx-growth__select"
+                        value={calendarAgentId}
+                        onChange={(e) => setCalendarAgentId(e.target.value)}
+                        aria-label="View calendar for"
+                        data-testid="growth-calendar-agent"
+                      >
+                        <option value="all">All agents</option>
+                        <option value="me">Me</option>
+                        {teamMembers.filter((m) => m.id !== user?.id).map((m) => (
+                          <option key={m.id} value={m.id}>{m.displayName || m.email}</option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
                   <span className="ccx-growth__muted">Shown in your local timezone · booked meetings + approved scheduled sends</span>
                   <Button label="Block dates / Leave" variant="ghost" size="sm" onClick={openBlockDialog} data-testid="growth-calendar-block-open" />
                 </div>
@@ -1577,8 +1759,12 @@ export function GrowthPage(_props: GrowthPageProps) {
 
               <div className="ccx-growth__booking-bar" data-testid="growth-booking-bar">
                 <div>
-                  <strong>Your booking link</strong>
-                  <span className="ccx-growth__muted">Share this so customers can pick a slot on your calendar. Bookings link to their CRM record and notify you.</span>
+                  <strong>{selectedCalendarAgent ? `${selectedCalendarAgent.displayName || selectedCalendarAgent.email}’s booking link` : 'Your booking link'}</strong>
+                  <span className="ccx-growth__muted">
+                    {selectedCalendarAgent
+                      ? 'Share this so customers can book a slot on this agent’s calendar. Bookings link to their CRM record and notify the agent.'
+                      : 'Share this so customers can pick a slot on your calendar. Bookings link to their CRM record and notify you.'}
+                  </span>
                   <code className="ccx-growth__booking-url" data-testid="growth-booking-url">{bookingUrl || 'Loading booking link…'}</code>
                 </div>
                 <div className="ccx-growth__booking-actions">
@@ -1590,178 +1776,184 @@ export function GrowthPage(_props: GrowthPageProps) {
               {calendarLoading && calendarItems.length === 0 && meetings.length === 0 ? (
                 <div className="ccx-growth__state" data-testid="growth-calendar-loading">Loading calendar…</div>
               ) : (
-                <>
-                  <div className="ccx-growth__calendar-grid" data-testid="growth-calendar-grid">
-                    {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((dow) => (
-                      <div key={dow} className="ccx-growth__calendar-dow">{dow}</div>
-                    ))}
-                    {calendarDays.map((day) => {
-                      const key = localDateKey(day);
-                      const dayMeetings = meetingByDay[key] ?? [];
-                      const dayEmails = calendarByDay[key] ?? [];
-                      const entries = [
-                        ...dayMeetings.map((m) => ({ type: 'meeting' as const, at: m.scheduled_at, meeting: m })),
-                        ...dayEmails.map((e) => ({ type: 'email' as const, at: e.scheduled_at, email: e })),
-                      ].sort((a, b) => new Date(a.at).getTime() - new Date(b.at).getTime());
-                      const inMonth = day.getMonth() === calendarMonth.getMonth();
-                      const dayStartMs = new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime();
-                      const dayEndMs = dayStartMs + 86_400_000;
-                      const dayBlocks = blocks.filter((b) =>
-                        new Date(b.start_at).getTime() < dayEndMs && new Date(b.end_at).getTime() > dayStartMs);
-                      return (
-                        <div
-                          key={key}
-                          className={`ccx-growth__calendar-cell${inMonth ? '' : ' is-outside'}${key === todayKey ? ' is-today' : ''}${dayBlocks.length ? ' is-blocked' : ''}`}
-                          data-testid={`growth-calendar-day-${key}`}
-                        >
-                          <span className="ccx-growth__calendar-daynum">{day.getDate()}</span>
-                          {dayBlocks.slice(0, 2).map((b) => (
-                            <span
-                              key={`block-${b.id}`}
-                              className="ccx-growth__calendar-block-chip"
-                              title={`${b.title} · ${b.user_id ? (b.user_name || 'Agent') : 'Global'}`}
-                            >
-                              {b.user_id ? (b.user_name?.split(' ')[0] || 'Agent') : 'Global'} · {b.title}
-                            </span>
-                          ))}
-                          <div className="ccx-growth__calendar-events">
-                            {entries.slice(0, 3).map((entry) => entry.type === 'meeting' ? (
-                              <button
-                                key={`meeting-${entry.meeting.id}`}
-                                type="button"
-                                className="ccx-growth__calendar-event ccx-growth__calendar-event--meeting"
-                                onClick={() => void loadMeetingDetail(entry.meeting.id)}
-                                title={`${entry.meeting.title} · meeting`}
-                                data-testid={`growth-calendar-meeting-${entry.meeting.id}`}
+                <div className="ccx-growth__calendar-layout">
+                  <div className="ccx-growth__calendar-main">
+                    <div className="ccx-growth__calendar-grid" data-testid="growth-calendar-grid">
+                      {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((dow) => (
+                        <div key={dow} className="ccx-growth__calendar-dow">{dow}</div>
+                      ))}
+                      {calendarDays.map((day) => {
+                        const key = localDateKey(day);
+                        const dayMeetings = meetingByDay[key] ?? [];
+                        const dayEmails = calendarByDay[key] ?? [];
+                        const entries = [
+                          ...dayMeetings.map((m) => ({ type: 'meeting' as const, at: m.scheduled_at, meeting: m })),
+                          ...dayEmails.map((e) => ({ type: 'email' as const, at: e.scheduled_at, email: e })),
+                        ].sort((a, b) => new Date(a.at).getTime() - new Date(b.at).getTime());
+                        const inMonth = day.getMonth() === calendarMonth.getMonth();
+                        const dayStartMs = new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime();
+                        const dayEndMs = dayStartMs + 86_400_000;
+                        const dayBlocks = visibleCalendarBlocks.filter((b) =>
+                          new Date(b.start_at).getTime() < dayEndMs && new Date(b.end_at).getTime() > dayStartMs);
+                        return (
+                          <div
+                            key={key}
+                            className={`ccx-growth__calendar-cell${inMonth ? '' : ' is-outside'}${key === todayKey ? ' is-today' : ''}${dayBlocks.length ? ' is-blocked' : ''}`}
+                            data-testid={`growth-calendar-day-${key}`}
+                          >
+                            <span className="ccx-growth__calendar-daynum">{day.getDate()}</span>
+                            {dayBlocks.slice(0, 2).map((b) => (
+                              <span
+                                key={`block-${b.id}`}
+                                className="ccx-growth__calendar-block-chip"
+                                title={`${b.title} · ${b.user_id ? (b.user_name || 'Agent') : 'Global'}`}
                               >
-                                {new Date(entry.meeting.scheduled_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} {entry.meeting.contact_name || entry.meeting.company_name || entry.meeting.title} · Meeting
-                              </button>
-                            ) : (
-                              <button
-                                key={`email-${entry.email.id}`}
-                                type="button"
-                                className="ccx-growth__calendar-event"
-                                onClick={() => void openLeadDetail(entry.email.lead_id)}
-                                title={`${entry.email.company_name} · ${entry.email.step === 1 ? 'Email 1' : `Follow-up ${entry.email.step - 1}`} · ${entry.email.subject}`}
-                                data-testid={`growth-calendar-event-${entry.email.id}`}
-                              >
-                                {new Date(entry.email.scheduled_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} {entry.email.company_name} · {entry.email.step === 1 ? 'Email 1' : `F${entry.email.step - 1}`}
-                              </button>
+                                {b.user_id ? (b.user_name?.split(' ')[0] || 'Agent') : 'Global'} · {b.title}
+                              </span>
                             ))}
-                            {entries.length > 3 && <span className="ccx-growth__calendar-more">+{entries.length - 3} more</span>}
+                            <div className="ccx-growth__calendar-events">
+                              {entries.slice(0, 3).map((entry) => entry.type === 'meeting' ? (
+                                <button
+                                  key={`meeting-${entry.meeting.id}`}
+                                  type="button"
+                                  className="ccx-growth__calendar-event ccx-growth__calendar-event--meeting"
+                                  onClick={() => void loadMeetingDetail(entry.meeting.id)}
+                                  title={`${entry.meeting.title} · meeting`}
+                                  data-testid={`growth-calendar-meeting-${entry.meeting.id}`}
+                                >
+                                  {new Date(entry.meeting.scheduled_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} {entry.meeting.contact_name || entry.meeting.company_name || entry.meeting.title} · Meeting
+                                </button>
+                              ) : (
+                                <button
+                                  key={`email-${entry.email.id}`}
+                                  type="button"
+                                  className="ccx-growth__calendar-event"
+                                  onClick={() => void openLeadDetail(entry.email.lead_id)}
+                                  title={`${entry.email.company_name} · ${entry.email.step === 1 ? 'Email 1' : `Follow-up ${entry.email.step - 1}`} · ${entry.email.subject}`}
+                                  data-testid={`growth-calendar-event-${entry.email.id}`}
+                                >
+                                  {new Date(entry.email.scheduled_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} {entry.email.company_name} · {entry.email.step === 1 ? 'Email 1' : `F${entry.email.step - 1}`}
+                                </button>
+                              ))}
+                              {entries.length > 3 && <span className="ccx-growth__calendar-more">+{entries.length - 3} more</span>}
+                            </div>
                           </div>
+                        );
+                      })}
+                    </div>
+
+                    <section className="ccx-growth__card" data-testid="growth-calendar-blocks">
+                      <div className="ccx-growth__card-head">
+                        <div>
+                          <h3 className="ccx-growth__card-title">Blocked dates &amp; leave</h3>
+                          <p className="ccx-growth__card-desc">Global blocks apply to every agent (holidays/company offsites); agent blocks apply to that agent (leave/training/busy). Blocks remove booking slots and active OOO blocks auto-reply to inbound email on the shared mailbox.</p>
                         </div>
-                      );
-                    })}
+                        <Button label="Block dates / Leave" variant="primary" size="sm" onClick={openBlockDialog} data-testid="growth-calendar-block-add" />
+                      </div>
+                      {visibleCalendarBlocks.length === 0 ? (
+                        <div className="ccx-growth__empty" data-testid="growth-calendar-blocks-empty">
+                          No blocks in this range.
+                        </div>
+                      ) : (
+                        <ul className="ccx-growth__calendar-list" data-testid="growth-calendar-block-list">
+                          {visibleCalendarBlocks.map((b) => (
+                            <li key={b.id} className="ccx-growth__calendar-row" data-testid={`growth-calendar-block-${b.id}`}>
+                              <div>
+                                <strong>
+                                  {b.title}
+                                  <span className="ccx-growth__block-scope"> · {b.user_id ? (b.user_name || 'Agent') : 'Global (everyone)'}</span>
+                                </strong>
+                                <span className="ccx-growth__muted">
+                                  {formatLocalDateTime(b.start_at)} → {formatLocalDateTime(b.end_at)} · {b.kind} · {b.timezone}
+                                </span>
+                                <span className="ccx-growth__muted">
+                                  {b.auto_reply_enabled
+                                    ? `OOO auto-reply on${b.backup_user_name ? ` · backup ${b.backup_user_name}` : ''}`
+                                    : 'No auto-reply'}
+                                  {b.notes ? ` · ${b.notes}` : ''}
+                                </span>
+                              </div>
+                              {canModifyBlock(b) && (
+                                <Button label="Remove" variant="ghost" size="sm" onClick={() => void removeCalendarBlock(b.id)} data-testid={`growth-calendar-block-remove-${b.id}`} />
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </section>
                   </div>
 
-                  <section className="ccx-growth__card" data-testid="growth-calendar-upcoming">
-                    <div className="ccx-growth__card-head">
-                      <div>
-                        <h3 className="ccx-growth__card-title">Scheduled sends</h3>
-                        <p className="ccx-growth__card-desc">Auto-scheduled follow-ups appear when a campaign has auto follow-ups on; manual schedules show here too.</p>
+                  <aside className="ccx-growth__calendar-side">
+                    <section className="ccx-growth__card" data-testid="growth-calendar-meetings">
+                      <div className="ccx-growth__card-head">
+                        <div>
+                          <h3 className="ccx-growth__card-title">Meetings</h3>
+                          <p className="ccx-growth__card-desc">
+                            {selectedCalendarAgent ? `${selectedCalendarAgent.displayName || selectedCalendarAgent.email}’s meetings` : 'Customer bookings and manually scheduled calls in this range.'}
+                          </p>
+                        </div>
+                        <span className="ccx-growth__pill ccx-growth__pill--muted">{visibleCalendarMeetings.length} meeting{visibleCalendarMeetings.length === 1 ? '' : 's'}</span>
                       </div>
-                      <span className="ccx-growth__pill ccx-growth__pill--muted">{calendarItems.length} scheduled</span>
-                    </div>
-                    {calendarItems.length === 0 ? (
-                      <div className="ccx-growth__empty" data-testid="growth-calendar-empty">
-                        No scheduled sends in this range. Open an approved lead draft and use Schedule, or turn on auto follow-ups in a campaign’s schedule.
-                      </div>
-                    ) : (
-                      <ul className="ccx-growth__calendar-list" data-testid="growth-calendar-list">
-                        {calendarItems.map((item) => (
-                          <li key={item.id} className="ccx-growth__calendar-row" data-testid={`growth-calendar-row-${item.id}`}>
-                            <div>
-                              <strong>{item.company_name} · {item.step === 1 ? 'Email 1' : `Follow-up ${item.step - 1}`}</strong>
-                              <span className="ccx-growth__muted">
-                                {formatLocalDateTime(item.scheduled_at)}
-                                {item.campaign_name ? ` · ${item.campaign_name}` : ''}
-                                {item.channel_name ? ` · ${item.channel_name}` : ''}
-                              </span>
-                              <span className="ccx-growth__muted">{item.subject}</span>
-                              {item.schedule_error && <span className="ccx-growth__warn-text">Last error: {item.schedule_error}</span>}
-                            </div>
-                            <Button label="Open lead" variant="ghost" size="sm" onClick={() => void openLeadDetail(item.lead_id)} data-testid={`growth-calendar-open-${item.id}`} />
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </section>
+                      {visibleCalendarMeetings.length === 0 ? (
+                        <div className="ccx-growth__empty" data-testid="growth-calendar-meetings-empty">
+                          No meetings in this range. Copy the booking link so customers can book, or open a lead and book a meeting.
+                        </div>
+                      ) : (
+                        <ul className="ccx-growth__calendar-list" data-testid="growth-calendar-meeting-list">
+                          {visibleCalendarMeetings.map((m) => (
+                            <li key={m.id} className="ccx-growth__calendar-row" data-testid={`growth-calendar-meeting-row-${m.id}`}>
+                              <div>
+                                <strong>{m.title}</strong>
+                                <span className="ccx-growth__muted">
+                                  {formatLocalDateTime(m.scheduled_at)} · {m.duration_minutes} min · {m.assigned_to_name || 'Unassigned'}
+                                  {m.contact_name || m.company_name ? ` · ${m.contact_name || m.company_name}` : ''}
+                                  {m.status && m.status !== 'scheduled' ? ` · ${m.status}` : ''}
+                                </span>
+                                <span className="ccx-growth__muted">
+                                  {[m.booked_by_email || m.contact_email, m.contact_phone, m.location].filter(Boolean).join(' · ')}
+                                </span>
+                              </div>
+                              <Button label="Open prep" variant="ghost" size="sm" onClick={() => void loadMeetingDetail(m.id)} data-testid={`growth-calendar-meeting-open-${m.id}`} />
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </section>
 
-                  <section className="ccx-growth__card" data-testid="growth-calendar-meetings">
-                    <div className="ccx-growth__card-head">
-                      <div>
-                        <h3 className="ccx-growth__card-title">Meetings</h3>
-                        <p className="ccx-growth__card-desc">Customer bookings and manually scheduled calls in this range. Open prep to see the full customer record before calling or messaging.</p>
+                    <section className="ccx-growth__card" data-testid="growth-calendar-upcoming">
+                      <div className="ccx-growth__card-head">
+                        <div>
+                          <h3 className="ccx-growth__card-title">Scheduled sends</h3>
+                          <p className="ccx-growth__card-desc">Auto-scheduled follow-ups appear when a campaign has auto follow-ups on; manual schedules show here too.</p>
+                        </div>
+                        <span className="ccx-growth__pill ccx-growth__pill--muted">{calendarItems.length} scheduled</span>
                       </div>
-                      <span className="ccx-growth__pill ccx-growth__pill--muted">{meetings.length} meeting{meetings.length === 1 ? '' : 's'}</span>
-                    </div>
-                    {meetings.length === 0 ? (
-                      <div className="ccx-growth__empty" data-testid="growth-calendar-meetings-empty">
-                        No meetings in this range. Copy your booking link so customers can book, or open a lead and book a meeting.
-                      </div>
-                    ) : (
-                      <ul className="ccx-growth__calendar-list" data-testid="growth-calendar-meeting-list">
-                        {meetings.map((m) => (
-                          <li key={m.id} className="ccx-growth__calendar-row" data-testid={`growth-calendar-meeting-row-${m.id}`}>
-                            <div>
-                              <strong>{m.title}</strong>
-                              <span className="ccx-growth__muted">
-                                {formatLocalDateTime(m.scheduled_at)} · {m.duration_minutes} min · {m.assigned_to_name || 'Unassigned'}
-                                {m.contact_name || m.company_name ? ` · ${m.contact_name || m.company_name}` : ''}
-                                {m.status && m.status !== 'scheduled' ? ` · ${m.status}` : ''}
-                              </span>
-                              <span className="ccx-growth__muted">
-                                {[m.booked_by_email || m.contact_email, m.contact_phone, m.location].filter(Boolean).join(' · ')}
-                              </span>
-                            </div>
-                            <Button label="Open prep" variant="ghost" size="sm" onClick={() => void loadMeetingDetail(m.id)} data-testid={`growth-calendar-meeting-open-${m.id}`} />
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </section>
-
-                  <section className="ccx-growth__card" data-testid="growth-calendar-blocks">
-                    <div className="ccx-growth__card-head">
-                      <div>
-                        <h3 className="ccx-growth__card-title">Blocked dates &amp; leave</h3>
-                        <p className="ccx-growth__card-desc">Global blocks apply to every agent (holidays/company offsites); agent blocks apply to that agent (leave/training/busy). Blocks remove booking slots and active OOO blocks auto-reply to inbound email on the shared mailbox.</p>
-                      </div>
-                      <Button label="Block dates / Leave" variant="primary" size="sm" onClick={openBlockDialog} data-testid="growth-calendar-block-add" />
-                    </div>
-                    {blocks.length === 0 ? (
-                      <div className="ccx-growth__empty" data-testid="growth-calendar-blocks-empty">
-                        No blocks in this range.
-                      </div>
-                    ) : (
-                      <ul className="ccx-growth__calendar-list" data-testid="growth-calendar-block-list">
-                        {blocks.map((b) => (
-                          <li key={b.id} className="ccx-growth__calendar-row" data-testid={`growth-calendar-block-${b.id}`}>
-                            <div>
-                              <strong>
-                                {b.title}
-                                <span className="ccx-growth__block-scope"> · {b.user_id ? (b.user_name || 'Agent') : 'Global (everyone)'}</span>
-                              </strong>
-                              <span className="ccx-growth__muted">
-                                {formatLocalDateTime(b.start_at)} → {formatLocalDateTime(b.end_at)} · {b.kind} · {b.timezone}
-                              </span>
-                              <span className="ccx-growth__muted">
-                                {b.auto_reply_enabled
-                                  ? `OOO auto-reply on${b.backup_user_name ? ` · backup ${b.backup_user_name}` : ''}`
-                                  : 'No auto-reply'}
-                                {b.notes ? ` · ${b.notes}` : ''}
-                              </span>
-                            </div>
-                            {canModifyBlock(b) && (
-                              <Button label="Remove" variant="ghost" size="sm" onClick={() => void removeCalendarBlock(b.id)} data-testid={`growth-calendar-block-remove-${b.id}`} />
-                            )}
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </section>
-                </>
+                      {calendarItems.length === 0 ? (
+                        <div className="ccx-growth__empty" data-testid="growth-calendar-empty">
+                          No scheduled sends in this range. Open an approved lead draft and use Schedule, or turn on auto follow-ups in a campaign’s schedule.
+                        </div>
+                      ) : (
+                        <ul className="ccx-growth__calendar-list" data-testid="growth-calendar-list">
+                          {calendarItems.map((item) => (
+                            <li key={item.id} className="ccx-growth__calendar-row" data-testid={`growth-calendar-row-${item.id}`}>
+                              <div>
+                                <strong>{item.company_name} · {item.step === 1 ? 'Email 1' : `Follow-up ${item.step - 1}`}</strong>
+                                <span className="ccx-growth__muted">
+                                  {formatLocalDateTime(item.scheduled_at)}
+                                  {item.campaign_name ? ` · ${item.campaign_name}` : ''}
+                                  {item.channel_name ? ` · ${item.channel_name}` : ''}
+                                </span>
+                                <span className="ccx-growth__muted">{item.subject}</span>
+                                {item.schedule_error && <span className="ccx-growth__warn-text">Last error: {item.schedule_error}</span>}
+                              </div>
+                              <Button label="Open lead" variant="ghost" size="sm" onClick={() => void openLeadDetail(item.lead_id)} data-testid={`growth-calendar-open-${item.id}`} />
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </section>
+                  </aside>
+                </div>
               )}
             </div>
           )}
@@ -2229,7 +2421,7 @@ export function GrowthPage(_props: GrowthPageProps) {
                   </label>
                   <label className="ccx-templates__field">
                     <span className="ccx-templates__field-label">Type</span>
-                    <select className="ccx-growth__select ccx-growth__select--full" value={blockForm.kind} onChange={(e) => setBlockForm((f) => ({ ...f, kind: e.target.value }))} data-testid="growth-block-kind">
+                    <select className="ccx-growth__select ccx-growth__select--full" value={blockForm.kind} onChange={(e) => changeBlockKind(e.target.value)} data-testid="growth-block-kind">
                       <option value="leave">Agent leave</option>
                       <option value="holiday">Holiday / closure</option>
                       <option value="training">Training</option>
@@ -2254,7 +2446,7 @@ export function GrowthPage(_props: GrowthPageProps) {
                   </div>
                   <div className="ccx-growth__form-field">
                     <label className="ccx-templates__field-label" htmlFor="growth-block-backup">Backup agent (optional)</label>
-                    <select id="growth-block-backup" className="ccx-growth__select ccx-growth__select--full" value={blockForm.backupUserId} onChange={(e) => setBlockForm((f) => ({ ...f, backupUserId: e.target.value }))} data-testid="growth-block-backup">
+                    <select id="growth-block-backup" className="ccx-growth__select ccx-growth__select--full" value={blockForm.backupUserId} onChange={(e) => changeBlockBackup(e.target.value)} data-testid="growth-block-backup">
                       <option value="">No backup</option>
                       {teamMembers.map((m) => <option key={m.id} value={m.id}>{m.displayName || m.email}</option>)}
                     </select>
@@ -2269,8 +2461,8 @@ export function GrowthPage(_props: GrowthPageProps) {
                 </label>
                 {blockForm.autoReplyEnabled && (
                   <div className="ccx-growth__form-field">
-                    <label className="ccx-templates__field-label" htmlFor="growth-block-auto-message">Custom auto-reply message (optional)</label>
-                    <textarea id="growth-block-auto-message" className="ccx-growth__text-input" rows={3} value={blockForm.autoReplyMessage} onChange={(e) => setBlockForm((f) => ({ ...f, autoReplyMessage: e.target.value }))} placeholder={'Leave blank to use the default OOO message. Placeholders: {{agent_name}}, {{return_date}}, {{backup_name}}'} data-testid="growth-block-auto-message" />
+                    <label className="ccx-templates__field-label" htmlFor="growth-block-auto-message">Auto-reply message (prefilled by block type, signed by agent)</label>
+                    <textarea id="growth-block-auto-message" className="ccx-growth__text-input" rows={5} value={blockForm.autoReplyMessage} onChange={(e) => setBlockForm((f) => ({ ...f, autoReplyMessage: e.target.value }))} placeholder={'Leave blank to use the default OOO message. Placeholders: {{agent_name}}, {{return_date}}, {{backup_name}}'} data-testid="growth-block-auto-message" />
                   </div>
                 )}
                 <div className="ccx-channels__cred-actions">

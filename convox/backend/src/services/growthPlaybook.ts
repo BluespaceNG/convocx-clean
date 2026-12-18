@@ -94,18 +94,40 @@ export async function loadGrowthPlaybook(pg: Db, workspaceId: string | null): Pr
   }
 }
 
+/** Writing style guidance applied to every Growth draft (inspired by the
+ *  MIT-licensed avoid-ai-writing pattern list; wording is our own). */
+export const GROWTH_WRITING_STYLE = `Writing style (follow strictly):
+- Sound like a busy person writing a short, specific note: plain words, contractions, varied sentence lengths.
+- Never use em dashes (—) or en dashes (–). Use commas, periods or separate sentences instead.
+- Avoid AI clichés and filler: leverage, utilize, delve, seamless, robust, vibrant, elevate, unlock, landscape, game-changer, "I hope this email finds you well", "in today's fast-paced world", "not just X but Y", "it's worth noting", moreover, furthermore, additionally.
+- No bullet lists or markdown in cold emails. No emoji.
+- One clear idea per email and one easy question as the call to action.`;
+
+/** Normalize long dashes / common AI punctuation from model drafts so emails
+ *  read like plain human notes (avoid-ai-writing style). */
+export function humanizeAiCopy(value: string): string {
+  return value
+    .replace(/\r\n/g, '\n')
+    .replace(/\s+[—–]\s+(?=[A-Z])/g, '. ')
+    .replace(/\s+[—–]\s+/g, ', ')
+    .replace(/\s+--\s+/g, ', ')
+    .replace(/[—–]/g, ', ')
+    .replace(/[ \t]+\n/g, '\n')
+    .trim();
+}
+
 /** Serialize the playbook into a compact instruction block for the AI prompt. */
 export function buildGrowthPlaybookPrompt(playbook: GrowthPlaybook | null | undefined): string {
-  if (!playbook) return '';
   const lines: string[] = [];
-  if (playbook.idealCustomer) lines.push(`Ideal customer: ${playbook.idealCustomer}`);
-  if (playbook.offer) lines.push(`What we offer: ${playbook.offer}`);
-  const proof = splitPlaybookList(playbook.proofPoints, 5);
+  if (playbook?.idealCustomer) lines.push(`Ideal customer: ${playbook.idealCustomer}`);
+  if (playbook?.offer) lines.push(`What we offer: ${playbook.offer}`);
+  const proof = splitPlaybookList(playbook?.proofPoints, 5);
   if (proof.length) lines.push(`Proof points (use only if provided; never invent other proof): ${proof.map((p) => `- ${p}`).join(' ')}`);
-  if (playbook.tone) lines.push(`Tone / style: ${playbook.tone}`);
-  if (playbook.cta) lines.push(`Preferred call to action: ${playbook.cta}`);
-  const banned = splitPlaybookList(playbook.bannedClaims, 10);
+  if (playbook?.tone) lines.push(`Tone / style: ${playbook.tone}`);
+  if (playbook?.cta) lines.push(`Preferred call to action: ${playbook.cta}`);
+  const banned = splitPlaybookList(playbook?.bannedClaims, 10);
   if (banned.length) lines.push(`Banned claims / phrases (never use): ${banned.join('; ')}`);
-  if (playbook.language) lines.push(`Write the emails in: ${playbook.language}`);
-  return lines.length ? `Workspace Growth playbook (human-authored skills — follow it):\n${lines.join('\n')}` : '';
+  if (playbook?.language) lines.push(`Write the emails in: ${playbook.language}`);
+  const playbookBlock = lines.length ? `Workspace Growth playbook (human-authored skills — follow it):\n${lines.join('\n')}` : '';
+  return [playbookBlock, GROWTH_WRITING_STYLE].filter(Boolean).join('\n\n');
 }

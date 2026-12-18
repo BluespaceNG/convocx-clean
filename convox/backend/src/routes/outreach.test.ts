@@ -409,6 +409,70 @@ describe('outreach routes', () => {
     expect(deleted.body.deleted).toBe(true);
   });
 
+  it('lists existing Inbox contacts not in Growth and imports them as leads linked to contact + conversation', async () => {
+    const inboxContact = {
+      id: '44444444-4444-4444-8444-444444444444', contact_name: 'Oluwatobi Owolabi',
+      contact_email: 'tobsowo@gmail.com', phone: null, lifecycle_stage: 'customer', company_name: null,
+      owner_id: '11111111-1111-4111-8111-111111111111', conversation_id: '55555555-5555-4555-8555-555555555555',
+      conversation_subject: 'Testing ConvoCX', conversation_count: 1, last_message_at: new Date().toISOString(),
+      created_at: new Date().toISOString(),
+    };
+    let insertedLeadParams: unknown[] = [];
+    const queryMock = vi.fn(async (sql: string, params: unknown[] = []) => {
+      if (sql.includes('FROM contacts ct') && sql.includes('NOT EXISTS')) return { rows: [inboxContact] };
+      if (sql.includes('FROM outreach_suppressions')) return { rows: [] };
+      if (sql.includes("name = 'Inbox contacts'")) return { rows: [{ id: 'camp-inbox', name: 'Inbox contacts' }] };
+      if (sql.includes('INSERT INTO outreach_leads')) {
+        insertedLeadParams = params;
+        return { rows: [{ id: 'lead-inbox', status: 'qualified', company_name: params[5], contact_email: params[8] }] };
+      }
+      if (sql.includes('INSERT INTO outreach_activities')) return { rows: [] };
+      return { rows: [] };
+    });
+    const app = await richApp(queryMock);
+    const list = await request(app).get('/api/outreach/inbox-contacts');
+    expect(list.status).toBe(200);
+    expect(list.body.contacts[0].contact_email).toBe('tobsowo@gmail.com');
+    expect(list.body.contacts[0].conversation_subject).toBe('Testing ConvoCX');
+
+    const imported = await request(app).post('/api/outreach/inbox-contacts/import').send({ contactIds: [inboxContact.id] });
+    expect(imported.status).toBe(201);
+    expect(imported.body).toMatchObject({ imported: 1, skipped: 0 });
+    expect(insertedLeadParams[3]).toBe(inboxContact.id);
+    expect(insertedLeadParams[4]).toBe(inboxContact.conversation_id);
+    expect(insertedLeadParams[10]).toBe('qualified');
+    expect(String(insertedLeadParams[12])).toContain('Existing Inbox contact');
+
+    const denied = await request(app).post('/api/outreach/inbox-contacts/import')
+      .set('x-test-role', 'agent').set('x-test-permissions', '').send({});
+    expect(denied.status).toBe(403);
+  });
+
+  it('lets supervisors load and save another agent’s booking link but blocks agents', async () => {
+    const targetAccountBookingRow = {
+      id: 'bl-2', account_id: 'acct-1', workspace_id: 'ws-1', user_id: '22222222-2222-4222-8222-222222222222',
+      token: 'booktok_target_agent_123', timezone: 'UTC', avail_days: [1, 2, 3, 4, 5],
+      window_start: '09:00', window_end: '17:00', slot_minutes: 30, active: true,
+    };
+    const queryMock = vi.fn(async (sql: string) => {
+      if (sql.includes('FROM users u JOIN accounts a')) return { rows: [{ id: 'user-2' }] };
+      if (sql.includes('FROM outreach_booking_links WHERE user_id')) return { rows: [targetAccountBookingRow] };
+      if (sql.includes('UPDATE outreach_booking_links')) return { rows: [{ ...targetAccountBookingRow, window_start: '10:00' }] };
+      return { rows: [] };
+    });
+    const app = await richApp(queryMock);
+    const get = await request(app).get('/api/outreach/booking-link?userId=22222222-2222-4222-8222-222222222222');
+    expect(get.status).toBe(200);
+    expect(get.body.bookingLink.user_id).toBe('22222222-2222-4222-8222-222222222222');
+    const save = await request(app).put('/api/outreach/booking-link').send({ userId: '22222222-2222-4222-8222-222222222222', windowStart: '10:00' });
+    expect(save.status).toBe(200);
+    expect(save.body.bookingLink.window_start).toBe('10:00');
+    const denied = await request(app).get('/api/outreach/booking-link?userId=22222222-2222-4222-8222-222222222222')
+      .set('x-test-role', 'agent').set('x-test-permissions', '');
+    expect(denied.status).toBe(403);
+    expect(denied.body.code).toBe('CALENDAR_BLOCK_FORBIDDEN');
+  });
+
   it('paywalls Growth routes when the plan lacks campaigns', async () => {
     const queryMock = vi.fn(async (sql: string) => {
       if (sql.includes('FROM enterprise_plans')) return { rows: [{ limits: { features: [] } }] };
