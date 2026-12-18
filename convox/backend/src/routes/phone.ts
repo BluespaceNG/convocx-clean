@@ -1475,7 +1475,7 @@ phoneRouter.get('/qa/aggregate', async (req: AuthenticatedRequest, res: Response
       ),
       pg.query<{ key: string; label: string; avg_score: number | null; avg_max: number | null; count: number }>(
         `SELECT COALESCE(s->>'key', 'criterion') AS key,
-                COALESCE(MAX(s->>'label'), s->>'key', 'Criterion') AS label,
+                COALESCE(MAX(s->>'label'), MAX(s->>'key'), 'Criterion') AS label,
                 ROUND(AVG((s->>'score')::numeric), 1)::float AS avg_score,
                 ROUND(AVG((s->>'max')::numeric), 1)::float AS avg_max,
                 COUNT(*)::int AS count
