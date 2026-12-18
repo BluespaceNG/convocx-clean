@@ -19,6 +19,7 @@ import {
   listAvailableSlots,
   normalizeBookingAvailability,
 } from './meetingSchedule';
+import { zonedParts } from './outreachSchedule';
 import { bookingManageUrl, buildMeetingIcs, sendMeetingInviteEmail } from './meetingInvites';
 
 export class MeetingError extends Error {
@@ -90,6 +91,96 @@ function parseDate(value: unknown): Date | null {
   if (typeof value !== 'string' || !value.trim()) return null;
   const d = new Date(value);
   return Number.isNaN(d.getTime()) ? null : d;
+}
+
+function timeToMinutes(hhmm: string): number {
+  const [h, m] = hhmm.split(':').map(Number);
+  return (h || 0) * 60 + (m || 0);
+}
+
+/** Manual meetings must respect the assigned agent's blocked calendar, existing
+ *  scheduled meetings and (when a booking link exists) their working hours.
+ *  Public booking has its own row-locked slot check; this protects quick
+ *  booking from the Inbox conversation or a live call. */
+async function assertManualMeetingSlotAvailable(
+  pg: Db,
+  opts: {
+    accountId: string;
+    workspaceId: string | null;
+    assignedTo: string;
+    when: Date;
+    durationMinutes: number;
+    excludeMeetingId?: string | null;
+  },
+): Promise<void> {
+  const duration = Math.max(5, Math.min(240, Math.round(Number(opts.durationMinutes) || 30)));
+  const end = new Date(opts.when.getTime() + duration * 60_000);
+
+  const block = await pg.query<{ title: string; kind: string }>(
+    `SELECT title, kind FROM outreach_calendar_blocks
+     WHERE account_id = $1 AND workspace_id IS NOT DISTINCT FROM $2::uuid
+       AND (user_id IS NULL OR user_id = $3::uuid)
+       AND start_at < $5 AND end_at > $4
+     ORDER BY start_at ASC LIMIT 1`,
+    [opts.accountId, opts.workspaceId, opts.assignedTo, opts.when, end],
+  );
+  if (block.rows[0]) {
+    throw new MeetingError(
+      409,
+      'MEETING_TIME_BLOCKED',
+      `That time is blocked on this agent's calendar (${block.rows[0].title}). Pick a slot outside the block.`,
+    );
+  }
+
+  const overlap = await pg.query<{ title: string }>(
+    `SELECT title FROM outreach_meetings
+     WHERE account_id = $1 AND workspace_id IS NOT DISTINCT FROM $2::uuid
+       AND assigned_to = $3::uuid AND status = 'scheduled'
+       AND ($6::uuid IS NULL OR id <> $6::uuid)
+       AND scheduled_at < $5
+       AND scheduled_at + (GREATEST(5, duration_minutes) * INTERVAL '1 minute') > $4
+     ORDER BY scheduled_at ASC LIMIT 1`,
+    [opts.accountId, opts.workspaceId, opts.assignedTo, opts.when, end, opts.excludeMeetingId ?? null],
+  );
+  if (overlap.rows[0]) {
+    throw new MeetingError(
+      409,
+      'MEETING_TIME_CONFLICT',
+      `This agent already has a meeting at that time (${overlap.rows[0].title}). Pick another slot.`,
+    );
+  }
+
+  const linkRes = await pg.query<{
+    timezone: string; avail_days: number[]; window_start: string; window_end: string; slot_minutes: number;
+  }>(
+    `SELECT timezone, avail_days, window_start, window_end, slot_minutes
+     FROM outreach_booking_links
+     WHERE account_id = $1 AND workspace_id IS NOT DISTINCT FROM $2::uuid
+       AND user_id = $3::uuid AND active = TRUE
+     ORDER BY created_at ASC LIMIT 1`,
+    [opts.accountId, opts.workspaceId, opts.assignedTo],
+  );
+  const link = linkRes.rows[0];
+  if (!link) return;
+  const avail = normalizeBookingAvailability(link);
+  const local = zonedParts(opts.when, avail.timezone);
+  const startMinutes = timeToMinutes(avail.windowStart);
+  const endMinutes = timeToMinutes(avail.windowEnd);
+  const minuteOfDay = local.hour * 60 + local.minute;
+  if (!avail.availDays.includes(local.isoWeekday)) {
+    throw new MeetingError(
+      422,
+      'MEETING_OUTSIDE_AVAILABILITY',
+      `That day is outside this agent's working days (${avail.timezone}). Pick an available day or update their booking availability.`,
+    );
+  }
+  if (minuteOfDay < startMinutes || minuteOfDay + duration > endMinutes) {
+    throw new MeetingError(
+      422,
+      'MEETING_OUTSIDE_AVAILABILITY',
+      `That time is outside this agent's working hours (${avail.windowStart}-${avail.windowEnd} ${avail.timezone}). Pick a time inside their availability.`,
+    );
+  }
 }
 
 async function logActivity(
@@ -771,6 +862,10 @@ export async function createManualMeeting(
   if (!(await isActiveWorkspaceUser(pg, opts.accountId, opts.workspaceId, assignedTo))) {
     throw new MeetingError(422, 'MEETING_ASSIGNEE_INVALID', 'Choose an active team member for this meeting.');
   }
+  await assertManualMeetingSlotAvailable(pg, {
+    accountId: opts.accountId, workspaceId: opts.workspaceId, assignedTo,
+    when, durationMinutes: duration,
+  });
   const title = (opts.input.title?.trim() || (lead ? `Meeting · ${lead.company_name}` : conversationId ? 'Follow-up meeting' : 'Meeting')).slice(0, 255);
   const timezone = (opts.input.timezone || 'UTC').trim().slice(0, 64);
   const inserted = await pg.query<MeetingRow>(
@@ -818,12 +913,15 @@ export async function updateMeeting(
   const values: unknown[] = [current.id];
   let i = 2;
   let rescheduled = false;
+  let nextWhen = new Date(current.scheduled_at);
+  let nextDuration = Math.max(5, Math.min(240, Math.round(Number(current.duration_minutes) || 30)));
   if (opts.input.scheduledAt !== undefined) {
     const when = parseDate(opts.input.scheduledAt);
     if (!when) throw new MeetingError(422, 'MEETING_INVALID_TIME', 'Enter a valid meeting date/time.');
     if (opts.input.status === undefined && when.getTime() <= Date.now()) {
       throw new MeetingError(422, 'MEETING_TIME_PAST', 'Meeting time must be in the future.');
     }
+    nextWhen = when;
     sets.push(`scheduled_at = $${i++}`); values.push(when);
     sets.push('reminder_sent_at = NULL');
     rescheduled = true;
@@ -832,7 +930,16 @@ export async function updateMeeting(
   if (opts.input.location !== undefined) { sets.push(`location = $${i++}`); values.push(opts.input.location?.trim().slice(0, 500) || null); }
   if (opts.input.notes !== undefined) { sets.push(`notes = $${i++}`); values.push(opts.input.notes?.trim().slice(0, 5000) || null); }
   if (opts.input.durationMinutes !== undefined) {
-    sets.push(`duration_minutes = $${i++}`); values.push(Math.max(5, Math.min(240, Math.round(Number(opts.input.durationMinutes) || current.duration_minutes))));
+    nextDuration = Math.max(5, Math.min(240, Math.round(Number(opts.input.durationMinutes) || current.duration_minutes)));
+    sets.push(`duration_minutes = $${i++}`); values.push(nextDuration);
+  }
+  if (current.assigned_to && opts.input.status === undefined
+    && (opts.input.scheduledAt !== undefined || opts.input.durationMinutes !== undefined)
+    && nextWhen.getTime() > Date.now()) {
+    await assertManualMeetingSlotAvailable(pg, {
+      accountId: opts.accountId, workspaceId: opts.workspaceId, assignedTo: current.assigned_to,
+      when: nextWhen, durationMinutes: nextDuration, excludeMeetingId: current.id,
+    });
   }
   if (opts.input.status !== undefined) {
     if (!MEETING_STATUSES.has(opts.input.status)) throw new MeetingError(422, 'MEETING_INVALID_STATUS', 'Invalid meeting status.');

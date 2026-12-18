@@ -65,6 +65,14 @@ Growth → Leads shows **Contacts in Inbox not in Growth** for contacts that alr
 - The first email must include at least one concrete thing learned from the website research (a heading, offer, service or line), the business problem that suggests, and a short preview of what to cover on the call. Generic "I came across your site" copy is explicitly rejected by the prompt and the fallback template cites the research detail and a call agenda.
 - Agents can create a meeting from any conversation (**Book meeting** in the thread toolbar) or from a live call on Phone & QA (**Book follow-up**). The meeting is linked to the conversation and contact when available.
 
+
+### Research visibility and booking safeguards
+
+- **Research is visible in the draft UI** — a lead's website findings (headings, meta description and page excerpt) appear beside the sequence, and Email 1 shows which research was used. Drafts created by the older generic template are flagged with a one-click **Refresh research & drafts** action. The local template fallback now puts the concrete finding in Email 1's subject and body, names the likely business problem and previews the call agenda.
+- **Manual booking checks availability** — quick booking from Inbox/live calls (and rescheduling) rejects slots inside global/agent calendar blocks, overlapping an existing scheduled meeting for the agent, or outside the agent's booking-link working days/hours.
+- **Meeting emails carry calendar links** — booking and reschedule emails include Google Calendar, Outlook Calendar and `.ics` download links; the `.ics` attachment is still included.
+- **Channels** — Growth sequences currently send through the connected shared email mailbox only. The booking link can be shared manually on other connected channels from Inbox; automated WhatsApp/SMS/Instagram sequencing is not enabled yet.
+
 ### Writing style
 
 Growth drafts follow a plain, human style: short specific notes, contractions, varied sentences, no bullet lists or markdown, no em/en dashes and no common AI clichés. The rules are applied in the Growth playbook prompt (`GROWTH_WRITING_STYLE`), the deterministic template fallback and a post-processing normalizer for model output. The long-dash rule is based on the patterns catalogued by the MIT-licensed [avoid-ai-writing](https://github.com/conorbronsdon/avoid-ai-writing) project; no code is copied from it.

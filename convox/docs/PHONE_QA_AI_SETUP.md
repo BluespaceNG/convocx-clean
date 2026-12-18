@@ -129,6 +129,17 @@ working.
   mutate business numbers.
 
 
+
+
+## 4e. QA scorecard criteria, calendar links & agent CSAT toggle
+
+- **Company-defined QA criteria** — `Phone & QA → QA Reviews → Scorecards` now has a full criteria editor (create or Edit): criterion name, point cap and optional guidance describing what good looks like. The active/selected scorecard controls the AI reviewer: the prompt includes each criterion and its guidance, and the UI sends the selected scorecard when running AI review on a call or on pending calls. Per-call AI reviews store reasons for every criterion.
+- **CSAT visibility for agents** — admins can turn on **Let agents see CSAT in Reports** in CSAT survey settings. The flag is stored in workspace settings (`csat.visibleToAgents`) and returned by `/api/auth/me` as `csatVisibleToAgents`. Agents then see the CSAT snapshot in Reports without survey settings; QA Reviewers and admins always see CSAT.
+- **Booking emails include calendar links** — meeting confirmation/reschedule emails now include clickable Google Calendar, Outlook Calendar and `.ics` download links (same UID/sequence as the attachment), alongside the reschedule/manage link.
+- **Manual booking respects availability** — `Book meeting` from a conversation or live call (and rescheduling a meeting) checks global/agent calendar blocks, overlapping scheduled meetings for the assigned agent, and the agent's booking-link working days/hours. Conflicts return clear 409/422 messages.
+- **Dark mode persistence** — the top-nav light/dark toggle is stored in browser local storage (`convox_theme_mode`) so refresh keeps the chosen mode; workspace default appearance still applies when the user has not made an explicit choice.
+- **Full-width pages** — all page shells use the available right-side space (no 1080/1100px cap), while Notifications/CSAT and Phone dashboard keep balanced two-column layouts on wide screens.
+
 ## 4d. AI QA review, playback speed & role visibility
 
 - **AI QA reviewer** — `POST /api/phone/calls/:id/ai-review` scores a call against the active scorecard and returns a reason for every criterion plus an overall reason. `POST /api/phone/qa/ai-review` reviews up to 5 recent calls with transcripts in one batch. It uses OpenAI when configured and the workspace has AI credits; otherwise it falls back to transparent transcript rules. Recent human reviews on the same scorecard are passed as calibration examples (few-shot), so the review follows the team's standards without a separate training job.

@@ -5,7 +5,7 @@ import { convocx } from '../../theme/convocx';
 import { ReportsPage } from './ReportsPage';
 
 const auth = vi.hoisted(() => ({
-  user: { id: 'u1', role: 'workspace_admin', permissions: [] as string[] } as { id: string; role: string; permissions: string[] },
+  user: { id: 'u1', role: 'workspace_admin', permissions: [] as string[], csatVisibleToAgents: false } as { id: string; role: string; permissions: string[]; csatVisibleToAgents?: boolean },
 }));
 vi.mock('../../inbox/auth', () => ({ useAuth: () => ({ user: auth.user }) }));
 
@@ -26,7 +26,7 @@ function Harness({ children }: { children: React.ReactNode }) {
 describe('Reports + CSAT role visibility', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    auth.user = { id: 'u1', role: 'workspace_admin', permissions: [] };
+    auth.user = { id: 'u1', role: 'workspace_admin', permissions: [], csatVisibleToAgents: false };
     apiMock.reportsSummary.mockResolvedValue({
       total: 2, statusCounts: { open: 1, resolved: 1 }, channelCounts: { email: 2 },
       unassigned: 0, unread: 0, starred: 0, open: 1, resolved: 1, resolutionRate: 50,
@@ -47,15 +47,25 @@ describe('Reports + CSAT role visibility', () => {
   });
 
   it('hides CSAT from agents', async () => {
-    auth.user = { id: 'u2', role: 'agent', permissions: [] };
+    auth.user = { id: 'u2', role: 'agent', permissions: [], csatVisibleToAgents: false };
     render(<Harness><ReportsPage /></Harness>);
     await waitFor(() => expect(screen.getByTestId('reports-performance')).toBeTruthy(), { timeout: 3000 });
     expect(screen.queryByTestId('reports-csat')).toBeNull();
     expect(screen.queryByTestId('csat-stats')).toBeNull();
   });
 
+  it('shows CSAT to agents only when the workspace toggle is enabled', async () => {
+    auth.user = { id: 'u2', role: 'agent', permissions: [], csatVisibleToAgents: true };
+    render(<Harness><ReportsPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('reports-performance')).toBeTruthy(), { timeout: 3000 });
+    expect(screen.getByTestId('reports-csat')).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId('csat-stats')).toBeTruthy(), { timeout: 3000 });
+    expect(screen.queryByTestId('csat-message-input')).toBeNull();
+    expect(screen.queryByTestId('csat-visible-agents-toggle')).toBeNull();
+  });
+
   it('gives QA reviewers the CSAT report without conversation analytics or config controls', async () => {
-    auth.user = { id: 'u3', role: 'qa_reviewer', permissions: [] };
+    auth.user = { id: 'u3', role: 'qa_reviewer', permissions: [], csatVisibleToAgents: false };
     render(<Harness><ReportsPage /></Harness>);
     await waitFor(() => expect(screen.getByTestId('reports-qa-csat')).toBeTruthy(), { timeout: 3000 });
     await waitFor(() => expect(screen.getByTestId('csat-stats')).toBeTruthy(), { timeout: 3000 });

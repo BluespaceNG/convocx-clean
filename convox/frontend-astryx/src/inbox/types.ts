@@ -168,6 +168,8 @@ export interface LoginResponse {
     plan: string;
     /** Optional workspace modules disabled by admins or bundle host. */
     disabledModules?: string[];
+    /** Workspace admin toggle: let agents see CSAT in Reports. */
+    csatVisibleToAgents?: boolean;
   };
 }
 
@@ -194,6 +196,7 @@ export interface MeResponse {
     planStatus?: string;
   };
   disabledModules?: string[];
+  csatVisibleToAgents?: boolean;
 }
 /** Workspace message template (email / SMS / canned reply / broadcast body). */
 export interface MessageTemplate {
@@ -915,6 +918,7 @@ export interface QaScorecardCriterion {
   key: string;
   label: string;
   max: number;
+  guidance?: string | null;
 }
 
 export interface QaScorecard {

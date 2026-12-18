@@ -22,7 +22,7 @@ export function ReportsPage(_props: ReportsPageProps) {
   const toast = useToast();
   const { user } = useAuth();
   const isQaOnly = user?.role === 'qa_reviewer';
-  const canSeeCsat = canReviewQa(user?.role, user?.permissions);
+  const canSeeCsat = canReviewQa(user?.role, user?.permissions) || user?.csatVisibleToAgents === true;
   const [summary, setSummary] = useState<Awaited<ReturnType<typeof api.reportsSummary>> | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);

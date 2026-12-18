@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, TextArea, TextInput, useToast } from '@astryxdesign/core';
 import { api } from '../../inbox/api';
-import type { CallBusinessContext, CallRecording, CallSummary, CallTranscript, PhoneActiveCall, PhoneCall, PhoneNumber, QaAggregate, QaReview, QaScorecard } from '../../inbox/types';
+import type { CallBusinessContext, CallRecording, CallSummary, CallTranscript, PhoneActiveCall, PhoneCall, PhoneNumber, QaAggregate, QaReview, QaScorecard, QaScorecardCriterion } from '../../inbox/types';
 import { useAuth } from '../../inbox/auth';
 import { canReviewQa } from '../navigation';
 import { BusinessContextSummary } from '../../inbox/BusinessContextSummary';
@@ -315,8 +315,10 @@ export function PhonePage(_props: PhonePageProps) {
   const [numberForm, setNumberForm] = useState({ provider: 'twilio', phoneNumber: '', friendlyName: '', forwardingTo: '' });
   const [savingNumber, setSavingNumber] = useState(false);
   const [scorecardDialogOpen, setScorecardDialogOpen] = useState(false);
+  const [scorecardEditId, setScorecardEditId] = useState<string | null>(null);
   const [scorecardName, setScorecardName] = useState('');
   const [scorecardDescription, setScorecardDescription] = useState('');
+  const [scorecardCriteria, setScorecardCriteria] = useState<Array<{ key?: string; label: string; max: number; guidance: string }>>([]);
   const [savingScorecard, setSavingScorecard] = useState(false);
 
   const loadActiveCalls = useCallback(async () => {
@@ -486,7 +488,7 @@ export function PhonePage(_props: PhonePageProps) {
     setAiReviewBusy(true);
     setAiReviewError(null);
     try {
-      const res = await api.aiReviewPhoneCall(callId);
+      const res = await api.aiReviewPhoneCall(callId, { scorecardId: reviewScorecardId || undefined });
       setDetail((prev) => prev && prev.call.id === callId
         ? { ...prev, qaReviews: [res.review, ...prev.qaReviews.filter((r) => r.id !== res.review.id)] }
         : prev);
@@ -509,7 +511,7 @@ export function PhonePage(_props: PhonePageProps) {
     setAiBatchBusy(true);
     setAiReviewError(null);
     try {
-      const res = await api.aiReviewPendingQa({ limit: 5 });
+      const res = await api.aiReviewPendingQa({ scorecardId: reviewScorecardId || undefined, limit: 5 });
       toast({ body: `AI reviewed ${res.reviewed} call${res.reviewed === 1 ? '' : 's'}${res.flagged ? `, ${res.flagged} flagged for human re-review` : ''}` });
       void loadQaQueue();
       void loadOverview();
@@ -702,18 +704,61 @@ export function PhonePage(_props: PhonePageProps) {
     }
   };
 
-  const createScorecard = async () => {
-    if (!scorecardName.trim()) return;
+  const defaultCriteriaDraft = () => [
+    { label: 'Professional opening', max: 20, guidance: 'Greets the caller, gives their name or team and asks how they can help.' },
+    { label: 'Listening & empathy', max: 20, guidance: 'Acknowledges the issue, confirms details and shows empathy.' },
+    { label: 'Issue resolution', max: 25, guidance: 'Takes ownership and resolves the issue or agrees a clear follow-up.' },
+    { label: 'Accuracy & compliance', max: 20, guidance: 'Accurate information, no risky promises, follows company policy.' },
+    { label: 'Clear next steps / closing', max: 15, guidance: 'Summarises the outcome, confirms next steps and closes politely.' },
+  ];
+
+  const openNewScorecard = () => {
+    setScorecardEditId(null);
+    setScorecardName('');
+    setScorecardDescription('');
+    setScorecardCriteria(defaultCriteriaDraft());
+    setScorecardDialogOpen(true);
+  };
+
+  const openEditScorecard = (sc: QaScorecard) => {
+    setScorecardEditId(sc.id);
+    setScorecardName(sc.name);
+    setScorecardDescription(sc.description ?? '');
+    setScorecardCriteria((sc.criteria ?? []).map((c: QaScorecardCriterion) => ({
+      key: c.key, label: c.label, max: c.max, guidance: c.guidance ?? '',
+    })));
+    setScorecardDialogOpen(true);
+  };
+
+  const saveScorecard = async () => {
+    const criteria = scorecardCriteria
+      .filter((c) => c.label.trim())
+      .map((c) => ({
+        ...(c.key ? { key: c.key } : {}),
+        label: c.label.trim(),
+        max: Math.max(1, Math.min(100, Number(c.max) || 20)),
+        ...(c.guidance.trim() ? { guidance: c.guidance.trim() } : {}),
+      }));
+    if (!scorecardName.trim()) { toast({ body: 'Give the scorecard a name', type: 'error' }); return; }
+    if (criteria.length === 0) { toast({ body: 'Add at least one criterion', type: 'error' }); return; }
     setSavingScorecard(true);
     try {
-      const res = await api.createQaScorecard({ name: scorecardName.trim(), description: scorecardDescription.trim() || null });
-      setScorecards((prev) => [...prev, res.scorecard]);
+      const payload = { name: scorecardName.trim(), description: scorecardDescription.trim() || null, criteria };
+      const res = scorecardEditId
+        ? await api.updateQaScorecard(scorecardEditId, payload)
+        : await api.createQaScorecard(payload);
+      setScorecards((prev) => scorecardEditId
+        ? prev.map((sc) => (sc.id === scorecardEditId ? res.scorecard : sc))
+        : [...prev, res.scorecard]);
+      if (!scorecardEditId && !reviewScorecardId) setReviewScorecardId(res.scorecard.id);
       setScorecardDialogOpen(false);
+      setScorecardEditId(null);
       setScorecardName('');
       setScorecardDescription('');
-      toast({ body: 'QA scorecard created' });
+      setScorecardCriteria([]);
+      toast({ body: scorecardEditId ? 'QA scorecard updated' : 'QA scorecard created' });
     } catch (err: unknown) {
-      toast({ body: err instanceof Error ? err.message : 'Could not create scorecard', type: 'error' });
+      toast({ body: err instanceof Error ? err.message : 'Could not save scorecard', type: 'error' });
     } finally {
       setSavingScorecard(false);
     }
@@ -1302,18 +1347,24 @@ export function PhonePage(_props: PhonePageProps) {
                   <section className="ccx-phone-card">
                     <div className="ccx-phone-card__head">
                       <h2>Scorecards</h2>
-                      <Button label="New scorecard" variant="ghost" size="sm" onClick={() => setScorecardDialogOpen(true)} data-testid="phone-scorecard-add" />
+                      <Button label="New scorecard" variant="ghost" size="sm" onClick={openNewScorecard} data-testid="phone-scorecard-add" />
                     </div>
+                    <p className="ccx-phone-card__desc">The AI reviews calls only against the selected scorecard's criteria and guidance. Edit a scorecard to set the labels, point caps and what the reviewer should check.</p>
                     {scorecards.length === 0 ? (
                       <div className="ccx-phone-empty">No scorecards yet.</div>
                     ) : (
                       <div className="ccx-phone-scorecards">
                         {scorecards.map((sc) => (
                           <div key={sc.id} className="ccx-phone-scorecard" data-testid={`phone-scorecard-${sc.id}`}>
-                            <strong>{sc.name}</strong>
+                            <div className="ccx-phone-scorecard__head">
+                              <strong>{sc.name}</strong>
+                              <Button label="Edit" variant="ghost" size="sm" onClick={() => openEditScorecard(sc)} data-testid={`phone-scorecard-edit-${sc.id}`} />
+                            </div>
                             {sc.description && <p className="ccx-phone-detail-note">{sc.description}</p>}
                             <div className="ccx-phone-scorecard__criteria">
-                              {(sc.criteria ?? []).map((c) => <span key={c.key}>{c.label} <em>{c.max}</em></span>)}
+                              {(sc.criteria ?? []).map((c) => (
+                                <span key={c.key} title={c.guidance ?? undefined}>{c.label} <em>{c.max}</em></span>
+                              ))}
                             </div>
                           </div>
                         ))}
@@ -1659,18 +1710,56 @@ export function PhonePage(_props: PhonePageProps) {
       )}
 
       {scorecardDialogOpen && (
-        <div className="ccx-phone-modal" role="dialog" aria-modal="true" aria-label="New QA scorecard" data-testid="phone-scorecard-dialog">
-          <div className="ccx-phone-modal__panel">
+        <div className="ccx-phone-modal" role="dialog" aria-modal="true" aria-label={scorecardEditId ? 'Edit QA scorecard' : 'New QA scorecard'} data-testid="phone-scorecard-dialog">
+          <div className="ccx-phone-modal__panel ccx-phone-scorecard-dialog">
             <div className="ccx-phone-modal__head">
-              <h2>New QA scorecard</h2>
+              <h2>{scorecardEditId ? 'Edit QA scorecard' : 'New QA scorecard'}</h2>
               <button type="button" className="ccx-phone-modal__close" onClick={() => setScorecardDialogOpen(false)} aria-label="Close">×</button>
             </div>
             <TextInput autoComplete="off" label="Scorecard name *" value={scorecardName} onChange={setScorecardName} placeholder="e.g. Support Call Quality" data-testid="phone-scorecard-name" />
             <TextInput autoComplete="off" label="Description" value={scorecardDescription} onChange={setScorecardDescription} placeholder="What this scorecard measures" data-testid="phone-scorecard-desc" />
-            <p className="ccx-phone-detail-note">Starts with the standard five criteria (opening, empathy, resolution, accuracy, closing) totalling 100 points; you can edit criteria via the API later.</p>
+            <div className="ccx-phone-scorecard-criteria-editor" data-testid="phone-scorecard-criteria-editor">
+              <div className="ccx-phone-scorecard-criteria-editor__head">
+                <strong>Criteria the AI and reviewers score</strong>
+                <Button label="Add criterion" variant="ghost" size="sm" onClick={() => setScorecardCriteria((prev) => [...prev, { label: '', max: 10, guidance: '' }])} data-testid="phone-scorecard-criterion-add" />
+              </div>
+              <p className="ccx-phone-detail-note">Each criterion has points and optional guidance describing what good looks like. Only these criteria are used when judging a call with this scorecard.</p>
+              {scorecardCriteria.map((c, idx) => (
+                <div className="ccx-phone-scorecard-criterion-row" key={`${c.key ?? 'new'}-${idx}`} data-testid={`phone-scorecard-criterion-${idx}`}>
+                  <input
+                    className="ccx-phone-scorecard-criterion-row__label"
+                    value={c.label}
+                    placeholder="Criterion name (e.g. Greeting)"
+                    aria-label={`Criterion ${idx + 1} name`}
+                    onChange={(e) => setScorecardCriteria((prev) => prev.map((x, i) => i === idx ? { ...x, label: e.target.value } : x))}
+                    data-testid={`phone-scorecard-criterion-${idx}-label`}
+                  />
+                  <input
+                    className="ccx-phone-scorecard-criterion-row__max"
+                    type="number"
+                    min={1}
+                    max={100}
+                    value={c.max}
+                    aria-label={`Criterion ${idx + 1} points`}
+                    onChange={(e) => setScorecardCriteria((prev) => prev.map((x, i) => i === idx ? { ...x, max: Number(e.target.value) || 1 } : x))}
+                    data-testid={`phone-scorecard-criterion-${idx}-max`}
+                  />
+                  <button type="button" className="ccx-phone-scorecard-criterion-row__remove" aria-label={`Remove criterion ${idx + 1}`} disabled={scorecardCriteria.length <= 1} onClick={() => setScorecardCriteria((prev) => prev.filter((_, i) => i !== idx))} data-testid={`phone-scorecard-criterion-${idx}-remove`}>×</button>
+                  <textarea
+                    className="ccx-phone-scorecard-criterion-row__guidance"
+                    rows={2}
+                    value={c.guidance}
+                    placeholder="What should the AI check for this criterion?"
+                    aria-label={`Criterion ${idx + 1} guidance`}
+                    onChange={(e) => setScorecardCriteria((prev) => prev.map((x, i) => i === idx ? { ...x, guidance: e.target.value } : x))}
+                    data-testid={`phone-scorecard-criterion-${idx}-guidance`}
+                  />
+                </div>
+              ))}
+            </div>
             <div className="ccx-phone-modal__actions">
               <Button label="Cancel" variant="ghost" onClick={() => setScorecardDialogOpen(false)} />
-              <Button label={savingScorecard ? 'Creating…' : 'Create scorecard'} variant="primary" isDisabled={savingScorecard || !scorecardName.trim()} onClick={() => void createScorecard()} data-testid="phone-scorecard-save" />
+              <Button label={savingScorecard ? 'Saving…' : scorecardEditId ? 'Save scorecard' : 'Create scorecard'} variant="primary" isDisabled={savingScorecard || !scorecardName.trim()} onClick={() => void saveScorecard()} data-testid="phone-scorecard-save" />
             </div>
           </div>
         </div>

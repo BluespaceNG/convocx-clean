@@ -508,9 +508,24 @@ authRouter.get(
       const user = result.rows[0];
       const limits = await getPlanLimits(pg, auth.plan.tier, auth.accountId);
       const disabledModules = await getEffectiveDisabledModules(pg, auth.workspaceId ?? null, req.hostname || req.headers?.host);
+      let csatVisibleToAgents = false;
+      try {
+        if (auth.workspaceId) {
+          const csatRow = await pg.query<{ value: unknown }>(
+            "SELECT value FROM workspace_settings WHERE workspace_id = $1 AND key = 'csat' LIMIT 1",
+            [auth.workspaceId],
+          );
+          const raw = csatRow?.rows?.[0]?.value;
+          const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+          csatVisibleToAgents = Boolean(parsed && typeof parsed === 'object' && (parsed as { visibleToAgents?: unknown }).visibleToAgents === true);
+        }
+      } catch {
+        /* workspace CSAT visibility defaults off */
+      }
 
       res.json({
         disabledModules,
+        csatVisibleToAgents,
         user: {
           id: user.id,
           email: user.email,
