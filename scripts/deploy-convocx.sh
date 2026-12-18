@@ -34,7 +34,7 @@ if [ ! -f "$ENV_FILE" ]; then
     exit 1
 fi
 
-IMAGE_BASE="ghcr.io/bluespaceng/convocx/convox"
+IMAGE_BASE="ghcr.io/bluespaceng/convocx-clean/convox"
 
 if ! command -v docker &>/dev/null; then
     log_error "Docker is not installed. Run scripts/setup-ct.sh first."
@@ -69,14 +69,14 @@ log_info "Pulling Docker images..."
 cd "$COMPOSE_DIR"
 
 if [ "$ENV" = "staging" ]; then
-    timeout 120 $DOCKER_COMPOSE --env-file "$ENV_FILE" \
+    timeout 300 $DOCKER_COMPOSE --env-file "$ENV_FILE" \
         -f docker-compose.prod.yml \
         -f docker-compose.staging.yml \
-        pull backend frontend traefik 2>&1 || log_warn "Pull had errors (may use cached images if available)"
+        pull backend frontend traefik 2>&1 || log_error "Pull failed — aborting deploy so $ENV cannot run stale images"
 else
-    timeout 120 $DOCKER_COMPOSE --env-file "$ENV_FILE" \
+    timeout 300 $DOCKER_COMPOSE --env-file "$ENV_FILE" \
         -f docker-compose.prod.yml \
-        pull 2>&1 || log_warn "Pull had errors (may use cached images if available)"
+        pull backend frontend 2>&1 || log_error "Pull failed — aborting deploy so $ENV cannot run stale images"
 fi
 
 # ── Deploy ──

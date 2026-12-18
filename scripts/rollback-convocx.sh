@@ -41,7 +41,7 @@ DEPLOY_TRACK_DIR="/opt/convox"
 CURRENT_FILE="${DEPLOY_TRACK_DIR}/.deploy-current"
 PREVIOUS_FILE="${DEPLOY_TRACK_DIR}/.deploy-previous"
 REGISTRY="ghcr.io"
-IMAGE_BASE="ghcr.io/bluespaceng/convocx/convox"
+IMAGE_BASE="ghcr.io/bluespaceng/convocx-clean/convox"
 
 normalize_sha() {
     local sha="$1"
