@@ -313,7 +313,9 @@ outreachRouter.post('/import', validate(importSchema), async (req: Authenticated
         || (domain ? titleCaseDomain(domain) : '');
       if (!company && !domain && !emailValid) continue;
       const contactEmail = emailValid;
-      if ((contactEmail && seenEmails.has(contactEmail)) || (domain && seenDomains.has(domain))) { skipped += 1; continue; }
+      // Two contacts at the same company domain are allowed when they have
+      // distinct emails; domain alone only dedupes a contact with no email.
+      if ((contactEmail && seenEmails.has(contactEmail)) || (!contactEmail && domain && seenDomains.has(domain))) { skipped += 1; continue; }
       if (contactEmail) seenEmails.add(contactEmail);
       if (domain) seenDomains.add(domain);
       normalized.push({
@@ -342,7 +344,10 @@ outreachRouter.post('/import', validate(importSchema), async (req: Authenticated
     );
     const existingEmails = new Set(existingRes.rows.map((r) => r.email).filter(Boolean));
     const existingDomains = new Set(existingRes.rows.map((r) => r.domain).filter(Boolean));
-    const fresh = normalized.filter((r) => !(r.contact_email && existingEmails.has(r.contact_email)) && !(r.domain && existingDomains.has(r.domain)));
+    const fresh = normalized.filter((r) => {
+      if (r.contact_email) return !existingEmails.has(r.contact_email);
+      return !(r.domain && existingDomains.has(r.domain));
+    });
     skipped += normalized.length - fresh.length;
     if (fresh.length === 0) {
       res.status(409).json({ error: 'All of these leads already exist in Growth.', code: 'OUTREACH_DUPLICATES', skipped });

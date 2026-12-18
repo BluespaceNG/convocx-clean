@@ -78,6 +78,8 @@ describe('sendOutreachDraft', () => {
     const convoUpdate = calls.find((c) => c.sql.includes('UPDATE conversations SET'));
     expect(convoUpdate?.params[1]).toBe('gmail-thread-1');
     expect(mockSendMessage).toHaveBeenCalledWith(pg, 'conv-out-1', 'acct-1', 'ws-1', { body: draft.body, direction: 'outbound' }, 'user-1');
+    const channelSelect = calls.find((c) => c.sql.includes('FROM channels'));
+    expect(channelSelect?.sql).not.toContain('created_by');
   });
 
   it('blocks sending before approval', async () => {

@@ -77,14 +77,15 @@ describe('outreach routes', () => {
       rows: [
         { domain: 'https://www.harborphysio.com', name: 'Maya Chen', title: 'Owner', email: 'MAYA@harborphysio.com', location: 'Westfield', industry: 'Physio' },
         { domain: 'harborphysio.com', name: 'Duplicate' },
-        { domain: 'brightsmile.co', name: 'Grace Kim' },
+        { domain: 'brightsmile.co', name: 'Grace Kim', email: 'grace@brightsmile.co' },
+        { domain: 'brightsmile.co', name: 'Second contact same company', email: 'owner@brightsmile.co' },
         { name: 'No signal' },
       ],
     });
     expect(res.status).toBe(201);
-    expect(res.body.imported).toBe(2);
+    expect(res.body.imported).toBe(3);
     expect(res.body.skipped).toBe(1);
-    expect(insertedLeads).toEqual(['Harborphysio', 'Brightsmile']);
+    expect(insertedLeads).toEqual(['Harborphysio', 'Brightsmile', 'Brightsmile']);
     const leadInsert = queryMock.mock.calls.find((c) => String(c[0]).includes('INSERT INTO outreach_leads'));
     expect(leadInsert?.[1]).toContain('maya@harborphysio.com');
     expect(leadInsert?.[1]).toContain('https://www.harborphysio.com/');
