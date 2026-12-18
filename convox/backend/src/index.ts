@@ -53,6 +53,7 @@ import { createPostgresPool } from './db/postgres';
 import { createRedisClient } from './db/redis';
 import { pollAllEmailChannels } from './services/emailIngest';
 import { recordOutreachReply } from './services/outreachReplies';
+import { processDueOutreachSchedules } from './services/outreachScheduler';
 import { syncBorrowedInbox } from './services/allpostInbox';
 import { allpostEnabled, createMixpostQueryFn } from './services/allpost';
 import { createWebSocketServer } from './ws/server';
@@ -239,6 +240,26 @@ async function start(): Promise<void> {
     };
     const emailPollTimer = setInterval(pollEmailAndPublish, config.emailPollIntervalMs);
     emailPollTimer.unref?.();
+
+    // ── Growth scheduled-send worker (Phase 3A) ──────────────────────────
+    // Due approved drafts with scheduled_at <= now are claimed under a DB
+    // lease and sent through the same guardrails/mailbox as manual sends.
+    // Overlap-guarded in-process; safe against multiple workers via lease.
+    let outreachScheduleBusy = false;
+    const runOutreachScheduler = () => {
+      if (outreachScheduleBusy) return;
+      outreachScheduleBusy = true;
+      void processDueOutreachSchedules(pgPool, { limit: 25 })
+        .then((summary) => {
+          if (summary.due > 0) {
+            logger.info({ due: summary.due, sent: summary.sent, retried: summary.retried, failed: summary.failed, skipped: summary.skipped }, 'Growth scheduled send tick');
+          }
+        })
+        .catch((err: unknown) => logger.error({ err }, 'Growth scheduled send tick failed'))
+        .finally(() => { outreachScheduleBusy = false; });
+    };
+    const outreachScheduleTimer = setInterval(runOutreachScheduler, 60_000);
+    outreachScheduleTimer.unref?.();
 
     // ── Borrowed AllPost inbox bridge (M2 inbound, CON-921) ──────────────
     // Borrowed channels link by Mixpost uuid; without this nothing pulled

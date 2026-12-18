@@ -885,6 +885,23 @@ export const api = {
     return request(`/api/outreach/suppressions/${encodeURIComponent(id)}`, { method: 'DELETE' });
   },
 
+  // Growth Phase 3A — campaign schedule, calendar, draft scheduling
+  updateOutreachCampaign(id: string, patch: Partial<import('./types').OutreachCampaignSchedule>): Promise<{ campaign: import('./types').OutreachCampaign }> {
+    return request(`/api/outreach/campaigns/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) });
+  },
+
+  getOutreachCalendar(params?: { from?: string; to?: string }): Promise<{ scheduled: import('./types').OutreachCalendarItem[]; from: string; to: string }> {
+    const qs = new URLSearchParams();
+    if (params?.from) qs.set('from', params.from);
+    if (params?.to) qs.set('to', params.to);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request(`/api/outreach/calendar${suffix}`);
+  },
+
+  scheduleOutreachDraft(id: string, scheduledAt: string | null): Promise<{ draft: import('./types').OutreachDraft }> {
+    return request(`/api/outreach/drafts/${encodeURIComponent(id)}/schedule`, { method: 'POST', body: JSON.stringify({ scheduledAt }) });
+  },
+
   // ── Team invites ──────────────────────────────────────────────────────
   listInvites(): Promise<{ invites: { id: string; email: string; role: string; expiresAt: string; createdAt: string }[] }> {
     return request('/api/teams/invites');
