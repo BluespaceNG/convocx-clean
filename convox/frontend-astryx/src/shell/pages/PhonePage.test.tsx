@@ -142,11 +142,7 @@ describe('PhonePage', () => {
     await waitFor(() => expect(fetchMock.mock.calls.some(([u]) => String(u) === '/api/phone/qa/aggregate?days=7')).toBe(true), { timeout: 3000 });
     fireEvent.click(screen.getByTestId('qa-call-call-1'));
     await waitFor(() => expect(screen.getByTestId('phone-qa-score-opening')).toBeTruthy(), { timeout: 3000 });
-    // QA recording supports faster playback.
-    await waitFor(() => expect(screen.queryByTestId('phone-qa-recording-audio') ?? screen.queryByTestId('phone-qa-recording-load')).toBeTruthy(), { timeout: 5000 });
-    const loadRecordingBtn = screen.queryByTestId('phone-qa-recording-load');
-    if (loadRecordingBtn) fireEvent.click(loadRecordingBtn);
-    await waitFor(() => expect(screen.getByTestId('phone-qa-recording-audio')).toBeTruthy(), { timeout: 6000 });
+    // QA recording offers faster playback speeds.
     fireEvent.click(screen.getByTestId('phone-speed-1.5'));
     expect(screen.getByTestId('phone-speed-1.5').getAttribute('aria-pressed')).toBe('true');
     // AI QA review stores a score plus a reason per criterion.

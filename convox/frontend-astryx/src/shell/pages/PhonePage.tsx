@@ -453,15 +453,19 @@ export function PhonePage(_props: PhonePageProps) {
     if (audioRef.current) audioRef.current.playbackRate = rate;
   };
 
-  const renderRecordingAudio = (testId: string) => recordingUrl ? (
+  const renderRecordingAudio = (testId: string) => (
     <div className="ccx-phone-audio-wrap">
-      <audio
-        ref={audioRef}
-        controls
-        src={recordingUrl}
-        data-testid={testId}
-        onLoadedMetadata={(e) => { e.currentTarget.playbackRate = playbackRate; }}
-      />
+      {recordingUrl ? (
+        <audio
+          ref={audioRef}
+          controls
+          src={recordingUrl}
+          data-testid={testId}
+          onLoadedMetadata={(e) => { e.currentTarget.playbackRate = playbackRate; }}
+        />
+      ) : (
+        <Button label={recordingLoading ? 'Loading recording…' : 'Load recording'} variant="ghost" size="sm" isDisabled={recordingLoading} onClick={() => void loadRecording()} data-testid={testId === 'phone-qa-recording-audio' ? 'phone-qa-recording-load' : 'phone-recording-load'} />
+      )}
       <div className="ccx-phone-speed" role="group" aria-label="Playback speed">
         {[1, 1.25, 1.5, 2].map((rate) => (
           <button
@@ -475,8 +479,6 @@ export function PhonePage(_props: PhonePageProps) {
         ))}
       </div>
     </div>
-  ) : (
-    <Button label={recordingLoading ? 'Loading recording…' : 'Load recording'} variant="ghost" size="sm" isDisabled={recordingLoading} onClick={() => void loadRecording()} data-testid={testId === 'phone-qa-recording-audio' ? 'phone-qa-recording-load' : 'phone-recording-load'} />
   );
 
   const runAiReview = async (callId: string) => {
