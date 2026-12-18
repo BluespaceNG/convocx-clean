@@ -22,6 +22,9 @@ const mockGetInsights = vi.fn();
 const mockListSuppressions = vi.fn();
 const mockAddSuppression = vi.fn();
 const mockDeleteSuppression = vi.fn();
+const mockGetCalendar = vi.fn();
+const mockScheduleDraft = vi.fn();
+const mockUpdateCampaign = vi.fn();
 
 vi.mock('../../inbox/api', () => ({
   api: {
@@ -43,6 +46,9 @@ vi.mock('../../inbox/api', () => ({
     listOutreachSuppressions: (...a: unknown[]) => mockListSuppressions(...a),
     addOutreachSuppression: (...a: unknown[]) => mockAddSuppression(...a),
     deleteOutreachSuppression: (...a: unknown[]) => mockDeleteSuppression(...a),
+    getOutreachCalendar: (...a: unknown[]) => mockGetCalendar(...a),
+    scheduleOutreachDraft: (...a: unknown[]) => mockScheduleDraft(...a),
+    updateOutreachCampaign: (...a: unknown[]) => mockUpdateCampaign(...a),
   },
 }));
 
@@ -72,7 +78,7 @@ const drafts = [1, 2, 3].map((step) => ({
 
 const overview = {
   metrics: { total_leads: 3, needs_review: 1, qualified: 1, approved: 1, contacted: 1, replies: 1, hot: 1, sent_total: 2, sent_7d: 2, sent_today: 1, pending_research: 0, rejected: 0, unsubscribed: 0 },
-  campaigns: [{ id: 'camp-1', name: 'Dental groups', status: 'active', channel_name: 'hello@acme.com', lead_count: 3, pending_count: 0, qualified_count: 1, approved_count: 1, sent_count: 2, replied_count: 1, hot_count: 1, created_at: new Date().toISOString(), updated_at: new Date().toISOString() }],
+  campaigns: [{ id: 'camp-1', name: 'Dental groups', status: 'active', channel_name: 'hello@acme.com', lead_count: 3, pending_count: 0, qualified_count: 1, approved_count: 1, sent_count: 2, replied_count: 1, hot_count: 1, timezone: 'Africa/Lagos', send_window_start: '09:00', send_window_end: '17:00', send_days: [1, 2, 3, 4, 5], follow_up_delay_days: 3, auto_followups: false, created_at: new Date().toISOString(), updated_at: new Date().toISOString() }],
   recent_activity: [{ id: 'a1', type: 'lead.qualified', detail: 'Qualified Harbor Physio · score 82', created_at: new Date().toISOString() }],
   recent_replies: [{ id: 'lead-r', company_name: 'Harbor Physio', contact_name: 'Maya Chen', is_hot: true, conversation_id: 'conv-r', status: 'replied' }],
   review_leads: [{ id: lead.id, company_name: lead.company_name, domain: lead.domain, contact_name: lead.contact_name, contact_title: lead.contact_title, contact_email: lead.contact_email, score: lead.score, fit_reasons: lead.fit_reasons, status: lead.status, campaign_name: lead.campaign_name }],
@@ -115,6 +121,19 @@ describe('GrowthPage', () => {
       suppression: { id: 'sup-2', email: 'new@example.com', domain: null, reason: 'requested', source: 'growth_ui', created_at: new Date().toISOString() },
     });
     mockDeleteSuppression.mockResolvedValue({ deleted: true });
+    mockGetCalendar.mockResolvedValue({
+      scheduled: [{
+        id: 'draft-2', step: 2, subject: 'Re: Quick idea for Harbor Physio', status: 'approved',
+        scheduled_at: new Date(Date.now() + 2 * 86_400_000).toISOString(),
+        lead_id: 'lead-1', company_name: 'Harbor Physio', lead_status: 'contacted', campaign_id: 'camp-1',
+        campaign_name: 'Dental groups', channel_name: 'hello@acme.com',
+      }],
+      from: new Date().toISOString(), to: new Date(Date.now() + 7 * 86_400_000).toISOString(),
+    });
+    mockScheduleDraft.mockResolvedValue({
+      draft: { ...drafts[1], status: 'approved', scheduled_at: new Date(Date.now() + 2 * 86_400_000).toISOString() },
+    });
+    mockUpdateCampaign.mockResolvedValue({ campaign: overview.campaigns[0] });
     mockGetInsights.mockResolvedValue({
       pipeline: { total_leads: 8, qualified: 5, approved: 4, contacted: 4, replied: 2, hot: 1, unsubscribed: 1, rejected: 1, reply_rate: 0.5, hot_rate: 0.25, unsubscribe_rate: 0.25 },
       drafts: { total: 9, sent: 4, approved: 2, edited: 2, total_edits: 3, edit_rate: 0.222 },
@@ -185,6 +204,47 @@ describe('GrowthPage', () => {
     await waitFor(() => expect(mockAddSuppression).toHaveBeenCalledWith(expect.objectContaining({ email: 'new@example.com', reason: 'requested' })));
     await waitFor(() => expect(screen.getByTestId('growth-suppression-sup-2')).toBeTruthy());
     expect(screen.getByTestId('growth-guide-card').textContent).toContain('never a ConvoCX address');
+  });
+
+  it('opens the calendar, lists scheduled sends and lets approved drafts be scheduled', async () => {
+    render(<Harness><GrowthPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('growth-tab-calendar')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('growth-tab-calendar'));
+    await waitFor(() => expect(screen.getByTestId('growth-calendar-upcoming')).toBeTruthy());
+    expect(screen.getByTestId('growth-calendar-list').textContent).toContain('Harbor Physio');
+    expect(screen.getByTestId('growth-calendar-list').textContent).toContain('Follow-up 1');
+    expect(screen.getByTestId('growth-calendar-event-draft-2')).toBeTruthy();
+
+    // Open an approved lead and schedule draft 1 for a future local time.
+    fireEvent.click(screen.getByTestId('growth-tab-home'));
+    await waitFor(() => expect(screen.getByTestId('growth-home-review-open-lead-1')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('growth-home-review-open-lead-1'));
+    await waitFor(() => expect(screen.getByTestId('growth-lead-dialog')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('growth-approve-lead'));
+    await waitFor(() => expect(screen.getByTestId('growth-draft-schedule')).toBeTruthy());
+    const future = new Date(Date.now() + 2 * 86_400_000);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const local = `${future.getFullYear()}-${pad(future.getMonth() + 1)}-${pad(future.getDate())}T10:00`;
+    fireEvent.change(screen.getByTestId('growth-draft-schedule-at'), { target: { value: local } });
+    fireEvent.click(screen.getByTestId('growth-draft-schedule'));
+    await waitFor(() => expect(mockScheduleDraft).toHaveBeenCalledWith('draft-1', new Date(local).toISOString()));
+  });
+
+  it('edits campaign send window, timezone, days and auto follow-ups', async () => {
+    render(<Harness><GrowthPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('growth-tab-campaigns')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('growth-tab-campaigns'));
+    await waitFor(() => expect(screen.getByTestId('growth-campaign-card-camp-1')).toBeTruthy());
+    expect(screen.getByTestId('growth-campaign-schedule-summary-camp-1').textContent).toContain('Africa/Lagos');
+    fireEvent.click(screen.getByTestId('growth-campaign-schedule-camp-1'));
+    await waitFor(() => expect(screen.getByTestId('growth-campaign-schedule-dialog')).toBeTruthy());
+    fireEvent.change(screen.getByTestId('growth-campaign-timezone'), { target: { value: 'Europe/London' } });
+    fireEvent.click(screen.getByTestId('growth-campaign-auto-followups'));
+    fireEvent.change(screen.getByTestId('growth-campaign-delay'), { target: { value: '4' } });
+    fireEvent.click(screen.getByTestId('growth-campaign-schedule-save'));
+    await waitFor(() => expect(mockUpdateCampaign).toHaveBeenCalledWith('camp-1', expect.objectContaining({
+      timezone: 'Europe/London', autoFollowups: true, followUpDelayDays: 4,
+    })));
   });
 
   it('shows learning, AI token/credits and safety insights', async () => {

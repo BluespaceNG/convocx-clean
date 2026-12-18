@@ -8,9 +8,10 @@ This guide explains what exists today, what it costs, how it learns, where email
 |---|---|---|
 | **Phase 1** | **Shipped** | Import leads (CSV/domains), safe public website research, AI or template qualification + 3-email drafts, approval-first review, send via connected mailbox, reply detection → Inbox hand-off, Growth Home/Leads/Campaigns UI. |
 | **Phase 2** | **Shipped in this cycle** | Workspace Playbook (agent skills), edit/reply learning loop + Insights tab, do-not-contact suppression list, opt-out footer + `List-Unsubscribe`, banned/scam phrase lint, daily send cap, plan gating (`campaigns`) + `growth.manage` permission, token/credit transparency. |
-| **Phase 3** | **Not built yet** | Scheduled follow-up timing/windows, multi-mailbox rotation + warm-up, sequence A/B testing, discovery sources, deeper deliverability analytics. |
+| **Phase 3A** | **Shipped in this cycle** | Follow-up scheduling + Calendar tab, campaign timezone/send windows/send days, auto follow-ups for already-approved drafts, scheduled-send worker with leases/retries, extended Nigerian/African scam-pattern lint. |
+| **Phase 3B** | **Not built yet** | Multi-mailbox rotation + warm-up, sequence A/B tests, lead discovery sources, deeper deliverability analytics. |
 
-The product is **not finished** yet; Phase 3 above is the remaining Growth work. Existing Inbox, Contacts/CRM, channels, billing and mobile work remain intact.
+The product is **not finished** yet; **Phase 3B** above is the remaining Growth work. Existing Inbox, Contacts/CRM, channels, billing and mobile work remain intact.
 
 ## 2. Ten-minute walkthrough
 
@@ -20,8 +21,9 @@ The product is **not finished** yet; Phase 3 above is the remaining Growth work.
 4. The agent researches each public website locally and drafts qualification reasons + 3 emails. In AI mode this uses 1 credit per lead; in Templates mode it uses 0 credits.
 5. Review in **Leads**: read why the lead was picked, edit contact details or any draft, then **Approve**. Nothing sends automatically.
 6. Pick the connected mailbox and **Send Email 1**. Follow-ups 1 and 2 stay ready for later sends.
-7. When the prospect replies, the email lands in the normal **Inbox**. The lead turns **Replied/Hot**, remaining drafts are skipped, and the Growth Home shows an **Answer in Inbox** link. Opt-out replies mark the lead **Unsubscribed** and add them to the do-not-contact list automatically.
-8. **Insights** shows reply/hot/unsubscribe rates, human edits, step performance, token/credit usage, suppression count and today's send volume.
+7. **Schedule follow-ups** (optional): in Campaigns → **Edit schedule**, set the timezone (e.g. `Africa/Lagos`), weekday send days, send window (e.g. 09:00–17:00), follow-up delay (days) and whether **auto follow-ups** should schedule the next *already approved* draft after each send. You can also schedule/reschedule/cancel any approved draft manually from the lead dialog. **Calendar** shows scheduled sends on a month grid + list; click an event to open the lead. The backend worker sends due scheduled drafts through the same approval/compliance/mailbox guardrails and stops on reply/unsubscribe.
+8. When the prospect replies, the email lands in the normal **Inbox**. The lead turns **Replied/Hot**, remaining drafts are skipped, and the Growth Home shows an **Answer in Inbox** link. Opt-out replies mark the lead **Unsubscribed** and add them to the do-not-contact list automatically.
+9. **Insights** shows reply/hot/unsubscribe rates, human edits, step performance, token/credit usage, suppression count and today's send volume.
 
 ## 3. Tokens and cost — designed to stay small
 
@@ -34,6 +36,11 @@ The product is **not finished** yet; Phase 3 above is the remaining Growth work.
 ## 4. Skills and learning
 
 **Skills = your Playbook.** Instead of repeating instructions in every chat, the workspace stores structured rules: ICP, offer, proof, tone, CTA, banned claims, language. Every AI prompt and template draft reads the same playbook, so quality improves through better context, not gigantic prompts.
+
+**Brand Voice vs Growth Playbook:** they are different layers and both remain.
+- **Brand Voice** (AI hub) is the long-lived workspace voice for *inbound AI replies, widget AI and general assistant tone*: business identity, mission, audience, tone sliders and example responses.
+- **Growth Playbook** is **outbound-specific skills** for the Growth Agent: ICP/qualification guidance, offer, proof points, outbound CTA, banned claims, language, AI/template mode and daily send cap.
+- Growth drafting uses the Playbook + Brand Voice together (Brand Voice adds business identity/tone, Playbook adds outbound strategy/rules). Brand Voice was **not replaced**.
 
 **Learning = recorded feedback, not magic.** The agent has no hidden fine-tuning:
 - Human edits preserve the original agent draft and count (`edit_count`) and are logged as `draft.edited`.
@@ -56,7 +63,7 @@ What we enforce now:
 2. **Role + plan control** — Growth requires the `campaigns` plan feature; approve/send/playbook/suppression actions require `growth.manage` (workspace admins/super admins by default, or a custom role explicitly granted it). Plain agents stay read-only.
 3. **Do-not-contact list** — suppressed emails/domains are skipped on import and blocked at send. Opt-out replies and manual unsubscribes are added automatically. Admins can add/remove entries; every change is logged.
 4. **Mandatory opt-out** — an opt-out footer is appended when a draft lacks one, and `List-Unsubscribe: <mailto:...?subject=unsubscribe>` is added on Gmail + SMTP when the mailbox address is known. Draft 3 templates include an opt-out; AI prompts require one.
-5. **Banned/scam phrase lint** — hard-blocks baseline scam patterns (get rich quick, guaranteed returns/profit, risk-free investment, wire transfer, gift cards, seed phrase, SSN, lottery/inheritance, crypto investment/doubling) plus any custom banned claims from your playbook. The sender must edit the draft.
+5. **Banned/scam phrase lint** — hard-blocks baseline scam patterns (get rich quick, guaranteed returns/profit, risk-free investment, wire transfer, gift cards, seed phrase, SSN, lottery/inheritance, crypto investment/doubling) **plus Nigerian/African patterns**: next of kin/estate claims, advance-fee/419, Nigerian prince, BVN/NIN request phrasing (protecting your BVN is allowed), CBN/EFCC/NNPC/FIRS payment or contract, oil bloc/government contract allocation, customs clearance/upfront fee, money ritual/juju money, money/dollar doubling, Ponzi/MMM, bullion van, diplomatic consignment/trunk box — plus any custom banned claims from your playbook. The sender must edit the draft.
 6. **Daily send cap** — rolling 24h workspace cap from the playbook (default 30, max 200) prevents runaway blasts.
 7. **Safe research** — SSRF guard blocks private/local IPs before fetch, re-checks DNS on every redirect, limits redirects, response size (350KB) and timeout (4.5s). Research only reads public HTTP(S) pages.
 8. **Audit trail** — import, qualification, approval, edits, sends, replies, unsubscribes, playbook and suppression changes are recorded in `outreach_activities` and `ai_usage_ledger`.
@@ -78,6 +85,7 @@ A normal chat window can write a nice email, but it cannot safely run an outboun
 | Respect do-not-contact | You might forget | Persistent suppression list checked on import + send, auto-filled on opt-out |
 | Stay on-brand/truthful | Re-explain every chat | Structured Playbook skills + banned-claim lint + truthfulness rules |
 | Learn from outcomes | Starts fresh every chat | Edit provenance + reply analysis + compact winning-example retrieval |
+| Scheduling/follow-ups | You must remember to come back | Calendar, campaign timezone/windows/send days, auto-scheduled approved follow-ups, worker with retries |
 | Cost predictability | Unpredictable long chats | Local research, one bounded call per lead, 1 credit, template fallback, caps |
 | Abuse resistance | None | Plan/role gates, scam lint, caps, opt-out headers/footer, audit trail |
 

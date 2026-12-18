@@ -161,4 +161,26 @@ describe('outreach compliance helpers', () => {
     expect(findDisallowedClaim('Hello', 'Get rich quick with crypto investment doubling.')).toContain('get rich quick');
     expect(findDisallowedClaim('Quick idea for Harbor', 'A normal honest note.')).toBeNull();
   });
+
+  it('flags Nigerian and African advance-fee / ritual-money scam patterns without blocking normal B2B copy', () => {
+    const cases: Array<[string, string, string]> = [
+      ['Contract alert', 'Your CBN contract payment is ready — send your account details.', 'CBN'],
+      ['Urgent request', 'Please send your BVN and NIN to release the funds.', 'BVN'],
+      ['Family matter', 'You are the next of kin to a late client with an estate claim.', 'next of kin'],
+      ['Business proposal', 'This is a 419 deal worth $2.4m with an advance fee required.', '419'],
+      ['Oil contract', 'Oil bloc allocation and government contract award available now.', 'oil bloc'],
+      ['NNPC', 'NNPC payment approved for your contract.', 'NNPC'],
+      ['Customs', 'Pay the customs clearance fee to release your consignment box.', 'customs clearance'],
+      ['Wealth', 'Join our juju money ritual for instant wealth.', 'money ritual'],
+      ['Doubling', 'Guaranteed money doubling and dollar doubling weekly.', 'doubling'],
+      ['Investment', 'Our Ponzi platform doubles your funds every week.', 'Ponzi'],
+      ['Cash move', 'We will move the funds in a bullion van to your bank.', 'bullion van'],
+    ];
+    for (const [subject, body, expected] of cases) {
+      expect(findDisallowedClaim(subject, body), body).toContain(expected);
+    }
+    expect(findDisallowedClaim('Quick idea for Harbor', 'We help clinics answer every patient within 30 seconds and book more appointments.')).toBeNull();
+    expect(findDisallowedClaim('Pricing', 'There is no processing fee or hidden charge for onboarding.')).toBeNull();
+    expect(findDisallowedClaim('Compliance', 'Our security guide explains how to protect your BVN and NIN safely.')).toBeNull();
+  });
 });
