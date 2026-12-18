@@ -88,7 +88,7 @@ export function BookMeetingDialog({
         <div className="ccx-bookmeeting__head">
           <div>
             <strong>Book a meeting</strong>
-            <span>Creates a meeting on your Growth calendar and links this customer.</span>
+            <span>Creates a meeting on your Growth calendar and links this customer. We check the agent's blocked dates, existing meetings and working hours before booking.</span>
           </div>
           <button type="button" className="ccx-bookmeeting__close" onClick={onClose} aria-label="Close" data-testid="book-meeting-close">×</button>
         </div>

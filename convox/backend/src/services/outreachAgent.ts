@@ -489,7 +489,7 @@ export function heuristicQualification(
     .filter(Boolean).join(' and ');
   const evidenceLine = specificFinding
     ? `I looked at ${company} and noticed ${specificFinding}.`
-    : `I came across ${company} and had a quick look at what you do.`;
+    : `I looked at ${company} and had a quick look at what you offer.`;
   const playbookOffer = playbook?.offer?.trim() ?? '';
   const proofPoint = splitPlaybookList(playbook?.proofPoints, 2)[0] ?? '';
   const valueLine = playbookOffer
@@ -497,16 +497,27 @@ export function heuristicQualification(
     : mission
       ? mission
       : proofPoint || `We help teams like ${company} turn more conversations into booked customers without adding manual follow-up work.`;
-  const problemLine = `I think this could help with the gap between someone showing interest and your team following up quickly.`;
+  const focusArea = /book|appointment|schedul|clinic|physio|dental|salon|studio|spa/i.test(text)
+    ? 'enquiries turning into booked appointments'
+    : /price|pricing|plan|quote/i.test(text)
+      ? 'quotes and pricing questions'
+      : /service|solution|product|treatment/i.test(text)
+        ? 'questions about your services'
+        : 'new enquiries';
+  const problemLine = `From that, the likely gap is between someone showing interest and your team following up fast enough to win the ${focusArea}.`;
   const ctaLine = playbook?.cta?.trim()
     || `Would it be worth a quick 15-minute call to see if this could help ${company}?`;
   const agendaLine = `On a short call I can walk through how it would work for ${company}, share a couple of ideas you can use right away, and answer your questions on setup, timing and cost.`;
+  const subjectFinding = (heading || evidence || '').replace(/[“”"']/g, '').replace(/\s+/g, ' ').replace(/[.,;:!?]+$/, '').trim().slice(0, 54);
+  const firstSubject = subjectFinding
+    ? `A note on ${company}: ${subjectFinding}`
+    : `Quick idea for ${company}`;
 
   const drafts: DraftSpec[] = [
     {
       step: 1,
       kind: 'email',
-      subject: `Quick idea for ${company}`.slice(0, 250),
+      subject: firstSubject.slice(0, 250),
       body: `Hi ${firstName},\n\n${evidenceLine}\n\n${valueLine} ${problemLine}\n\n${ctaLine} ${agendaLine}\n\nBest,\n${sender}`,
     },
     {
@@ -861,7 +872,7 @@ export async function processOutreachLead(
     [
       lead.id, finalEmail, industry, location, status, Math.round(qualification.score),
       JSON.stringify(qualification.reasons.slice(0, 5) ?? []),
-      JSON.stringify({ ...(research ?? {}), ...(qualification.summary ? { summary: qualification.summary } : {}) }),
+      JSON.stringify({ ...(research ?? {}), ...(qualification.summary ? { summary: qualification.summary } : {}), qualificationSource: qualification.source }),
       researchError,
       ctx.accountId, ctx.workspaceId,
       ctx.userId,

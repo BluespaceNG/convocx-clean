@@ -1925,9 +1925,17 @@ export const api = {
 
   createQaScorecard(payload: {
     name: string; description?: string | null;
-    criteria?: Array<{ key?: string; label: string; max?: number }>;
+    criteria?: Array<{ key?: string; label: string; max?: number; guidance?: string | null }>;
   }): Promise<{ scorecard: import('./types').QaScorecard }> {
     return request('/api/phone/qa/scorecards', { method: 'POST', body: JSON.stringify(payload) });
+  },
+
+  updateQaScorecard(id: string, payload: {
+    name?: string; description?: string | null;
+    criteria?: Array<{ key?: string; label: string; max?: number; guidance?: string | null }>;
+    active?: boolean;
+  }): Promise<{ scorecard: import('./types').QaScorecard }> {
+    return request(`/api/phone/qa/scorecards/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(payload) });
   },
 
   listQaReviews(params?: { callId?: string; status?: string }): Promise<{ reviews: import('./types').QaReview[] }> {

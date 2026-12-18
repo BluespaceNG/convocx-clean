@@ -11,6 +11,7 @@ const mockImport = vi.fn();
 const mockListInboxContacts = vi.fn();
 const mockImportInboxContacts = vi.fn();
 const mockRunCampaign = vi.fn();
+const mockResearchLead = vi.fn();
 const mockApproveLead = vi.fn();
 const mockBulkApprove = vi.fn();
 const mockRejectLead = vi.fn();
@@ -50,6 +51,7 @@ vi.mock('../../inbox/api', () => ({
     listInboxContacts: (...a: unknown[]) => mockListInboxContacts(...a),
     importInboxContacts: (...a: unknown[]) => mockImportInboxContacts(...a),
     runOutreachCampaign: (...a: unknown[]) => mockRunCampaign(...a),
+    researchOutreachLead: (...a: unknown[]) => mockResearchLead(...a),
     approveOutreachLead: (...a: unknown[]) => mockApproveLead(...a),
     bulkApproveOutreach: (...a: unknown[]) => mockBulkApprove(...a),
     rejectOutreachLead: (...a: unknown[]) => mockRejectLead(...a),
@@ -140,6 +142,7 @@ describe('GrowthPage', () => {
     mockListInboxContacts.mockResolvedValue({ contacts: [], total: 0 });
     mockImportInboxContacts.mockResolvedValue({ campaign: { id: 'camp-inbox', name: 'Inbox contacts' }, imported: 1, skipped: 0, leads: [] });
     mockRunCampaign.mockResolvedValue({ processed: 2, qualified: 2, rejected: 0, failed: 0, remaining: 0 });
+    mockResearchLead.mockResolvedValue({ lead, drafts });
     mockSendLead.mockResolvedValue({ lead: { ...lead, status: 'contacted' }, draft: { ...drafts[0], status: 'sent' }, conversationId: 'conv-1', providerMessageId: 'm1' });
     mockGetPlaybook.mockResolvedValue({
       playbook: {
@@ -476,4 +479,26 @@ describe('GrowthPage', () => {
     expect(screen.getByTestId('growth-insight-safety').textContent).toContain('30');
     expect(screen.getByTestId('growth-insight-step-1').textContent).toContain('Email 1');
   });
+
+  it('shows website research facts and warns before regenerating legacy generic Email 1 drafts', async () => {
+    const legacy = {
+      ...drafts[0],
+      subject: 'Quick idea for Harbor Physio',
+      body: 'Hi Maya,\n\nI came across Harbor Physio and thought this could be relevant.\n\nJordan',
+    };
+    mockGetLead.mockResolvedValueOnce({
+      lead: { ...lead, research: { url: 'https://harborphysio.com', title: 'Harbor Physio', description: 'Evening clinic in Westfield', headings: ['Book an appointment'], textExcerpt: 'Evening appointments and sports therapy.' } },
+      drafts: [legacy, drafts[1], drafts[2]],
+      activities: [],
+    });
+    render(<Harness><GrowthPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('growth-home-review-open-lead-1')).toBeTruthy(), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('growth-home-review-open-lead-1'));
+    await waitFor(() => expect(screen.getByTestId('growth-research-facts').textContent).toContain('Book an appointment'), { timeout: 3000 });
+    expect(screen.getByTestId('growth-legacy-draft-warning').textContent).toContain('older generic template');
+    expect(screen.getByTestId('growth-refresh-research')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('growth-legacy-refresh'));
+    await waitFor(() => expect(mockResearchLead).toHaveBeenCalledWith('lead-1'), { timeout: 3000 });
+  });
+
 });

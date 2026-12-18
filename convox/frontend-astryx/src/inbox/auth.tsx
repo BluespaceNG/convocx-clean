@@ -61,6 +61,7 @@ function mapMeUser(res: MeResponse): NonNullable<AuthContextValue['user']> {
     accountName: res.account.name,
     plan: res.account.plan,
     disabledModules: res.disabledModules ?? res.user.disabledModules ?? [],
+    csatVisibleToAgents: res.csatVisibleToAgents === true,
   };
 }
 

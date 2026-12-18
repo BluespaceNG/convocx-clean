@@ -53,11 +53,11 @@ function safeRows<T = Record<string, unknown>>(result: unknown): T[] {
 }
 
 const DEFAULT_SCORECARD_CRITERIA = [
-  { key: 'opening', label: 'Professional opening', max: 20 },
-  { key: 'listening', label: 'Listening & empathy', max: 20 },
-  { key: 'resolution', label: 'Issue resolution', max: 25 },
-  { key: 'accuracy', label: 'Accuracy & compliance', max: 20 },
-  { key: 'closing', label: 'Clear next steps / closing', max: 15 },
+  { key: 'opening', label: 'Professional opening', max: 20, guidance: 'Greets the caller, gives their name or team and asks how they can help.' },
+  { key: 'listening', label: 'Listening & empathy', max: 20, guidance: 'Acknowledges the issue, confirms details and shows empathy without interrupting.' },
+  { key: 'resolution', label: 'Issue resolution', max: 25, guidance: 'Takes ownership, solves the issue or agrees a clear specific follow-up.' },
+  { key: 'accuracy', label: 'Accuracy & compliance', max: 20, guidance: 'Gives accurate information, avoids risky promises and follows company policy.' },
+  { key: 'closing', label: 'Clear next steps / closing', max: 15, guidance: 'Summarises the outcome, confirms next steps and closes politely.' },
 ];
 
 function requestOrigin(req: Request): string {
@@ -1379,6 +1379,7 @@ const scorecardSchema = z.object({
     key: z.string().max(80).optional(),
     label: z.string().max(160),
     max: z.number().positive().max(100).optional(),
+    guidance: z.string().max(500).nullable().optional(),
   })).min(1).max(30).optional(),
   active: z.boolean().optional(),
 });
@@ -1389,11 +1390,12 @@ phoneRouter.post('/qa/scorecards', validate(scorecardSchema), async (req: Authen
   const pg = req.app.locals.pg as Pool;
   const auth = req.auth!;
   if (!canReviewQa(auth)) { res.status(403).json({ error: 'Admin or QA Reviewer access required to manage QA scorecards' }); return; }
-  const body = req.body as { name: string; description?: string | null; criteria?: Array<{ key?: string; label: string; max?: number }>; active?: boolean };
+  const body = req.body as { name: string; description?: string | null; criteria?: Array<{ key?: string; label: string; max?: number; guidance?: string | null }>; active?: boolean };
   const criteria = (body.criteria?.length ? body.criteria : DEFAULT_SCORECARD_CRITERIA).map((c, idx) => ({
     key: (c.key || c.label.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || `criterion_${idx + 1}`).slice(0, 80),
     label: c.label.trim().slice(0, 160),
     max: c.max ?? 20,
+    ...(c.guidance?.trim() ? { guidance: c.guidance.trim().slice(0, 500) } : {}),
   }));
   try {
     const { rows } = await pg.query(
@@ -1414,7 +1416,7 @@ phoneRouter.patch('/qa/scorecards/:id', validate(scorecardSchema.partial()), asy
   const pg = req.app.locals.pg as Pool;
   const auth = req.auth!;
   if (!canReviewQa(auth)) { res.status(403).json({ error: 'Admin or QA Reviewer access required to manage QA scorecards' }); return; }
-  const body = req.body as { name?: string; description?: string | null; criteria?: Array<{ key?: string; label: string; max?: number }>; active?: boolean };
+  const body = req.body as { name?: string; description?: string | null; criteria?: Array<{ key?: string; label: string; max?: number; guidance?: string | null }>; active?: boolean };
   const sets: string[] = ['updated_at = NOW()'];
   const values: unknown[] = [req.params.id, auth.accountId, auth.workspaceId ?? null];
   let i = 4;
@@ -1425,6 +1427,7 @@ phoneRouter.patch('/qa/scorecards/:id', validate(scorecardSchema.partial()), asy
     const criteria = body.criteria.map((c, idx) => ({
       key: (c.key || c.label.toLowerCase().replace(/[^a-z0-9]+/g, '_') || `criterion_${idx + 1}`).slice(0, 80),
       label: c.label.trim().slice(0, 160), max: c.max ?? 20,
+      ...(c.guidance?.trim() ? { guidance: c.guidance.trim().slice(0, 500) } : {}),
     }));
     sets.push(`criteria = $${i++}::jsonb`); values.push(JSON.stringify(criteria));
   }

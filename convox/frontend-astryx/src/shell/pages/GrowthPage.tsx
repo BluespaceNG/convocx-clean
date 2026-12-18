@@ -58,6 +58,13 @@ const stroke = (children: React.ReactNode, size = 20) => (
   </svg>
 );
 
+function isLegacyGenericDraft(draft: OutreachDraft): boolean {
+  if (draft.step !== 1) return false;
+  const body = String(draft.body ?? '');
+  return /I came across|thought this could be relevant|had a quick look at what you do/i.test(body)
+    && !/I looked at|noticed the/i.test(body);
+}
+
 const SparklesIcon = () => stroke(<><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z" /><path d="M19 15l.9 2.4L22 18.3l-2.1.9L19 21l-.9-1.8-2.1-.9 2.1-.9L19 15z" /></>);
 const ArrowIcon = () => stroke(<path d="M4.5 12h15m0 0l-5.25-5.25M19.5 12l-5.25 5.25" />, 16);
 const SearchIcon = () => stroke(<path d="m21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z" />, 16);
@@ -725,6 +732,19 @@ export function GrowthPage(_props: GrowthPageProps) {
       await refreshAfterAction();
     } catch (err: unknown) {
       toast({ body: err instanceof Error ? err.message : 'Agent run failed', type: 'error' });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const refreshResearch = async (leadId: string, label = 'Research and drafts updated') => {
+    setBusy(`research-${leadId}`);
+    try {
+      const res = await api.researchOutreachLead(leadId);
+      toast({ body: `${label}${res.drafts?.length ? ` · ${res.drafts.length} drafts refreshed` : ''}` });
+      await refreshAfterAction(leadId);
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Research failed', type: 'error' });
     } finally {
       setBusy(null);
     }
@@ -2807,19 +2827,41 @@ export function GrowthPage(_props: GrowthPageProps) {
                             Source: <a href={detail.lead.research.url || detail.lead.website_url || '#'} target="_blank" rel="noreferrer">{detail.lead.research.title}</a>
                           </p>
                         )}
+                        {(detail.lead.research?.headings?.length || detail.lead.research?.description || detail.lead.research?.textExcerpt) && (
+                          <div className="ccx-growth__research-box" data-testid="growth-research-facts">
+                            <strong>Website research used for Email 1</strong>
+                            {detail.lead.research?.headings?.length ? (
+                              <p><em>Headings:</em> {detail.lead.research.headings.slice(0, 3).join(' · ')}</p>
+                            ) : null}
+                            {detail.lead.research?.description ? <p><em>Meta description:</em> {detail.lead.research.description}</p> : null}
+                            {detail.lead.research?.textExcerpt ? <p><em>Page excerpt:</em> {String(detail.lead.research.textExcerpt).slice(0, 220)}…</p> : null}
+                          </div>
+                        )}
                         {detail.lead.research_error && <p className="ccx-growth__warn-text">Research note: {detail.lead.research_error}</p>}
                       </div>
 
                       <div className="ccx-growth__section">
                         <div className="ccx-growth__section-head">
                           <h4>What this lead gets</h4>
-                          <span className="ccx-growth__muted">Editable 3-email sequence</span>
+                          <span className="ccx-growth__muted">
+                            Editable 3-email sequence
+                            {(detail.lead.status === 'new' || detail.lead.status === 'qualified' || detail.lead.status === 'rejected') && (
+                              <Button
+                                label={busy === `research-${detail.lead.id}` ? 'Researching…' : 'Refresh research & drafts'}
+                                size="sm"
+                                variant="ghost"
+                                isDisabled={busy === `research-${detail.lead.id}`}
+                                onClick={() => void refreshResearch(detail.lead.id)}
+                                data-testid="growth-refresh-research"
+                              />
+                            )}
+                          </span>
                         </div>
                         {detail.drafts.length === 0 ? (
                           <div className="ccx-growth__empty">
                             No drafts yet.{' '}
                             {(detail.lead.status === 'new' || detail.lead.status === 'qualified' || detail.lead.status === 'rejected') && (
-                              <Button label="Run research & draft" size="sm" variant="primary" onClick={async () => { setBusy('research'); try { await api.researchOutreachLead(detail.lead.id); toast({ body: 'Research and drafts updated' }); await refreshAfterAction(detail.lead.id); } catch (err: unknown) { toast({ body: err instanceof Error ? err.message : 'Research failed', type: 'error' }); } finally { setBusy(null); } }} data-testid="growth-run-lead" />
+                              <Button label="Run research & draft" size="sm" variant="primary" onClick={() => void refreshResearch(detail.lead.id)} data-testid="growth-run-lead" />
                             )}
                           </div>
                         ) : (
@@ -2842,6 +2884,28 @@ export function GrowthPage(_props: GrowthPageProps) {
                             </div>
                             {activeDraft && (
                               <div className="ccx-growth__draft" data-testid="growth-draft-editor">
+                                {activeDraft.step === 1 && isLegacyGenericDraft(activeDraft) && (
+                                  <div className="ccx-growth__notice ccx-growth__notice--warn" data-testid="growth-legacy-draft-warning">
+                                    This Email 1 uses the older generic template and does not mention a concrete website finding. Refresh research and drafts to replace it.
+                                    <Button
+                                      label={busy === `research-${detail.lead.id}` ? 'Researching…' : 'Refresh research & drafts'}
+                                      size="sm"
+                                      variant="primary"
+                                      isDisabled={busy === `research-${detail.lead.id}`}
+                                      onClick={() => void refreshResearch(detail.lead.id, 'Research refreshed and drafts regenerated')}
+                                      data-testid="growth-legacy-refresh"
+                                    />
+                                  </div>
+                                )}
+                                {activeDraft.step === 1 && (detail.lead.research?.headings?.length || detail.lead.research?.description) && (
+                                  <p className="ccx-growth__draft-research" data-testid="growth-draft-research-used">
+                                    <strong>Research used:</strong>{' '}
+                                    {[
+                                      detail.lead.research?.headings?.[0] ? `heading “${detail.lead.research.headings[0]}”` : '',
+                                      detail.lead.research?.description || detail.lead.research?.textExcerpt?.slice(0, 140) || '',
+                                    ].filter(Boolean).join(' · ')}
+                                  </p>
+                                )}
                                 <TextInput
                                   autoComplete="off"
                                   label="Subject"

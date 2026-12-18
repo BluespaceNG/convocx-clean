@@ -3,7 +3,9 @@
 
 .ccx-page {
   padding: 32px 36px;
-  max-width: 1080px;
+  max-width: none;
+  width: 100%;
+  box-sizing: border-box;
 }
 
 .ccx-page__title {

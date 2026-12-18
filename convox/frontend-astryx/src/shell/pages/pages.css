@@ -6924,3 +6924,68 @@ button.ccx-growth__action-link { background: transparent; font-family: inherit; 
 @media (max-width: 900px) {
   .ccx-notifications, .ccx-reports__csat .ccx-notifications { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* ── AI QA scorecard criteria editor + Growth research visibility ─────── */
+.ccx-phone-scorecard__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ccx-phone-scorecard-dialog { width: min(760px, 94vw); max-height: 90vh; overflow-y: auto; }
+.ccx-phone-scorecard-criteria-editor { display: flex; flex-direction: column; gap: 8px; }
+.ccx-phone-scorecard-criteria-editor__head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.ccx-phone-scorecard-criterion-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) 84px 30px; gap: 6px;
+  padding: 8px; border: 1px solid var(--color-border); border-radius: var(--radius-md);
+  background: var(--color-background-muted);
+}
+.ccx-phone-scorecard-criterion-row input, .ccx-phone-scorecard-criterion-row textarea {
+  width: 100%; box-sizing: border-box; border: 1px solid var(--color-border); border-radius: 6px;
+  background: var(--color-background-card); color: var(--color-text-primary); font: inherit; font-size: 12.5px;
+  padding: 6px 8px; min-width: 0;
+}
+.ccx-phone-scorecard-criterion-row__guidance { grid-column: 1 / -1; resize: vertical; }
+.ccx-phone-scorecard-criterion-row__remove {
+  border: 1px solid var(--color-border); border-radius: 6px; background: var(--color-background-card);
+  color: var(--color-text-secondary); font-size: 16px; line-height: 1; cursor: pointer;
+}
+.ccx-phone-scorecard-criterion-row__remove:disabled { opacity: 0.4; cursor: not-allowed; }
+@media (max-width: 640px) {
+  .ccx-phone-scorecard-criterion-row { grid-template-columns: minmax(0, 1fr) 70px 30px; }
+}
+
+.ccx-growth__research-box {
+  margin-top: 8px; padding: 10px 12px; border: 1px solid var(--color-border);
+  border-radius: var(--radius-md); background: var(--color-background-muted);
+  display: flex; flex-direction: column; gap: 4px; font-size: 12px; line-height: 1.45;
+}
+.ccx-growth__research-box strong { font-size: 11px; text-transform: uppercase; letter-spacing: 0.03em; color: var(--color-text-secondary); }
+.ccx-growth__research-box p { margin: 0; color: var(--color-text-primary); overflow-wrap: anywhere; }
+.ccx-growth__research-box em { font-style: normal; font-weight: 700; color: var(--color-text-secondary); }
+.ccx-growth__draft-research {
+  margin: 0 0 8px; padding: 8px 10px; border-radius: var(--radius-md);
+  border: 1px solid var(--color-border); background: var(--color-background-muted);
+  font-size: 12px; line-height: 1.45; color: var(--color-text-primary); overflow-wrap: anywhere;
+}
+.ccx-growth__notice .astryx-btn, .ccx-growth__notice button { margin-left: 8px; }
+.ccx-growth__section-head .ccx-growth__muted { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+/* ── Full-width pages: use the shell's right-side space on every screen ── */
+.ccx-page,
+.ccx-billing,
+.ccx-templates,
+.ccx-wssettings,
+.ccx-adminconsole,
+.ccx-tasks-page,
+.ccx-audit,
+.ccx-contact-preview,
+.ccx-stub-pad,
+.ccx-ai-page,
+.ccx-ai-hub,
+.ccx-settings,
+.ccx-services { max-width: none !important; width: 100%; box-sizing: border-box; }
+.ccx-contact-preview { margin-left: 0; margin-right: 0; }
+@media (min-width: 769px) {
+  .ccx-page {
+    padding-left: clamp(16px, 2.4vw, 34px);
+    padding-right: clamp(16px, 2.4vw, 34px);
+  }
+  .ccx-wssettings, .ccx-adminconsole { grid-template-columns: 240px minmax(0, 1fr); }
+}
+

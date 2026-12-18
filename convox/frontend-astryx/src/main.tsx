@@ -13,6 +13,7 @@ import React, { useEffect, useState } from 'react';
 import ReactDOM from 'react-dom/client';
 import { Theme, LayerProvider } from '@astryxdesign/core';
 import { convocx, CONVOX_DEFAULT_THEME_MODE, registerConvocxTheme } from './theme/convocx';
+import { readThemeModePreference, writeThemeModePreference } from './theme/modePreference';
 import { initErrorForwarder } from './telemetry/errorForwarder';
 import { AuthProvider } from './inbox/auth';
 import { App } from './App';
@@ -31,10 +32,14 @@ applyHostBrandMeta();
 type ThemeMode = 'dark' | 'light';
 
 function ThemeRoot() {
-  const [mode, setMode] = useState<ThemeMode>(CONVOX_DEFAULT_THEME_MODE);
+  const [mode, setMode] = useState<ThemeMode>(() => readThemeModePreference() ?? CONVOX_DEFAULT_THEME_MODE);
 
   const toggleMode = () => {
-    setMode((prev) => (prev === 'dark' ? 'light' : 'dark'));
+    setMode((prev) => {
+      const next: ThemeMode = prev === 'dark' ? 'light' : 'dark';
+      writeThemeModePreference(next);
+      return next;
+    });
   };
 
   // Runtime workspace appearance (Workspace Settings → Appearance): the
@@ -43,7 +48,8 @@ function ThemeRoot() {
     const onAppearance = (ev: Event) => {
       const appearance = (ev as CustomEvent<{ defaultMode?: unknown } | null>).detail;
       const next = appearance?.defaultMode;
-      if (next === 'dark' || next === 'light') setMode(next);
+      // An explicit toggle preference survives refresh and workspace defaults.
+      if ((next === 'dark' || next === 'light') && readThemeModePreference() === null) setMode(next);
     };
     window.addEventListener('ccx:workspace-appearance', onAppearance as EventListener);
     return () => window.removeEventListener('ccx:workspace-appearance', onAppearance as EventListener);

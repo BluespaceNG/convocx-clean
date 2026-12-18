@@ -59,6 +59,10 @@ describe('PhonePage', () => {
           provider: { provider: 'twilio', configured: true },
         });
       }
+      if (url.startsWith('/api/phone/qa/scorecards') && (method === 'POST' || method === 'PATCH')) {
+        const body = JSON.parse(String(init?.body ?? '{}'));
+        return json({ scorecard: { ...scorecard, ...body, id: 'sc-1', criteria: body.criteria ?? scorecard.criteria } }, method === 'POST' ? 201 : 200);
+      }
       if (url.startsWith('/api/phone/qa/scorecards')) return json({ scorecards: [scorecard] });
       if (url.startsWith('/api/phone/qa/aggregate')) {
         return json({
@@ -148,6 +152,8 @@ describe('PhonePage', () => {
     // AI QA review stores a score plus a reason per criterion.
     fireEvent.click(screen.getByTestId('phone-qa-ai-review'));
     await waitFor(() => expect(screen.getByTestId('phone-qa-detail-review-rev-ai').textContent).toContain('AI'), { timeout: 3000 });
+    const aiCall = fetchMock.mock.calls.find(([u, i]) => String(u) === '/api/phone/calls/call-1/ai-review' && (i?.method ?? 'GET') === 'POST');
+    expect(JSON.parse(String(aiCall![1]?.body))).toEqual({ scorecardId: 'sc-1' });
     expect(screen.getByTestId('phone-qa-detail-review-rev-ai').textContent).toContain('clear opening');
 
     fireEvent.change(screen.getByTestId('phone-qa-score-opening'), { target: { value: '15' } });
@@ -164,6 +170,29 @@ describe('PhonePage', () => {
     }, { timeout: 3000 });
     await waitFor(() => expect(screen.getByTestId('phone-qa-detail-review-rev-1').textContent).toContain('77.78%'), { timeout: 3000 });
   }, 15000);
+
+  it('lets admins edit the criteria and AI guidance for a scorecard', async () => {
+    render(<Harness><PhonePage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('phone-tab-qa')).toBeTruthy(), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('phone-tab-qa'));
+    await waitFor(() => expect(screen.getByTestId('phone-scorecard-edit-sc-1')).toBeTruthy(), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('phone-scorecard-edit-sc-1'));
+    expect(await screen.findByTestId('phone-scorecard-criteria-editor')).toBeTruthy();
+    fireEvent.change(screen.getByTestId('phone-scorecard-criterion-0-label'), { target: { value: 'Warm greeting' } });
+    fireEvent.change(screen.getByTestId('phone-scorecard-criterion-0-max'), { target: { value: '15' } });
+    fireEvent.change(screen.getByTestId('phone-scorecard-criterion-0-guidance'), { target: { value: 'Must give name and ask how to help.' } });
+    fireEvent.click(screen.getByTestId('phone-scorecard-criterion-add'));
+    fireEvent.change(screen.getByTestId('phone-scorecard-criterion-2-label'), { target: { value: 'Compliance check' } });
+    fireEvent.change(screen.getByTestId('phone-scorecard-criterion-2-guidance'), { target: { value: 'Checks ID before sharing account details.' } });
+    fireEvent.click(screen.getByTestId('phone-scorecard-save'));
+    await waitFor(() => {
+      const c = fetchMock.mock.calls.find(([u, i]) => String(u) === '/api/phone/qa/scorecards/sc-1' && (i?.method ?? 'GET') === 'PATCH');
+      expect(c).toBeTruthy();
+      const body = JSON.parse(String(c![1]?.body));
+      expect(body.criteria[0]).toMatchObject({ key: 'opening', label: 'Warm greeting', max: 15, guidance: 'Must give name and ask how to help.' });
+      expect(body.criteria[2]).toMatchObject({ label: 'Compliance check', guidance: 'Checks ID before sharing account details.' });
+    }, { timeout: 3000 });
+  });
 
   it('hides the dialpad for QA reviewers while keeping QA review tools', async () => {
     authState.user = { id: 'qa-1', role: 'qa_reviewer', permissions: [] };

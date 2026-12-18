@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { buildMeetingIcs, formatMeetingWhen, resolveMailbox } from './meetingInvites';
+import { buildCalendarLinks, buildMeetingIcs, formatMeetingWhen, resolveMailbox } from './meetingInvites';
 
 const meeting = {
   id: '11111111-1111-4111-8111-111111111111',
@@ -71,5 +71,22 @@ describe('meeting invite .ics', () => {
     expect(sql).toContain('platform = \'email\'');
     const failing = { query: vi.fn().mockRejectedValueOnce(new Error('column does not exist')) };
     expect(await resolveMailbox(failing as never, 'acct-1', 'ws-1')).toBeNull();
+  });
+});
+
+describe('meeting email calendar links', () => {
+  it('builds Google, Outlook and .ics download links for the booking', () => {
+    const links = buildCalendarLinks({
+      meeting,
+      bookingToken: 'tok-1234567890',
+      frontendUrl: 'https://app.convocx.com',
+    });
+    expect(links.google).toContain('https://calendar.google.com/calendar/render?');
+    expect(links.google).toContain('dates=20261221T080000Z%2F20261221T083000Z');
+    expect(links.google).toContain('text=Meeting+with+Ada+Okafor');
+    expect(links.outlook).toContain('https://outlook.live.com/calendar/0/deeplink/compose?');
+    expect(links.outlook).toContain('startdt=2026-12-21T08%3A00%3A00.000Z');
+    expect(links.outlook).toContain('enddt=2026-12-21T08%3A30%3A00.000Z');
+    expect(links.ics).toBe('https://app.convocx.com/api/booking/tok-1234567890/meetings/11111111-1111-4111-8111-111111111111/ics?manage=22222222-2222-4222-8222-222222222222');
   });
 });
