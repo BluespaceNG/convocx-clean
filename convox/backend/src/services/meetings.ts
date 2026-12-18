@@ -719,7 +719,7 @@ export async function createManualMeeting(
     lead = leadRes.rows[0] ?? null;
     if (!lead) throw new MeetingError(404, 'MEETING_LEAD_NOT_FOUND', 'Lead not found');
   }
-  let conversationId = opts.input.conversationId ?? lead?.conversation_id ?? null;
+  const conversationId = opts.input.conversationId ?? lead?.conversation_id ?? null;
   if (opts.input.conversationId) {
     const convo = await pg.query<{ id: string }>(
       'SELECT id FROM conversations WHERE id = $1::uuid AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $3::uuid LIMIT 1',
