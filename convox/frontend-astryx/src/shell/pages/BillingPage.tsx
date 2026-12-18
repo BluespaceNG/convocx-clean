@@ -77,7 +77,9 @@ export function BillingPage(_props: BillingPageProps) {
     void load();
   }, [load]);
 
-  const currentTier = ((account?.plan as { tier?: string } | undefined)?.tier ?? 'starter') as PlanTier;
+  const currentTierRaw = ((account?.plan as { tier?: string } | undefined)?.tier ?? 'starter');
+  const currentTier = currentTierRaw;
+  const currentPlanLabel = currentTierRaw === 'unlimited' ? 'Enterprise Unlimited' : currentTierRaw;
   const ssoLinked = (account as unknown as { ssoLinked?: boolean } | null)?.ssoLinked === true;
   const mixpostWorkspaceUuid = (account as unknown as { mixpostWorkspaceUuid?: string | null } | null)?.mixpostWorkspaceUuid ?? null;
   // AllPost Enterprise billing lives at /in/{workspaceUuid}/billing (NOT /in/billing).
@@ -154,7 +156,7 @@ export function BillingPage(_props: BillingPageProps) {
         <div className="ccx-services__card ccx-billing__current" data-testid="billing-current">
           <div>
             <h4 className="ccx-services__card-title">
-              Current plan: <span className="ccx-billing__plan-name">{currentTier}</span>
+              Current plan: <span className="ccx-billing__plan-name">{currentPlanLabel}</span>
             </h4>
             {trialDaysLeft > 0 && (
               <div className="ccx-billing__trial" data-testid="billing-trial">
@@ -162,7 +164,7 @@ export function BillingPage(_props: BillingPageProps) {
               </div>
             )}
           </div>
-          {currentTier !== 'starter' && (
+          {currentTier !== 'starter' && currentTier !== 'unlimited' && (
             <Button
               label="Cancel subscription"
               variant="destructive"

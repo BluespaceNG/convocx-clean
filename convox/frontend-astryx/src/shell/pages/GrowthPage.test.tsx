@@ -434,6 +434,7 @@ describe('GrowthPage', () => {
     await waitFor(() => expect(screen.getByTestId('growth-tab-leads')).toBeTruthy());
     fireEvent.click(screen.getByTestId('growth-tab-leads'));
     await waitFor(() => expect(screen.getByTestId('growth-inbox-contacts')).toBeTruthy(), { timeout: 3000 });
+    expect(screen.getByTestId('growth-leads-grid').className).toContain('has-inbox');
     expect(screen.getByTestId('growth-inbox-contact-ct-tobs').textContent).toContain('tobsowo@gmail.com');
     expect(screen.getByTestId('growth-inbox-contact-ct-tobs').textContent).toContain('Testing ConvoCX');
     fireEvent.click(screen.getByTestId('growth-inbox-import-ct-tobs'));

@@ -1769,10 +1769,12 @@ select.ccx-services__field .ccx-input,
 /* ── Notifications / CSAT / API two-column layout ──────────────────────── */
 .ccx-notifications {
   display: grid;
-  grid-template-columns: minmax(0, 1.4fr) minmax(280px, 1fr);
-  gap: 26px;
+  grid-template-columns: minmax(0, 1.15fr) minmax(320px, 0.85fr);
+  gap: 20px 26px;
   align-items: start;
+  width: 100%;
 }
+.ccx-notifications__col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 
 .ccx-notifications__list {
   display: flex;
@@ -5546,6 +5548,33 @@ select.ccx-services__field .ccx-input,
 .ccx-ai-page__filters .ccx-channels__search input { width: 100%; box-sizing: border-box; }
 .ccx-ai-page__filters .ccx-channels__search svg { left: 10px; position: absolute; color: var(--color-text-muted); }
 
+/* ── Quick meeting booking dialog (conversation + live call) ─────────── */
+.ccx-bookmeeting__overlay {
+  position: fixed; inset: 0; z-index: 1500; background: var(--color-overlay);
+  display: flex; align-items: center; justify-content: center; padding: 16px;
+}
+.ccx-bookmeeting__panel {
+  width: min(480px, 95vw); max-height: 90vh; overflow-y: auto;
+  background: var(--color-background-popover); border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg); box-shadow: var(--shadow-xl); padding: 20px;
+  display: flex; flex-direction: column; gap: 12px;
+}
+.ccx-bookmeeting__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.ccx-bookmeeting__head > div { display: flex; flex-direction: column; gap: 2px; }
+.ccx-bookmeeting__head strong { font-size: 15px; color: var(--color-text-primary); }
+.ccx-bookmeeting__head span { font-size: 12px; color: var(--color-text-secondary); }
+.ccx-bookmeeting__close { border: 0; background: none; color: var(--color-text-muted); font-size: 22px; cursor: pointer; }
+.ccx-bookmeeting__row { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 10px; }
+.ccx-bookmeeting__field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--color-text-secondary); min-width: 0; }
+.ccx-bookmeeting__field > span { font-weight: 600; }
+.ccx-bookmeeting__field input, .ccx-bookmeeting__field textarea {
+  width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--color-border);
+  border-radius: var(--radius-md); background: var(--color-background-card); color: var(--color-text-primary); font: inherit;
+}
+.ccx-bookmeeting__error { margin: 0; color: var(--color-danger); font-size: 12px; }
+.ccx-bookmeeting__success { margin: 0; color: var(--color-success); font-size: 12px; font-weight: 600; }
+.ccx-bookmeeting__actions { display: flex; justify-content: flex-end; gap: 8px; }
+
 /* ── Phone & QA ───────────────────────────────────────────────────────── */
 .ccx-phone-page { max-width: none; width: 100%; }
 .ccx-phone-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
@@ -5651,6 +5680,17 @@ select.ccx-services__field .ccx-input,
 .ccx-phone-detail-note { margin: 0; font-size: 11.5px; color: var(--color-text-muted); line-height: 1.45; }
 .ccx-phone-recording { display: flex; flex-direction: column; gap: var(--space-2); align-items: flex-start; }
 .ccx-phone-recording audio { width: 100%; max-width: 520px; }
+.ccx-phone-audio-wrap { display: flex; flex-direction: column; gap: 6px; width: 100%; }
+.ccx-phone-speed { display: inline-flex; gap: 4px; align-items: center; }
+.ccx-phone-speed__btn {
+  border: 1px solid var(--color-border); background: var(--color-background-card);
+  color: var(--color-text-secondary); border-radius: var(--radius-pill);
+  padding: 3px 9px; font-size: 11px; font-weight: 700; cursor: pointer;
+}
+.ccx-phone-speed__btn.is-active { border-color: var(--color-primary-500); color: var(--color-primary-700); background: color-mix(in srgb, var(--color-primary-500) 10%, transparent); }
+.ccx-phone-qa-reasons { margin-top: 6px; font-size: 12px; color: var(--color-text-secondary); }
+.ccx-phone-qa-reasons summary { cursor: pointer; font-weight: 600; color: var(--color-text-primary); }
+.ccx-phone-qa-reasons ul { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 3px; line-height: 1.45; }
 .ccx-phone-summary { border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-background-muted); padding: var(--space-3); display: flex; flex-direction: column; gap: var(--space-2); }
 .ccx-phone-summary__meta { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
 .ccx-phone-badge--sentiment-positive { background: color-mix(in srgb, var(--color-success) 15%, transparent); color: var(--color-success); border-color: transparent; }
@@ -6546,7 +6586,11 @@ select.ccx-services__field .ccx-input,
 .ccx-growth__calendar-main { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .ccx-growth__calendar-side { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 /* Inbox contacts not yet in Growth */
-.ccx-growth__inbox-contacts { margin-bottom: 14px; }
+.ccx-growth__leads-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-items: start; }
+.ccx-growth__leads-grid.has-inbox { grid-template-columns: minmax(300px, 0.78fr) minmax(0, 1.5fr); }
+.ccx-growth__leads-main { min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+@media (max-width: 1000px) { .ccx-growth__leads-grid.has-inbox { grid-template-columns: minmax(0, 1fr); } }
+.ccx-growth__inbox-contacts { margin-bottom: 0; }
 .ccx-growth__inbox-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; }
 .ccx-growth__inbox-row {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
@@ -6848,3 +6892,35 @@ button.ccx-growth__action-link { background: transparent; font-family: inherit; 
 .ccx-wssettings__module strong { font-size: 12.5px; color: var(--color-text-primary); }
 .ccx-wssettings__module small { font-size: 11px; color: var(--color-text-secondary); line-height: 1.4; }
 @media (max-width: 760px) { .ccx-wssettings__modules { grid-template-columns: minmax(0, 1fr); } }
+
+/* ── Wider, calmer workspace layouts (use the right side without cramming) ── */
+.ccx-channels,
+.ccx-templates,
+.ccx-labels,
+.ccx-teams,
+.ccx-billing,
+.ccx-audit,
+.ccx-ai-hub,
+.ccx-ai-page { max-width: none; width: 100%; }
+
+.ccx-ai-hub__body { width: 100%; min-width: 0; }
+
+@media (min-width: 960px) {
+  .ccx-phone-dashboard {
+    display: grid;
+    grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.15fr);
+    gap: 16px;
+    align-items: start;
+  }
+  .ccx-phone-dashboard > .ccx-phone-stats,
+  .ccx-phone-dashboard > .ccx-phone-card:last-child { grid-column: 1 / -1; }
+  .ccx-phone-dashboard > .ccx-phone-card { margin: 0; }
+}
+
+.ccx-reports__csat .ccx-csat-embedded { width: 100%; }
+.ccx-reports__csat .ccx-notifications { grid-template-columns: minmax(0, 1.1fr) minmax(300px, 0.9fr); }
+
+/* Notifications / CSAT responsive */
+@media (max-width: 900px) {
+  .ccx-notifications, .ccx-reports__csat .ccx-notifications { grid-template-columns: minmax(0, 1fr); }
+}

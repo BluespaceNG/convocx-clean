@@ -89,6 +89,33 @@ describe('bookMeetingFromToken', () => {
     return { pool, client, calls };
   }
 
+  it('links a manual meeting to an existing conversation and its contact when booked from the inbox', async () => {
+    const calls: Array<{ sql: string; params: unknown[] }> = [];
+    const pg = {
+      query: vi.fn(async (sql: string, params: unknown[] = []) => {
+        calls.push({ sql, params });
+        if (sql.includes('FROM conversations WHERE id =')) return { rows: [{ id: params[0] }] };
+        if (sql.includes('FROM outreach_leads') && sql.includes('WHERE conversation_id =')) return { rows: [] };
+        if (sql.includes('FROM contacts WHERE id = $1')) return { rows: [{ id: params[0] }] };
+        if (sql.includes('FROM users u JOIN accounts a')) return { rows: [{ id: params[2] }] };
+        if (sql.includes('INSERT INTO outreach_meetings')) {
+          return { rows: [{ id: 'meet-conv', title: params[6], scheduled_at: params[7], duration_minutes: params[8], conversation_id: params[5], contact_id: params[4], status: 'scheduled' }] };
+        }
+        return { rows: [] };
+      }),
+    };
+    const { createManualMeeting } = await import('./meetings');
+    const when = new Date(Date.now() + 2 * 86_400_000).toISOString();
+    const meeting = await createManualMeeting(pg as never, {
+      accountId: 'acct-1', workspaceId: 'ws-1', userId: '11111111-1111-4111-8111-111111111111',
+      input: { scheduledAt: when, title: 'Follow-up with Jordan', conversationId: 'conv-1', contactId: 'ct-1' },
+    });
+    expect(meeting.conversation_id).toBe('conv-1');
+    expect(meeting.contact_id).toBe('ct-1');
+    const insert = calls.find((c) => c.sql.includes('INSERT INTO outreach_meetings'));
+    expect(insert?.params[5]).toBe('conv-1');
+  });
+
   it('validates input, books an available slot atomically and links CRM/lead', async () => {
     const { pool, calls } = makePool();
     const badEmail = await bookMeetingFromToken(pool as never, 'tok-1234567890', {

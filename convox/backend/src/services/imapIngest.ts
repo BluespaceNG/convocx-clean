@@ -108,18 +108,29 @@ export async function pollImapChannel(
 
     try {
       // Resume from the last processed UID stored in platform_metadata.
+      // Re-scan a small window behind the cursor so a message that arrived
+      // while the server was down or failed parsing is recovered (upserts are
+      // idempotent by Message-ID).
       const lastUid = Number(
         (channel as unknown as { platform_metadata?: { imapLastUid?: number } }).platform_metadata?.imapLastUid ?? 0,
       );
-      const search = lastUid > 0 ? { uid: `${lastUid + 1}:*` } : { seen: false };
+      const windowStart = Math.max(1, lastUid - 10);
+      const search = lastUid > 0 ? { uid: `${windowStart}:*` } : { seen: false };
       const found = await client.search(search, { uid: true });
       const uids = (Array.isArray(found) ? found : [])
-        .filter((uid) => lastUid === 0 || uid > lastUid)
+        .map((uid) => Number(uid))
+        .filter((uid) => Number.isFinite(uid) && uid > 0)
+        .filter((uid) => lastUid === 0 || uid >= windowStart)
         .sort((a, b) => a - b)
         .slice(-1 * (opts.maxResults ?? 25));
 
+      let maxProcessedUid = lastUid;
       for (const uid of uids) {
-        const fetched = await client.fetchOne(String(uid), { uid: true, source: true, envelope: true });
+        const fetched = await client.fetchOne(
+          String(uid),
+          { uid: true, source: true, envelope: true },
+          { uid: true },
+        );
         const msg = typeof fetched === 'object' && fetched !== null ? fetched : null;
         if (!msg?.source) continue;
         try {
@@ -139,17 +150,18 @@ export async function pollImapChannel(
             newMessages += after.rows[0].count - before.rows[0].count;
             if (before.rows[0].count === 0) newConversations += 1;
           }
+          if (uid > maxProcessedUid) maxProcessedUid = uid;
         } catch (err: unknown) {
           logger.warn({ err, channelId: channel.id, uid }, 'Failed to ingest IMAP message');
         }
       }
 
-      // Persist the poll cursor so the next poll only looks at new mail.
-      const maxUid = uids.length > 0 ? Math.max(...uids) : lastUid;
-      if (maxUid > lastUid) {
+      // Persist the poll cursor only up to the last message that ingested
+      // cleanly so a parse/database failure can never skip mail forever.
+      if (maxProcessedUid > lastUid) {
         await pg.query(
           `UPDATE channels SET platform_metadata = platform_metadata || $2::jsonb WHERE id = $1`,
-          [channel.id, JSON.stringify({ imapLastUid: maxUid })],
+          [channel.id, JSON.stringify({ imapLastUid: maxProcessedUid })],
         );
       }
     } finally {

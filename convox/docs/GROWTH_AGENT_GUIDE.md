@@ -59,6 +59,12 @@ The product is **not finished** yet; **Phase 3D** above is the remaining Growth 
 
 Growth → Leads shows **Contacts in Inbox not in Growth** for contacts that already have an email and conversation history but no Growth lead. **Add to Growth** (or **Add all**) links the existing contact and latest conversation, files them under the **Inbox contacts** campaign and puts them in Needs review (or Queued if there is no conversation yet). This is why a customer who previously emailed the shared mailbox can be surfaced in Growth instead of appearing invisible.
 
+
+### Specific first emails and booking from conversations
+
+- The first email must include at least one concrete thing learned from the website research (a heading, offer, service or line), the business problem that suggests, and a short preview of what to cover on the call. Generic "I came across your site" copy is explicitly rejected by the prompt and the fallback template cites the research detail and a call agenda.
+- Agents can create a meeting from any conversation (**Book meeting** in the thread toolbar) or from a live call on Phone & QA (**Book follow-up**). The meeting is linked to the conversation and contact when available.
+
 ### Writing style
 
 Growth drafts follow a plain, human style: short specific notes, contractions, varied sentences, no bullet lists or markdown, no em/en dashes and no common AI clichés. The rules are applied in the Growth playbook prompt (`GROWTH_WRITING_STYLE`), the deterministic template fallback and a post-processing normalizer for model output. The long-dash rule is based on the patterns catalogued by the MIT-licensed [avoid-ai-writing](https://github.com/conorbronsdon/avoid-ai-writing) project; no code is copied from it.

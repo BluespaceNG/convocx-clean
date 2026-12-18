@@ -484,7 +484,12 @@ export function heuristicQualification(
   const mission = typeof bv.mission === 'string' && bv.mission.trim() ? bv.mission.trim() : '';
   const sender = senderName?.trim() || senderBusiness || 'The team';
   const evidence = (research?.description || research?.title || '').trim().slice(0, 180);
-  const evidenceLine = evidence ? `I had a look at ${company}. “${evidence}” stood out.` : `I came across ${company} and thought this could be relevant.`;
+  const heading = (research?.headings ?? []).find((h) => h && h.trim())?.trim().slice(0, 120) || '';
+  const specificFinding = [heading ? `the “${heading}” section` : '', evidence ? `the line “${evidence}”` : '']
+    .filter(Boolean).join(' and ');
+  const evidenceLine = specificFinding
+    ? `I looked at ${company} and noticed ${specificFinding}.`
+    : `I came across ${company} and had a quick look at what you do.`;
   const playbookOffer = playbook?.offer?.trim() ?? '';
   const proofPoint = splitPlaybookList(playbook?.proofPoints, 2)[0] ?? '';
   const valueLine = playbookOffer
@@ -492,15 +497,17 @@ export function heuristicQualification(
     : mission
       ? mission
       : proofPoint || `We help teams like ${company} turn more conversations into booked customers without adding manual follow-up work.`;
+  const problemLine = `I think this could help with the gap between someone showing interest and your team following up quickly.`;
   const ctaLine = playbook?.cta?.trim()
-    || `Would it be worth a quick 15-minute call this week to see if this could help ${company}?`;
+    || `Would it be worth a quick 15-minute call to see if this could help ${company}?`;
+  const agendaLine = `On a short call I can walk through how it would work for ${company}, share a couple of ideas you can use right away, and answer your questions on setup, timing and cost.`;
 
   const drafts: DraftSpec[] = [
     {
       step: 1,
       kind: 'email',
       subject: `Quick idea for ${company}`.slice(0, 250),
-      body: `Hi ${firstName},\n\n${evidenceLine}\n\n${valueLine}\n\n${ctaLine}\n\nBest,\n${sender}`,
+      body: `Hi ${firstName},\n\n${evidenceLine}\n\n${valueLine} ${problemLine}\n\n${ctaLine} ${agendaLine}\n\nBest,\n${sender}`,
     },
     {
       step: 2,
@@ -651,10 +658,11 @@ Return JSON with this exact shape:
 Rules:
 - Be truthful: only use facts in the prospect/research context or the workspace playbook; never invent clients, results, metrics, or prices.
 - Follow the workspace playbook's ideal customer, offer, proof points, tone, CTA, language and banned claims (never use a banned phrase).
-- Emails should be concise (under ~160 words each), human, specific, and ready for a human to approve/edit.
+- Emails should be concise (under ~180 words each), human, specific, and ready for a human to approve/edit.
 - Write like a busy person typing a short note. Plain words, contractions, varied sentence lengths. No em dashes (—) or en dashes (–). No AI clichés (leverage, utilize, delve, seamless, robust, vibrant, unlock, elevate, "I hope this email finds you well", "in today's fast-paced world", "not just X but Y"). No bullets or markdown.
 - Address the contact by first name when available.
-- Email 1 should mention one concrete detail from the website research and a clear soft call to action.
+- Email 1 must not be vague. Use at least one concrete detail you actually learned from the website research (name the page, heading, offer, service or line you saw) and explain the specific business problem that suggests you can help solve. Then preview what you would cover on a call: what you would walk through, a useful idea for their business, and setup/timing questions.
+- Never write filler like "I came across your website and loved it" or generic claims that could fit any company.
 - If a scheduling link would help, include the literal placeholder {{booking_link}}. It is replaced with the sender's booking link when sent; do not invent URLs.
 - Follow-ups should be shorter reminders; follow-up 2 must include a polite opt-out line.
 - No markdown, no placeholders like [Name] (only {{booking_link}} is allowed).`;

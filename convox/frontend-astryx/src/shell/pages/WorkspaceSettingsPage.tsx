@@ -663,9 +663,10 @@ function SubscriptionSection() {
   }, [load]);
 
   const plan = (account?.plan as { tier?: string; status?: string } | undefined) ?? {};
-  const planNames: Record<string, string> = { starter: 'Starter', growth: 'Growth', business: 'Business' };
-  const planPrices: Record<string, string> = { starter: 'Free', growth: '₦7,900', business: '₦19,500' };
-  const hasSubscription = plan.tier && plan.tier !== 'starter';
+  const planNames: Record<string, string> = { starter: 'Starter', growth: 'Growth', business: 'Business', unlimited: 'Enterprise Unlimited' };
+  const planPrices: Record<string, string> = { starter: 'Free', growth: '₦7,900', business: '₦19,500', unlimited: 'No subscription needed' };
+  const hasSubscription = Boolean(plan.tier && plan.tier !== 'starter' && plan.tier !== 'unlimited');
+  const isUnlimited = plan.tier === 'unlimited';
 
   const downgrade = async () => {
     setCancelling(true);
@@ -697,9 +698,18 @@ function SubscriptionSection() {
             <Button label="Downgrade to free plan" variant="ghost" className="ccx-wssettings__downgrade" onClick={() => setConfirmCancel(true)} data-testid="ws-subscription-downgrade" />
           </div>
         </>
+      ) : isUnlimited ? (
+        <>
+          <div className="ccx-wssettings__plan-name">Enterprise Unlimited</div>
+          <div className="ccx-wssettings__plan-price">Unlimited access, no Paystack subscription or trial.</div>
+          <span className="ccx-wssettings__badge-active">Active</span>
+          <p className="ccx-channels__cred-desc" data-testid="ws-subscription-unlimited">
+            This workspace is provisioned directly by the platform admin. There is no trial countdown and nothing to cancel.
+          </p>
+        </>
       ) : (
         <>
-          <p className="ccx-channels__cred-desc">It looks like you don't have an active subscription.</p>
+          <p className="ccx-channels__cred-desc">This workspace is on the free Starter plan. It starts with a 14-day Growth trial.</p>
           <Button label="Subscribe" variant="primary" onClick={() => { window.location.hash = '#/billing'; }} data-testid="ws-subscription-subscribe" />
         </>
       )}
@@ -720,6 +730,7 @@ function SubscriptionSection() {
       </section>
     )}
 
+    {!isUnlimited && (
     <section className="ccx-wssettings__card" data-testid="ws-subscription-cancel">
       <h2 className="ccx-templates__wa-title">Cancel subscription</h2>
         <p className="ccx-channels__cred-desc">You can cancel your subscription at any time. It stays active until the end of the current billing period.</p>
@@ -727,6 +738,7 @@ function SubscriptionSection() {
         <Button label="Cancel subscription" variant="destructive" onClick={() => setConfirmCancel(true)} data-testid="ws-subscription-cancel" />
       )}
     </section>
+    )}
 
     <Dialog isOpen={confirmCancel} onOpenChange={(o) => !o && setConfirmCancel(false)}>
       <Layout

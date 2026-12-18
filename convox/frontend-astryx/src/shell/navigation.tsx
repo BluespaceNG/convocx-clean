@@ -211,7 +211,7 @@ export function visibleNavSections(role: AgentRole, disabledModules?: string[] |
     return !mod || !disabled.has(mod);
   };
   if (isQaReviewerRole(role)) {
-    const allowed = new Set(['phone', 'notifications', 'help', 'allpost']);
+    const allowed = new Set(['phone', 'reports', 'notifications', 'help', 'allpost']);
     return NAV_SECTIONS.map((section) => ({
       ...section,
       items: section.items.filter((item) => allowed.has(item.name) && hostAllowed(item) && moduleAllowed(item)),

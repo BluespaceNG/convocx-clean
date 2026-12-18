@@ -31,6 +31,7 @@ import {
   validateTwilioSignature,
 } from '../services/telephony';
 import { saveCallTranscript, summarizeCall, transcribeCallFromRecording } from '../services/callAi';
+import { aiReviewCall } from '../services/callQaAi';
 import { canManagePhone, canReviewQa } from '../services/rbac';
 import { writeAuditLog } from '../services/auditLog';
 import { purgeExpiredPhoneData, getPhoneRetentionDays } from '../services/phoneRetention';
@@ -528,7 +529,8 @@ phoneRouter.get('/dashboard', async (req: AuthenticatedRequest, res: Response) =
            (SELECT COUNT(*)::int FROM calls c
             WHERE c.account_id = $1 AND c.workspace_id IS NOT DISTINCT FROM $2::uuid
               AND c.recording_available = TRUE
-              AND NOT EXISTS (SELECT 1 FROM qa_reviews r WHERE r.call_id = c.id AND r.status = 'completed')) AS qa_pending,
+              AND NOT EXISTS (SELECT 1 FROM qa_reviews r WHERE r.call_id = c.id AND r.status = 'completed'
+                AND (r.review_source <> 'ai' OR r.requires_human_review = FALSE))) AS qa_pending,
            (SELECT ROUND(AVG(total_score)::numeric, 1)::float FROM qa_reviews
             WHERE account_id = $1 AND workspace_id IS NOT DISTINCT FROM $2::uuid AND status = 'completed') AS avg_qa_score,
            (SELECT COUNT(*)::int FROM qa_reviews
@@ -907,7 +909,7 @@ phoneRouter.get('/calls', async (req: AuthenticatedRequest, res: Response) => {
     if (status) { conditions.push(`c.status = $${i++}`); values.push(status); }
     if (direction) { conditions.push(`c.direction = $${i++}`); values.push(direction); }
     if (qa === 'pending') {
-      conditions.push(`c.recording_available = TRUE AND NOT EXISTS (SELECT 1 FROM qa_reviews r WHERE r.call_id = c.id AND r.status = 'completed')`);
+      conditions.push(`c.recording_available = TRUE AND NOT EXISTS (SELECT 1 FROM qa_reviews r WHERE r.call_id = c.id AND r.status = 'completed' AND (r.review_source <> 'ai' OR r.requires_human_review = FALSE))`);
     } else if (qa === 'reviewed') {
       conditions.push(`EXISTS (SELECT 1 FROM qa_reviews r WHERE r.call_id = c.id AND r.status = 'completed')`);
     }
@@ -927,7 +929,7 @@ phoneRouter.get('/calls', async (req: AuthenticatedRequest, res: Response) => {
       `SELECT c.*, ct.name AS contact_name, ct.email AS contact_email, ct.phone AS contact_phone,
               u.display_name AS agent_name,
               (SELECT row_to_json(r) FROM (
-                 SELECT r.id, r.total_score, r.status, r.notes, r.created_at
+                 SELECT r.id, r.total_score, r.status, r.notes, r.created_at, r.review_source, r.requires_human_review
                  FROM qa_reviews r WHERE r.call_id = c.id AND r.status = 'completed'
                  ORDER BY r.created_at DESC LIMIT 1
                ) r) AS qa_review,
@@ -1145,7 +1147,7 @@ phoneRouter.get('/calls/:id', async (req: AuthenticatedRequest, res: Response) =
              LEFT JOIN qa_scorecards s ON s.id = r.scorecard_id
              LEFT JOIN users u ON u.id = r.reviewer_id
              WHERE r.call_id = $1::uuid ORDER BY r.created_at DESC`
-          : `SELECT r.id, r.call_id, r.total_score, r.notes, r.status, r.created_at
+          : `SELECT r.id, r.call_id, r.total_score, r.notes, r.status, r.created_at, r.review_source, r.review_reason
              FROM qa_reviews r
              WHERE r.call_id = $1::uuid AND r.status = 'completed' ORDER BY r.created_at DESC`,
         [req.params.id],
@@ -1440,6 +1442,84 @@ phoneRouter.patch('/qa/scorecards/:id', validate(scorecardSchema.partial()), asy
   }
 });
 
+// POST /api/phone/calls/:id/ai-review — score a call with the AI QA reviewer.
+// Stores a completed review with per-criterion reasons and flags calls that
+// need a human re-review (low confidence, sensitive topics, low scores).
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+phoneRouter.post('/calls/:id/ai-review', async (req: AuthenticatedRequest, res: Response) => {
+  const pg = req.app.locals.pg as Pool;
+  const auth = req.auth!;
+  if (!canReviewQa(auth)) { res.status(403).json({ error: 'QA / team lead access required to run AI QA reviews' }); return; }
+  const body = (req.body ?? {}) as { scorecardId?: string | null };
+  try {
+    const result = await aiReviewCall(pg, {
+      accountId: auth.accountId,
+      workspaceId: auth.workspaceId ?? null,
+      callId: req.params.id,
+      userId: auth.userId,
+      scorecardId: body.scorecardId ?? null,
+    });
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error, code: result.code });
+      return;
+    }
+    res.status(result.status).json({ review: result.review, mode: result.mode, flagged: result.flagged });
+  } catch (err) {
+    logger.error({ err }, 'Failed to run AI QA review');
+    res.status(500).json({ error: 'Failed to run AI QA review' });
+  }
+});
+
+// POST /api/phone/qa/ai-review — batch review recent calls that have a
+// transcript and no completed review yet. Tiny cap keeps cost predictable.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+phoneRouter.post('/qa/ai-review', validate(z.object({
+  scorecardId: z.string().uuid().nullable().optional(),
+  limit: z.number().int().min(1).max(10).optional(),
+})), async (req: AuthenticatedRequest, res: Response) => {
+  const pg = req.app.locals.pg as Pool;
+  const auth = req.auth!;
+  if (!canReviewQa(auth)) { res.status(403).json({ error: 'QA / team lead access required to run AI QA reviews' }); return; }
+  const body = req.body as { scorecardId?: string | null; limit?: number };
+  const limit = Math.max(1, Math.min(10, Number(body.limit) || 5));
+  try {
+    const candidates = await pg.query<{ id: string }>(
+      `SELECT c.id FROM calls c
+       WHERE c.account_id = $1 AND c.workspace_id IS NOT DISTINCT FROM $2::uuid
+         AND EXISTS (SELECT 1 FROM call_transcripts t WHERE t.call_id = c.id AND COALESCE(t.transcript, '') <> '')
+         AND NOT EXISTS (
+           SELECT 1 FROM qa_reviews r WHERE r.call_id = c.id AND r.status = 'completed'
+             AND (r.review_source <> 'ai' OR r.requires_human_review = FALSE)
+         )
+       ORDER BY c.started_at DESC LIMIT $3`,
+      [auth.accountId, auth.workspaceId ?? null, limit],
+    );
+    let reviewed = 0;
+    let flagged = 0;
+    const results: Array<Record<string, unknown>> = [];
+    for (const row of candidates.rows) {
+      const result = await aiReviewCall(pg, {
+        accountId: auth.accountId,
+        workspaceId: auth.workspaceId ?? null,
+        callId: row.id,
+        userId: auth.userId,
+        scorecardId: body.scorecardId ?? null,
+      });
+      if (result.ok) {
+        reviewed += 1;
+        if (result.flagged) flagged += 1;
+        results.push({ callId: row.id, review: result.review, flagged: result.flagged, mode: result.mode });
+      } else {
+        results.push({ callId: row.id, error: result.error, code: result.code });
+      }
+    }
+    res.json({ reviewed, flagged, remaining: Math.max(0, candidates.rows.length - reviewed), results });
+  } catch (err) {
+    logger.error({ err }, 'Failed to run batch AI QA reviews');
+    res.status(500).json({ error: 'Failed to run AI QA reviews' });
+  }
+});
+
 // GET /api/phone/qa/aggregate?days=30 — QA performance rollup for the period.
 // Reviewers/admins see team totals, per-agent scores and per-criterion averages.
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
@@ -1550,6 +1630,7 @@ phoneRouter.get('/qa/reviews', async (req: AuthenticatedRequest, res: Response) 
     ? `r.*, s.name AS scorecard_name, u.display_name AS reviewer_name,
        c.from_number, c.to_number, c.started_at, c.direction, ct.name AS contact_name`
     : `r.id, r.call_id, r.total_score, r.notes, r.status, r.created_at,
+       r.review_source, r.review_reason,
        c.from_number, c.to_number, c.started_at, c.direction, ct.name AS contact_name`;
   try {
     const { rows } = await pg.query(

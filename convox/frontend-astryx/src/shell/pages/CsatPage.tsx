@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, TextArea } from '@astryxdesign/core';
 import { api } from '../../inbox/api';
+import { useAuth } from '../../inbox/auth';
 import type { Conversation } from '../../inbox/types';
 import './pages.css';
 
@@ -26,9 +27,13 @@ const FACES = ['😡', '🙁', '😐', '🙂', '😍'];
 export interface CsatPageProps {
   mode?: 'dark' | 'light';
   onToggleMode?: () => void;
+  /** Embedded inside Reports: hide the duplicate page header and tune spacing. */
+  embedded?: boolean;
 }
 
-export function CsatPage(_props: CsatPageProps) {
+export function CsatPage({ embedded = false }: CsatPageProps) {
+  const { user } = useAuth();
+  const canConfigure = !user || ['workspace_admin', 'super_admin_s1', 'super_admin_s2', 'admin'].includes(String(user?.role ?? ''));
   const [config, setConfig] = useState<CsatConfig>(DEFAULT_CONFIG);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [rollup, setRollup] = useState<{ total: number; average: number | null; buckets: number[] } | null>(null);
@@ -41,7 +46,7 @@ export function CsatPage(_props: CsatPageProps) {
     setError(null);
     try {
       const [page, summary, settings] = await Promise.all([
-        api.listConversations({ status: 'resolved', limit: 50 }),
+        api.listConversations({ status: 'resolved', limit: 50 }).catch(() => ({ data: [] as Conversation[] })),
         api.csatSummary(),
         api.workspaceSettings().catch(() => ({})),
       ]);
@@ -92,13 +97,15 @@ export function CsatPage(_props: CsatPageProps) {
   };
 
   return (
-    <div className="ccx-templates ccx-page">
-      <div className="ccx-page__header" data-testid="ccx-templates-page-header">
-        <div className="ccx-page__title-wrap">
-          <h1 className="ccx-page__title">CSAT</h1>
-          <p className="ccx-page__desc">Customer satisfaction snapshot and trends.</p>
+    <div className={embedded ? 'ccx-csat-embedded' : 'ccx-templates ccx-page'}>
+      {!embedded && (
+        <div className="ccx-page__header" data-testid="ccx-templates-page-header">
+          <div className="ccx-page__title-wrap">
+            <h1 className="ccx-page__title">CSAT</h1>
+            <p className="ccx-page__desc">Customer satisfaction snapshot and trends.</p>
+          </div>
         </div>
-      </div>
+      )}
     <div className="ccx-notifications">
       <section className="ccx-notifications__feed">
         <h2 className="ccx-templates__wa-title">Satisfaction snapshot</h2>
@@ -118,7 +125,7 @@ export function CsatPage(_props: CsatPageProps) {
               </div>
               <div className="ccx-csat__card">
                 <span className="ccx-csat__value">{stats.rated}</span>
-                <span className="ccx-csat__label">Rated of {stats.total} resolved</span>
+                <span className="ccx-csat__label">{stats.total > 0 ? `Rated of ${stats.total} resolved` : 'Rated responses'}</span>
               </div>
               <div className="ccx-csat__card">
                 <span className="ccx-csat__value">{stats.rated && stats.avg >= 4 ? '👍' : stats.rated ? '⚠️' : '—'}</span>
@@ -142,6 +149,7 @@ export function CsatPage(_props: CsatPageProps) {
         )}
       </section>
 
+      {canConfigure && (
       <section className="ccx-notifications__prefs">
         <h2 className="ccx-templates__wa-title">Survey settings</h2>
         <p className="ccx-channels__cred-desc">Saved on this device.</p>
@@ -169,6 +177,7 @@ export function CsatPage(_props: CsatPageProps) {
           <span className="ccx-csat__saved" data-testid="csat-saved">Saved ✓</span>
         )}
       </section>
+      )}
     </div>
   </div>
   );

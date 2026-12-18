@@ -78,7 +78,9 @@ enterpriseRouter.get('/overview', async (req: AuthenticatedRequest, res: Respons
     // Trials: starter accounts younger than 14 days without subscription.
     const trials = await pg.query<{ count: number }>(
       `SELECT COUNT(*)::int AS count FROM accounts
-       WHERE COALESCE(plan, 'starter') = 'starter' AND created_at > NOW() - INTERVAL '14 days'`,
+       WHERE COALESCE(plan, 'starter') = 'starter' AND subscription_code IS NULL
+         AND (trial_ends_at IS NULL OR trial_ends_at > NOW())
+         AND created_at > NOW() - INTERVAL '14 days'`,
     );
 
     // Charts: users/workspaces created per day for the last 10 days.
@@ -115,10 +117,9 @@ enterpriseRouter.get('/overview', async (req: AuthenticatedRequest, res: Respons
     const pastDueCount = subCounts.rows[0]?.past_due ?? 0;
     const trialsEndingSoon = await pg.query<{ count: number }>(
       `SELECT COUNT(*)::int AS count FROM accounts
-       WHERE subscription_code IS NULL AND (
+       WHERE COALESCE(plan, 'starter') = 'starter' AND subscription_code IS NULL AND (
          (trial_ends_at IS NOT NULL AND trial_ends_at > NOW() AND trial_ends_at <= NOW() + INTERVAL '7 days')
-         OR (trial_ends_at IS NULL AND COALESCE(plan, 'starter') = 'starter'
-             AND created_at > NOW() - INTERVAL '14 days' AND created_at <= NOW() - INTERVAL '7 days')
+         OR (trial_ends_at IS NULL AND created_at > NOW() - INTERVAL '14 days' AND created_at <= NOW() - INTERVAL '7 days')
        )`,
     ).catch(() => ({ rows: [{ count: 0 }] }));
     const failedDeliveries = await pg.query<{ count: number }>(
@@ -381,7 +382,7 @@ enterpriseRouter.get('/workspaces', async (req: AuthenticatedRequest, res: Respo
     const params: unknown[] = [];
     if (q) { params.push(`%${q}%`); where.push(`a.name ILIKE $${params.length}`); }
     if (plan) { params.push(plan); where.push(`COALESCE(a.plan, 'starter') = $${params.length}`); }
-    const TRIAL_SQL = `(a.trial_ends_at > NOW() OR (a.trial_ends_at IS NULL AND COALESCE(a.plan, 'starter') = 'starter' AND a.subscription_code IS NULL AND a.created_at > NOW() - INTERVAL '14 days'))`;
+    const TRIAL_SQL = `(COALESCE(a.plan, 'starter') = 'starter' AND (a.trial_ends_at > NOW() OR (a.trial_ends_at IS NULL AND a.subscription_code IS NULL AND a.created_at > NOW() - INTERVAL '14 days')))`;
     if (statusTab === 'paying') where.push(`a.subscription_code IS NOT NULL AND a.plan_status = 'active'`);
     else if (statusTab === 'active') where.push(`a.plan_status = 'active'`);
     else if (statusTab === 'trialing') where.push(`a.subscription_code IS NULL AND ${TRIAL_SQL}`);
