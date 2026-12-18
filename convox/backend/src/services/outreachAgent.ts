@@ -21,6 +21,7 @@ import { decryptCredentials } from '../utils/crypto';
 import { logger } from '../config/logger';
 import { buildBrandVoicePrompt } from './brandVoice';
 import { buildGrowthPlaybookPrompt, loadGrowthPlaybook, splitPlaybookList, type GrowthPlaybook } from './growthPlaybook';
+import { autoScheduleNextFollowUp } from './outreachSchedule';
 import { domainFromEmail, isSuppressed } from './outreachSuppression';
 import { recordAiUsage, usageFromOpenAi } from './aiUsageLedger';
 
@@ -905,6 +906,18 @@ const SCAM_PATTERNS: Array<{ label: string; re: RegExp }> = [
   { label: 'social security number', re: /\b(?:ssn|social security number)\b/i },
   { label: 'lottery/inheritance', re: /\b(?:lottery|inheritance)\b/i },
   { label: 'crypto investment/doubling', re: /crypto(?:currency)?\s+(?:investment|doubling)/i },
+  // Regional West-African / Nigerian advance-fee, "419" and ritual-money patterns.
+  { label: 'next of kin / estate claim', re: /\bnext[\s-]+of[\s-]+kin\b|\b(?:estate|inheritance)\s+(?:funds?|claim|transfer)\b/i },
+  { label: 'advance-fee / 419 scam', re: /\badvance[\s-]+(?:payment|fee)\b|\b419[\s-]+(?:deal|business|transaction|scam|letter|contract)\b|\bnigerian\s+prince\b/i },
+  { label: 'BVN / NIN request', re: /\b(?:send|share|provide|submit|confirm|verify|release|need|needs|required?|supply|forward)\b[^.\n]{0,45}\b(?:bvn|bank verification number|nin|national identification number)\b|\b(?:bvn|bank verification number|nin|national identification number)\b[^.\n]{0,45}\b(?:to\s+(?:release|verify|confirm|receive)|for\s+(?:verification|release|payment))\b/i },
+  { label: 'CBN / EFCC / NNPC payment or contract', re: /\b(?:cbn|central bank of nigeria|efcc|nnpc|firs)\b[^.\n]{0,60}\b(?:contract|payment|refund|clearance|allocation|transfer|approved?|funds?)\b/i },
+  { label: 'oil bloc / government contract allocation', re: /\b(?:oil|crude)\s+(?:bloc|block)\s+(?:allocation|contract)\b|\b(?:nnpc|government)\s+contract\s+(?:award|allocation)\b/i },
+  { label: 'customs clearance / upfront fee', re: /\bcustoms\s+clearance\s+fee\b|\b(?:pay|send|transfer)\b[^.\n]{0,30}\b(?:processing|clearance|activation|customs)\s+fee\b/i },
+  { label: 'money ritual / juju money', re: /\b(?:money|wealth|quick)\s+(?:ritual|spell|juju|charm)\b|\b(?:juju|ritual|spiritual)\s+money\b/i },
+  { label: 'money/dollar doubling', re: /\b(?:money|dollar|cash)\s+doubling\b/i },
+  { label: 'Ponzi / MMM scheme', re: /\bponzi\b|\bmmm\s+(?:scheme|investment|platform)\b/i },
+  { label: 'bullion van', re: /\bbullion\s+van\b/i },
+  { label: 'diplomatic consignment / trunk box', re: /\b(?:diplomatic\s+consignment|consignment\s+box|trunk\s+box)\b/i },
 ];
 
 /** Return a human-readable disallowed claim reason, or null when clean. */
@@ -1143,6 +1156,8 @@ export async function sendOutreachDraft(
         JSON.stringify({ step: draft.step, draftId: draft.id, conversationId: convo.id, providerMessageId: sent.gmailMessageId }),
       ],
     ).catch(() => undefined);
+    // Auto-schedule the next approved follow-up when the campaign enables it.
+    await autoScheduleNextFollowUp(pg, { lead: updatedLead, draft, userId: opts.userId }).catch(() => null);
     return { lead: updatedLead, draft, conversationId: convo.id, providerMessageId: sent.gmailMessageId };
   } catch (err) {
     if (err instanceof OutreachError) throw err;

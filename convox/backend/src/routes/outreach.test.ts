@@ -206,6 +206,78 @@ describe('outreach routes', () => {
     expect(res.body.safety).toEqual({ suppressed: 1, sent_last_24h: 2, daily_send_limit: 40 });
   });
 
+  it('PATCH /campaigns/:id saves timezone, send window, days and auto follow-ups', async () => {
+    const camp = {
+      id: 'camp-1', name: 'Dental groups', timezone: 'UTC', send_window_start: '09:00',
+      send_window_end: '17:00', send_days: [1, 2, 3, 4, 5], follow_up_delay_days: 3, auto_followups: false,
+    };
+    const queryMock = vi.fn(async (sql: string, params: unknown[] = []) => {
+      if (sql.includes('SELECT * FROM outreach_campaigns')) return { rows: [camp] };
+      if (sql.includes('UPDATE outreach_campaigns SET')) {
+        return { rows: [{ ...camp, timezone: params[1], send_window_start: params[2], send_window_end: params[3], send_days: params[4], follow_up_delay_days: params[5], auto_followups: params[6] }] };
+      }
+      return { rows: [] };
+    });
+    const app = await richApp(queryMock);
+    const res = await request(app).patch('/api/outreach/campaigns/camp-1').send({
+      timezone: 'Africa/Lagos', sendWindowStart: '08:00', sendWindowEnd: '16:00',
+      sendDays: [1, 2, 3, 4], followUpDelayDays: 2, autoFollowups: true,
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.campaign).toMatchObject({ timezone: 'Africa/Lagos', send_window_start: '08:00', send_window_end: '16:00', send_days: [1, 2, 3, 4], follow_up_delay_days: 2, auto_followups: true });
+    expect(queryMock.mock.calls.some((c) => String(c[0]).includes('campaign.schedule_updated'))).toBe(true);
+    const badTz = await request(app).patch('/api/outreach/campaigns/camp-1').send({ timezone: 'Mars/Olympus' });
+    expect(badTz.status).toBe(422);
+    expect(badTz.body.code).toBe('OUTREACH_INVALID_TIMEZONE');
+    const badWindow = await request(app).patch('/api/outreach/campaigns/camp-1').send({ sendWindowStart: '17:00', sendWindowEnd: '09:00' });
+    expect(badWindow.status).toBe(422);
+    expect(badWindow.body.code).toBe('OUTREACH_INVALID_WINDOW');
+  });
+
+  it('GET /calendar lists scheduled approved drafts in range', async () => {
+    const queryMock = vi.fn(async (sql: string) => {
+      if (sql.includes('LEFT JOIN channels ch') && sql.includes('d.scheduled_at')) {
+        return { rows: [{ id: 'draft-2', lead_id: lead.id, step: 2, subject: 'Re: Quick idea', scheduled_at: '2026-12-21T10:00:00.000Z', company_name: 'Harbor Physio', lead_status: 'contacted', campaign_name: 'Dental groups' }] };
+      }
+      return { rows: [] };
+    });
+    const app = await richApp(queryMock);
+    const res = await request(app).get('/api/outreach/calendar?from=2026-12-01T00:00:00Z&to=2026-12-31T23:59:59Z');
+    expect(res.status).toBe(200);
+    expect(res.body.scheduled).toHaveLength(1);
+    expect(res.body.scheduled[0].company_name).toBe('Harbor Physio');
+    expect(res.body.from).toContain('2026-12-01');
+  });
+
+  it('POST /drafts/:id/schedule books, reschedules and cancels future approved drafts', async () => {
+    const draftRow = {
+      id: 'draft-2', lead_id: lead.id, step: 2, status: 'approved', lead_status: 'contacted',
+      company_name: 'Harbor Physio', campaign_id: 'camp-1',
+    };
+    const queryMock = vi.fn(async (sql: string, params: unknown[] = []) => {
+      if (sql.includes('l.company_name, l.campaign_id')) return { rows: [draftRow] };
+      if (sql.includes('UPDATE outreach_drafts SET') && sql.includes('scheduled_at = $2')) {
+        return { rows: [{ ...draftRow, scheduled_at: params[1] }] };
+      }
+      if (sql.includes('UPDATE outreach_drafts SET') && sql.includes('scheduled_at = NULL')) {
+        return { rows: [{ ...draftRow, scheduled_at: null }] };
+      }
+      return { rows: [] };
+    });
+    const app = await richApp(queryMock);
+    const future = new Date(Date.now() + 86_400_000).toISOString();
+    const res = await request(app).post('/api/outreach/drafts/draft-2/schedule').send({ scheduledAt: future });
+    expect(res.status).toBe(200);
+    expect(res.body.draft.scheduled_at).toBeTruthy();
+    expect(queryMock.mock.calls.some((c) => String(c[0]).includes('draft.scheduled'))).toBe(true);
+    const cancel = await request(app).post('/api/outreach/drafts/draft-2/schedule').send({ scheduledAt: null });
+    expect(cancel.status).toBe(200);
+    expect(queryMock.mock.calls.some((c) => String(c[0]).includes('draft.unscheduled'))).toBe(true);
+    const past = await request(app).post('/api/outreach/drafts/draft-2/schedule').send({ scheduledAt: '2020-01-01T00:00:00Z' });
+    expect(past.status).toBe(422);
+    expect(past.body.code).toBe('OUTREACH_SCHEDULE_PAST');
+  });
+
   it('paywalls Growth routes when the plan lacks campaigns', async () => {
     const queryMock = vi.fn(async (sql: string) => {
       if (sql.includes('FROM enterprise_plans')) return { rows: [{ limits: { features: [] } }] };

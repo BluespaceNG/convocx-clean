@@ -34,6 +34,13 @@ import {
 } from '../services/outreachSuppression';
 import { getGrowthInsights } from '../services/growthInsights';
 import {
+  isValidTimezone,
+  normalizeCampaignSchedule,
+  normalizeFollowUpDelayDays,
+  normalizeSendDays,
+  normalizeTimeHHMM,
+} from '../services/outreachSchedule';
+import {
   OutreachError,
   normalizeDomainValue,
   processOutreachLead,
@@ -1024,5 +1031,205 @@ outreachRouter.delete('/suppressions/:id', growthManagerOnly, async (req: Authen
   } catch (err) {
     logger.error({ err }, 'Failed to remove Growth suppression');
     res.status(500).json({ error: 'Failed to remove the suppression' });
+  }
+});
+
+// ── Phase 3A: campaign schedule, calendar & draft scheduling ────────
+const campaignScheduleSchema = z.object({
+  timezone: z.string().max(64).optional(),
+  sendWindowStart: z.string().max(5).optional(),
+  sendWindowEnd: z.string().max(5).optional(),
+  sendDays: z.array(z.number().int().min(1).max(7)).min(1).max(7).optional(),
+  followUpDelayDays: z.number().int().min(0).max(60).optional(),
+  autoFollowups: z.boolean().optional(),
+}).refine((v) => Object.keys(v).length > 0, { message: 'No schedule fields to update' });
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+outreachRouter.patch('/campaigns/:id', growthManagerOnly, validate(campaignScheduleSchema), async (req: AuthenticatedRequest, res: Response) => {
+  const pg = pgOf(req);
+  const [accountId, workspaceId] = scopeParams(req);
+  const body = req.body as z.infer<typeof campaignScheduleSchema>;
+  try {
+    const campRes = await pg.query<Record<string, unknown> & { id: string; name: string }>(
+      `SELECT * FROM outreach_campaigns
+       WHERE id = $1 AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $3::uuid LIMIT 1`,
+      [req.params.id, accountId, workspaceId],
+    );
+    const camp = campRes.rows[0];
+    if (!camp) {
+      res.status(404).json({ error: 'Campaign not found' });
+      return;
+    }
+    const current = normalizeCampaignSchedule(camp);
+    if (body.timezone !== undefined && !isValidTimezone(body.timezone)) {
+      res.status(422).json({ error: 'Choose a valid IANA timezone (e.g. Africa/Lagos, Europe/London, UTC).', code: 'OUTREACH_INVALID_TIMEZONE' });
+      return;
+    }
+    const nextStart = body.sendWindowStart !== undefined ? normalizeTimeHHMM(body.sendWindowStart, '') : current.sendWindowStart;
+    const nextEnd = body.sendWindowEnd !== undefined ? normalizeTimeHHMM(body.sendWindowEnd, '') : current.sendWindowEnd;
+    const toMinutes = (t: string) => { const [h, m] = t.split(':').map(Number); return (h || 0) * 60 + (m || 0); };
+    if (!nextStart || !nextEnd || toMinutes(nextEnd) <= toMinutes(nextStart)) {
+      res.status(422).json({ error: 'Send window must use HH:MM times and end after it starts.', code: 'OUTREACH_INVALID_WINDOW' });
+      return;
+    }
+    const schedule = normalizeCampaignSchedule({
+      timezone: body.timezone ?? current.timezone,
+      sendWindowStart: nextStart,
+      sendWindowEnd: nextEnd,
+      sendDays: body.sendDays !== undefined ? normalizeSendDays(body.sendDays) : current.sendDays,
+      followUpDelayDays: body.followUpDelayDays !== undefined ? normalizeFollowUpDelayDays(body.followUpDelayDays) : current.followUpDelayDays,
+      autoFollowups: body.autoFollowups !== undefined ? body.autoFollowups : current.autoFollowups,
+    });
+    const updated = await pg.query<Record<string, unknown>>(
+      `UPDATE outreach_campaigns SET
+         timezone = $2, send_window_start = $3, send_window_end = $4,
+         send_days = $5::int[], follow_up_delay_days = $6, auto_followups = $7,
+         updated_at = NOW()
+       WHERE id = $1 RETURNING *`,
+      [camp.id, schedule.timezone, schedule.sendWindowStart, schedule.sendWindowEnd, schedule.sendDays, schedule.followUpDelayDays, schedule.autoFollowups],
+    );
+    await pg.query(
+      `INSERT INTO outreach_activities (account_id, workspace_id, campaign_id, actor_user_id, type, detail, metadata)
+       VALUES ($1, $2, $3, $4, 'campaign.schedule_updated', $5, $6::jsonb)`,
+      [
+        accountId, workspaceId, camp.id, req.auth!.userId,
+        `Updated schedule for ${camp.name}: ${schedule.sendDays.join(',')} ${schedule.sendWindowStart}-${schedule.sendWindowEnd} ${schedule.timezone}, follow-up delay ${schedule.followUpDelayDays}d, auto follow-ups ${schedule.autoFollowups ? 'on' : 'off'}`.slice(0, 500),
+        JSON.stringify(schedule),
+      ],
+    ).catch(() => undefined);
+    res.json({ campaign: updated.rows[0] ?? { ...camp, ...schedule } });
+  } catch (err) {
+    logger.error({ err }, 'Failed to update campaign schedule');
+    res.status(500).json({ error: 'Failed to update campaign schedule' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+outreachRouter.get('/calendar', async (req: AuthenticatedRequest, res: Response) => {
+  const pg = pgOf(req);
+  const [accountId, workspaceId] = scopeParams(req);
+  const parseDate = (raw: unknown): Date | null => {
+    if (typeof raw !== 'string' || !raw.trim()) return null;
+    const d = new Date(raw);
+    return Number.isNaN(d.getTime()) ? null : d;
+  };
+  const from = parseDate(req.query.from) ?? new Date(Date.now() - 86_400_000);
+  const to = parseDate(req.query.to) ?? new Date(Date.now() + 30 * 86_400_000);
+  if (to.getTime() <= from.getTime() || to.getTime() - from.getTime() > 180 * 86_400_000) {
+    res.status(422).json({ error: 'Choose a date range up to 180 days.' });
+    return;
+  }
+  try {
+    const { rows } = await pg.query<Record<string, unknown>>(
+      `SELECT d.id, d.step, d.subject, d.status, d.scheduled_at, d.scheduled_by, d.schedule_error,
+              l.id AS lead_id, l.company_name, l.contact_name, l.contact_email,
+              l.status AS lead_status, l.is_hot, l.campaign_id,
+              c.name AS campaign_name, c.timezone AS campaign_timezone, c.channel_id,
+              ch.name AS channel_name
+       FROM outreach_drafts d
+       JOIN outreach_leads l ON l.id = d.lead_id
+       JOIN outreach_campaigns c ON c.id = l.campaign_id
+       LEFT JOIN channels ch ON ch.id = c.channel_id
+       WHERE l.account_id = $1 AND l.workspace_id IS NOT DISTINCT FROM $2::uuid
+         AND d.status = 'approved' AND d.scheduled_at IS NOT NULL
+         AND d.scheduled_at >= $3::timestamptz AND d.scheduled_at <= $4::timestamptz
+       ORDER BY d.scheduled_at ASC
+       LIMIT 500`,
+      [accountId, workspaceId, from, to],
+    );
+    res.json({ scheduled: rows, from: from.toISOString(), to: to.toISOString() });
+  } catch (err) {
+    logger.error({ err }, 'Failed to load outreach calendar');
+    res.status(500).json({ error: 'Failed to load Growth calendar' });
+  }
+});
+
+const draftScheduleSchema = z.object({
+  scheduledAt: z.string().max(64).nullable(),
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+outreachRouter.post('/drafts/:id/schedule', growthManagerOnly, validate(draftScheduleSchema), async (req: AuthenticatedRequest, res: Response) => {
+  const pg = pgOf(req);
+  const [accountId, workspaceId] = scopeParams(req);
+  const { scheduledAt } = req.body as z.infer<typeof draftScheduleSchema>;
+  try {
+    const draftRes = await pg.query<Record<string, unknown> & {
+      id: string; lead_id: string; step: number; status: string; lead_status: string;
+      company_name: string; campaign_id: string;
+    }>(
+      `SELECT d.*, l.account_id, l.workspace_id, l.status AS lead_status,
+              l.company_name, l.campaign_id
+       FROM outreach_drafts d JOIN outreach_leads l ON l.id = d.lead_id
+       WHERE d.id = $1 AND l.account_id = $2 AND l.workspace_id IS NOT DISTINCT FROM $3::uuid LIMIT 1`,
+      [req.params.id, accountId, workspaceId],
+    );
+    const draft = draftRes.rows[0];
+    if (!draft) {
+      res.status(404).json({ error: 'Draft not found' });
+      return;
+    }
+    if (['sent', 'skipped'].includes(draft.status)) {
+      res.status(409).json({ error: 'This draft is already sent/skipped and cannot be scheduled.', code: 'OUTREACH_DRAFT_CLOSED' });
+      return;
+    }
+    if (['replied', 'unsubscribed', 'rejected'].includes(draft.lead_status)) {
+      res.status(409).json({ error: 'This lead is closed — drafts can no longer be scheduled.', code: 'OUTREACH_LEAD_CLOSED' });
+      return;
+    }
+    if (draft.status !== 'approved') {
+      res.status(409).json({ error: 'Approve the lead/draft before scheduling it.', code: 'OUTREACH_NOT_APPROVED' });
+      return;
+    }
+    const stepLabel = Number(draft.step) === 1 ? 'Email 1' : `Follow-up ${Number(draft.step) - 1}`;
+    if (scheduledAt === null || scheduledAt === '') {
+      const updated = await pg.query<Record<string, unknown>>(
+        `UPDATE outreach_drafts SET
+           scheduled_at = NULL, scheduled_by = NULL, schedule_error = NULL,
+           schedule_attempts = 0, schedule_lock_until = NULL, updated_at = NOW()
+         WHERE id = $1 RETURNING *`,
+        [draft.id],
+      );
+      await pg.query(
+        `INSERT INTO outreach_activities (account_id, workspace_id, campaign_id, lead_id, actor_user_id, type, detail, metadata)
+         VALUES ($1, $2, $3, $4, $5, 'draft.unscheduled', $6, $7::jsonb)`,
+        [
+          accountId, workspaceId, draft.campaign_id, draft.lead_id, req.auth!.userId,
+          `Removed schedule for ${stepLabel} · ${draft.company_name}`.slice(0, 500),
+          JSON.stringify({ draftId: draft.id, step: draft.step }),
+        ],
+      ).catch(() => undefined);
+      res.json({ draft: updated.rows[0] });
+      return;
+    }
+    const when = new Date(scheduledAt);
+    if (Number.isNaN(when.getTime())) {
+      res.status(422).json({ error: 'Enter a valid schedule date/time.', code: 'OUTREACH_INVALID_SCHEDULE' });
+      return;
+    }
+    if (when.getTime() <= Date.now()) {
+      res.status(422).json({ error: 'Schedule time must be in the future. Use Send now to send immediately.', code: 'OUTREACH_SCHEDULE_PAST' });
+      return;
+    }
+    const updated = await pg.query<Record<string, unknown>>(
+      `UPDATE outreach_drafts SET
+         scheduled_at = $2, scheduled_by = $3, schedule_error = NULL,
+         schedule_attempts = 0, schedule_lock_until = NULL, updated_at = NOW()
+       WHERE id = $1 RETURNING *`,
+      [draft.id, when, req.auth!.userId],
+    );
+    await pg.query(
+      `INSERT INTO outreach_activities (account_id, workspace_id, campaign_id, lead_id, actor_user_id, type, detail, metadata)
+       VALUES ($1, $2, $3, $4, $5, 'draft.scheduled', $6, $7::jsonb)`,
+      [
+        accountId, workspaceId, draft.campaign_id, draft.lead_id, req.auth!.userId,
+        `Scheduled ${stepLabel} for ${draft.company_name} · ${when.toISOString()}`.slice(0, 500),
+        JSON.stringify({ draftId: draft.id, step: draft.step, scheduledAt: when.toISOString(), auto: false }),
+      ],
+    ).catch(() => undefined);
+    res.json({ draft: updated.rows[0] });
+  } catch (err) {
+    logger.error({ err }, 'Failed to schedule outreach draft');
+    res.status(500).json({ error: 'Failed to schedule the draft' });
   }
 });

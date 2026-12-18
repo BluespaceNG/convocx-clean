@@ -23,6 +23,7 @@ import { parseOutreachInput, OUTREACH_CSV_TEMPLATE } from '../../inbox/csv';
 import type {
   GrowthPlaybook,
   OutreachActivity,
+  OutreachCalendarItem,
   OutreachCampaign,
   OutreachDraft,
   OutreachInsights,
@@ -98,6 +99,40 @@ function pct(value?: number | null): string {
   return `${Math.round((value ?? 0) * 100)}%`;
 }
 
+const WEEKDAY_OPTIONS: Array<{ value: number; label: string }> = [
+  { value: 1, label: 'Mon' }, { value: 2, label: 'Tue' }, { value: 3, label: 'Wed' },
+  { value: 4, label: 'Thu' }, { value: 5, label: 'Fri' }, { value: 6, label: 'Sat' }, { value: 7, label: 'Sun' },
+];
+
+const TIMEZONE_SUGGESTIONS = ['UTC', 'Africa/Lagos', 'Africa/Accra', 'Africa/Nairobi', 'Africa/Johannesburg', 'Africa/Cairo', 'Europe/London', 'Europe/Paris', 'America/New_York', 'America/Los_Angeles', 'Asia/Dubai', 'Asia/Singapore'];
+
+function toLocalDateTimeInput(iso?: string | null): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function formatLocalDateTime(iso?: string | null): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+}
+
+function localDateKey(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+function calendarGridDays(month: Date): Date[] {
+  const first = new Date(month.getFullYear(), month.getMonth(), 1);
+  const offset = (first.getDay() + 6) % 7; // Monday = 0
+  const start = new Date(month.getFullYear(), month.getMonth(), 1 - offset);
+  return Array.from({ length: 42 }, (_, i) => new Date(start.getFullYear(), start.getMonth(), start.getDate() + i));
+}
+
 function StatusPill({ status, hot }: { status: string; hot?: boolean }) {
   return (
     <span className="ccx-growth__pills">
@@ -114,7 +149,7 @@ export interface GrowthPageProps {
   onToggleMode?: () => void;
 }
 
-type GrowthTab = 'home' | 'leads' | 'campaigns' | 'playbook' | 'insights';
+type GrowthTab = 'home' | 'leads' | 'campaigns' | 'calendar' | 'playbook' | 'insights';
 
 const LEAD_FILTERS: Array<{ value: string; label: string }> = [
   { value: 'all', label: 'All' },
@@ -170,6 +205,21 @@ export function GrowthPage(_props: GrowthPageProps) {
   const [insights, setInsights] = useState<OutreachInsights | null>(null);
   const [insightsLoading, setInsightsLoading] = useState(false);
   const [insightsError, setInsightsError] = useState<string | null>(null);
+
+  // Phase 3A: calendar + campaign schedule + draft scheduling.
+  const [calendarMonth, setCalendarMonth] = useState(() => {
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth(), 1);
+  });
+  const [calendarItems, setCalendarItems] = useState<OutreachCalendarItem[]>([]);
+  const [calendarLoading, setCalendarLoading] = useState(false);
+  const [scheduleCampaign, setScheduleCampaign] = useState<OutreachCampaign | null>(null);
+  const [scheduleForm, setScheduleForm] = useState({
+    timezone: 'UTC', sendWindowStart: '09:00', sendWindowEnd: '17:00',
+    sendDays: [1, 2, 3, 4, 5] as number[], followUpDelayDays: 3, autoFollowups: false,
+  });
+  const [savingCampaignSchedule, setSavingCampaignSchedule] = useState(false);
+  const [scheduleWhen, setScheduleWhen] = useState('');
 
   const loadOverview = useCallback(async () => {
     const data = await api.getOutreachOverview();
@@ -246,6 +296,33 @@ export function GrowthPage(_props: GrowthPageProps) {
       .finally(() => { if (!cancelled) setInsightsLoading(false); });
     return () => { cancelled = true; };
   }, [tab, refreshTick]);
+
+  // Load scheduled sends for the visible calendar month (+/- week spillover).
+  useEffect(() => {
+    if (tab !== 'calendar') return;
+    let cancelled = false;
+    setCalendarLoading(true);
+    const from = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth(), 1 - 7, 0, 0, 0);
+    const to = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() + 1, 7, 23, 59, 59);
+    api.getOutreachCalendar({ from: from.toISOString(), to: to.toISOString() })
+      .then((res) => { if (!cancelled) setCalendarItems(res.scheduled ?? []); })
+      .catch((err: unknown) => {
+        if (!cancelled) toast({ body: err instanceof Error ? err.message : 'Failed to load calendar', type: 'error' });
+      })
+      .finally(() => { if (!cancelled) setCalendarLoading(false); });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, calendarMonth, refreshTick]);
+
+  // Keep the schedule input aligned with the selected draft when a lead opens.
+  useEffect(() => {
+    if (!detail) {
+      setScheduleWhen('');
+      return;
+    }
+    const draft = detail.drafts.find((d) => d.step === activeStep) ?? detail.drafts[0];
+    setScheduleWhen(draft?.scheduled_at ? toLocalDateTimeInput(draft.scheduled_at) : '');
+  }, [detail, activeStep]);
 
   const refreshAfterAction = useCallback(async (leadId?: string | null) => {
     await loadOverview().catch(() => undefined);
@@ -574,6 +651,87 @@ export function GrowthPage(_props: GrowthPageProps) {
     }
   };
 
+  const openCampaignSchedule = (campaign: OutreachCampaign) => {
+    setScheduleCampaign(campaign);
+    setScheduleForm({
+      timezone: campaign.timezone || 'UTC',
+      sendWindowStart: campaign.send_window_start || '09:00',
+      sendWindowEnd: campaign.send_window_end || '17:00',
+      sendDays: campaign.send_days?.length ? [...campaign.send_days] : [1, 2, 3, 4, 5],
+      followUpDelayDays: campaign.follow_up_delay_days ?? 3,
+      autoFollowups: campaign.auto_followups === true,
+    });
+  };
+
+  const toggleScheduleDay = (day: number) => {
+    setScheduleForm((form) => {
+      const has = form.sendDays.includes(day);
+      const next = has ? form.sendDays.filter((d) => d !== day) : [...form.sendDays, day].sort((a, b) => a - b);
+      return { ...form, sendDays: next };
+    });
+  };
+
+  const saveCampaignSchedule = async () => {
+    if (!scheduleCampaign) return;
+    if (scheduleForm.sendDays.length === 0) {
+      toast({ body: 'Choose at least one send day', type: 'error' });
+      return;
+    }
+    setSavingCampaignSchedule(true);
+    try {
+      await api.updateOutreachCampaign(scheduleCampaign.id, scheduleForm);
+      toast({ body: 'Campaign schedule saved' });
+      setScheduleCampaign(null);
+      await refreshAfterAction();
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not save schedule', type: 'error' });
+    } finally {
+      setSavingCampaignSchedule(false);
+    }
+  };
+
+  const scheduleDraft = async (draft: OutreachDraft, scheduledAt: string | null) => {
+    if (!detail) return;
+    if (scheduledAt !== null && !scheduleWhen.trim()) {
+      toast({ body: 'Pick a date and time to schedule this email', type: 'error' });
+      return;
+    }
+    setBusy(`schedule-${draft.id}`);
+    try {
+      let iso: string | null = null;
+      if (scheduledAt !== null) {
+        const when = new Date(scheduleWhen);
+        if (Number.isNaN(when.getTime())) {
+          toast({ body: 'Enter a valid schedule date and time', type: 'error' });
+          return;
+        }
+        iso = when.toISOString();
+      }
+      await api.scheduleOutreachDraft(draft.id, iso);
+      toast({ body: iso ? `Scheduled for ${formatLocalDateTime(iso)}` : 'Schedule removed' });
+      await refreshAfterAction(detail.lead.id);
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not schedule draft', type: 'error' });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const shiftCalendarMonth = (delta: number) => {
+    setCalendarMonth((m) => new Date(m.getFullYear(), m.getMonth() + delta, 1));
+  };
+
+  const calendarDays = useMemo(() => calendarGridDays(calendarMonth), [calendarMonth]);
+  const calendarByDay = useMemo(() => {
+    const map: Record<string, OutreachCalendarItem[]> = {};
+    for (const item of calendarItems) {
+      const key = localDateKey(new Date(item.scheduled_at));
+      (map[key] ??= []).push(item);
+    }
+    return map;
+  }, [calendarItems]);
+  const todayKey = localDateKey(new Date());
+
   const visibleQualifiedCount = leads.filter((l) => l.status === 'qualified').length;
 
   return (
@@ -597,6 +755,9 @@ export function GrowthPage(_props: GrowthPageProps) {
         </button>
         <button type="button" role="tab" aria-selected={tab === 'campaigns'} className={`ccx-growth__tab${tab === 'campaigns' ? ' is-active' : ''}`} onClick={() => setTab('campaigns')} data-testid="growth-tab-campaigns">
           Campaigns {metrics ? <span className="ccx-growth__tab-count">{campaigns.length}</span> : null}
+        </button>
+        <button type="button" role="tab" aria-selected={tab === 'calendar'} className={`ccx-growth__tab${tab === 'calendar' ? ' is-active' : ''}`} onClick={() => setTab('calendar')} data-testid="growth-tab-calendar">
+          Calendar
         </button>
         <button type="button" role="tab" aria-selected={tab === 'playbook'} className={`ccx-growth__tab${tab === 'playbook' ? ' is-active' : ''}`} onClick={() => setTab('playbook')} data-testid="growth-tab-playbook">
           Playbook
@@ -946,6 +1107,11 @@ export function GrowthPage(_props: GrowthPageProps) {
                         <div>
                           <h3 className="ccx-growth__card-title">{c.name}</h3>
                           <p className="ccx-growth__card-desc">{c.channel_name || 'No mailbox selected'} · {c.lead_count ?? 0} leads</p>
+                          <p className="ccx-growth__card-desc ccx-growth__campaign-schedule-summary" data-testid={`growth-campaign-schedule-summary-${c.id}`}>
+                            {c.timezone || 'UTC'} · {(c.send_days?.length ? c.send_days : [1, 2, 3, 4, 5]).map((d) => WEEKDAY_OPTIONS.find((w) => w.value === d)?.label ?? d).join('/')} · {c.send_window_start || '09:00'}–{c.send_window_end || '17:00'}
+                            {' · '}follow-up +{c.follow_up_delay_days ?? 3}d
+                            {' · '}{c.auto_followups ? 'auto-schedule on' : 'manual schedule'}
+                          </p>
                         </div>
                         {c.pending_count ? <span className="ccx-growth__pill ccx-growth__pill--warn">{c.pending_count} queued</span> : null}
                       </div>
@@ -975,10 +1141,107 @@ export function GrowthPage(_props: GrowthPageProps) {
                           onClick={() => { setCampaignFilter(c.id); setStatusFilter('all'); setTab('leads'); }}
                           data-testid={`growth-campaign-leads-${c.id}`}
                         />
+                        <Button
+                          label="Edit schedule"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => openCampaignSchedule(c)}
+                          data-testid={`growth-campaign-schedule-${c.id}`}
+                        />
                       </div>
                     </div>
                   ))}
                 </div>
+              )}
+            </div>
+          )}
+
+          {tab === 'calendar' && (
+            <div className="ccx-growth__calendar" data-testid="growth-calendar">
+              <div className="ccx-growth__calendar-head">
+                <div className="ccx-growth__calendar-nav">
+                  <Button label="← Prev" variant="ghost" size="sm" onClick={() => shiftCalendarMonth(-1)} data-testid="growth-calendar-prev" />
+                  <h3 className="ccx-growth__card-title" data-testid="growth-calendar-title">
+                    {calendarMonth.toLocaleDateString([], { month: 'long', year: 'numeric' })}
+                  </h3>
+                  <Button label="Today" variant="ghost" size="sm" onClick={() => { const now = new Date(); setCalendarMonth(new Date(now.getFullYear(), now.getMonth(), 1)); }} data-testid="growth-calendar-today" />
+                  <Button label="Next →" variant="ghost" size="sm" onClick={() => shiftCalendarMonth(1)} data-testid="growth-calendar-next" />
+                </div>
+                <span className="ccx-growth__muted">Shown in your local timezone · approved scheduled sends only</span>
+              </div>
+
+              {calendarLoading && calendarItems.length === 0 ? (
+                <div className="ccx-growth__state" data-testid="growth-calendar-loading">Loading calendar…</div>
+              ) : (
+                <>
+                  <div className="ccx-growth__calendar-grid" data-testid="growth-calendar-grid">
+                    {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((dow) => (
+                      <div key={dow} className="ccx-growth__calendar-dow">{dow}</div>
+                    ))}
+                    {calendarDays.map((day) => {
+                      const key = localDateKey(day);
+                      const items = calendarByDay[key] ?? [];
+                      const inMonth = day.getMonth() === calendarMonth.getMonth();
+                      return (
+                        <div
+                          key={key}
+                          className={`ccx-growth__calendar-cell${inMonth ? '' : ' is-outside'}${key === todayKey ? ' is-today' : ''}`}
+                          data-testid={`growth-calendar-day-${key}`}
+                        >
+                          <span className="ccx-growth__calendar-daynum">{day.getDate()}</span>
+                          <div className="ccx-growth__calendar-events">
+                            {items.slice(0, 3).map((item) => (
+                              <button
+                                key={item.id}
+                                type="button"
+                                className="ccx-growth__calendar-event"
+                                onClick={() => void openLeadDetail(item.lead_id)}
+                                title={`${item.company_name} · ${item.step === 1 ? 'Email 1' : `Follow-up ${item.step - 1}`} · ${item.subject}`}
+                                data-testid={`growth-calendar-event-${item.id}`}
+                              >
+                                {new Date(item.scheduled_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} {item.company_name} · {item.step === 1 ? 'Email 1' : `F${item.step - 1}`}
+                              </button>
+                            ))}
+                            {items.length > 3 && <span className="ccx-growth__calendar-more">+{items.length - 3} more</span>}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <section className="ccx-growth__card" data-testid="growth-calendar-upcoming">
+                    <div className="ccx-growth__card-head">
+                      <div>
+                        <h3 className="ccx-growth__card-title">Scheduled sends</h3>
+                        <p className="ccx-growth__card-desc">Auto-scheduled follow-ups appear when a campaign has auto follow-ups on; manual schedules show here too.</p>
+                      </div>
+                      <span className="ccx-growth__pill ccx-growth__pill--muted">{calendarItems.length} scheduled</span>
+                    </div>
+                    {calendarItems.length === 0 ? (
+                      <div className="ccx-growth__empty" data-testid="growth-calendar-empty">
+                        No scheduled sends in this range. Open an approved lead draft and use Schedule, or turn on auto follow-ups in a campaign’s schedule.
+                      </div>
+                    ) : (
+                      <ul className="ccx-growth__calendar-list" data-testid="growth-calendar-list">
+                        {calendarItems.map((item) => (
+                          <li key={item.id} className="ccx-growth__calendar-row" data-testid={`growth-calendar-row-${item.id}`}>
+                            <div>
+                              <strong>{item.company_name} · {item.step === 1 ? 'Email 1' : `Follow-up ${item.step - 1}`}</strong>
+                              <span className="ccx-growth__muted">
+                                {formatLocalDateTime(item.scheduled_at)}
+                                {item.campaign_name ? ` · ${item.campaign_name}` : ''}
+                                {item.channel_name ? ` · ${item.channel_name}` : ''}
+                              </span>
+                              <span className="ccx-growth__muted">{item.subject}</span>
+                              {item.schedule_error && <span className="ccx-growth__warn-text">Last error: {item.schedule_error}</span>}
+                            </div>
+                            <Button label="Open lead" variant="ghost" size="sm" onClick={() => void openLeadDetail(item.lead_id)} data-testid={`growth-calendar-open-${item.id}`} />
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </section>
+                </>
               )}
             </div>
           )}
@@ -1315,6 +1578,113 @@ export function GrowthPage(_props: GrowthPageProps) {
         />
       </Dialog>
 
+      {/* Campaign schedule dialog — timezone, window, days, auto follow-ups */}
+      <Dialog isOpen={scheduleCampaign !== null} onOpenChange={(open) => { if (!open) setScheduleCampaign(null); }} width={580}>
+        <Layout
+          header={<DialogHeader title={scheduleCampaign ? `Schedule · ${scheduleCampaign.name}` : 'Campaign schedule'} onOpenChange={(open) => { if (!open) setScheduleCampaign(null); }} />}
+          content={
+            <LayoutContent>
+              <div className="ccx-growth__campaign-schedule" data-testid="growth-campaign-schedule-dialog">
+                <p className="ccx-growth__muted">
+                  Auto-scheduled follow-ups only send drafts a human already approved, inside these days/hours in the campaign timezone.
+                  Any reply or unsubscribe stops the sequence, and the daily send cap + compliance checks still apply.
+                </p>
+                <div className="ccx-growth__form-grid ccx-growth__form-grid--2">
+                  <div className="ccx-growth__form-field">
+                    <label className="ccx-templates__field-label" htmlFor="growth-schedule-timezone">Timezone (IANA)</label>
+                    <input
+                      id="growth-schedule-timezone"
+                      list="growth-tz-suggestions"
+                      className="ccx-growth__text-input"
+                      value={scheduleForm.timezone}
+                      onChange={(e) => setScheduleForm((f) => ({ ...f, timezone: e.target.value }))}
+                      placeholder="Africa/Lagos"
+                      data-testid="growth-campaign-timezone"
+                    />
+                    <datalist id="growth-tz-suggestions">
+                      {TIMEZONE_SUGGESTIONS.map((tz) => <option key={tz} value={tz} />)}
+                    </datalist>
+                  </div>
+                  <div className="ccx-growth__form-field">
+                    <label className="ccx-templates__field-label" htmlFor="growth-schedule-delay">Follow-up delay (days)</label>
+                    <input
+                      id="growth-schedule-delay"
+                      type="number"
+                      min={0}
+                      max={60}
+                      className="ccx-growth__text-input"
+                      value={scheduleForm.followUpDelayDays}
+                      onChange={(e) => setScheduleForm((f) => ({ ...f, followUpDelayDays: Math.max(0, Math.min(60, Number(e.target.value) || 0)) }))}
+                      data-testid="growth-campaign-delay"
+                    />
+                  </div>
+                  <div className="ccx-growth__form-field">
+                    <label className="ccx-templates__field-label" htmlFor="growth-schedule-start">Send window start (HH:MM)</label>
+                    <input
+                      id="growth-schedule-start"
+                      className="ccx-growth__text-input"
+                      value={scheduleForm.sendWindowStart}
+                      onChange={(e) => setScheduleForm((f) => ({ ...f, sendWindowStart: e.target.value }))}
+                      placeholder="09:00"
+                      data-testid="growth-campaign-window-start"
+                    />
+                  </div>
+                  <div className="ccx-growth__form-field">
+                    <label className="ccx-templates__field-label" htmlFor="growth-schedule-end">Send window end (HH:MM)</label>
+                    <input
+                      id="growth-schedule-end"
+                      className="ccx-growth__text-input"
+                      value={scheduleForm.sendWindowEnd}
+                      onChange={(e) => setScheduleForm((f) => ({ ...f, sendWindowEnd: e.target.value }))}
+                      placeholder="17:00"
+                      data-testid="growth-campaign-window-end"
+                    />
+                  </div>
+                </div>
+                <div className="ccx-growth__form-field">
+                  <span className="ccx-templates__field-label">Send days</span>
+                  <div className="ccx-growth__weekday-picker">
+                    {WEEKDAY_OPTIONS.map((w) => (
+                      <label key={w.value} className={`ccx-growth__weekday${scheduleForm.sendDays.includes(w.value) ? ' is-active' : ''}`}>
+                        <input
+                          type="checkbox"
+                          checked={scheduleForm.sendDays.includes(w.value)}
+                          onChange={() => toggleScheduleDay(w.value)}
+                          data-testid={`growth-campaign-day-${w.value}`}
+                        />
+                        {w.label}
+                      </label>
+                    ))}
+                  </div>
+                </div>
+                <label className="ccx-growth__toggle-row">
+                  <input
+                    type="checkbox"
+                    checked={scheduleForm.autoFollowups}
+                    onChange={(e) => setScheduleForm((f) => ({ ...f, autoFollowups: e.target.checked }))}
+                    data-testid="growth-campaign-auto-followups"
+                  />
+                  <span>
+                    <strong>Automatically schedule approved follow-ups</strong>
+                    <small>After Email 1/Follow-up 1 sends, schedule the next approved draft at the delay + next allowed window.</small>
+                  </span>
+                </label>
+                <div className="ccx-channels__cred-actions">
+                  <Button label="Cancel" variant="ghost" onClick={() => setScheduleCampaign(null)} />
+                  <Button
+                    label={savingCampaignSchedule ? 'Saving…' : 'Save schedule'}
+                    variant="primary"
+                    isDisabled={savingCampaignSchedule}
+                    onClick={() => void saveCampaignSchedule()}
+                    data-testid="growth-campaign-schedule-save"
+                  />
+                </div>
+              </div>
+            </LayoutContent>
+          }
+        />
+      </Dialog>
+
       {/* Lead review / sequence / activity dialog */}
       <Dialog
         isOpen={selectedLeadId != null}
@@ -1516,6 +1886,51 @@ export function GrowthPage(_props: GrowthPageProps) {
                                     </span>
                                   )}
                                 </div>
+                                {activeDraft.status === 'approved' && (
+                                  <div className="ccx-growth__draft-schedule" data-testid="growth-draft-schedule-row">
+                                    <div className="ccx-growth__draft-schedule-head">
+                                      <strong>Scheduled send</strong>
+                                      {activeDraft.scheduled_at ? (
+                                        <span className="ccx-growth__schedule-badge" data-testid="growth-draft-scheduled-note">
+                                          Scheduled {formatLocalDateTime(activeDraft.scheduled_at)}
+                                        </span>
+                                      ) : (
+                                        <span className="ccx-growth__muted">Book this approved email for later, or send it now.</span>
+                                      )}
+                                    </div>
+                                    <div className="ccx-growth__draft-schedule-controls">
+                                      <input
+                                        type="datetime-local"
+                                        className="ccx-growth__text-input ccx-growth__schedule-input"
+                                        value={scheduleWhen}
+                                        onChange={(e) => setScheduleWhen(e.target.value)}
+                                        aria-label="Schedule date and time"
+                                        data-testid="growth-draft-schedule-at"
+                                      />
+                                      <Button
+                                        label={busy === `schedule-${activeDraft.id}` ? 'Scheduling…' : activeDraft.scheduled_at ? 'Reschedule' : 'Schedule send'}
+                                        variant="ghost"
+                                        size="sm"
+                                        isDisabled={!scheduleWhen || busy === `schedule-${activeDraft.id}`}
+                                        onClick={() => void scheduleDraft(activeDraft, scheduleWhen)}
+                                        data-testid="growth-draft-schedule"
+                                      />
+                                      {activeDraft.scheduled_at && (
+                                        <Button
+                                          label="Cancel schedule"
+                                          variant="ghost"
+                                          size="sm"
+                                          isDisabled={busy === `schedule-${activeDraft.id}`}
+                                          onClick={() => void scheduleDraft(activeDraft, null)}
+                                          data-testid="growth-draft-unschedule"
+                                        />
+                                      )}
+                                    </div>
+                                    {activeDraft.schedule_error && (
+                                      <p className="ccx-growth__warn-text" data-testid="growth-draft-schedule-error">Last scheduled send error: {activeDraft.schedule_error}</p>
+                                    )}
+                                  </div>
+                                )}
                                 {!connectedMailbox && activeDraft.status === 'approved' && (
                                   <p className="ccx-growth__warn-text">
                                     No connected email mailbox. <a href="#/channels">Connect an email channel</a> before sending.

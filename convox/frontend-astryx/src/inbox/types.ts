@@ -226,10 +226,47 @@ export interface OutreachDraft {
   status: 'draft' | 'approved' | 'sent' | 'skipped' | string;
   approved_at?: string | null;
   sent_at?: string | null;
+  scheduled_at?: string | null;
+  scheduled_by?: string | null;
+  schedule_error?: string | null;
+  original_subject?: string | null;
+  original_body?: string | null;
+  edit_count?: number;
+  edited_at?: string | null;
   conversation_id?: string | null;
   provider_message_id?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface OutreachCampaignSchedule {
+  timezone: string;
+  sendWindowStart: string;
+  sendWindowEnd: string;
+  sendDays: number[];
+  followUpDelayDays: number;
+  autoFollowups: boolean;
+}
+
+export interface OutreachCalendarItem {
+  id: string;
+  step: number;
+  subject: string;
+  status: string;
+  scheduled_at: string;
+  scheduled_by?: string | null;
+  schedule_error?: string | null;
+  lead_id: string;
+  company_name: string;
+  contact_name?: string | null;
+  contact_email?: string | null;
+  lead_status: string;
+  is_hot?: boolean;
+  campaign_id: string;
+  campaign_name?: string | null;
+  campaign_timezone?: string | null;
+  channel_id?: string | null;
+  channel_name?: string | null;
 }
 
 export interface OutreachResearch {
@@ -295,6 +332,12 @@ export interface OutreachCampaign {
   replied_count?: number;
   hot_count?: number;
   sent_count?: number;
+  timezone?: string | null;
+  send_window_start?: string | null;
+  send_window_end?: string | null;
+  send_days?: number[] | null;
+  follow_up_delay_days?: number | null;
+  auto_followups?: boolean | null;
   created_at: string;
   updated_at: string;
 }
