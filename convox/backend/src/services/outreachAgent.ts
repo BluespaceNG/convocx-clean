@@ -123,6 +123,10 @@ export interface OutreachResearch {
   pages?: Array<{ url: string; title?: string; description?: string; headings?: string[] }>;
   fetchedAt?: string;
   error?: string;
+  note?: string;
+  qualificationSource?: string;
+  qualifyThreshold?: number;
+  scoreBreakdown?: Array<{ label: string; points: number }> | null;
 }
 
 export interface DraftSpec {
@@ -141,6 +145,7 @@ export interface QualificationDraft {
   contactEmail?: string | null;
   drafts: DraftSpec[];
   source: 'ai' | 'heuristic';
+  scoreBreakdown?: Array<{ label: string; points: number }>;
 }
 
 export interface ProcessLeadContext {
@@ -259,25 +264,62 @@ function metaContent(html: string, key: string): string {
   return m ? cleanText(m[1]) : '';
 }
 
+function stripNonContentBlocks(html: string): string {
+  return html
+    .replace(/<script\b[^>]*>[\s\S]*?(?:<\/script\s*>|(?=<\/head\s*>)|$)/gi, ' ')
+    .replace(/<style\b[^>]*>[\s\S]*?(?:<\/style\s*>|(?=<\/head\s*>)|$)/gi, ' ')
+    .replace(/<noscript\b[^>]*>[\s\S]*?(?:<\/noscript\s*>|$)/gi, ' ')
+    .replace(/<svg\b[^>]*>[\s\S]*?(?:<\/svg\s*>|$)/gi, ' ')
+    .replace(/<template\b[^>]*>[\s\S]*?(?:<\/template\s*>|$)/gi, ' ')
+    .replace(/<!--[\s\S]*?(?:-->|$)/g, ' ');
+}
+
+/** Remove stylesheet/CSS leftovers and markup-ish noise from extracted text. */
+function sanitizeVisibleText(input: string): string {
+  let text = String(input ?? '');
+  text = text.replace(/[^{}]{0,200}\{[^{}]{0,4000}\}/g, ' ');
+  text = text.replace(/\b(?:display|position|top|right|bottom|left|margin(?:-[a-z]+)?|padding(?:-[a-z]+)?|font(?:-[a-z]+)?|line-height|letter-spacing|text-align|text-decoration|background(?:-[a-z]+)?|color|border(?:-[a-z]+)?|border-radius|transform|transition|animation|box-shadow|opacity|overflow|z-index|width|height|min-width|min-height|max-width|max-height|flex(?:-[a-z]+)?|grid(?:-[a-z]+)?|gap|align-items|justify-content|place-[a-z]+|cursor|content|visibility|white-space)\s*:[^;{}]{1,300};?/gi, ' ');
+  text = text.replace(/@(?:media|font-face|keyframes|supports)[^{;]*[{;]?/gi, ' ');
+  text = text.replace(/\.(?:[a-zA-Z_-]{2,})[-_a-zA-Z0-9]*\s*\{[^{}]*\}/g, ' ');
+  text = text.replace(/--[a-zA-Z0-9-]+\s*:[^;{}]+;?/g, ' ');
+  return text.replace(/\s+/g, ' ').trim();
+}
+
+function isUsefulVisibleText(text: string, minLetters = 20): boolean {
+  const clean = String(text ?? '').trim();
+  if (clean.length < Math.min(minLetters, 4)) return false;
+  if (/[{}]/.test(clean)) return false;
+  if (/(?:webkit-|font-variation-settings|display\s*:|var\(--)/i.test(clean)) return false;
+  const letters = (clean.match(/[A-Za-z]/g) ?? []).length;
+  return letters >= minLetters && letters / clean.length >= 0.4;
+}
+
 /** Pure-ish HTML extraction for public pages. */
 export function extractSiteResearch(html: string, pageUrl: string): SiteExtract {
   const raw = String(html ?? '');
   const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(raw);
-  const title = cleanText(titleMatch?.[1] ?? '');
-  const description = metaContent(raw, 'description') || metaContent(raw, 'og:description') || '';
+  const title = sanitizeVisibleText(cleanText(titleMatch?.[1] ?? ''));
+  const description = sanitizeVisibleText(metaContent(raw, 'description') || metaContent(raw, 'og:description') || '');
   const headings: string[] = [];
   for (const m of raw.matchAll(/<h[1-3][^>]*>([\s\S]*?)<\/h[1-3]>/gi)) {
-    const h = cleanText(m[1].replace(/<[^>]+>/g, ' '));
-    if (h && h.length <= 180 && !headings.includes(h)) headings.push(h);
+    const h = sanitizeVisibleText(cleanText(stripNonContentBlocks(m[1]).replace(/<[^>]+>/g, ' ')));
+    if (h && h.length <= 180 && isUsefulVisibleText(h, 4) && !headings.includes(h)) headings.push(h);
     if (headings.length >= 10) break;
   }
-  const withoutChrome = raw
-    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-    .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
-    .replace(/<svg[\s\S]*?<\/svg>/gi, ' ')
-    .replace(/<!--[\s\S]*?-->/g, ' ');
-  const visible = cleanText(withoutChrome.replace(/<[^>]+>/g, ' '));
+  const withoutChrome = stripNonContentBlocks(raw);
+  const bodyStart = withoutChrome.search(/<body\b[^>]*>/i);
+  const body = bodyStart >= 0 ? withoutChrome.slice(bodyStart) : withoutChrome;
+  // Prefer readable paragraph / list / heading blocks over raw navigation and
+  // fallback to stripped visible text for pages without semantic blocks.
+  const blocks: string[] = [];
+  for (const m of body.matchAll(/<(h[1-4]|p|li|blockquote|figcaption)\b[^>]*>([\s\S]*?)<\/\1>/gi)) {
+    const text = sanitizeVisibleText(cleanText(stripNonContentBlocks(m[2]).replace(/<[^>]+>/g, ' ')));
+    const minLetters = /^h[1-4]$/i.test(m[1]) ? 4 : 20;
+    if (isUsefulVisibleText(text, minLetters) && !blocks.includes(text)) blocks.push(text.slice(0, 700));
+    if (blocks.join(' ').length >= 6000) break;
+  }
+  const fallback = sanitizeVisibleText(cleanText(body.replace(/<[^>]+>/g, ' ')));
+  const visible = (blocks.length >= 2 ? blocks.join(' ') : (isUsefulVisibleText(fallback) ? fallback : blocks.join(' '))).slice(0, 6000);
   const emails: string[] = [];
   for (const m of raw.matchAll(/(?:mailto:)?([a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,})/gi)) {
     const email = m[1].toLowerCase();
@@ -306,7 +348,7 @@ export function extractSiteResearch(html: string, pageUrl: string): SiteExtract 
     title,
     description,
     headings,
-    text: visible.slice(0, 6000),
+    text: visible,
     emails,
     links,
   };
@@ -367,14 +409,35 @@ export async function crawlWebsite(
 ): Promise<{ research: OutreachResearch; extract: SiteExtract }> {
   const start = websiteUrlFromInput(rawUrl);
   if (!start) throw new Error('Invalid website URL');
+  const requestedDomain = normalizeDomainValue(start);
   const first = await fetchPublicPage(start, opts);
   let extract = extractSiteResearch(first.html, first.url);
+  const signInLike = /(?:accounts\.google\.com|\/(?:signin|servicelogin|login|auth)(?:[/?#]|$))/i.test(first.url)
+    || (/^(sign in|log in|signin)/i.test(extract.title) && extract.text.length < 320);
   const pages: Array<{ url: string; title?: string; description?: string; headings?: string[] }> = [{
-    url: first.url,
+    url: start,
     ...(extract.title ? { title: extract.title } : {}),
     ...(extract.description ? { description: extract.description } : {}),
     ...(extract.headings.length ? { headings: extract.headings.slice(0, 5) } : {}),
   }];
+  if (signInLike) {
+    const title = /sign in|log in/i.test(extract.title) ? '' : extract.title;
+    const description = /sign in|log in/i.test(extract.description) ? '' : extract.description;
+    const headings = extract.headings.filter((h) => !/sign in|log in/i.test(h));
+    const research: OutreachResearch = {
+      url: start,
+      domain: requestedDomain,
+      ...(title ? { title } : {}),
+      ...(description ? { description } : {}),
+      headings,
+      textExcerpt: '',
+      emails: [],
+      pages: [{ url: start, ...(title ? { title } : {}), ...(description ? { description } : {}) }],
+      fetchedAt: new Date().toISOString(),
+      note: 'The public homepage redirects to a sign-in wall, so there is little public content to research. Add a public website or refine the details manually.',
+    };
+    return { research, extract: { ...extract, title, description, headings, text: '' } };
+  }
   let combinedText = extract.text;
   let combinedHeadings = [...extract.headings];
   const emails = [...extract.emails];
@@ -396,12 +459,12 @@ export async function crawlWebsite(
     } catch { /* secondary page is best-effort */ }
   }
   const research: OutreachResearch = {
-    url: first.url,
-    domain: normalizeDomainValue(first.url),
+    url: start,
+    domain: requestedDomain ?? normalizeDomainValue(first.url),
     title: extract.title || undefined,
     description: extract.description || undefined,
     headings: combinedHeadings.slice(0, 8),
-    textExcerpt: combinedText.replace(/\s+/g, ' ').trim().slice(0, 2400),
+    textExcerpt: sanitizeVisibleText(combinedText.replace(/\s+/g, ' ')).slice(0, 2400),
     emails: emails.slice(0, 8),
     pages,
     fetchedAt: new Date().toISOString(),
@@ -428,6 +491,13 @@ function sanitizeDraft(d: unknown, step: number, fallback?: DraftSpec): DraftSpe
   return { step, kind: step === 1 ? 'email' : `follow_up_${step - 1}`, subject, body };
 }
 
+function renderEmailTemplate(template: string, vars: Record<string, string>): string {
+  return template.replace(/\{\{\s*([a-z0-9_]+)\s*\}\}/gi, (match, key: string) => {
+    const lookup = key.toLowerCase();
+    return Object.prototype.hasOwnProperty.call(vars, lookup) ? vars[lookup] : match;
+  });
+}
+
 export function heuristicQualification(
   lead: LeadResearchInput,
   research: OutreachResearch | null,
@@ -436,44 +506,61 @@ export function heuristicQualification(
   playbook?: GrowthPlaybook | null,
 ): QualificationDraft {
   const reasons: string[] = [];
+  const breakdown: Array<{ label: string; points: number }> = [{ label: 'Base score', points: 42 }];
   let score = 42;
   const company = lead.company_name || lead.domain || 'this prospect';
-  const hasSite = Boolean(research?.title || research?.description || research?.textExcerpt);
+  const researchDescription = sanitizeVisibleText(research?.description ?? '');
+  const researchExcerpt = sanitizeVisibleText(research?.textExcerpt ?? '');
+  const researchHeadings = (research?.headings ?? []).map((h) => sanitizeVisibleText(h)).filter(Boolean);
+  const hasSite = Boolean(research?.title || researchDescription || researchExcerpt);
   if (hasSite) {
     score += 18;
-    const titleBits = [research?.title, research?.description].filter(Boolean).join(', ');
+    breakdown.push({ label: 'Public website reachable', points: 18 });
+    const titleBits = [research?.title, researchDescription].filter(Boolean).join(', ');
     reasons.push(`Public website reachable${titleBits ? `: ${String(titleBits).slice(0, 110)}` : ` (${research?.domain ?? 'site'})`}`);
+  } else if (research?.note) {
+    reasons.push('Public website only showed a sign-in wall; qualification uses imported details and fit context');
   } else {
     reasons.push('No public website content was found, so qualification uses the imported company and contact details');
   }
-  const wordCount = (research?.textExcerpt ?? '').split(/\s+/).filter(Boolean).length;
+  const wordCount = researchExcerpt.split(/\s+/).filter(Boolean).length;
   if (wordCount >= 40) {
     score += 8;
-    const heading = research?.headings?.[0];
+    breakdown.push({ label: 'Enough public site detail for personalisation', points: 8 });
+    const heading = researchHeadings[0];
     reasons.push(heading ? `Site highlights “${heading.slice(0, 80)}”` : 'Website has enough public detail for personalization');
   }
   const email = lead.contact_email || research?.emails?.[0] || '';
   if (email) {
     score += 12;
+    breakdown.push({ label: 'Contact email available', points: 12 });
     reasons.push(`Contact email available (${email})`);
   } else {
     reasons.push('No public email found yet; add a contact email before sending');
   }
-  if (lead.contact_name) score += 5;
+  if (lead.contact_name) {
+    score += 5;
+    breakdown.push({ label: 'Named contact person', points: 5 });
+  }
   if (lead.location || lead.industry) {
     score += 5;
+    breakdown.push({ label: 'Industry or location context', points: 5 });
     reasons.push(`Context available: ${[lead.industry, lead.location].filter(Boolean).join(' · ')}`);
   }
-  const text = `${research?.title ?? ''} ${research?.description ?? ''} ${research?.textExcerpt ?? ''}`.toLowerCase();
+  const text = `${research?.title ?? ''} ${researchDescription} ${researchExcerpt}`.toLowerCase();
   const intentWords = ['book', 'appointment', 'consult', 'service', 'clinic', 'agency', 'studio', 'store', 'quote', 'contact', 'solution', 'customer', 'team'];
   const hit = intentWords.find((w) => text.includes(w));
   if (hit) {
     score += 6;
+    breakdown.push({ label: `Site language matches outreach context (“${hit}”)`, points: 6 });
     reasons.push(`Site language matches outreach context (“${hit}”)`);
   }
+  const rawScore = score;
   score = Math.max(10, Math.min(96, score));
+  const capAdjustment = score - rawScore;
+  if (capAdjustment !== 0) breakdown.push({ label: capAdjustment < 0 ? 'Score capped at 96' : 'Minimum score floor', points: capAdjustment });
 
-  const summary = research?.description
+  const summary = researchDescription
     || research?.title
     || `Imported prospect${lead.industry ? ` in ${lead.industry}` : ''}${lead.location ? ` · ${lead.location}` : ''}.`;
   const industry = lead.industry || null;
@@ -483,13 +570,15 @@ export function heuristicQualification(
   const senderBusiness = typeof bv.businessName === 'string' && bv.businessName.trim() ? bv.businessName.trim() : '';
   const mission = typeof bv.mission === 'string' && bv.mission.trim() ? bv.mission.trim() : '';
   const sender = senderName?.trim() || senderBusiness || 'The team';
-  const evidence = (research?.description || research?.title || '').trim().slice(0, 180);
-  const heading = (research?.headings ?? []).find((h) => h && h.trim())?.trim().slice(0, 120) || '';
+  const evidence = (researchDescription || researchExcerpt || research?.title || '').trim().slice(0, 180);
+  const heading = researchHeadings.find((h) => h && h.trim())?.slice(0, 120) || '';
   const specificFinding = [heading ? `the “${heading}” section` : '', evidence ? `the line “${evidence}”` : '']
     .filter(Boolean).join(' and ');
   const evidenceLine = specificFinding
     ? `I looked at ${company} and noticed ${specificFinding}.`
-    : `I looked at ${company} and had a quick look at what you offer.`;
+    : research?.note
+      ? `I tried to check ${company}'s public website, but it only shows a sign-in page, so I could not see your services there.`
+      : `I looked at ${company} and had a quick look at what you offer.`;
   const playbookOffer = playbook?.offer?.trim() ?? '';
   const proofPoint = splitPlaybookList(playbook?.proofPoints, 2)[0] ?? '';
   const valueLine = playbookOffer
@@ -504,36 +593,75 @@ export function heuristicQualification(
       : /service|solution|product|treatment/i.test(text)
         ? 'questions about your services'
         : 'new enquiries';
-  const problemLine = `From that, the likely gap is between someone showing interest and your team following up fast enough to win the ${focusArea}.`;
+  const problemLine = specificFinding
+    ? `From that, the likely gap is between someone showing interest and your team following up fast enough to win the ${focusArea}.`
+    : `The usual gap for teams like ${company} is between someone showing interest and your team following up fast enough to win the ${focusArea}.`;
   const ctaLine = playbook?.cta?.trim()
     || `Would it be worth a quick 15-minute call to see if this could help ${company}?`;
   const agendaLine = `On a short call I can walk through how it would work for ${company}, share a couple of ideas you can use right away, and answer your questions on setup, timing and cost.`;
   const subjectFinding = (heading || evidence || '').replace(/[“”"']/g, '').replace(/\s+/g, ' ').replace(/[.,;:!?]+$/, '').trim().slice(0, 54);
   const firstSubject = subjectFinding
     ? `A note on ${company}: ${subjectFinding}`
-    : `Quick idea for ${company}`;
+    : research?.note
+      ? `Quick note for ${company}`
+      : `Idea for ${company}`;
+  const defaultFirstBody = `Hi ${firstName},\n\n${evidenceLine}\n\n${valueLine} ${problemLine}\n\n${ctaLine} ${agendaLine}\n\nBest,\n${sender}`;
+
+  const templateVars: Record<string, string> = {
+    first_name: firstName,
+    name: firstName,
+    company,
+    finding: specificFinding || research?.title || company,
+    evidence: evidence || company,
+    problem: problemLine,
+    offer: playbookOffer || valueLine,
+    value: valueLine,
+    proof: proofPoint,
+    cta: ctaLine,
+    agenda: agendaLine,
+    sender,
+    booking_link: '{{booking_link}}',
+  };
+  const customSubject = playbook?.firstEmailSubject?.trim()
+    ? humanizeAiCopy(renderEmailTemplate(playbook.firstEmailSubject.trim(), templateVars)).slice(0, 250)
+    : '';
+  const customBody = playbook?.firstEmailBody?.trim()
+    ? humanizeAiCopy(renderEmailTemplate(playbook.firstEmailBody.trim(), templateVars)).slice(0, 12000)
+    : '';
+  const firstSubjectFinal = customSubject || firstSubject;
+  const firstBodyFinal = customBody || defaultFirstBody;
 
   const drafts: DraftSpec[] = [
     {
       step: 1,
       kind: 'email',
-      subject: firstSubject.slice(0, 250),
-      body: `Hi ${firstName},\n\n${evidenceLine}\n\n${valueLine} ${problemLine}\n\n${ctaLine} ${agendaLine}\n\nBest,\n${sender}`,
+      subject: firstSubjectFinal.slice(0, 250),
+      body: firstBodyFinal,
     },
     {
       step: 2,
       kind: 'follow_up_1',
-      subject: `Re: Quick idea for ${company}`.slice(0, 250),
+      subject: `Re: ${firstSubjectFinal}`.slice(0, 250),
       body: `Hi ${firstName},\n\nJust following up on my note about ${company}. If improving follow-up or customer response time is on your radar, I’d be happy to share a couple of practical ideas.\n\nWorth a short chat?\n\nBest,\n${sender}`,
     },
     {
       step: 3,
       kind: 'follow_up_2',
-      subject: `Re: Quick idea for ${company}`.slice(0, 250),
+      subject: `Re: ${firstSubjectFinal}`.slice(0, 250),
       body: `Hi ${firstName},\n\nOne last note on this. If now isn’t the right time, no problem at all. If it’s useful later, just reply and I’ll send over a quick overview.\n\nIf this isn’t relevant, reply “not interested” and I won’t follow up again.\n\nBest,\n${sender}`,
     },
   ];
-  return { score, summary: summary.slice(0, 500), reasons, industry, location, contactEmail: email || null, drafts, source: 'heuristic' };
+  return {
+    score,
+    summary: summary.slice(0, 500),
+    reasons,
+    industry,
+    location,
+    contactEmail: email || null,
+    drafts,
+    source: 'heuristic',
+    scoreBreakdown: breakdown,
+  };
 }
 
 function parseAiOutreach(raw: string): Partial<QualificationDraft> | null {
@@ -851,7 +979,8 @@ export async function processOutreachLead(
   }
 
   const finalEmail = (lead.contact_email || qualification.contactEmail || research?.emails?.[0] || '').trim().toLowerCase() || null;
-  const status = qualification.score >= 35 ? 'qualified' : 'rejected';
+  const threshold = Math.max(0, Math.min(100, Number(ctx.playbook?.qualifyThreshold ?? 35) || 35));
+  const status = qualification.score >= threshold ? 'qualified' : 'rejected';
   const industry = lead.industry || qualification.industry || null;
   const location = lead.location || qualification.location || null;
   const updated = await pg.query<OutreachLeadRow>(
@@ -872,7 +1001,13 @@ export async function processOutreachLead(
     [
       lead.id, finalEmail, industry, location, status, Math.round(qualification.score),
       JSON.stringify(qualification.reasons.slice(0, 5) ?? []),
-      JSON.stringify({ ...(research ?? {}), ...(qualification.summary ? { summary: qualification.summary } : {}), qualificationSource: qualification.source }),
+      JSON.stringify({
+        ...(research ?? {}),
+        ...(qualification.summary ? { summary: qualification.summary } : {}),
+        qualificationSource: qualification.source,
+        qualifyThreshold: threshold,
+        ...(qualification.scoreBreakdown ? { scoreBreakdown: qualification.scoreBreakdown } : {}),
+      }),
       researchError,
       ctx.accountId, ctx.workspaceId,
       ctx.userId,

@@ -20,6 +20,7 @@ describe('growth playbook', () => {
     expect(p.aiMode).toBe('templates');
     expect(p.dailySendLimit).toBe(200);
     expect(normalizeGrowthPlaybook({ dailySendLimit: 0 }).dailySendLimit).toBe(1);
+    expect(normalizeGrowthPlaybook({ qualifyThreshold: 999 }).qualifyThreshold).toBe(100);
     expect(normalizeGrowthPlaybook(null)).toEqual(DEFAULT_GROWTH_PLAYBOOK);
   });
 
@@ -28,7 +29,8 @@ describe('growth playbook', () => {
     const prompt = buildGrowthPlaybookPrompt({
       idealCustomer: 'Dental groups', offer: 'Front-desk automation', proofPoints: 'Reply in seconds\nFewer missed calls',
       tone: 'Direct', cta: 'Book a 15-minute call', bannedClaims: 'guaranteed results', language: 'English',
-      aiMode: 'ai', dailySendLimit: 30,
+      aiMode: 'ai', dailySendLimit: 30, qualifyThreshold: 65,
+      firstEmailSubject: '{{company}}: note on {{finding}}', firstEmailBody: 'Hi {{first_name}}, saw {{finding}}.',
     });
     expect(prompt).toContain('Dental groups');
     expect(prompt).toContain('Front-desk automation');
@@ -36,6 +38,9 @@ describe('growth playbook', () => {
     expect(prompt).toContain('never use');
     expect(prompt).toContain('English');
     expect(prompt).toContain('Never use em dashes');
+    expect(prompt).toContain('fit score of 65');
+    expect(prompt).toContain('{{company}}: note on {{finding}}');
+    expect(prompt).toContain('Hi {{first_name}}, saw {{finding}}.');
     expect(prompt).toContain('AI clichés');
     expect(humanizeAiCopy('Short note — clear next step.')).toBe('Short note, clear next step.');
     expect(humanizeAiCopy('Here is the idea — It saves time.')).toBe('Here is the idea. It saves time.');

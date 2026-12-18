@@ -191,3 +191,8 @@ Status tags: **[Shipped]** live in prod · **[Phase 3]** to build for bundle lau
 * OQ-1 TikTok native send: **include in Phase 3** (was deferred; now F-13 Phase 3).
 * OQ-2 Alert channel: **Telegram** (CON-495).
 * OQ-3 Inbox button placement in Mixpost nav: **left sidebar** (B-1.3, F-20).
+
+## Inbox unread counts and calendar availability (2026-12-18)
+
+- **Unread** counts are per inbound customer message that has not been read (`messages.read_at IS NULL` and newer than the conversation's `last_read_at`). Opening a conversation calls `POST /api/conversations/:id/read`, marks its inbound messages read and clears the row badge. The Inbox sidebar badge now shows the account-wide total unread inbound message count from `GET /api/conversations/unread-count`, updated live when conversations are read or new inbound messages arrive. Outbound messages and private notes never count as unread.
+- **Book meeting / reschedule** uses `GET /api/outreach/booking-availability` to show the agent's open slots, scheduled meetings and blocks. Manual booking and rescheduling enforce the same block/overlap/working-hours checks; a conflict returns the existing meeting so the UI offers to reschedule it instead of creating a duplicate.

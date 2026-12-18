@@ -294,6 +294,13 @@ describe('ConvoCX app shell (CON-853)', () => {
     expect(screen.getByTestId('inbox-queue')).toBeTruthy();
   });
 
+  it('shows the unread inbound total in the Inbox nav badge and updates on read events', async () => {
+    render(<AuthenticatedHarness />);
+    await waitFor(() => expect(screen.getByTestId('shell-nav-inbox').textContent).toContain('1'), { timeout: 3000 });
+    act(() => { window.dispatchEvent(new CustomEvent('convox:unread-count', { detail: { count: 0 } })); });
+    await waitFor(() => expect(screen.getByTestId('shell-nav-inbox').textContent?.trim()).not.toMatch(/1$/), { timeout: 3000 });
+  });
+
   it('exposes multi-select status and channel filter dropdowns', async () => {
     render(<AuthenticatedHarness />);
     await waitFor(() => expect(screen.getByTestId('inbox-status-filter')).toBeTruthy(), { timeout: 3000 });

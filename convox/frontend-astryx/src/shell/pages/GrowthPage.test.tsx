@@ -272,8 +272,15 @@ describe('GrowthPage', () => {
     expect((screen.getByTestId('growth-playbook-offer') as HTMLTextAreaElement).value).toBe('Front-desk automation');
     fireEvent.change(screen.getByTestId('growth-playbook-offer'), { target: { value: 'AI front desk for clinics' } });
     fireEvent.change(screen.getByTestId('growth-playbook-cap'), { target: { value: '45' } });
+    fireEvent.change(screen.getByTestId('growth-playbook-threshold'), { target: { value: '60' } });
+    fireEvent.change(screen.getByTestId('growth-playbook-first-subject'), { target: { value: '{{company}}: note on {{finding}}' } });
+    fireEvent.change(screen.getByTestId('growth-playbook-first-body'), { target: { value: 'Hi {{first_name}}, I noticed {{finding}}. {{cta}}' } });
     fireEvent.click(screen.getByTestId('growth-playbook-save'));
-    await waitFor(() => expect(mockSavePlaybook).toHaveBeenCalledWith(expect.objectContaining({ offer: 'AI front desk for clinics', dailySendLimit: 45 })));
+    await waitFor(() => expect(mockSavePlaybook).toHaveBeenCalledWith(expect.objectContaining({
+      offer: 'AI front desk for clinics', dailySendLimit: 45, qualifyThreshold: 60,
+      firstEmailSubject: '{{company}}: note on {{finding}}',
+      firstEmailBody: 'Hi {{first_name}}, I noticed {{finding}}. {{cta}}',
+    })));
     expect(screen.getByTestId('growth-suppression-list').textContent).toContain('blocked@example.com');
     fireEvent.change(screen.getByTestId('growth-suppression-email'), { target: { value: 'new@example.com' } });
     fireEvent.click(screen.getByTestId('growth-suppression-add'));
@@ -478,6 +485,35 @@ describe('GrowthPage', () => {
     expect(screen.getByTestId('growth-insight-learning').textContent).toContain('Harbor Physio');
     expect(screen.getByTestId('growth-insight-safety').textContent).toContain('30');
     expect(screen.getByTestId('growth-insight-step-1').textContent).toContain('Email 1');
+  });
+
+  it('shows the fit-score breakdown and hides CSS leftovers from old research excerpts', async () => {
+    mockGetLead.mockResolvedValueOnce({
+      lead: {
+        ...lead,
+        research: {
+          url: 'https://harborphysio.com', title: 'Harbor Physio', description: 'Evening clinic in Westfield',
+          headings: ['Book an appointment'], textExcerpt: '.VfPpkd-dgl2Hf{display:inline}.GY1Nfe{display:inline-flex}',
+          qualifyThreshold: 55,
+          scoreBreakdown: [
+            { label: 'Base score', points: 42 }, { label: 'Public website reachable', points: 18 },
+            { label: 'Contact email available', points: 12 },
+          ],
+        },
+      },
+      drafts,
+      activities: [],
+    });
+    render(<Harness><GrowthPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('growth-home-review-open-lead-1')).toBeTruthy(), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('growth-home-review-open-lead-1'));
+    await waitFor(() => expect(screen.getByTestId('growth-score-breakdown')).toBeTruthy(), { timeout: 3000 });
+    const box = screen.getByTestId('growth-score-breakdown');
+    expect(box.textContent).toContain('Base score');
+    expect(box.textContent).toContain('+42');
+    expect(box.textContent).toContain('Leads at 55 or above qualify');
+    expect(screen.getByTestId('growth-research-facts').textContent).not.toContain('VfPpkd');
+    expect(screen.getByTestId('growth-research-facts').textContent).not.toContain('display:inline');
   });
 
   it('shows website research facts and warns before regenerating legacy generic Email 1 drafts', async () => {

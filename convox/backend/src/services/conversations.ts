@@ -293,7 +293,8 @@ async function attachUnreadCounts(pg: Db, conversations: Conversation[]): Promis
   const result = await pg.query<{ conversation_id: string; count: string; last_read_at: string | null }>(
     `SELECT c.id AS conversation_id,
             COUNT(m.id) FILTER (WHERE m.direction = 'inbound'
-              AND (m.read_at IS NULL OR m.read_at > c.last_read_at))::int AS count,
+              AND m.read_at IS NULL
+              AND (c.last_read_at IS NULL OR m.created_at > c.last_read_at))::int AS count,
             c.last_read_at
      FROM conversations c
      LEFT JOIN messages m ON m.conversation_id = c.id
@@ -305,6 +306,29 @@ async function attachUnreadCounts(pg: Db, conversations: Conversation[]): Promis
   for (const c of conversations) {
     c.unread_count = byConvo.get(c.id) ?? 0;
   }
+}
+
+/** Total unread inbound customer messages for the Inbox sidebar badge.
+ *  Uses the same definition as each conversation row's unread_count. */
+export async function countUnreadInbound(
+  pg: Db,
+  accountId: string,
+  workspaceId: string | null,
+): Promise<number> {
+  const result = await pg.query<{ unread: string }>(
+    `SELECT COUNT(m.id)::int AS unread
+     FROM messages m
+     JOIN conversations c ON c.id = m.conversation_id
+     WHERE c.account_id = $1 AND c.workspace_id IS NOT DISTINCT FROM $2::uuid
+       AND c.is_archived = false
+       AND m.direction = 'inbound'
+       AND m.read_at IS NULL
+       AND (c.last_read_at IS NULL OR m.created_at > c.last_read_at)
+       AND (COALESCE(c.metadata->>'outreach', 'false') <> 'true'
+            OR EXISTS (SELECT 1 FROM messages im WHERE im.conversation_id = c.id AND im.direction = 'inbound'))`,
+    [accountId, workspaceId],
+  );
+  return parseInt(result.rows[0]?.unread ?? '0', 10) || 0;
 }
 
 /**

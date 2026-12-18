@@ -71,6 +71,8 @@ export function useInbox(token: string | null) {
   conversationsRef.current = conversations;
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
+  const selectedIdRef = useRef(selectedId);
+  selectedIdRef.current = selectedId;
 
   const fetchConversations = useCallback(async (overrides?: Partial<InboxFilters>) => {
     const f = { ...filtersRef.current, ...(overrides ?? {}) };
@@ -223,6 +225,7 @@ export function useInbox(token: string | null) {
       setMessages(res.data);
       api.markRead(conversationId).then((updated) => {
         setConversations((prev) => prev.map((c) => (c.id === conversationId ? { ...c, unread_count: 0, last_read_at: updated.last_read_at ?? c.last_read_at } : c)));
+        setMessages((prev) => prev.map((m) => (m.direction === 'inbound' && !m.read_at ? { ...m, read_at: updated.last_read_at ?? new Date().toISOString() } : m)));
       }).catch(() => {});
     } catch (err: any) {
       setError(err?.message ?? 'Failed to load messages');
@@ -397,7 +400,8 @@ export function useInbox(token: string | null) {
         const prefs = readNotificationPrefs();
         if (prefs.newConversation !== false) playNotificationTone(prefs.newMessageTone ?? 'chime');
       }
-      if (msg.conversation_id === selectedId) {
+      const isOpenThread = msg.conversation_id === selectedIdRef.current;
+      if (isOpenThread) {
         setMessages((prev) => {
           if (prev.some((m) => m.id === msg.id)) return prev;
           if (msg.direction === 'outbound') {
@@ -407,6 +411,9 @@ export function useInbox(token: string | null) {
           }
           return [...prev, msg];
         });
+        if (msg.direction === 'inbound') {
+          void api.markRead(msg.conversation_id).catch(() => {});
+        }
       } else {
         setNotifications((prev) => (prev.some((n) => n.id === msg.id) ? prev : [...prev, msg]));
       }
@@ -424,7 +431,7 @@ export function useInbox(token: string | null) {
               last_message_preview: preview || c.last_message_preview,
               last_message_at: msg.created_at ?? c.last_message_at,
               last_message_direction: msg.direction ?? c.last_message_direction,
-              unread_count: msg.direction === 'inbound' ? (c.unread_count ?? 0) + 1 : c.unread_count,
+              unread_count: msg.direction === 'inbound' && !isOpenThread ? (c.unread_count ?? 0) + 1 : c.unread_count,
             }
           : c)));
       });
@@ -485,6 +492,11 @@ export function useInbox(token: string | null) {
   );
   const totalUnreadRef = useRef(0);
   totalUnreadRef.current = totalUnread;
+  useEffect(() => {
+    try {
+      window.dispatchEvent(new CustomEvent('convox:unread-count', { detail: { count: totalUnread } }));
+    } catch { /* non-DOM test */ }
+  }, [totalUnread]);
   const reminderAtRef = useRef(0);
   useEffect(() => {
     if (totalUnread > 0) {

@@ -3,6 +3,7 @@ import {
   MeetingError,
   bookMeetingFromToken,
   createManualMeeting,
+  getAgentBookingAvailability,
   getPublicBookingAvailability,
   getPublicMeetingForManage,
   rescheduleMeetingFromToken,
@@ -414,5 +415,68 @@ describe('manual meeting availability checks', () => {
     await expect(updateMeeting(pg as never, {
       accountId, workspaceId, userId, id: 'meet-1', input: { scheduledAt: when.toISOString() },
     })).rejects.toMatchObject({ status: 409, code: 'MEETING_TIME_CONFLICT' });
+  });
+});
+
+describe('agent booking calendar for the in-app meeting dialog', () => {
+  it('returns open slots, existing meetings and blocks scoped to the agent', async () => {
+    const whenDate = new Date(Date.now() + 2 * 86_400_000);
+    whenDate.setUTCHours(10, 0, 0, 0);
+    while (whenDate.getUTCDay() === 0 || whenDate.getUTCDay() === 6) whenDate.setUTCDate(whenDate.getUTCDate() + 1);
+    const busyStart = whenDate.toISOString();
+    const calls: Array<{ sql: string; params: unknown[] }> = [];
+    const pg = {
+      query: vi.fn(async (sql: string, params: unknown[] = []) => {
+        calls.push({ sql, params });
+        if (sql.includes('FROM outreach_booking_links WHERE user_id')) {
+          return { rows: [{ id: 'bl-1', account_id: 'acct-1', workspace_id: 'ws-1', user_id: 'agent-1', token: 'tok-1234567890', timezone: 'UTC', avail_days: [1, 2, 3, 4, 5], window_start: '09:00', window_end: '17:00', slot_minutes: 30, active: true }] };
+        }
+        if (sql.includes('SELECT u.display_name AS user_name')) return { rows: [{ user_name: 'Ada Agent', account_name: 'Acme', workspace_name: 'Support' }] };
+        if (sql.includes('FROM outreach_meetings') && sql.includes('lead_id, contact_id, conversation_id')) {
+          return { rows: [{ id: 'meet-1', title: 'Existing call', scheduled_at: busyStart, duration_minutes: 30, timezone: 'UTC', status: 'scheduled', lead_id: 'lead-1', contact_id: 'ct-1', conversation_id: 'conv-1' }] };
+        }
+        if (sql.includes('FROM outreach_calendar_blocks')) {
+          return { rows: [{ id: 'blk-1', account_id: 'acct-1', workspace_id: 'ws-1', user_id: 'agent-1', title: 'Training', kind: 'training', start_at: new Date(whenDate.getTime() + 2 * 3_600_000).toISOString(), end_at: new Date(whenDate.getTime() + 3 * 3_600_000).toISOString(), timezone: 'UTC', auto_reply_enabled: false }] };
+        }
+        return { rows: [] };
+      }),
+    };
+    const res = await getAgentBookingAvailability(pg as never, { accountId: 'acct-1', workspaceId: 'ws-1', userId: 'agent-1' });
+    expect(res.agentName).toBe('Ada Agent');
+    expect(res.timezone).toBe('UTC');
+    expect(res.slotMinutes).toBe(30);
+    expect(res.meetings).toHaveLength(1);
+    expect(res.meetings[0].title).toBe('Existing call');
+    expect(res.blocks[0].title).toBe('Training');
+    expect(res.days.length).toBeGreaterThan(0);
+    const allSlots = res.days.flatMap((d) => d.slots.map((s) => s.start));
+    expect(allSlots).not.toContain(busyStart);
+    const meetingQuery = calls.find((c) => c.sql.includes('lead_id, contact_id, conversation_id'));
+    expect(meetingQuery?.sql).toContain('assigned_to = $1');
+    expect(meetingQuery?.params).toEqual(['agent-1', 'acct-1', 'ws-1']);
+  });
+
+  it('returns existingMeeting details with a manual booking conflict', async () => {
+    const agentId = '11111111-1111-4111-8111-111111111111';
+    const when = new Date(Date.now() + 3 * 86_400_000);
+    when.setUTCHours(10, 0, 0, 0);
+    while (when.getUTCDay() === 0 || when.getUTCDay() === 6) when.setUTCDate(when.getUTCDate() + 1);
+    const pg = {
+      query: vi.fn(async (sql: string) => {
+        if (sql.includes('FROM users u JOIN accounts a') || sql.includes('FROM workspace_members')) return { rows: [{ id: agentId }] };
+        if (sql.includes('FROM outreach_meetings') && sql.includes('assigned_to = $3::uuid')) {
+          return { rows: [{ id: 'meet-existing', title: 'Existing call', scheduled_at: when.toISOString(), duration_minutes: 30, timezone: 'UTC' }] };
+        }
+        return { rows: [] };
+      }),
+    };
+    await expect(createManualMeeting(pg as never, {
+      accountId: 'acct-1', workspaceId: 'ws-1', userId: agentId,
+      input: { scheduledAt: when.toISOString(), durationMinutes: 30, title: 'Duplicate' },
+    })).rejects.toMatchObject({
+      status: 409,
+      code: 'MEETING_TIME_CONFLICT',
+      details: { existingMeeting: { id: 'meet-existing', title: 'Existing call', duration_minutes: 30 } },
+    });
   });
 });

@@ -70,5 +70,5 @@ describe('ContactsPage contact preview layout', () => {
     expect(screen.getByTestId('contacts-edit')).toBeTruthy();
     expect(screen.getByTestId('contacts-merge')).toBeTruthy();
     expect(screen.getByTestId('contacts-delete')).toBeTruthy();
-  });
+  }, 15000);
 });

@@ -310,6 +310,33 @@ describe('outreach routes', () => {
     expect(bad.status).toBe(422);
   });
 
+  it('GET /booking-availability returns the agent calendar and blocks other agents for plain users', async () => {
+    const when = new Date(Date.now() + 2 * 86_400_000);
+    when.setUTCHours(10, 0, 0, 0);
+    while (when.getUTCDay() === 0 || when.getUTCDay() === 6) when.setUTCDate(when.getUTCDate() + 1);
+    const queryMock = vi.fn(async (sql: string, params: unknown[] = []) => {
+      if (sql.includes('FROM outreach_booking_links WHERE user_id')) {
+        return { rows: [{ id: 'bl-1', account_id: 'acct-1', workspace_id: 'ws-1', user_id: '11111111-1111-4111-8111-111111111111', token: 'booktok_abcdefghijklmnop', timezone: 'UTC', avail_days: [1, 2, 3, 4, 5], window_start: '09:00', window_end: '17:00', slot_minutes: 30, active: true }] };
+      }
+      if (sql.includes('SELECT u.display_name AS user_name')) return { rows: [{ user_name: 'Ada Agent', account_name: 'Acme', workspace_name: 'Support' }] };
+      if (sql.includes('FROM outreach_meetings') && sql.includes('lead_id, contact_id, conversation_id')) return { rows: [] };
+      if (sql.includes('FROM outreach_calendar_blocks')) return { rows: [] };
+      if (sql.includes('FROM users u JOIN accounts a')) return { rows: [{ id: params[2] }] };
+      return { rows: [] };
+    });
+    const app = await richApp(queryMock);
+    const res = await request(app).get('/api/outreach/booking-availability');
+    expect(res.status).toBe(200);
+    expect(res.body.availability.agentName).toBe('Ada Agent');
+    expect(res.body.availability.meetings).toEqual([]);
+    expect(Array.isArray(res.body.availability.days)).toBe(true);
+    const other = await request(app)
+      .get('/api/outreach/booking-availability?userId=22222222-2222-4222-8222-222222222222')
+      .set('x-test-role', 'agent').set('x-test-permissions', '');
+    expect(other.status).toBe(403);
+    expect(other.body.code).toBe('CALENDAR_BLOCK_FORBIDDEN');
+  });
+
   it('lists, creates and reassigns meetings', async () => {
     const meeting = {
       id: 'meet-1', account_id: 'acct-1', workspace_id: 'ws-1', assigned_to: 'user-1', title: 'Meeting with Ada',

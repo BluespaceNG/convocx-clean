@@ -20,6 +20,9 @@ export interface GrowthPlaybook {
   language: string;
   aiMode: 'ai' | 'templates';
   dailySendLimit: number;
+  qualifyThreshold: number;
+  firstEmailSubject: string;
+  firstEmailBody: string;
 }
 
 export const GROWTH_PLAYBOOK_SETTING_KEY = 'growth_playbook';
@@ -34,6 +37,9 @@ export const DEFAULT_GROWTH_PLAYBOOK: GrowthPlaybook = {
   language: 'English',
   aiMode: 'ai',
   dailySendLimit: 30,
+  qualifyThreshold: 35,
+  firstEmailSubject: '',
+  firstEmailBody: '',
 };
 
 function cleanText(value: unknown, max: number): string {
@@ -52,6 +58,10 @@ export function normalizeGrowthPlaybook(input: unknown): GrowthPlaybook {
     : DEFAULT_GROWTH_PLAYBOOK.dailySendLimit;
   const aiMode = raw.aiMode === 'templates' ? 'templates' : 'ai';
   const language = cleanText(raw.language, 80) || DEFAULT_GROWTH_PLAYBOOK.language;
+  const requestedThreshold = Number(raw.qualifyThreshold);
+  const qualifyThreshold = Number.isFinite(requestedThreshold)
+    ? Math.max(0, Math.min(100, Math.round(requestedThreshold)))
+    : DEFAULT_GROWTH_PLAYBOOK.qualifyThreshold;
   return {
     idealCustomer: cleanText(raw.idealCustomer, 1000),
     offer: cleanText(raw.offer, 1000),
@@ -62,6 +72,9 @@ export function normalizeGrowthPlaybook(input: unknown): GrowthPlaybook {
     language,
     aiMode,
     dailySendLimit,
+    qualifyThreshold,
+    firstEmailSubject: cleanText(raw.firstEmailSubject, 250),
+    firstEmailBody: cleanText(raw.firstEmailBody, 4000),
   };
 }
 
@@ -128,6 +141,15 @@ export function buildGrowthPlaybookPrompt(playbook: GrowthPlaybook | null | unde
   const banned = splitPlaybookList(playbook?.bannedClaims, 10);
   if (banned.length) lines.push(`Banned claims / phrases (never use): ${banned.join('; ')}`);
   if (playbook?.language) lines.push(`Write the emails in: ${playbook.language}`);
+  if (Number.isFinite(Number(playbook?.qualifyThreshold))) {
+    lines.push(`Lead qualification threshold: a fit score of ${Number(playbook?.qualifyThreshold)} or higher qualifies; below is rejected.`);
+  }
+  if (playbook?.firstEmailSubject?.trim()) {
+    lines.push(`Preferred first-email subject template (keep concrete research; render placeholders): ${playbook.firstEmailSubject.trim()}`);
+  }
+  if (playbook?.firstEmailBody?.trim()) {
+    lines.push(`Preferred first-email body template (follow its structure and placeholders; stay truthful and specific):\n${playbook.firstEmailBody.trim()}`);
+  }
   const playbookBlock = lines.length ? `Workspace Growth playbook (human-authored skills — follow it):\n${lines.join('\n')}` : '';
   return [playbookBlock, GROWTH_WRITING_STYLE].filter(Boolean).join('\n\n');
 }
