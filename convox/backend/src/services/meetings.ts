@@ -542,8 +542,8 @@ export async function updateMeeting(
   const current = existing.rows[0];
   if (!current) throw new MeetingError(404, 'MEETING_NOT_FOUND', 'Meeting not found');
   const sets: string[] = ['updated_at = NOW()'];
-  const values: unknown[] = [current.id, opts.userId];
-  let i = 3;
+  const values: unknown[] = [current.id];
+  let i = 2;
   let rescheduled = false;
   if (opts.input.scheduledAt !== undefined) {
     const when = parseDate(opts.input.scheduledAt);
