@@ -95,14 +95,27 @@ describe('ConversationThread mobile header', () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  it('books a meeting from the conversation toolbar', async () => {
+  it('books a meeting from the conversation toolbar using the open-slot calendar', async () => {
+    const slotDate = new Date(Date.now() + 2 * 86_400_000);
+    slotDate.setUTCHours(10, 0, 0, 0);
+    while (slotDate.getUTCDay() === 0 || slotDate.getUTCDay() === 6) slotDate.setUTCDate(slotDate.getUTCDate() + 1);
+    const slotIso = slotDate.toISOString();
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const method = (init?.method ?? 'GET').toUpperCase();
       const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+      if (url === '/api/outreach/booking-availability' && method === 'GET') {
+        return json({ availability: {
+          userId: 'agent-1', agentName: 'Ada Agent', workspaceName: 'Acme', timezone: 'UTC',
+          slotMinutes: 30, openDays: [1, 2, 3, 4, 5], windowStart: '09:00', windowEnd: '17:00',
+          days: [{ date: slotIso.slice(0, 10), label: 'Mon, Jan 4', slots: [{ start: slotIso, label: '10:00' }] }],
+          meetings: [], blocks: [],
+        } });
+      }
       if (url === '/api/outreach/meetings' && method === 'POST') {
         const body = JSON.parse(String(init?.body ?? '{}'));
         expect(body.conversationId).toBe('conv-fold');
+        expect(body.scheduledAt).toBe(slotIso);
         return json({ meeting: { id: 'meet-new', title: body.title, scheduled_at: body.scheduledAt, status: 'scheduled' } }, 201);
       }
       if (url.startsWith('/api/')) return json({ data: [], total: 0 });
@@ -113,6 +126,8 @@ describe('ConversationThread mobile header', () => {
     await waitFor(() => expect(screen.getByTestId('thread-book-meeting')).toBeTruthy(), { timeout: 3000 });
     fireEvent.click(screen.getByTestId('thread-book-meeting'));
     expect(await screen.findByTestId('book-meeting-dialog')).toBeTruthy();
+    expect(screen.queryByTestId('book-meeting-when')).toBeNull();
+    fireEvent.click(await screen.findByTestId(`book-meeting-slot-${slotIso}`));
     fireEvent.change(screen.getByTestId('book-meeting-title'), { target: { value: 'Follow-up with Jane' } });
     fireEvent.click(screen.getByTestId('book-meeting-submit'));
     await waitFor(() => expect(screen.getByTestId('book-meeting-success').textContent).toContain('Meeting booked'), { timeout: 3000 });

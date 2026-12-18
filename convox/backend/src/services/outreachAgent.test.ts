@@ -26,6 +26,15 @@ describe('outreach website helpers', () => {
     expect(isPrivateIp('93.184.216.34')).toBe(false);
   });
 
+  it('strips unclosed style blocks and CSS leftovers from truncated HTML', () => {
+    const css = '.VfPpkd-dgl2Hf-ppHlrf-sM5MNb{display:inline}.GY1Nfe{display:inline-flex;place-content:center}'.repeat(50);
+    const html = `<html><head><style data-x="1">${css}</head><body><p>Evening physiotherapy appointments in Westfield for local patients.</p></body></html>`;
+    const ex = extractSiteResearch(html, 'https://clinic.example/');
+    expect(ex.text).toContain('Evening physiotherapy appointments');
+    expect(ex.text).not.toContain('VfPpkd');
+    expect(ex.text).not.toContain('display:inline');
+  });
+
   it('extracts title, meta, headings, text and public emails from HTML', () => {
     const html = `<html><head><title>Harbor Physio — Clinic</title>
       <meta name="description" content="Evening physio appointments in Westfield">
@@ -108,11 +117,56 @@ describe('heuristic qualification + drafts', () => {
         idealCustomer: 'Physio clinics', offer: 'We help clinics answer every patient within 30 seconds.',
         proofPoints: 'Clinics reply 3x faster.\nNo new hardware.', tone: 'Warm', cta: 'Reply “demo” and I will send a 2-minute overview.',
         bannedClaims: 'guaranteed results', language: 'English', aiMode: 'ai', dailySendLimit: 30,
+        qualifyThreshold: 35, firstEmailSubject: '', firstEmailBody: '',
       },
     );
     expect(result.drafts[0].body).toContain('answer every patient within 30 seconds');
     expect(result.drafts[0].body).toContain('Clinics reply 3x faster.');
     expect(result.drafts[0].body).toContain('Reply “demo”');
+    expect(result.scoreBreakdown?.[0]).toEqual({ label: 'Base score', points: 42 });
+    expect(result.scoreBreakdown?.reduce((sum, item) => sum + item.points, 42 - 42)).toBe(result.score);
+  });
+
+  it('renders the configured first email subject and body template with research placeholders', () => {
+    const result = heuristicQualification(
+      { company_name: 'Harbor Physio', contact_name: 'Maya Chen', contact_email: 'maya@harborphysio.com' },
+      { url: 'https://harborphysio.com', title: 'Harbor Physio', description: 'Evening physiotherapy and booking', headings: ['Book an appointment'], textExcerpt: 'Evening appointments and sports therapy for local patients.' },
+      null,
+      'Jordan',
+      {
+        idealCustomer: 'Physio clinics', offer: 'We help clinics answer every patient within 30 seconds.',
+        proofPoints: 'Clinics reply 3x faster.', tone: 'Warm', cta: 'Reply “demo” for a walkthrough.',
+        bannedClaims: '', language: 'English', aiMode: 'ai', dailySendLimit: 30, qualifyThreshold: 35,
+        firstEmailSubject: '{{company}} website note: {{finding}}',
+        firstEmailBody: 'Hi {{first_name}},\n\nI noticed {{finding}} on {{company}}. {{offer}} {{cta}}\n\n{{sender}}',
+      },
+    );
+    expect(result.drafts[0].subject).toContain('Harbor Physio website note');
+    expect(result.drafts[0].subject).toContain('Book an appointment');
+    expect(result.drafts[0].body).toContain('Hi Maya,');
+    expect(result.drafts[0].body).toContain('answer every patient within 30 seconds');
+    expect(result.drafts[0].body).toContain('Reply “demo”');
+    expect(result.drafts[0].body).toContain('Jordan');
+  });
+
+  it('marks sign-in wall pages as limited research instead of citing sign-in CSS', async () => {
+    const fetchImpl = vi.fn(async () => new Response(
+      '<html><head><title>Sign in - Google Accounts</title><style>.VfPpkd{display:inline}</style></head><body><h1>Sign in</h1><p>Use your Google Account to continue to the service.</p></body></html>',
+      { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } },
+    ));
+    const { research } = await crawlWebsite('https://gmail.com', {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      lookupImpl: async () => [{ address: '93.184.216.34' }],
+    });
+    expect(research.note).toMatch(/sign-in/i);
+    expect(research.textExcerpt || '').toBe('');
+    expect(research.description || '').not.toMatch(/sign in/i);
+    const draft = heuristicQualification(
+      { company_name: 'Gmail', contact_name: 'Abigeal', contact_email: 'abigeal@example.com' },
+      research, null, 'Jordan',
+    );
+    expect(draft.drafts[0].body).toContain('sign-in page');
+    expect(draft.drafts[0].body).not.toContain('VfPpkd');
   });
 });
 

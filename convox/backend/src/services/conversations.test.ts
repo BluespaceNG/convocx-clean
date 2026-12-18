@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { Pool } from 'pg';
-import { listConversations } from '../services/conversations';
+import { countUnreadInbound, listConversations } from '../services/conversations';
 
 function mockPool(queryImpl: (...args: any[]) => any): Pool {
   return { query: vi.fn().mockImplementation(queryImpl) } as unknown as Pool;
@@ -278,5 +278,36 @@ describe('listConversations', () => {
       await listConversations(pg, accountId, 'ws-1', { archived: false });
       expect(queries[0]).toContain('c.is_archived = ');
     });
+  });
+});
+
+describe('unread counts', () => {
+  const accountId = 'acc-1';
+  it('counts only unread inbound messages newer than the last read marker', async () => {
+    const queries: string[] = [];
+    const now = new Date().toISOString();
+    const pg = mockPool((sql: string) => {
+      queries.push(sql);
+      if (sql.includes('COUNT(m.id) FILTER')) return Promise.resolve({ rows: [{ conversation_id: 'conv-1', count: '2', last_read_at: now }], rowCount: 1 });
+      if (sql.includes('COUNT(*)::int AS total')) return Promise.resolve({ rows: [{ total: '1' }], rowCount: 1 });
+      if (sql.includes('FROM conversations c') && sql.includes('ORDER BY')) {
+        return Promise.resolve({ rows: [{ id: 'conv-1', status: 'open', participant_data: {}, account_id: accountId, created_at: now, updated_at: now }], rowCount: 1 });
+      }
+      return Promise.resolve({ rows: [], rowCount: 0 });
+    });
+    const result = await listConversations(pg, accountId, 'ws-1', {});
+    expect(result.data[0].unread_count).toBe(2);
+    const unreadSql = queries.find((q) => q.includes('COUNT(m.id) FILTER')) ?? '';
+    expect(unreadSql).toContain('m.read_at IS NULL');
+    expect(unreadSql).toContain('m.created_at > c.last_read_at');
+    expect(unreadSql).not.toContain('m.read_at > c.last_read_at');
+  });
+
+  it('returns the account-wide unread inbound total', async () => {
+    const pg = mockPool((sql: string) => {
+      expect(sql).toContain('m.read_at IS NULL');
+      return Promise.resolve({ rows: [{ unread: 4 }], rowCount: 1 });
+    });
+    expect(await countUnreadInbound(pg, accountId, 'ws-1')).toBe(4);
   });
 });

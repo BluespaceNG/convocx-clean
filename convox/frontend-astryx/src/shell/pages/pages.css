@@ -5554,7 +5554,7 @@ select.ccx-services__field .ccx-input,
   display: flex; align-items: center; justify-content: center; padding: 16px;
 }
 .ccx-bookmeeting__panel {
-  width: min(480px, 95vw); max-height: 90vh; overflow-y: auto;
+  width: min(860px, 96vw); max-height: 92vh; overflow-y: auto;
   background: var(--color-background-popover); border: 1px solid var(--color-border);
   border-radius: var(--radius-lg); box-shadow: var(--shadow-xl); padding: 20px;
   display: flex; flex-direction: column; gap: 12px;
@@ -5574,6 +5574,37 @@ select.ccx-services__field .ccx-input,
 .ccx-bookmeeting__error { margin: 0; color: var(--color-danger); font-size: 12px; }
 .ccx-bookmeeting__success { margin: 0; color: var(--color-success); font-size: 12px; font-weight: 600; }
 .ccx-bookmeeting__actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+.ccx-bookmeeting__grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(280px, 0.95fr); gap: 16px; align-items: start; }
+.ccx-bookmeeting__calendar { display: flex; flex-direction: column; gap: 8px; max-height: 430px; overflow-y: auto; padding-right: 4px; }
+.ccx-bookmeeting__day { border: 1px solid var(--color-border); border-radius: 10px; padding: 10px 11px; background: var(--color-background-body); display: flex; flex-direction: column; gap: 7px; }
+.ccx-bookmeeting__day h4 { margin: 0; font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--color-text-secondary); }
+.ccx-bookmeeting__slots { display: flex; gap: 6px; flex-wrap: wrap; }
+.ccx-bookmeeting__slot {
+  border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-background-card);
+  color: var(--color-text-primary); font: inherit; font-size: 12.5px; font-weight: 600; padding: 6px 10px; cursor: pointer;
+}
+.ccx-bookmeeting__slot:hover { border-color: var(--color-primary-500); }
+.ccx-bookmeeting__slot.is-active { background: var(--color-primary-500); color: var(--text-on-primary); border-color: var(--color-primary-500); }
+.ccx-bookmeeting__booked { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 6px 8px; border-radius: 8px; background: color-mix(in srgb, var(--color-warning) 13%, transparent); border: 1px solid color-mix(in srgb, var(--color-warning) 35%, var(--color-border)); font-size: 11.5px; color: var(--color-text-secondary); }
+.ccx-bookmeeting__booked strong { color: var(--color-text-primary); }
+.ccx-bookmeeting__booked.is-target { border-color: var(--color-primary-500); background: color-mix(in srgb, var(--color-primary-500) 10%, transparent); }
+.ccx-bookmeeting__reschedule-btn { border: 1px solid var(--color-primary-500); background: var(--color-background-card); color: var(--color-primary-700); border-radius: 7px; padding: 4px 8px; font: inherit; font-size: 11px; font-weight: 700; cursor: pointer; }
+.ccx-bookmeeting__blocked { font-size: 11.5px; padding: 5px 8px; border-radius: 7px; background: var(--color-background-muted); color: var(--color-text-secondary); }
+.ccx-bookmeeting__day-empty { font-size: 11.5px; color: var(--color-text-muted); }
+.ccx-bookmeeting__form { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.ccx-bookmeeting__selected { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: 10px; border: 1px dashed var(--color-border); background: var(--color-background-muted); font-size: 12px; color: var(--color-text-secondary); }
+.ccx-bookmeeting__selected strong { color: var(--color-text-primary); font-size: 12.5px; }
+.ccx-bookmeeting__state { padding: 18px 12px; border: 1px dashed var(--color-border); border-radius: 10px; text-align: center; color: var(--color-text-secondary); font-size: 12.5px; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.ccx-bookmeeting__state--error { color: var(--color-danger); }
+.ccx-bookmeeting__banner { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--color-primary-500) 45%, var(--color-border)); background: color-mix(in srgb, var(--color-primary-500) 8%, var(--color-background-card)); font-size: 12px; color: var(--color-text-secondary); }
+.ccx-bookmeeting__banner strong { color: var(--color-text-primary); font-size: 12.5px; }
+.ccx-bookmeeting__hint { margin: 0; font-size: 11px; line-height: 1.45; color: var(--color-text-muted); }
+@media (max-width: 760px) {
+  .ccx-bookmeeting__grid { grid-template-columns: minmax(0, 1fr); }
+  .ccx-bookmeeting__calendar { max-height: 300px; }
+  .ccx-bookmeeting__row { grid-template-columns: minmax(0, 1fr); }
+}
 
 /* ── Phone & QA ───────────────────────────────────────────────────────── */
 .ccx-phone-page { max-width: none; width: 100%; }
@@ -6989,3 +7020,25 @@ button.ccx-growth__action-link { background: transparent; font-family: inherit; 
   .ccx-wssettings, .ccx-adminconsole { grid-template-columns: 240px minmax(0, 1fr); }
 }
 
+/* Growth scoring breakdown + first email template config */
+.ccx-growth__score-breakdown {
+  margin-top: 10px; padding: 10px 12px; border: 1px solid var(--color-border);
+  border-radius: var(--radius-md); background: var(--color-background-muted);
+  font-size: 12px; color: var(--color-text-secondary);
+}
+.ccx-growth__score-breakdown summary { cursor: pointer; font-weight: 650; color: var(--color-text-primary); }
+.ccx-growth__score-breakdown ul { list-style: none; margin: 8px 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.ccx-growth__score-breakdown li { display: flex; justify-content: space-between; gap: 12px; border-bottom: 1px dashed var(--color-border); padding-bottom: 3px; }
+.ccx-growth__score-breakdown li:last-child { border-bottom: 0; }
+.ccx-growth__score-breakdown li strong { color: var(--color-text-primary); white-space: nowrap; }
+.ccx-growth__score-breakdown p { margin: 6px 0 0; line-height: 1.45; }
+.ccx-growth__score-config {
+  margin-top: 12px; padding: 12px; border: 1px solid var(--color-border);
+  border-radius: var(--radius-md); background: var(--color-background-muted);
+  display: flex; flex-direction: column; gap: 10px;
+}
+.ccx-growth__score-config h4 { margin: 0; font-size: 13px; font-weight: 650; color: var(--color-text-primary); }
+.ccx-growth__score-config code {
+  font-family: var(--font-mono, monospace); font-size: 11px; padding: 1px 4px;
+  border-radius: 4px; background: var(--color-background-card); border: 1px solid var(--color-border);
+}

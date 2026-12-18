@@ -25,11 +25,13 @@ import { bookingManageUrl, buildMeetingIcs, sendMeetingInviteEmail } from './mee
 export class MeetingError extends Error {
   status: number;
   code: string;
-  constructor(status: number, code: string, message: string) {
+  details?: Record<string, unknown>;
+  constructor(status: number, code: string, message: string, details?: Record<string, unknown>) {
     super(message);
     this.name = 'MeetingError';
     this.status = status;
     this.code = code;
+    this.details = details;
   }
 }
 
@@ -132,8 +134,10 @@ async function assertManualMeetingSlotAvailable(
     );
   }
 
-  const overlap = await pg.query<{ title: string }>(
-    `SELECT title FROM outreach_meetings
+  const overlap = await pg.query<{
+    id: string; title: string; scheduled_at: string; duration_minutes: number; timezone: string;
+  }>(
+    `SELECT id, title, scheduled_at, duration_minutes, timezone FROM outreach_meetings
      WHERE account_id = $1 AND workspace_id IS NOT DISTINCT FROM $2::uuid
        AND assigned_to = $3::uuid AND status = 'scheduled'
        AND ($6::uuid IS NULL OR id <> $6::uuid)
@@ -143,10 +147,18 @@ async function assertManualMeetingSlotAvailable(
     [opts.accountId, opts.workspaceId, opts.assignedTo, opts.when, end, opts.excludeMeetingId ?? null],
   );
   if (overlap.rows[0]) {
+    const existing = overlap.rows[0];
     throw new MeetingError(
       409,
       'MEETING_TIME_CONFLICT',
-      `This agent already has a meeting at that time (${overlap.rows[0].title}). Pick another slot.`,
+      `This agent already has a meeting at that time (${existing.title}). Reschedule the existing meeting instead of creating a second one.`,
+      {
+        existingMeeting: {
+          id: existing.id, title: existing.title, scheduled_at: existing.scheduled_at,
+          duration_minutes: Number(existing.duration_minutes) || 30, timezone: existing.timezone || 'UTC',
+          status: 'scheduled',
+        },
+      },
     );
   }
 
@@ -293,6 +305,66 @@ export async function getPublicBookingAvailability(pg: Db, token: string) {
     windowStart: avail.windowStart,
     windowEnd: avail.windowEnd,
     days,
+  };
+}
+
+/** Authenticated agent calendar for the in-app Book meeting dialog: open
+ *  slots plus existing scheduled meetings and calendar blocks for the next
+ *  14 days. Mirrors the public booking availability maths. */
+export async function getAgentBookingAvailability(
+  pg: Db,
+  opts: { accountId: string; workspaceId: string | null; userId: string },
+) {
+  const link = await ensureBookingLink(pg, opts);
+  const meta = await pg.query<{ user_name: string | null; account_name: string | null; workspace_name: string | null }>(
+    `SELECT u.display_name AS user_name, a.name AS account_name, w.name AS workspace_name
+     FROM users u JOIN accounts a ON a.id = u.account_id
+     LEFT JOIN workspaces w ON w.id = u.workspace_id
+     WHERE u.id = $1::uuid LIMIT 1`,
+    [opts.userId],
+  );
+  const info = meta.rows[0] ?? { user_name: null, account_name: null, workspace_name: null };
+  const busy = await pg.query<{
+    id: string; title: string; scheduled_at: string; duration_minutes: number; timezone: string;
+    status: string; lead_id: string | null; contact_id: string | null; conversation_id: string | null;
+  }>(
+    `SELECT id, title, scheduled_at, duration_minutes, timezone, status, lead_id, contact_id, conversation_id
+     FROM outreach_meetings
+     WHERE assigned_to = $1 AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $3::uuid
+       AND status = 'scheduled'
+       AND scheduled_at >= NOW() - INTERVAL '1 day' AND scheduled_at <= NOW() + INTERVAL '20 days'
+     ORDER BY scheduled_at ASC`,
+    [opts.userId, opts.accountId, opts.workspaceId],
+  );
+  const now = new Date();
+  const blocks = await loadBookingBlocks(pg, {
+    accountId: opts.accountId, workspaceId: opts.workspaceId, userId: opts.userId,
+    from: now, to: new Date(now.getTime() + 20 * 86_400_000),
+  });
+  const blockedBusy = blocks.map((b) => ({
+    scheduled_at: b.start_at,
+    duration_minutes: Math.max(1, Math.ceil((new Date(b.end_at).getTime() - new Date(b.start_at).getTime()) / 60_000)),
+  }));
+  const avail = normalizeBookingAvailability(link);
+  const days = listAvailableSlots(avail, [...busy.rows, ...blockedBusy], { from: now, days: 14, minNoticeMinutes: 30 });
+  return {
+    userId: opts.userId,
+    agentName: (info.user_name || 'Agent').trim(),
+    workspaceName: (info.workspace_name || info.account_name || 'ConvoCX').trim(),
+    timezone: avail.timezone,
+    slotMinutes: avail.slotMinutes,
+    openDays: avail.availDays,
+    windowStart: avail.windowStart,
+    windowEnd: avail.windowEnd,
+    days,
+    meetings: busy.rows.map((m) => ({
+      id: m.id, title: m.title, scheduled_at: m.scheduled_at,
+      duration_minutes: Number(m.duration_minutes) || 30, timezone: m.timezone || avail.timezone,
+      status: m.status, lead_id: m.lead_id, contact_id: m.contact_id, conversation_id: m.conversation_id,
+    })),
+    blocks: blocks.map((b) => ({
+      id: b.id, title: b.title, kind: b.kind, start_at: b.start_at, end_at: b.end_at,
+    })),
   };
 }
 
@@ -979,6 +1051,14 @@ export async function reassignMeeting(
   );
   const current = existing.rows[0];
   if (!current) throw new MeetingError(404, 'MEETING_NOT_FOUND', 'Meeting not found');
+  const reassignedWhen = new Date(current.scheduled_at);
+  if (current.status === 'scheduled' && !Number.isNaN(reassignedWhen.getTime()) && reassignedWhen.getTime() > Date.now()) {
+    await assertManualMeetingSlotAvailable(pg, {
+      accountId: opts.accountId, workspaceId: opts.workspaceId, assignedTo: opts.assignedTo,
+      when: reassignedWhen, durationMinutes: Number(current.duration_minutes) || 30,
+      excludeMeetingId: current.id,
+    });
+  }
   const updated = await pg.query<MeetingRow>(
     `UPDATE outreach_meetings SET assigned_to = $2::uuid, updated_at = NOW()
      WHERE id = $1::uuid RETURNING *`,

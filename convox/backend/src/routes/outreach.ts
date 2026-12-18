@@ -45,6 +45,7 @@ import {
   MeetingError,
   createManualMeeting,
   ensureBookingLink,
+  getAgentBookingAvailability,
   getMeetingDetail,
   listMeetings,
   listUpcomingMeetings,
@@ -1137,6 +1138,9 @@ const playbookPatchSchema = z.object({
   language: z.string().max(80).optional(),
   aiMode: z.enum(['ai', 'templates']).optional(),
   dailySendLimit: z.number().int().min(1).max(200).optional(),
+  qualifyThreshold: z.number().int().min(0).max(100).optional(),
+  firstEmailSubject: z.string().max(250).optional(),
+  firstEmailBody: z.string().max(4000).optional(),
 }).refine((v) => Object.keys(v).length > 0, { message: 'No playbook fields to update' });
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
@@ -1564,6 +1568,38 @@ outreachRouter.put('/booking-link', validate(bookingLinkSchema.extend({ userId: 
   }
 });
 
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+outreachRouter.get('/booking-availability', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const pg = pgOf(req);
+    const workspaceId = req.auth!.workspaceId ?? null;
+    const requested = typeof req.query.userId === 'string' ? req.query.userId.trim() : '';
+    let targetUserId = req.auth!.userId;
+    if (requested && requested !== req.auth!.userId) {
+      if (!/^[0-9a-f-]{36}$/i.test(requested)) {
+        res.status(422).json({ error: 'Invalid team member id.' });
+        return;
+      }
+      if (!canManageOtherCalendars(req)) {
+        res.status(403).json({ error: 'Supervisor access required to view another agent’s calendar.', code: 'CALENDAR_BLOCK_FORBIDDEN' });
+        return;
+      }
+      if (!(await isActiveWorkspaceUser(pg, req.auth!.accountId, workspaceId, requested))) {
+        res.status(422).json({ error: 'Choose an active team member.' });
+        return;
+      }
+      targetUserId = requested;
+    }
+    const availability = await getAgentBookingAvailability(pg, {
+      accountId: req.auth!.accountId, workspaceId, userId: targetUserId,
+    });
+    res.json({ availability });
+  } catch (err) {
+    logger.error({ err }, 'Failed to load agent booking availability');
+    res.status(500).json({ error: 'Could not load the agent calendar' });
+  }
+});
+
 const manualMeetingSchema = z.object({
   title: z.string().max(255).optional(),
   scheduledAt: z.string().max(64),
@@ -1656,7 +1692,7 @@ outreachRouter.post('/meetings', validate(manualMeetingSchema), async (req: Auth
     res.status(201).json({ meeting });
   } catch (err) {
     if (err instanceof MeetingError) {
-      res.status(err.status).json({ error: err.message, code: err.code });
+      res.status(err.status).json({ error: err.message, code: err.code, ...(err.details ?? {}) });
       return;
     }
     logger.error({ err }, 'Failed to create meeting');
@@ -1675,7 +1711,7 @@ outreachRouter.patch('/meetings/:id', validate(meetingPatchSchema), async (req: 
     res.json({ meeting });
   } catch (err) {
     if (err instanceof MeetingError) {
-      res.status(err.status).json({ error: err.message, code: err.code });
+      res.status(err.status).json({ error: err.message, code: err.code, ...(err.details ?? {}) });
       return;
     }
     logger.error({ err }, 'Failed to update meeting');

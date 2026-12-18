@@ -8,6 +8,7 @@ const mockLocalUpdateConversation = vi.fn();
 const mockLocalGetMessages = vi.fn();
 const mockLocalSendMessage = vi.fn();
 const mockLocalMarkConversationRead = vi.fn();
+const mockCountUnreadInbound = vi.fn();
 
 vi.mock('../services/conversations', () => ({
   listConversations: mockListLocalConversations,
@@ -16,6 +17,7 @@ vi.mock('../services/conversations', () => ({
   getMessages: mockLocalGetMessages,
   sendMessage: mockLocalSendMessage,
   markConversationRead: mockLocalMarkConversationRead,
+  countUnreadInbound: mockCountUnreadInbound,
 }));
 
 // LEGAL: no external inbox mock - conversations are native-only.
@@ -892,5 +894,17 @@ describe('GET /api/conversations/export', () => {
     expect(res.headers['content-disposition']).toContain('conversations.csv');
     expect(res.text).toContain('"Hello, world"');
     expect(res.text).toContain('jane@example.com');
+  });
+});
+
+describe('GET /api/conversations/unread-count', () => {
+  beforeEach(() => vi.clearAllMocks());
+  it('returns the total unread inbound message count', async () => {
+    mockCountUnreadInbound.mockResolvedValue(5);
+    const app = await createApp();
+    const res = await request(app).get('/api/conversations/unread-count');
+    expect(res.status).toBe(200);
+    expect(res.body.unread).toBe(5);
+    expect(mockCountUnreadInbound).toHaveBeenCalledWith(expect.anything(), 'test-account-id', null);
   });
 });

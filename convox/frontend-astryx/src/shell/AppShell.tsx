@@ -132,8 +132,8 @@ function MoonIcon() {
 
 
 
-/** Open-conversation count for the Inbox nav badge (LibreDesk-style queue
- * counts). Best-effort: a failed fetch simply renders no badge. */
+/** Unread inbound customer messages for the Inbox nav badge. Opening and
+ * reading a conversation clears its unread count and broadcasts the new total. */
 function useOpenConversationCount(): number | null {
   const { token } = useAuth();
   const [count, setCount] = useState<number | null>(null);
@@ -144,17 +144,33 @@ function useOpenConversationCount(): number | null {
       return;
     }
     let cancelled = false;
-    api
-      .listConversations({ status: 'open' })
-      .then((res) => {
-        if (!cancelled) setCount(res.total);
-      })
-      .catch(() => {
-        if (!cancelled) setCount(null);
-      });
+    const load = () => {
+      api
+        .conversationUnreadCount()
+        .then((res) => {
+          if (!cancelled) setCount(Number(res.unread) || 0);
+        })
+        .catch(() => {
+          if (!cancelled && count === null) setCount(null);
+        });
+    };
+    const onLocalCount = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ count?: unknown }>).detail;
+      if (detail && Number.isFinite(Number(detail.count))) setCount(Math.max(0, Number(detail.count)));
+    };
+    load();
+    window.addEventListener('convox:unread-count', onLocalCount as EventListener);
+    window.addEventListener('focus', load);
+    window.addEventListener('visibilitychange', load);
+    window.addEventListener('convox:refetch-conversations', load);
     return () => {
       cancelled = true;
+      window.removeEventListener('convox:unread-count', onLocalCount as EventListener);
+      window.removeEventListener('focus', load);
+      window.removeEventListener('visibilitychange', load);
+      window.removeEventListener('convox:refetch-conversations', load);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
 
   return count;
