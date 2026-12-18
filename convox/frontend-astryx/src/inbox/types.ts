@@ -214,6 +214,166 @@ export interface WhatsAppTemplate {
 }
 
 /** Broadcast campaign to a segment (label) over a channel. */
+export type OutreachLeadStatus = 'new' | 'researching' | 'qualified' | 'rejected' | 'approved' | 'contacted' | 'replied' | 'unsubscribed' | string;
+
+export interface OutreachDraft {
+  id: string;
+  lead_id: string;
+  step: number;
+  kind: string;
+  subject: string;
+  body: string;
+  status: 'draft' | 'approved' | 'sent' | 'skipped' | string;
+  approved_at?: string | null;
+  sent_at?: string | null;
+  conversation_id?: string | null;
+  provider_message_id?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface OutreachResearch {
+  url?: string;
+  domain?: string | null;
+  title?: string;
+  description?: string;
+  summary?: string;
+  headings?: string[];
+  textExcerpt?: string;
+  emails?: string[];
+  pages?: Array<{ url: string; title?: string; description?: string; headings?: string[] }>;
+  fetchedAt?: string;
+  error?: string;
+}
+
+export interface OutreachLead {
+  id: string;
+  campaign_id: string;
+  campaign_name?: string | null;
+  campaign_channel_id?: string | null;
+  contact_id?: string | null;
+  conversation_id?: string | null;
+  company_name: string;
+  domain?: string | null;
+  website_url?: string | null;
+  contact_name?: string | null;
+  contact_title?: string | null;
+  contact_email?: string | null;
+  location?: string | null;
+  industry?: string | null;
+  source: string;
+  source_ref?: string | null;
+  status: OutreachLeadStatus;
+  score?: number | null;
+  fit_reasons?: string[];
+  research?: OutreachResearch;
+  research_error?: string | null;
+  is_hot?: boolean;
+  approved_at?: string | null;
+  replied_at?: string | null;
+  last_reply_at?: string | null;
+  last_activity_at?: string;
+  created_at: string;
+  updated_at: string;
+  draft_count?: number;
+  sent_count?: number;
+  next_send_step?: number | null;
+  approved_drafts?: number;
+}
+
+export interface OutreachCampaign {
+  id: string;
+  name: string;
+  status: string;
+  channel_id?: string | null;
+  channel_name?: string | null;
+  lead_count?: number;
+  pending_count?: number;
+  qualified_count?: number;
+  approved_count?: number;
+  contacted_count?: number;
+  replied_count?: number;
+  hot_count?: number;
+  sent_count?: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface OutreachActivity {
+  id: string;
+  type: string;
+  detail?: string | null;
+  metadata?: Record<string, unknown>;
+  lead_id?: string | null;
+  campaign_id?: string | null;
+  company_name?: string | null;
+  contact_name?: string | null;
+  actor_name?: string | null;
+  created_at: string;
+}
+
+export interface OutreachMailbox {
+  id: string;
+  name: string;
+  connected: boolean;
+}
+
+export interface OutreachMetrics {
+  total_leads: number;
+  needs_review: number;
+  qualified: number;
+  approved: number;
+  contacted: number;
+  replies: number;
+  hot: number;
+  rejected?: number;
+  unsubscribed?: number;
+  found_today?: number;
+  pending_research?: number;
+  sent_total?: number;
+  sent_today?: number;
+  sent_7d?: number;
+  sent_30d?: number;
+}
+
+export interface OutreachReplyLead {
+  id: string;
+  company_name: string;
+  contact_name?: string | null;
+  contact_email?: string | null;
+  is_hot?: boolean;
+  last_reply_at?: string | null;
+  conversation_id?: string | null;
+  status: string;
+}
+
+export interface OutreachOverview {
+  metrics: OutreachMetrics;
+  campaigns: OutreachCampaign[];
+  recent_activity: OutreachActivity[];
+  recent_replies: OutreachReplyLead[];
+  review_leads: Array<Pick<OutreachLead, 'id' | 'company_name' | 'domain' | 'contact_name' | 'contact_title' | 'contact_email' | 'score' | 'fit_reasons' | 'status' | 'campaign_name'>>;
+  mailboxes: OutreachMailbox[];
+  ai_configured: boolean;
+  generated_at: string;
+}
+
+export interface OutreachImportRow {
+  company?: string;
+  companyName?: string;
+  domain?: string;
+  website?: string;
+  websiteUrl?: string;
+  name?: string;
+  contactName?: string;
+  email?: string;
+  contactEmail?: string;
+  title?: string;
+  contactTitle?: string;
+  location?: string;
+  industry?: string;
+}
+
 export interface Campaign {
   id: string;
   name: string;

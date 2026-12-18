@@ -1,0 +1,58 @@
+import { describe, it, expect, vi } from 'vitest';
+import { recordOutreachReply } from './outreachReplies';
+
+function makeDb(leadRow: Record<string, unknown> | null) {
+  const calls: Array<{ sql: string; params: unknown[] }> = [];
+  const pg = {
+    query: vi.fn(async (sql: string, params: unknown[] = []) => {
+      calls.push({ sql, params });
+      if (sql.includes('FROM outreach_leads l') && sql.includes('LIMIT 1')) return { rows: leadRow ? [leadRow] : [] };
+      return { rows: [] };
+    }),
+  };
+  return { pg, calls };
+}
+
+describe('recordOutreachReply', () => {
+  it('marks a hot reply, links the conversation and skips remaining drafts', async () => {
+    const { pg, calls } = makeDb({
+      id: 'lead-1', campaign_id: 'camp-1', contact_id: 'ct-1', contact_email: 'maya@example.com',
+      conversation_id: 'conv-1', status: 'contacted', is_hot: false, company_name: 'Harbor Physio',
+    });
+    const res = await recordOutreachReply(pg as never, {
+      accountId: 'acct-1', workspaceId: 'ws-1', channelId: 'ch-1', conversationId: 'conv-1',
+      fromEmail: 'maya@example.com', subject: 'Re: Quick idea', body: 'Yes, Tuesday works — can you call me?', messageId: '<m1@x>',
+    });
+    expect(res).toEqual({ leadId: 'lead-1', status: 'replied', isHot: true });
+    const update = calls.find((c) => c.sql.includes('UPDATE outreach_leads SET'));
+    expect(update?.params[1]).toBe('replied');
+    expect(update?.params[2]).toBe(true);
+    const skip = calls.find((c) => c.sql.includes('UPDATE outreach_drafts SET status = \'skipped\''));
+    expect(skip).toBeTruthy();
+    const activity = calls.find((c) => c.sql.includes('INSERT INTO outreach_activities'));
+    expect(activity?.params[4]).toBe('reply.received');
+    expect(String(activity?.params[5])).toContain('Hot reply');
+  });
+
+  it('treats an opt-out / not interested reply as unsubscribed, not hot', async () => {
+    const { pg, calls } = makeDb({
+      id: 'lead-2', campaign_id: 'camp-1', contact_id: null, contact_email: 'x@example.com',
+      conversation_id: null, status: 'contacted', is_hot: true, company_name: 'Acme',
+    });
+    const res = await recordOutreachReply(pg as never, {
+      accountId: 'acct-1', workspaceId: null, channelId: 'ch-1', conversationId: 'conv-2',
+      fromEmail: 'x@example.com', subject: 'Re', body: 'Not interested, please unsubscribe me.',
+    });
+    expect(res).toEqual({ leadId: 'lead-2', status: 'unsubscribed', isHot: false });
+    const activity = calls.find((c) => c.sql.includes('INSERT INTO outreach_activities'));
+    expect(activity?.params[4]).toBe('reply.unsubscribed');
+  });
+
+  it('ignores inbound messages with no matching sent outreach lead', async () => {
+    const { pg } = makeDb(null);
+    const res = await recordOutreachReply(pg as never, {
+      accountId: 'acct-1', workspaceId: 'ws-1', channelId: 'ch-1', conversationId: 'conv-x', fromEmail: 'stranger@example.com', body: 'hello',
+    });
+    expect(res).toBeNull();
+  });
+});

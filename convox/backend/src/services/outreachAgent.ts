@@ -1,0 +1,1008 @@
+/**
+ * Growth / outreach agent — Phase 1.
+ *
+ * Pipeline per lead:
+ *   import → public website research → AI (or deterministic heuristic)
+ *   qualification + 3-email draft sequence → human approval → send from a
+ *   connected email mailbox → reply detected by email ingest.
+ *
+ * Safety: website fetches are public-HTTP only (DNS + private-IP guard,
+ * redirect re-validation, response size cap, timeout). AI is optional: when
+ * no OpenAI key / AI credits are available we use a transparent template
+ * fallback and record the ledger mode honestly.
+ */
+import dns from 'node:dns/promises';
+import net from 'node:net';
+import type { Pool } from 'pg';
+import type { Db } from './conversations';
+import { sendMessage as localSendMessage } from './conversations';
+import { sendEmailReply } from './emailIngest';
+import { decryptCredentials } from '../utils/crypto';
+import { logger } from '../config/logger';
+import { buildBrandVoicePrompt } from './brandVoice';
+import { recordAiUsage, usageFromOpenAi } from './aiUsageLedger';
+
+export class OutreachError extends Error {
+  status: number;
+  code: string;
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.name = 'OutreachError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export interface OutreachLeadRow {
+  id: string;
+  campaign_id: string;
+  account_id: string;
+  workspace_id: string | null;
+  contact_id: string | null;
+  conversation_id: string | null;
+  company_name: string;
+  domain: string | null;
+  website_url: string | null;
+  contact_name: string | null;
+  contact_title: string | null;
+  contact_email: string | null;
+  location: string | null;
+  industry: string | null;
+  source: string;
+  source_ref: string | null;
+  status: string;
+  score: number | null;
+  fit_reasons: string[];
+  research: Record<string, unknown>;
+  research_error: string | null;
+  is_hot: boolean;
+  approved_at: string | null;
+  approved_by: string | null;
+  replied_at: string | null;
+  last_reply_at: string | null;
+  last_activity_at: string;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+  campaign_name?: string | null;
+  campaign_channel_id?: string | null;
+}
+
+export interface OutreachDraftRow {
+  id: string;
+  lead_id: string;
+  step: number;
+  kind: string;
+  subject: string;
+  body: string;
+  status: string;
+  approved_at: string | null;
+  sent_at: string | null;
+  conversation_id: string | null;
+  provider_message_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface LeadResearchInput {
+  company_name: string;
+  domain?: string | null;
+  website_url?: string | null;
+  contact_name?: string | null;
+  contact_title?: string | null;
+  contact_email?: string | null;
+  location?: string | null;
+  industry?: string | null;
+}
+
+export interface SiteExtract {
+  url: string;
+  domain: string;
+  title: string;
+  description: string;
+  headings: string[];
+  text: string;
+  emails: string[];
+  links: string[];
+}
+
+export interface OutreachResearch {
+  url?: string;
+  domain?: string | null;
+  title?: string;
+  description?: string;
+  headings?: string[];
+  textExcerpt?: string;
+  emails?: string[];
+  pages?: Array<{ url: string; title?: string; description?: string; headings?: string[] }>;
+  fetchedAt?: string;
+  error?: string;
+}
+
+export interface DraftSpec {
+  step: number;
+  kind: string;
+  subject: string;
+  body: string;
+}
+
+export interface QualificationDraft {
+  score: number;
+  summary: string;
+  reasons: string[];
+  industry?: string | null;
+  location?: string | null;
+  contactEmail?: string | null;
+  drafts: DraftSpec[];
+  source: 'ai' | 'heuristic';
+}
+
+export interface ProcessLeadContext {
+  accountId: string;
+  workspaceId: string | null;
+  userId: string;
+  campaignName?: string | null;
+  senderName?: string;
+  apiKey?: string | null;
+  aiAllowed?: boolean;
+  brandVoice?: Record<string, unknown> | null;
+}
+
+const BLOCKED_EMAIL_RE = /^(no-?reply|do-?not-?reply|postmaster|abuse)@/i;
+
+/** Normalize a domain/website input to a bare lowercase hostname. */
+export function normalizeDomainValue(input: string): string | null {
+  let raw = String(input ?? '').trim().toLowerCase();
+  if (!raw) return null;
+  raw = raw.replace(/^https?:\/\//, '').replace(/^www\./, '');
+  raw = raw.split(/[/?#]/)[0].replace(/:\d+$/, '').replace(/\.$/, '');
+  if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i.test(raw)) {
+    return null;
+  }
+  return raw;
+}
+
+/** Turn a website/domain input into an http(s) URL (or null when invalid). */
+export function websiteUrlFromInput(input: string): string | null {
+  const raw = String(input ?? '').trim();
+  if (!raw) return null;
+  try {
+    const hasScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(raw);
+    const url = new URL(hasScheme ? raw : `https://${raw}`);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+    if (!normalizeDomainValue(url.hostname)) return null;
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
+export function isPrivateIp(ip: string): boolean {
+  const raw = String(ip ?? '').trim().toLowerCase();
+  if (!raw) return true;
+  if (raw === '::1' || raw === '::' || raw.startsWith('fe80:') || raw.startsWith('fc') || raw.startsWith('fd') || raw.startsWith('ff')) {
+    return true;
+  }
+  const v4 = raw.startsWith('::ffff:') ? raw.slice(7) : raw;
+  if (net.isIPv4(v4)) {
+    const [a, b] = v4.split('.').map(Number);
+    if (a === 10 || a === 127 || a === 0) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    if (a >= 224) return true;
+    return false;
+  }
+  return false;
+}
+
+export type LookupLike = (hostname: string) => Promise<Array<{ address: string }>>;
+export type FetchLike = (input: string | URL, init?: RequestInit) => Promise<Response>;
+
+async function assertPublicHttpUrl(raw: string, lookupImpl?: LookupLike): Promise<URL> {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new Error('Invalid website URL');
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('Only public http(s) websites can be researched');
+  if (url.username || url.password) throw new Error('Website URL must not contain credentials');
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (!host || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) {
+    throw new Error('Private/local hosts cannot be researched');
+  }
+  if (net.isIP(host)) {
+    if (isPrivateIp(host)) throw new Error('Private network addresses cannot be researched');
+    return url;
+  }
+  const lookup = lookupImpl ?? ((h: string) => dns.lookup(h, { all: true }));
+  let addrs: Array<{ address: string }>;
+  try {
+    addrs = await lookup(host);
+  } catch {
+    throw new Error(`Could not resolve website host ${host}`);
+  }
+  if (!addrs.length || addrs.some((a) => isPrivateIp(a.address))) {
+    throw new Error('Website host resolves to a private address');
+  }
+  return url;
+}
+
+function decodeEntities(input: string): string {
+  return input
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&#(\d+);/g, (_m, n) => String.fromCharCode(Number(n)));
+}
+
+function cleanText(input: string): string {
+  return decodeEntities(input).replace(/\s+/g, ' ').trim();
+}
+
+function metaContent(html: string, key: string): string {
+  const re1 = new RegExp(`<meta[^>]+(?:property|name)=["']${key}["'][^>]+content=["']([^"']+)["']`, 'i');
+  const re2 = new RegExp(`<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["']${key}["']`, 'i');
+  const m = re1.exec(html) ?? re2.exec(html);
+  return m ? cleanText(m[1]) : '';
+}
+
+/** Pure-ish HTML extraction for public pages. */
+export function extractSiteResearch(html: string, pageUrl: string): SiteExtract {
+  const raw = String(html ?? '');
+  const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(raw);
+  const title = cleanText(titleMatch?.[1] ?? '');
+  const description = metaContent(raw, 'description') || metaContent(raw, 'og:description') || '';
+  const headings: string[] = [];
+  for (const m of raw.matchAll(/<h[1-3][^>]*>([\s\S]*?)<\/h[1-3]>/gi)) {
+    const h = cleanText(m[1].replace(/<[^>]+>/g, ' '));
+    if (h && h.length <= 180 && !headings.includes(h)) headings.push(h);
+    if (headings.length >= 10) break;
+  }
+  const withoutChrome = raw
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
+    .replace(/<svg[\s\S]*?<\/svg>/gi, ' ')
+    .replace(/<!--[\s\S]*?-->/g, ' ');
+  const visible = cleanText(withoutChrome.replace(/<[^>]+>/g, ' '));
+  const emails: string[] = [];
+  for (const m of raw.matchAll(/(?:mailto:)?([a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,})/gi)) {
+    const email = m[1].toLowerCase();
+    if (BLOCKED_EMAIL_RE.test(email)) continue;
+    if (/\.(png|jpe?g|gif|webp|svg)$/i.test(email)) continue;
+    if (!emails.includes(email)) emails.push(email);
+    if (emails.length >= 8) break;
+  }
+  const links: string[] = [];
+  try {
+    const base = new URL(pageUrl);
+    for (const m of raw.matchAll(/<a[^>]+href=["']([^"'#]+)["']/gi)) {
+      try {
+        const resolved = new URL(decodeEntities(m[1]), base);
+        if (resolved.protocol === 'http:' || resolved.protocol === 'https:') {
+          if (!links.includes(resolved.toString())) links.push(resolved.toString());
+        }
+      } catch { /* skip malformed href */ }
+      if (links.length >= 60) break;
+    }
+  } catch { /* invalid base */ }
+  const domain = normalizeDomainValue(pageUrl) ?? '';
+  return {
+    url: pageUrl,
+    domain,
+    title,
+    description,
+    headings,
+    text: visible.slice(0, 6000),
+    emails,
+    links,
+  };
+}
+
+export interface FetchPageOptions {
+  fetchImpl?: FetchLike;
+  lookupImpl?: LookupLike;
+  timeoutMs?: number;
+}
+
+async function fetchPublicPage(rawUrl: string, opts: FetchPageOptions = {}): Promise<{ url: string; html: string }> {
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const timeoutMs = opts.timeoutMs ?? 4500;
+  let current = rawUrl;
+  for (let hop = 0; hop < 4; hop += 1) {
+    const url = await assertPublicHttpUrl(current, opts.lookupImpl);
+    const res = await fetchImpl(url.toString(), {
+      method: 'GET',
+      redirect: 'manual',
+      headers: { 'User-Agent': 'ConvoCX-Research/1.0 (+https://convocx.com)', Accept: 'text/html,application/xhtml+xml' },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if ([301, 302, 303, 307, 308].includes(res.status)) {
+      const loc = res.headers.get('location');
+      if (!loc) throw new Error('Website redirect missing location');
+      current = new URL(loc, url).toString();
+      continue;
+    }
+    if (!res.ok) throw new Error(`Website responded HTTP ${res.status}`);
+    const ct = (res.headers.get('content-type') ?? '').toLowerCase();
+    if (ct && !/text\/html|application\/xhtml\+xml|text\/plain/.test(ct)) {
+      throw new Error(`Website is not HTML (${ct.split(';')[0]})`);
+    }
+    const html = (await res.text()).slice(0, 350_000);
+    return { url: url.toString(), html };
+  }
+  throw new Error('Too many redirects');
+}
+
+function pickFollowUpLink(links: string[], baseUrl: string): string | null {
+  try {
+    const base = new URL(baseUrl);
+    for (const link of links) {
+      const u = new URL(link);
+      if (u.hostname !== base.hostname) continue;
+      if (u.pathname === base.pathname) continue;
+      if (/\/(about|services|solutions|company|contact)/i.test(u.pathname)) return u.toString();
+    }
+  } catch { /* ignore */ }
+  return null;
+}
+
+/** Fetch homepage + one relevant internal page and extract research facts. */
+export async function crawlWebsite(
+  rawUrl: string,
+  opts: FetchPageOptions = {},
+): Promise<{ research: OutreachResearch; extract: SiteExtract }> {
+  const start = websiteUrlFromInput(rawUrl);
+  if (!start) throw new Error('Invalid website URL');
+  const first = await fetchPublicPage(start, opts);
+  let extract = extractSiteResearch(first.html, first.url);
+  const pages: Array<{ url: string; title?: string; description?: string; headings?: string[] }> = [{
+    url: first.url,
+    ...(extract.title ? { title: extract.title } : {}),
+    ...(extract.description ? { description: extract.description } : {}),
+    ...(extract.headings.length ? { headings: extract.headings.slice(0, 5) } : {}),
+  }];
+  let combinedText = extract.text;
+  let combinedHeadings = [...extract.headings];
+  const emails = [...extract.emails];
+  const followUp = pickFollowUpLink(extract.links, first.url);
+  if (followUp) {
+    try {
+      const second = await fetchPublicPage(followUp, opts);
+      const ex = extractSiteResearch(second.html, second.url);
+      pages.push({
+        url: second.url,
+        ...(ex.title ? { title: ex.title } : {}),
+        ...(ex.description ? { description: ex.description } : {}),
+        ...(ex.headings.length ? { headings: ex.headings.slice(0, 5) } : {}),
+      });
+      combinedText = `${combinedText} ${ex.text}`.slice(0, 7000);
+      combinedHeadings = [...new Set([...combinedHeadings, ...ex.headings])].slice(0, 12);
+      for (const e of ex.emails) if (!emails.includes(e)) emails.push(e);
+      if (!extract.description && ex.description) extract = { ...extract, description: ex.description };
+    } catch { /* secondary page is best-effort */ }
+  }
+  const research: OutreachResearch = {
+    url: first.url,
+    domain: normalizeDomainValue(first.url),
+    title: extract.title || undefined,
+    description: extract.description || undefined,
+    headings: combinedHeadings.slice(0, 8),
+    textExcerpt: combinedText.replace(/\s+/g, ' ').trim().slice(0, 2400),
+    emails: emails.slice(0, 8),
+    pages,
+    fetchedAt: new Date().toISOString(),
+  };
+  return { research, extract: { ...extract, headings: combinedHeadings, emails, text: combinedText } };
+}
+
+function cleanReasons(list: unknown, fallback: string[]): string[] {
+  if (!Array.isArray(list)) return fallback;
+  const out = list
+    .filter((v): v is string => typeof v === 'string')
+    .map((v) => v.trim())
+    .filter(Boolean)
+    .slice(0, 5);
+  return out.length ? out : fallback;
+}
+
+function sanitizeDraft(d: unknown, step: number, fallback?: DraftSpec): DraftSpec | null {
+  if (!d || typeof d !== 'object') return fallback ?? null;
+  const obj = d as Record<string, unknown>;
+  const subject = String(obj.subject ?? '').trim().slice(0, 250);
+  const body = String(obj.body ?? '').trim().slice(0, 12000);
+  if (!subject || !body) return fallback ?? null;
+  return { step, kind: step === 1 ? 'email' : `follow_up_${step - 1}`, subject, body };
+}
+
+export function heuristicQualification(
+  lead: LeadResearchInput,
+  research: OutreachResearch | null,
+  brandVoice?: Record<string, unknown> | null,
+  senderName?: string,
+): QualificationDraft {
+  const reasons: string[] = [];
+  let score = 42;
+  const company = lead.company_name || lead.domain || 'this prospect';
+  const hasSite = Boolean(research?.title || research?.description || research?.textExcerpt);
+  if (hasSite) {
+    score += 18;
+    const titleBits = [research?.title, research?.description].filter(Boolean).join(' — ');
+    reasons.push(`Public website reachable${titleBits ? `: ${String(titleBits).slice(0, 110)}` : ` (${research?.domain ?? 'site'})`}`);
+  } else {
+    reasons.push('No public website content was found — qualification uses the imported company/contact details');
+  }
+  const wordCount = (research?.textExcerpt ?? '').split(/\s+/).filter(Boolean).length;
+  if (wordCount >= 40) {
+    score += 8;
+    const heading = research?.headings?.[0];
+    reasons.push(heading ? `Site highlights “${heading.slice(0, 80)}”` : 'Website has enough public detail for personalization');
+  }
+  const email = lead.contact_email || research?.emails?.[0] || '';
+  if (email) {
+    score += 12;
+    reasons.push(`Contact email available (${email})`);
+  } else {
+    reasons.push('No public email found yet — add a contact email before sending');
+  }
+  if (lead.contact_name) score += 5;
+  if (lead.location || lead.industry) {
+    score += 5;
+    reasons.push(`Context available: ${[lead.industry, lead.location].filter(Boolean).join(' · ')}`);
+  }
+  const text = `${research?.title ?? ''} ${research?.description ?? ''} ${research?.textExcerpt ?? ''}`.toLowerCase();
+  const intentWords = ['book', 'appointment', 'consult', 'service', 'clinic', 'agency', 'studio', 'store', 'quote', 'contact', 'solution', 'customer', 'team'];
+  const hit = intentWords.find((w) => text.includes(w));
+  if (hit) {
+    score += 6;
+    reasons.push(`Site language matches outreach context (“${hit}”)`);
+  }
+  score = Math.max(10, Math.min(96, score));
+
+  const summary = research?.description
+    || research?.title
+    || `Imported prospect${lead.industry ? ` in ${lead.industry}` : ''}${lead.location ? ` · ${lead.location}` : ''}.`;
+  const industry = lead.industry || null;
+  const location = lead.location || null;
+  const firstName = (lead.contact_name ?? '').trim().split(/\s+/)[0] || 'there';
+  const bv = brandVoice ?? {};
+  const senderBusiness = typeof bv.businessName === 'string' && bv.businessName.trim() ? bv.businessName.trim() : '';
+  const mission = typeof bv.mission === 'string' && bv.mission.trim() ? bv.mission.trim() : '';
+  const sender = senderName?.trim() || senderBusiness || 'The team';
+  const evidence = (research?.description || research?.title || '').trim().slice(0, 180);
+  const evidenceLine = evidence ? `I had a look at ${company} — “${evidence}” stood out.` : `I came across ${company} and thought this could be relevant.`;
+  const valueLine = mission
+    ? mission
+    : `We help teams like ${company} turn more conversations into booked customers without adding manual follow-up work.`;
+
+  const drafts: DraftSpec[] = [
+    {
+      step: 1,
+      kind: 'email',
+      subject: `Quick idea for ${company}`.slice(0, 250),
+      body: `Hi ${firstName},\n\n${evidenceLine}\n\n${valueLine}\n\nWould it be worth a quick 15-minute call this week to see if this could help ${company}?\n\nBest,\n${sender}`,
+    },
+    {
+      step: 2,
+      kind: 'follow_up_1',
+      subject: `Re: Quick idea for ${company}`.slice(0, 250),
+      body: `Hi ${firstName},\n\nJust following up on my note about ${company}. If improving follow-up or customer response time is on your radar, I’d be happy to share a couple of practical ideas.\n\nWorth a short chat?\n\nBest,\n${sender}`,
+    },
+    {
+      step: 3,
+      kind: 'follow_up_2',
+      subject: `Re: Quick idea for ${company}`.slice(0, 250),
+      body: `Hi ${firstName},\n\nOne last nudge on this — if now isn’t the right time, no problem at all. If it’s useful later, just reply and I’ll send over a quick overview.\n\nIf this isn’t relevant, reply “not interested” and I won’t follow up again.\n\nBest,\n${sender}`,
+    },
+  ];
+  return { score, summary: summary.slice(0, 500), reasons, industry, location, contactEmail: email || null, drafts, source: 'heuristic' };
+}
+
+function parseAiOutreach(raw: string): Partial<QualificationDraft> | null {
+  let text = raw.trim();
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(text);
+  if (fenced) text = fenced[1].trim();
+  const start = text.indexOf('{');
+  const end = text.lastIndexOf('}');
+  if (start < 0 || end <= start) return null;
+  try {
+    const obj = JSON.parse(text.slice(start, end + 1)) as Record<string, unknown>;
+    const draftsRaw = Array.isArray(obj.drafts) ? obj.drafts : [];
+    const drafts: DraftSpec[] = [];
+    for (let step = 1; step <= 3; step += 1) {
+      const found = draftsRaw.find((d) => Number((d as Record<string, unknown>)?.step) === step) ?? draftsRaw[step - 1];
+      const sanitized = sanitizeDraft(found, step);
+      if (sanitized) drafts.push(sanitized);
+    }
+    return {
+      score: Number.isFinite(Number(obj.score)) ? Math.max(0, Math.min(100, Number(obj.score))) : undefined,
+      summary: typeof obj.summary === 'string' ? obj.summary.trim().slice(0, 500) : undefined,
+      reasons: Array.isArray(obj.reasons) ? obj.reasons.filter((r): r is string => typeof r === 'string').map((r) => r.trim()).filter(Boolean).slice(0, 5) : undefined,
+      industry: typeof obj.industry === 'string' && obj.industry.trim() ? obj.industry.trim().slice(0, 120) : undefined,
+      location: typeof obj.location === 'string' && obj.location.trim() ? obj.location.trim().slice(0, 255) : undefined,
+      drafts,
+      source: 'ai',
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function aiQualifyAndDraft(
+  pg: Db,
+  ctx: ProcessLeadContext,
+  lead: LeadResearchInput,
+  research: OutreachResearch | null,
+): Promise<QualificationDraft | null> {
+  const apiKey = ctx.apiKey?.trim();
+  if (!apiKey || !ctx.aiAllowed) return null;
+  const startedAt = Date.now();
+  const model = process.env.OPENAI_MODEL ?? 'gpt-4o-mini';
+  const voicePrompt = buildBrandVoicePrompt(ctx.brandVoice);
+  const sender = ctx.senderName?.trim() || (typeof ctx.brandVoice?.businessName === 'string' ? ctx.brandVoice.businessName : 'our team');
+  const leadContext = {
+    company: lead.company_name,
+    domain: lead.domain,
+    website: lead.website_url,
+    contactName: lead.contact_name,
+    contactTitle: lead.contact_title,
+    contactEmail: lead.contact_email,
+    location: lead.location,
+    industry: lead.industry,
+  };
+  const researchContext = research ? {
+    website: research.url ?? lead.website_url,
+    title: research.title,
+    description: research.description,
+    headings: research.headings,
+    textExcerpt: research.textExcerpt,
+    publicEmails: research.emails,
+  } : null;
+  const userPrompt = `Research these two sections and produce a JSON object only.
+
+Outreach sender: ${sender}
+${voicePrompt ? `${voicePrompt}\n` : ''}
+Prospect:
+${JSON.stringify(leadContext, null, 2)}
+
+Public website research:
+${JSON.stringify(researchContext, null, 2)}
+
+Return JSON with this exact shape:
+{
+  "score": 0-100 fit score,
+  "summary": "one concise sentence describing the prospect",
+  "reasons": ["3-4 short, concrete reasons the agent picked/qualified this lead; cite website evidence when available"],
+  "industry": "industry or null",
+  "location": "city/country or null",
+  "drafts": [
+    { "step": 1, "subject": "initial email subject", "body": "initial email body" },
+    { "step": 2, "subject": "follow-up 1 subject", "body": "short follow-up 1 body" },
+    { "step": 3, "subject": "follow-up 2 subject", "body": "short final follow-up body, includes a polite opt-out" }
+  ]
+}
+
+Rules:
+- Be truthful: only use facts in the prospect/research context; never invent clients, results, metrics, or prices.
+- Emails should be concise, human, specific, and ready for a human to approve/edit.
+- Address the contact by first name when available.
+- Email 1 should mention one concrete detail from the website research and a clear soft call to action.
+- Follow-ups should be shorter reminders; follow-up 2 must include a polite opt-out line.
+- No markdown, no placeholders like [Name].`;
+
+  try {
+    const aiRes = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+      body: JSON.stringify({
+        model,
+        temperature: 0.4,
+        max_tokens: 1400,
+        response_format: { type: 'json_object' },
+        messages: [
+          { role: 'system', content: 'You are an outbound sales research assistant. Return valid JSON only.' },
+          { role: 'user', content: userPrompt },
+        ],
+      }),
+      signal: AbortSignal.timeout(45_000),
+    });
+    const json = (await aiRes.json().catch(() => ({}))) as { choices?: Array<{ message?: { content?: string } }>; usage?: Record<string, unknown> };
+    const raw = json.choices?.[0]?.message?.content ?? '';
+    const parsed = aiRes.ok ? parseAiOutreach(raw) : null;
+    await recordAiUsage(pg as unknown as Pool, {
+      accountId: ctx.accountId, workspaceId: ctx.workspaceId, userId: ctx.userId,
+      feature: 'outreach_agent', mode: aiRes.ok && parsed ? 'token' : 'error',
+      provider: 'openai', model, ...usageFromOpenAi(json),
+      creditsUsed: aiRes.ok && parsed ? 1 : 0, success: Boolean(aiRes.ok && parsed),
+      error: aiRes.ok && parsed ? null : `HTTP ${aiRes.status} or invalid JSON`,
+      latencyMs: Date.now() - startedAt, metadata: { source: 'ai', company: lead.company_name },
+    }).catch(() => undefined);
+    if (!parsed) return null;
+    const base = heuristicQualification(lead, research, ctx.brandVoice, ctx.senderName);
+    const drafts = [...base.drafts];
+    for (const d of parsed.drafts ?? []) {
+      const idx = drafts.findIndex((x) => x.step === d.step);
+      if (idx >= 0) drafts[idx] = d;
+    }
+    return {
+      score: parsed.score ?? base.score,
+      summary: parsed.summary || base.summary,
+      reasons: cleanReasons(parsed.reasons, base.reasons),
+      industry: parsed.industry || base.industry,
+      location: parsed.location || base.location,
+      contactEmail: base.contactEmail,
+      drafts,
+      source: 'ai',
+    };
+  } catch (err) {
+    logger.warn({ err, company: lead.company_name }, 'Outreach AI qualification failed; using heuristic fallback');
+    await recordAiUsage(pg as unknown as Pool, {
+      accountId: ctx.accountId, workspaceId: ctx.workspaceId, userId: ctx.userId,
+      feature: 'outreach_agent', mode: 'error', provider: 'openai', model,
+      creditsUsed: 0, success: false, error: err instanceof Error ? err.message.slice(0, 400) : 'AI request failed',
+      latencyMs: Date.now() - startedAt, metadata: { source: 'ai-failed', company: lead.company_name },
+    }).catch(() => undefined);
+    return null;
+  }
+}
+
+async function linkLeadToContact(
+  pg: Db,
+  lead: OutreachLeadRow,
+  ctx: ProcessLeadContext,
+  leadSource: string,
+): Promise<string | null> {
+  try {
+    const email = lead.contact_email?.trim().toLowerCase() || null;
+    let contactId: string | null = lead.contact_id;
+    if (!contactId && email) {
+      const found = await pg.query<{ id: string }>(
+        `SELECT id FROM contacts
+         WHERE account_id = $1 AND workspace_id IS NOT DISTINCT FROM $2::uuid AND lower(email) = $3
+         LIMIT 1`,
+        [ctx.accountId, ctx.workspaceId, email],
+      );
+      contactId = found.rows[0]?.id ?? null;
+    }
+    const attrs = JSON.stringify({
+      company: lead.company_name,
+      title: lead.contact_title,
+      website: lead.website_url,
+      location: lead.location,
+      growthAgent: true,
+    });
+    if (contactId) {
+      await pg.query(
+        `UPDATE contacts SET
+           lifecycle_stage = CASE WHEN lifecycle_stage IS NULL OR lifecycle_stage = '' THEN 'lead' ELSE lifecycle_stage END,
+           lead_source = COALESCE(lead_source, $3),
+           owner_id = COALESCE(owner_id, $4::uuid),
+           additional_attributes = COALESCE(additional_attributes, '{}'::jsonb) || $5::jsonb,
+           updated_at = NOW()
+         WHERE id = $1::uuid AND account_id = $2`,
+        [contactId, ctx.accountId, leadSource, lead.created_by ?? ctx.userId, attrs],
+      );
+      return contactId;
+    }
+    const created = await pg.query<{ id: string }>(
+      `INSERT INTO contacts (account_id, workspace_id, name, email, lifecycle_stage, lead_source, owner_id, additional_attributes)
+       VALUES ($1, $2, $3, $4, 'lead', $5, $6::uuid, $7::jsonb) RETURNING id`,
+      [ctx.accountId, ctx.workspaceId, (lead.contact_name || lead.company_name || lead.contact_email || 'Prospect').slice(0, 255), email, leadSource.slice(0, 120), lead.created_by ?? ctx.userId, attrs],
+    );
+    return created.rows[0]?.id ?? null;
+  } catch (err) {
+    logger.warn({ err, leadId: lead.id }, 'Outreach contact linking failed');
+    return null;
+  }
+}
+
+export async function processOutreachLead(
+  pg: Db,
+  leadId: string,
+  ctx: ProcessLeadContext,
+): Promise<{ lead: OutreachLeadRow; drafts: OutreachDraftRow[]; research: OutreachResearch | null; qualification: QualificationDraft } | null> {
+  const res = await pg.query<OutreachLeadRow>(
+    `SELECT l.*, c.name AS campaign_name, c.channel_id AS campaign_channel_id
+     FROM outreach_leads l JOIN outreach_campaigns c ON c.id = l.campaign_id
+     WHERE l.id = $1 AND l.account_id = $2 AND l.workspace_id IS NOT DISTINCT FROM $3::uuid LIMIT 1`,
+    [leadId, ctx.accountId, ctx.workspaceId],
+  );
+  const lead = res.rows[0];
+  if (!lead) return null;
+  if (['approved', 'contacted', 'replied', 'unsubscribed'].includes(lead.status)) {
+    throw new OutreachError(409, 'OUTREACH_LEAD_LOCKED', 'This lead is already approved, contacted, replied or unsubscribed — review it instead of re-running research.');
+  }
+
+  const targetUrl = lead.website_url || (lead.domain ? websiteUrlFromInput(lead.domain) : null);
+  let research: OutreachResearch | null = null;
+  let researchError: string | null = null;
+  if (targetUrl) {
+    try {
+      const crawled = await crawlWebsite(targetUrl);
+      research = crawled.research;
+      const foundEmail = !lead.contact_email ? (crawled.extract.emails[0] ?? null) : null;
+      if (foundEmail) lead.contact_email = foundEmail;
+    } catch (err) {
+      researchError = err instanceof Error ? err.message : 'Website research failed';
+      research = {
+        ...(lead.website_url ? { url: lead.website_url } : {}),
+        domain: lead.domain,
+        fetchedAt: new Date().toISOString(),
+        error: researchError,
+      };
+    }
+  } else {
+    researchError = 'No website/domain supplied';
+    research = { domain: lead.domain, fetchedAt: new Date().toISOString(), error: researchError };
+  }
+
+  const input: LeadResearchInput = {
+    company_name: lead.company_name,
+    domain: lead.domain,
+    website_url: lead.website_url,
+    contact_name: lead.contact_name,
+    contact_title: lead.contact_title,
+    contact_email: lead.contact_email,
+    location: lead.location,
+    industry: lead.industry,
+  };
+  let qualification = await aiQualifyAndDraft(pg, ctx, input, research);
+  if (!qualification) {
+    qualification = heuristicQualification(input, research, ctx.brandVoice, ctx.senderName);
+    await recordAiUsage(pg as unknown as Pool, {
+      accountId: ctx.accountId, workspaceId: ctx.workspaceId, userId: ctx.userId,
+      feature: 'outreach_agent', mode: ctx.apiKey && ctx.aiAllowed ? 'fallback' : 'rules', provider: 'heuristic',
+      creditsUsed: 0, success: true, latencyMs: 0,
+      metadata: { source: qualification.source, company: lead.company_name, ...(researchError ? { researchError } : {}) },
+    }).catch(() => undefined);
+  }
+
+  const finalEmail = (lead.contact_email || qualification.contactEmail || research?.emails?.[0] || '').trim().toLowerCase() || null;
+  const status = qualification.score >= 35 ? 'qualified' : 'rejected';
+  const industry = lead.industry || qualification.industry || null;
+  const location = lead.location || qualification.location || null;
+  const updated = await pg.query<OutreachLeadRow>(
+    `UPDATE outreach_leads SET
+       contact_email = COALESCE($2, contact_email),
+       industry = COALESCE($3, industry),
+       location = COALESCE($4, location),
+       status = $5,
+       score = $6,
+       fit_reasons = $7::jsonb,
+       research = $8::jsonb,
+       research_error = $9,
+       last_activity_at = NOW(),
+       updated_at = NOW()
+     WHERE id = $1 AND account_id = $10 AND workspace_id IS NOT DISTINCT FROM $11::uuid
+     RETURNING *`,
+    [
+      lead.id, finalEmail, industry, location, status, Math.round(qualification.score),
+      JSON.stringify(qualification.reasons.slice(0, 5) ?? []),
+      JSON.stringify({ ...(research ?? {}), ...(qualification.summary ? { summary: qualification.summary } : {}) }),
+      researchError,
+      ctx.accountId, ctx.workspaceId,
+    ],
+  );
+  const updatedLead = updated.rows[0] ?? { ...lead, status, score: Math.round(qualification.score), contact_email: finalEmail, research: research ?? {}, fit_reasons: qualification.reasons };
+
+  const contactId = await linkLeadToContact(pg, updatedLead, ctx, `Growth agent · ${updatedLead.campaign_name ?? 'Outreach'}`);
+  if (contactId && contactId !== updatedLead.contact_id) {
+    await pg.query('UPDATE outreach_leads SET contact_id = $2::uuid WHERE id = $1', [updatedLead.id, contactId]).catch(() => undefined);
+    updatedLead.contact_id = contactId;
+  }
+
+  const drafts: OutreachDraftRow[] = [];
+  for (const d of qualification.drafts.slice(0, 3)) {
+    const up = await pg.query<OutreachDraftRow>(
+      `INSERT INTO outreach_drafts (lead_id, step, kind, subject, body, status)
+       VALUES ($1, $2, $3, $4, $5, 'draft')
+       ON CONFLICT (lead_id, step) DO UPDATE SET
+         kind = EXCLUDED.kind, subject = EXCLUDED.subject, body = EXCLUDED.body,
+         status = 'draft', approved_at = NULL, updated_at = NOW()
+       RETURNING *`,
+      [updatedLead.id, d.step, d.kind, d.subject.slice(0, 250), d.body.slice(0, 12000)],
+    );
+    if (up.rows[0]) drafts.push(up.rows[0]);
+  }
+
+  await pg.query(
+    `INSERT INTO outreach_activities (account_id, workspace_id, campaign_id, lead_id, actor_user_id, type, detail, metadata)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)`,
+    [
+      ctx.accountId, ctx.workspaceId, lead.campaign_id, lead.id, ctx.userId,
+      status === 'qualified' ? 'lead.qualified' : 'lead.rejected',
+      status === 'qualified'
+        ? `Qualified ${updatedLead.company_name} · score ${Math.round(qualification.score)} · ${qualification.reasons[0] ?? ''}`.slice(0, 500)
+        : `Not a fit: ${updatedLead.company_name} · score ${Math.round(qualification.score)}`,
+      JSON.stringify({ score: Math.round(qualification.score), source: qualification.source, researchError: researchError ?? null }),
+    ],
+  ).catch(() => undefined);
+
+  return { lead: updatedLead, drafts, research, qualification };
+}
+
+function isEmailChannelUsable(channel: { platform?: string; is_active?: boolean; connection_status?: string | null }): boolean {
+  return channel.platform === 'email' && channel.is_active !== false && (channel.connection_status ?? 'connected') !== 'unauthorized';
+}
+
+/** Send the next approved draft (Email 1 or follow-up) via a connected mailbox. */
+export async function sendOutreachDraft(
+  pg: Db,
+  opts: {
+    accountId: string;
+    workspaceId: string | null;
+    userId: string;
+    leadId: string;
+    draftId?: string | null;
+    channelId?: string | null;
+  },
+): Promise<{ lead: OutreachLeadRow; draft: OutreachDraftRow; conversationId: string; providerMessageId: string }> {
+  const leadRes = await pg.query<OutreachLeadRow & { campaign_channel_id: string | null; campaign_name: string }>(
+    `SELECT l.*, c.channel_id AS campaign_channel_id, c.name AS campaign_name
+     FROM outreach_leads l JOIN outreach_campaigns c ON c.id = l.campaign_id
+     WHERE l.id = $1 AND l.account_id = $2 AND l.workspace_id IS NOT DISTINCT FROM $3::uuid LIMIT 1`,
+    [opts.leadId, opts.accountId, opts.workspaceId],
+  );
+  const lead = leadRes.rows[0];
+  if (!lead) throw new OutreachError(404, 'OUTREACH_LEAD_NOT_FOUND', 'Lead not found');
+  if (lead.status === 'replied' || lead.status === 'unsubscribed') {
+    throw new OutreachError(409, 'OUTREACH_LEAD_CLOSED', lead.status === 'replied'
+      ? 'This lead already replied — continue the conversation in Inbox.'
+      : 'This lead is unsubscribed — no further sequence emails can be sent.');
+  }
+  if (lead.status === 'rejected') throw new OutreachError(409, 'OUTREACH_LEAD_REJECTED', 'This lead was rejected by the agent.');
+  if (!['approved', 'contacted'].includes(lead.status)) {
+    throw new OutreachError(409, 'OUTREACH_NOT_APPROVED', 'Approve this lead before sending its sequence.');
+  }
+  const email = lead.contact_email?.trim().toLowerCase();
+  if (!email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+    throw new OutreachError(422, 'OUTREACH_EMAIL_MISSING', 'Add a valid contact email before sending.');
+  }
+
+  const draftRes = opts.draftId
+    ? await pg.query<OutreachDraftRow>(
+      `SELECT * FROM outreach_drafts WHERE id = $1 AND lead_id = $2 AND status = 'approved' LIMIT 1`,
+      [opts.draftId, lead.id],
+    )
+    : await pg.query<OutreachDraftRow>(
+      `SELECT * FROM outreach_drafts WHERE lead_id = $1 AND status = 'approved' ORDER BY step ASC LIMIT 1`,
+      [lead.id],
+    );
+  let draft = draftRes.rows[0];
+  if (!draft && opts.draftId) {
+    const any = await pg.query<OutreachDraftRow>('SELECT * FROM outreach_drafts WHERE id = $1 AND lead_id = $2 LIMIT 1', [opts.draftId, lead.id]);
+    if (!any.rows[0]) throw new OutreachError(404, 'OUTREACH_DRAFT_NOT_FOUND', 'Draft not found');
+    if (any.rows[0].status === 'sent') throw new OutreachError(409, 'OUTREACH_DRAFT_SENT', 'This draft was already sent.');
+    if (any.rows[0].status === 'draft') throw new OutreachError(409, 'OUTREACH_NOT_APPROVED', 'Approve this draft before sending.');
+    throw new OutreachError(409, 'OUTREACH_DRAFT_NOT_SENDABLE', 'This draft cannot be sent.');
+  }
+  if (!draft) {
+    const remaining = await pg.query<{ count: number; drafts: number }>(
+      `SELECT COUNT(*) FILTER (WHERE status = 'approved')::int AS approved,
+              COUNT(*) FILTER (WHERE status = 'draft')::int AS drafts
+       FROM outreach_drafts WHERE lead_id = $1`,
+      [lead.id],
+    );
+    if ((remaining.rows[0]?.drafts ?? 0) > 0) {
+      throw new OutreachError(409, 'OUTREACH_NOT_APPROVED', 'Approve the remaining drafts before sending.');
+    }
+    throw new OutreachError(409, 'OUTREACH_SEQUENCE_COMPLETE', 'All three sequence emails have already been sent.');
+  }
+
+  const preferredChannel = opts.channelId || lead.campaign_channel_id || null;
+  const channelRes = await pg.query<{
+    id: string; name: string; platform: string; credentials: Record<string, unknown>; account_id: string; workspace_id: string | null; is_active: boolean; connection_status: string | null;
+  }>(
+    `SELECT id, name, platform, credentials, account_id, workspace_id, is_active, connection_status
+     FROM channels
+     WHERE account_id = $1 AND workspace_id IS NOT DISTINCT FROM $2::uuid
+       AND platform = 'email' AND is_active = true AND COALESCE(connection_status, 'connected') <> 'unauthorized'
+       AND ($3::uuid IS NULL OR id = $3::uuid)
+     ORDER BY (id = $3::uuid) DESC, created_at ASC
+     LIMIT 1`,
+    [opts.accountId, opts.workspaceId, preferredChannel],
+  );
+  const channel = channelRes.rows[0];
+  if (!channel || !isEmailChannelUsable(channel)) {
+    throw new OutreachError(422, 'OUTREACH_MAILBOX_REQUIRED', 'Connect an active email mailbox in Channels before sending outreach.');
+  }
+
+  let convo: { id: string; external_id: string | null; subject: string | null } | null = null;
+  if (lead.conversation_id) {
+    const c = await pg.query<{ id: string; external_id: string | null; subject: string | null }>(
+      'SELECT id, external_id, subject FROM conversations WHERE id = $1 AND account_id = $2 LIMIT 1',
+      [lead.conversation_id, opts.accountId],
+    );
+    convo = c.rows[0] ?? null;
+  }
+  if (!convo) {
+    const inserted = await pg.query<{ id: string; external_id: string | null; subject: string | null }>(
+      `INSERT INTO conversations (channel_id, external_id, subject, status, priority, participant_data, account_id, workspace_id, metadata, last_message_at, created_at, updated_at)
+       VALUES ($1, NULL, $2, 'open', 'normal', $3::jsonb, $4, $5, $6::jsonb, NOW(), NOW(), NOW())
+       RETURNING id, external_id, subject`,
+      [
+        channel.id, draft.subject.slice(0, 500), JSON.stringify({
+          name: lead.contact_name || lead.company_name,
+          email,
+          company: lead.company_name,
+        }), opts.accountId, opts.workspaceId,
+        JSON.stringify({ outreach: true, outreachLeadId: lead.id, outreachCampaignId: lead.campaign_id }),
+      ],
+    );
+    convo = inserted.rows[0];
+  }
+  if (!convo) throw new OutreachError(500, 'OUTREACH_CONVERSATION_FAILED', 'Could not create the outreach conversation');
+
+  try {
+    const sent = await sendEmailReply(
+      pg,
+      {
+        id: channel.id, name: channel.name, credentials: channel.credentials,
+        account_id: opts.accountId, workspace_id: opts.workspaceId, created_by: null,
+      },
+      { id: convo.id, external_id: convo.external_id, subject: convo.subject ?? draft.subject },
+      { to: email, body: draft.body, subject: draft.subject },
+    );
+
+    let externalId = convo.external_id;
+    try {
+      const creds = decryptCredentials(channel.credentials) as Record<string, unknown>;
+      const isGmail = typeof creds.refreshToken === 'string' && creds.refreshToken.length > 0;
+      externalId = isGmail
+        ? (sent.gmailThreadId || convo.external_id)
+        : (sent.gmailMessageId ? Buffer.from(sent.gmailMessageId).toString('base64url').slice(0, 120) : convo.external_id);
+    } catch {
+      externalId = convo.external_id ?? sent.gmailThreadId ?? null;
+    }
+    await pg.query(
+      `UPDATE conversations SET
+         external_id = COALESCE(external_id, $2),
+         subject = COALESCE(NULLIF(subject, ''), $3),
+         participant_data = participant_data || $4::jsonb,
+         last_message_at = NOW(), updated_at = NOW()
+       WHERE id = $1`,
+      [convo.id, externalId, draft.subject.slice(0, 500), JSON.stringify({ name: lead.contact_name || lead.company_name, email, company: lead.company_name })],
+    );
+
+    const message = await localSendMessage(pg, convo.id, opts.accountId, opts.workspaceId, { body: draft.body, direction: 'outbound' }, opts.userId);
+    await pg.query(
+      `UPDATE messages SET external_id = $2, delivered_at = NOW(),
+         metadata = metadata || $3::jsonb
+       WHERE id = $1`,
+      [message.id, sent.gmailMessageId, JSON.stringify({ outreachDraftId: draft.id, outreachStep: draft.step, messageId: sent.gmailMessageId, outreach: true })],
+    ).catch(() => undefined);
+
+    const draftUp = await pg.query<OutreachDraftRow>(
+      `UPDATE outreach_drafts SET status = 'sent', sent_at = NOW(), conversation_id = $2, provider_message_id = $3, updated_at = NOW()
+       WHERE id = $1 RETURNING *`,
+      [draft.id, convo.id, sent.gmailMessageId],
+    );
+    draft = draftUp.rows[0] ?? draft;
+    const leadUp = await pg.query<OutreachLeadRow>(
+      `UPDATE outreach_leads SET status = 'contacted', conversation_id = $2, last_activity_at = NOW(), updated_at = NOW()
+       WHERE id = $1 AND account_id = $3 RETURNING *`,
+      [lead.id, convo.id, opts.accountId],
+    );
+    const updatedLead = leadUp.rows[0] ?? { ...lead, status: 'contacted', conversation_id: convo.id };
+    await pg.query(
+      `INSERT INTO outreach_activities (account_id, workspace_id, campaign_id, lead_id, actor_user_id, type, detail, metadata)
+       VALUES ($1, $2, $3, $4, $5, 'email.sent', $6, $7::jsonb)`,
+      [
+        opts.accountId, opts.workspaceId, lead.campaign_id, lead.id, opts.userId,
+        `Sent Email ${draft.step} to ${email} — ${draft.subject}`.slice(0, 500),
+        JSON.stringify({ step: draft.step, draftId: draft.id, conversationId: convo.id, providerMessageId: sent.gmailMessageId }),
+      ],
+    ).catch(() => undefined);
+    return { lead: updatedLead, draft, conversationId: convo.id, providerMessageId: sent.gmailMessageId };
+  } catch (err) {
+    if (err instanceof OutreachError) throw err;
+    logger.warn({ err, leadId: lead.id, step: draft.step }, 'Outreach email send failed');
+    throw new OutreachError(502, 'OUTREACH_SEND_FAILED', err instanceof Error ? err.message : 'Email send failed');
+  }
+}

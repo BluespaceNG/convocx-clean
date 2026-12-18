@@ -1,0 +1,144 @@
+import { describe, it, expect, vi } from 'vitest';
+import {
+  normalizeDomainValue,
+  websiteUrlFromInput,
+  isPrivateIp,
+  extractSiteResearch,
+  crawlWebsite,
+  heuristicQualification,
+  processOutreachLead,
+} from './outreachAgent';
+
+describe('outreach website helpers', () => {
+  it('normalizes domains and rejects invalid input', () => {
+    expect(normalizeDomainValue('https://www.Acme-Clinic.com/services?x=1')).toBe('acme-clinic.com');
+    expect(normalizeDomainValue('acme.co.uk')).toBe('acme.co.uk');
+    expect(normalizeDomainValue('not a domain')).toBeNull();
+    expect(websiteUrlFromInput('acme.com')).toBe('https://acme.com/');
+    expect(websiteUrlFromInput('ftp://acme.com')).toBeNull();
+  });
+
+  it('blocks private/local IPs', () => {
+    expect(isPrivateIp('127.0.0.1')).toBe(true);
+    expect(isPrivateIp('10.0.0.5')).toBe(true);
+    expect(isPrivateIp('192.168.1.4')).toBe(true);
+    expect(isPrivateIp('::1')).toBe(true);
+    expect(isPrivateIp('93.184.216.34')).toBe(false);
+  });
+
+  it('extracts title, meta, headings, text and public emails from HTML', () => {
+    const html = `<html><head><title>Harbor Physio — Clinic</title>
+      <meta name="description" content="Evening physio appointments in Westfield">
+      <script>var secret=1;</script></head>
+      <body><h1>Harbor Physio</h1><h2>Book an appointment</h2>
+      <p>Call us or email <a href="mailto:hello@harborphysio.com">hello@harborphysio.com</a>.</p>
+      <p>Ignore noise@example.png</p></body></html>`;
+    const ex = extractSiteResearch(html, 'https://harborphysio.com/');
+    expect(ex.title).toContain('Harbor Physio');
+    expect(ex.description).toContain('Evening physio');
+    expect(ex.headings).toContain('Book an appointment');
+    expect(ex.text).toContain('Book an appointment');
+    expect(ex.emails).toEqual(['hello@harborphysio.com']);
+    expect(ex.text).not.toContain('var secret');
+  });
+
+  it('crawls homepage + an internal about page using injected fetch/DNS', async () => {
+    const fetched: string[] = [];
+    const fetchImpl = vi.fn(async (input: string | URL) => {
+      const url = String(input);
+      fetched.push(url);
+      if (url.endsWith('/about')) {
+        return new Response('<title>About Harbor</title><meta name="description" content="Our team and services"><p>We help patients recover faster.</p>', {
+          status: 200, headers: { 'content-type': 'text/html' },
+        });
+      }
+      return new Response('<title>Harbor Physio</title><meta name="description" content="Evening clinic"><a href="/about">About</a><p>hello@harborphysio.com</p>', {
+        status: 200, headers: { 'content-type': 'text/html' },
+      });
+    });
+    const { research, extract } = await crawlWebsite('https://harborphysio.com', {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      lookupImpl: async () => [{ address: '93.184.216.34' }],
+    });
+    expect(fetched).toEqual(['https://harborphysio.com/', 'https://harborphysio.com/about']);
+    expect(research.title).toBe('Harbor Physio');
+    expect(research.pages).toHaveLength(2);
+    expect(research.textExcerpt).toContain('recover faster');
+    expect(extract.emails).toContain('hello@harborphysio.com');
+  });
+
+  it('refuses private targets before fetching', async () => {
+    const fetchImpl = vi.fn();
+    await expect(crawlWebsite('http://127.0.0.1/admin', {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      lookupImpl: async () => [{ address: '127.0.0.1' }],
+    })).rejects.toThrow(/private/i);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+});
+
+describe('heuristic qualification + drafts', () => {
+  it('produces score, reasons and three editable drafts', () => {
+    const result = heuristicQualification(
+      { company_name: 'Harbor Physio', contact_name: 'Maya Chen', contact_email: 'maya@harborphysio.com', location: 'Westfield', industry: 'Physiotherapy' },
+      { url: 'https://harborphysio.com', domain: 'harborphysio.com', title: 'Harbor Physio', description: 'Evening physiotherapy and booking', headings: ['Book an appointment'], textExcerpt: 'Evening appointments and sports therapy for local patients.' },
+      { businessName: 'ConvoCX', mission: 'We help clinics answer every patient quickly.' },
+      'Jordan',
+    );
+    expect(result.score).toBeGreaterThan(50);
+    expect(result.reasons.length).toBeGreaterThanOrEqual(3);
+    expect(result.drafts).toHaveLength(3);
+    expect(result.drafts[0].body).toContain('Hi Maya');
+    expect(result.drafts[0].body).toContain('Harbor Physio');
+    expect(result.drafts[2].body).toContain('not interested');
+    expect(result.drafts[0].body).toContain('Jordan');
+  });
+});
+
+describe('processOutreachLead fallback', () => {
+  it('qualifies a lead without a website, links a CRM contact and stores three drafts', async () => {
+    const queries: Array<{ sql: string; params: unknown[] }> = [];
+    const lead = {
+      id: 'lead-1', campaign_id: 'camp-1', account_id: 'acct-1', workspace_id: 'ws-1', contact_id: null, conversation_id: null,
+      company_name: 'Harbor Physio', domain: null, website_url: null, contact_name: 'Maya Chen', contact_title: 'Owner',
+      contact_email: 'maya@harborphysio.com', location: 'Westfield', industry: 'Physio', source: 'import', source_ref: 'Test',
+      status: 'new', score: null, fit_reasons: [], research: {}, research_error: null, is_hot: false,
+      approved_at: null, approved_by: null, replied_at: null, last_reply_at: null, last_activity_at: new Date().toISOString(),
+      created_by: 'user-1', created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+      campaign_name: 'Harbor campaign', campaign_channel_id: null,
+    };
+    const draftsStored: Array<Record<string, unknown>> = [];
+    const pg = {
+      query: vi.fn(async (sql: string, params: unknown[] = []) => {
+        queries.push({ sql, params });
+        if (sql.includes('SELECT l.*, c.name AS campaign_name') && sql.includes('FROM outreach_leads l')) return { rows: [lead] };
+        if (sql.includes('UPDATE outreach_leads SET') && sql.includes('fit_reasons')) {
+          Object.assign(lead, { status: 'qualified', score: 59, contact_email: 'maya@harborphysio.com', last_activity_at: new Date().toISOString() });
+          return { rows: [{ ...lead, fit_reasons: params[6], research: {} }] };
+        }
+        if (sql.includes('SELECT id FROM contacts')) return { rows: [] };
+        if (sql.includes('INSERT INTO contacts')) return { rows: [{ id: 'ct-1' }] };
+        if (sql.includes('UPDATE outreach_leads SET contact_id')) return { rows: [] };
+        if (sql.includes('INSERT INTO outreach_drafts')) {
+          const row = { id: `draft-${params[1]}`, lead_id: params[0], step: params[1], kind: params[2], subject: params[3], body: params[4], status: 'draft' };
+          draftsStored.push(row);
+          return { rows: [row] };
+        }
+        if (sql.includes('INSERT INTO outreach_activities')) return { rows: [] };
+        if (sql.includes('ai_usage_ledger')) return { rows: [] };
+        return { rows: [] };
+      }),
+    };
+    const result = await processOutreachLead(pg as never, 'lead-1', {
+      accountId: 'acct-1', workspaceId: 'ws-1', userId: 'user-1', campaignName: 'Harbor campaign', senderName: 'Jordan',
+      apiKey: null, aiAllowed: false, brandVoice: null,
+    });
+    expect(result?.lead.status).toBe('qualified');
+    expect(result?.drafts).toHaveLength(3);
+    expect(result?.lead.contact_id).toBe('ct-1');
+    expect(draftsStored.map((d) => d.step)).toEqual([1, 2, 3]);
+    expect(queries.some((q) => q.sql.includes('lead.qualified'))).toBe(false);
+    const activityInsert = queries.find((q) => q.sql.includes('INSERT INTO outreach_activities'));
+    expect(activityInsert?.params[5]).toBe('lead.qualified');
+  });
+});
