@@ -39,6 +39,7 @@ function makeDb(overrides: {
     query: vi.fn(async (sql: string, params: unknown[] = []) => {
       calls.push({ sql, params });
       if (sql.includes('FROM outreach_leads l JOIN outreach_campaigns c') && sql.includes('LIMIT 1')) return { rows: [leadRow] };
+      if (sql.includes('FROM outreach_booking_links')) return { rows: [{ id: 'bl-1', account_id: 'acct-1', workspace_id: 'ws-1', user_id: 'user-1', token: 'booktok-123456', timezone: 'UTC', avail_days: [1, 2, 3, 4, 5], window_start: '09:00', window_end: '17:00', slot_minutes: 30, active: true }] };
       if (sql.includes('FROM workspace_settings')) return { rows: overrides.playbook ? [{ value: overrides.playbook }] : [] };
       if (sql.includes('FROM outreach_suppressions')) return { rows: overrides.suppressed ? [{ found: 1 }] : [] };
       if (sql.includes("INTERVAL '24 hours'")) return { rows: [{ count: overrides.sentCount ?? 0 }] };
@@ -137,6 +138,17 @@ describe('sendOutreachDraft', () => {
     await expect(sendOutreachDraft(scam.pg as never, { accountId: 'acct-1', workspaceId: 'ws-1', userId: 'user-1', leadId: 'lead-1' }))
       .rejects.toMatchObject({ status: 422, code: 'OUTREACH_BANNED_CLAIM' });
     expect(mockSendEmailReply).not.toHaveBeenCalled();
+  });
+
+  it('replaces {{booking_link}} with the sender booking link before sending', async () => {
+    process.env.APP_DOMAIN = 'staging.convocx.com';
+    const { pg } = makeDb({ draft: { subject: 'Quick call?', body: 'Hi Maya, pick a time here: {{booking_link}}\n\nJordan' } });
+    const res = await sendOutreachDraft(pg as never, { accountId: 'acct-1', workspaceId: 'ws-1', userId: 'user-1', leadId: 'lead-1' });
+    expect(res.draft.status).toBe('sent');
+    const opts = mockSendEmailReply.mock.calls[0][3] as { body: string };
+    expect(opts.body).toContain('https://staging.convocx.com/#/book/booktok-123456');
+    expect(opts.body).not.toContain('{{booking_link}}');
+    delete process.env.APP_DOMAIN;
   });
 
   it('enforces the workspace rolling 24h daily send cap', async () => {

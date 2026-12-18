@@ -1,0 +1,186 @@
+import { describe, it, expect, vi } from 'vitest';
+import {
+  MeetingError,
+  bookMeetingFromToken,
+  getPublicBookingAvailability,
+  processMeetingReminders,
+  updateMeeting,
+} from './meetings';
+
+describe('public booking availability', () => {
+  it('returns agent, workspace and open slots for an active link', async () => {
+    const pg = {
+      query: vi.fn()
+        .mockResolvedValueOnce({
+          rows: [{
+            id: 'bl-1', account_id: 'acct-1', workspace_id: 'ws-1', user_id: 'agent-1', token: 'tok-1234567890',
+            timezone: 'UTC', avail_days: [1, 2, 3, 4, 5], window_start: '09:00', window_end: '11:00', slot_minutes: 30,
+            active: true, user_name: 'Ada Agent', account_name: 'Acme', workspace_name: 'Support',
+          }],
+        })
+        .mockResolvedValueOnce({ rows: [] }),
+    };
+    const res = await getPublicBookingAvailability(pg as never, 'tok-1234567890');
+    expect(res).not.toBeNull();
+    expect(res?.agentName).toBe('Ada Agent');
+    expect(res?.workspaceName).toBe('Support');
+    expect(res?.days.length).toBeGreaterThan(0);
+    expect(res?.days[0].slots[0].start).toMatch(/T/);
+  });
+
+  it('returns null for missing/inactive links', async () => {
+    const pg = { query: vi.fn().mockResolvedValueOnce({ rows: [] }) };
+    expect(await getPublicBookingAvailability(pg as never, 'tok-unknown-12345')).toBeNull();
+    expect(await getPublicBookingAvailability(pg as never, 'short')).toBeNull();
+  });
+});
+
+describe('bookMeetingFromToken', () => {
+  function makePool() {
+    const calls: Array<{ sql: string; params: unknown[] }> = [];
+    const client = {
+      query: vi.fn(async (sql: string, params: unknown[] = []) => {
+        calls.push({ sql, params });
+        if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [] };
+        if (sql.includes('FROM outreach_booking_links bl') && sql.includes('FOR UPDATE')) {
+          return { rows: [{
+            id: 'bl-1', account_id: 'acct-1', workspace_id: 'ws-1', user_id: 'agent-1', token: 'tok-1234567890',
+            timezone: 'UTC', avail_days: [1, 2, 3, 4, 5], window_start: '00:00', window_end: '23:00', slot_minutes: 30,
+            active: true, user_name: 'Ada Agent', account_name: 'Acme', workspace_name: 'Support',
+          }] };
+        }
+        if (sql.includes('FROM outreach_meetings') && sql.includes('status = \'scheduled\'')) return { rows: [] };
+        if (sql.includes('FROM contacts') && sql.includes('lower(email)')) return { rows: [] };
+        if (sql.includes('INSERT INTO contacts')) return { rows: [{ id: 'contact-1' }] };
+        if (sql.includes('FROM outreach_leads') && sql.includes('lower(contact_email)')) return { rows: [{ id: 'lead-1', campaign_id: 'camp-1', contact_id: 'contact-1', conversation_id: 'conv-1' }] };
+        if (sql.includes('INSERT INTO outreach_meetings')) return { rows: [{ id: 'meet-1', title: 'Meeting with Ada Okafor', scheduled_at: params[7], duration_minutes: 30, timezone: 'UTC', status: 'scheduled' }] };
+        return { rows: [] };
+      }),
+      release: vi.fn(),
+    };
+    const pool = {
+      connect: vi.fn(async () => client),
+      query: vi.fn(async () => ({ rows: [] })),
+    };
+    return { pool, client, calls };
+  }
+
+  it('validates input, books an available slot atomically and links CRM/lead', async () => {
+    const { pool, calls } = makePool();
+    const badEmail = await bookMeetingFromToken(pool as never, 'tok-1234567890', {
+      scheduledAt: new Date().toISOString(), name: 'Ada', email: 'nope',
+    });
+    expect(badEmail).toMatchObject({ ok: false, status: 422, code: 'BOOKING_EMAIL_INVALID' });
+    expect(pool.connect).not.toHaveBeenCalled();
+
+    // Choose a future weekday at 10:00 UTC (inside 00:00-23:00, 30-min grid).
+    const whenDate = new Date(Date.now() + 3 * 86_400_000);
+    whenDate.setUTCHours(10, 0, 0, 0);
+    while (whenDate.getUTCDay() === 0 || whenDate.getUTCDay() === 6) {
+      whenDate.setUTCDate(whenDate.getUTCDate() + 1);
+    }
+    const when = whenDate.toISOString();
+    const res = await bookMeetingFromToken(pool as never, 'tok-1234567890', {
+      scheduledAt: when, name: 'Ada Okafor', email: 'ada@example.com', phone: '+2348012345678', company: 'Brightsmile', notes: 'Discounts',
+    });
+    expect(res.ok).toBe(true);
+    expect(res.status).toBe(201);
+    expect(res.meeting).toMatchObject({ id: 'meet-1', agentName: 'Ada Agent', workspaceName: 'Support' });
+    expect(calls.some((c) => c.sql === 'COMMIT')).toBe(true);
+    expect(calls.some((c) => c.sql.includes('INSERT INTO contacts'))).toBe(true);
+    expect(calls.some((c) => c.sql.includes('INSERT INTO outreach_meetings'))).toBe(true);
+    const activity = calls.filter((c) => c.sql.includes('INSERT INTO outreach_activities'));
+    expect(activity.length).toBeGreaterThanOrEqual(1);
+    expect(String(activity[0].params[5])).toBe('meeting.booked');
+  });
+
+  it('rejects unavailable tokens and taken/invalid slots', async () => {
+    const { pool, client } = makePool();
+    client.query = vi.fn(async (sql: string) => {
+      if (sql === 'BEGIN' || sql === 'ROLLBACK') return { rows: [] };
+      if (sql.includes('FROM outreach_booking_links bl') && sql.includes('FOR UPDATE')) return { rows: [] };
+      return { rows: [] };
+    });
+    const notFound = await bookMeetingFromToken(pool as never, 'tok-1234567890', {
+      scheduledAt: new Date(Date.now() + 86_400_000).toISOString(), name: 'Ada', email: 'ada@example.com',
+    });
+    expect(notFound).toMatchObject({ ok: false, status: 404, code: 'BOOKING_LINK_UNAVAILABLE' });
+
+    const { pool: pool2, client: client2 } = makePool();
+    // Saturday in UTC is outside Mon-Fri availability? Use 3am (outside 00:00-23:00? no) -> use past? slot must future; pick 1 day ahead at 00:00 maybe inside. Force invalid by timezone change? Simpler pick 10 days ahead to exceed 14d? still inside. Use time with minutes off-grid.
+    const offGrid = new Date(Date.now() + 2 * 86_400_000);
+    offGrid.setUTCSeconds(0, 0);
+    offGrid.setUTCMinutes(offGrid.getUTCMinutes() === 0 ? 17 : 17);
+    const badSlot = await bookMeetingFromToken(pool2 as never, 'tok-1234567890', {
+      scheduledAt: offGrid.toISOString(), name: 'Ada', email: 'ada@example.com',
+    });
+    expect(badSlot).toMatchObject({ ok: false, status: 422, code: 'BOOKING_SLOT_TAKEN' });
+    expect(client2.query).toHaveBeenCalledWith('ROLLBACK');
+  });
+});
+
+describe('processMeetingReminders', () => {
+  it('claims due meetings, logs a reminder activity and pushes the assigned agent', async () => {
+    const calls: Array<{ sql: string; params: unknown[] }> = [];
+    const pg = {
+      query: vi.fn(async (sql: string, params: unknown[] = []) => {
+        calls.push({ sql, params });
+        if (sql.includes('FROM outreach_meetings m') && sql.includes('reminder_sent_at IS NULL')) {
+          return { rows: [{
+            id: 'meet-1', account_id: 'acct-1', workspace_id: 'ws-1', assigned_to: 'agent-1', lead_id: 'lead-1',
+            campaign_id: 'camp-1', title: 'Meeting with Ada', scheduled_at: new Date(Date.now() + 5 * 60_000).toISOString(),
+            duration_minutes: 30, timezone: 'UTC', customer_name: 'Ada Okafor',
+          }] };
+        }
+        if (sql.includes('UPDATE outreach_meetings SET reminder_sent_at')) return { rows: [{ id: 'meet-1' }] };
+        if (sql.includes('push_subscriptions')) return { rows: [] };
+        return { rows: [] };
+      }),
+    };
+    const res = await processMeetingReminders(pg as never);
+    expect(res).toMatchObject({ due: 1, reminded: 1, pushSent: 0 });
+    const activity = calls.find((c) => c.sql.includes('INSERT INTO outreach_activities'));
+    expect(activity?.params[5]).toBe('meeting.reminder');
+    expect(String(activity?.params[6])).toContain('Meeting starting');
+    expect(String(activity?.params[7])).toContain('meet-1');
+  });
+});
+
+describe('updateMeeting', () => {
+  it('reschedules with contiguous SQL parameters and resets reminder state', async () => {
+    const calls: Array<{ sql: string; params: unknown[] }> = [];
+    const pg = {
+      query: vi.fn(async (sql: string, params: unknown[] = []) => {
+        calls.push({ sql, params });
+        if (sql.includes('SELECT * FROM outreach_meetings WHERE id = $1')) {
+          return { rows: [{ id: 'meet-1', account_id: 'acct-1', workspace_id: 'ws-1', lead_id: 'lead-1', title: 'Meeting with Ada', scheduled_at: '2026-12-20T10:00:00.000Z', duration_minutes: 30, reminder_sent_at: '2026-12-20T09:50:00.000Z', status: 'scheduled' }] };
+        }
+        if (sql.includes('UPDATE outreach_meetings SET')) {
+          return { rows: [{ id: 'meet-1', title: params[2] || 'Meeting with Ada', scheduled_at: params[1], status: 'scheduled', duration_minutes: 30 }] };
+        }
+        return { rows: [] };
+      }),
+    };
+    const when = '2026-12-21T11:00:00.000Z';
+    const res = await updateMeeting(pg as never, {
+      accountId: 'acct-1', workspaceId: 'ws-1', userId: 'user-1', id: 'meet-1',
+      input: { scheduledAt: when },
+    });
+    expect(new Date(res.scheduled_at).toISOString()).toBe(when);
+    const update = calls.find((c) => c.sql.includes('UPDATE outreach_meetings SET'));
+    expect(update?.sql).toContain('scheduled_at = $2');
+    expect(update?.sql).toContain('reminder_sent_at = NULL');
+    expect(update?.params).toEqual(['meet-1', new Date(when)]);
+    expect(calls.some((c) => c.sql.includes('meeting.rescheduled'))).toBe(false); // type is a bound param, not SQL text
+    const activity = calls.find((c) => c.sql.includes('INSERT INTO outreach_activities'));
+    expect(activity?.params[5]).toBe('meeting.rescheduled');
+  });
+
+  it('rejects invalid/past reschedules and unknown meetings', async () => {
+    const pg = {
+      query: vi.fn(async (sql: string) => (sql.includes('SELECT * FROM outreach_meetings') ? { rows: [] } : { rows: [] })),
+    };
+    await expect(updateMeeting(pg as never, { accountId: 'acct-1', workspaceId: 'ws-1', userId: 'u1', id: 'm1', input: { scheduledAt: '2020-01-01T00:00:00Z' } }))
+      .rejects.toBeInstanceOf(MeetingError);
+  });
+});

@@ -22,6 +22,7 @@ import { logger } from '../config/logger';
 import { buildBrandVoicePrompt } from './brandVoice';
 import { buildGrowthPlaybookPrompt, loadGrowthPlaybook, splitPlaybookList, type GrowthPlaybook } from './growthPlaybook';
 import { autoScheduleNextFollowUp } from './outreachSchedule';
+import { ensureBookingLink } from './meetings';
 import { domainFromEmail, isSuppressed } from './outreachSuppression';
 import { recordAiUsage, usageFromOpenAi } from './aiUsageLedger';
 
@@ -651,8 +652,9 @@ Rules:
 - Emails should be concise (under ~160 words each), human, specific, and ready for a human to approve/edit.
 - Address the contact by first name when available.
 - Email 1 should mention one concrete detail from the website research and a clear soft call to action.
+- If a scheduling link would help, include the literal placeholder {{booking_link}} — it is replaced with the sender's booking link when sent; do not invent URLs.
 - Follow-ups should be shorter reminders; follow-up 2 must include a polite opt-out line.
-- No markdown, no placeholders like [Name].`;
+- No markdown, no placeholders like [Name] (only {{booking_link}} is allowed).`;
 
   try {
     const aiRes = await fetch('https://api.openai.com/v1/chat/completions', {
@@ -840,6 +842,7 @@ export async function processOutreachLead(
        fit_reasons = $7::jsonb,
        research = $8::jsonb,
        research_error = $9,
+       owner_id = COALESCE(owner_id, $12::uuid),
        last_activity_at = NOW(),
        updated_at = NOW()
      WHERE id = $1 AND account_id = $10 AND workspace_id IS NOT DISTINCT FROM $11::uuid
@@ -850,6 +853,7 @@ export async function processOutreachLead(
       JSON.stringify({ ...(research ?? {}), ...(qualification.summary ? { summary: qualification.summary } : {}) }),
       researchError,
       ctx.accountId, ctx.workspaceId,
+      ctx.userId,
     ],
   );
   const updatedLead = updated.rows[0] ?? { ...lead, status, score: Math.round(qualification.score), contact_email: finalEmail, research: research ?? {}, fit_reasons: qualification.reasons };
@@ -950,6 +954,32 @@ export function appendComplianceFooter(body: string): string {
   return `${clean}\n\n--\nThis one-to-one note was sent from a connected mailbox. If it isn't relevant, reply "unsubscribe" and no further emails will be sent.`;
 }
 
+const BOOKING_PLACEHOLDER_RE = /\{\{\s*booking_link\s*\}\}/gi;
+
+async function resolveBookingLinkPlaceholders(
+  pg: Db,
+  opts: { accountId: string; workspaceId: string | null; userId: string },
+  subject: string,
+  body: string,
+): Promise<{ subject: string; body: string }> {
+  if (!BOOKING_PLACEHOLDER_RE.test(subject) && !BOOKING_PLACEHOLDER_RE.test(body)) {
+    return { subject, body };
+  }
+  try {
+    const link = await ensureBookingLink(pg, opts);
+    const domain = (process.env.APP_DOMAIN || 'app.convocx.com').trim();
+    const base = /^https?:\/\//i.test(domain) ? domain : `https://${domain}`;
+    const url = `${base.replace(/\/$/, '')}/#/book/${link.token}`;
+    return {
+      subject: subject.replace(BOOKING_PLACEHOLDER_RE, url),
+      body: body.replace(BOOKING_PLACEHOLDER_RE, url),
+    };
+  } catch (err) {
+    logger.warn({ err }, 'Booking link placeholder resolution failed');
+    return { subject, body };
+  }
+}
+
 /** Send the next approved draft (Email 1 or follow-up) via a connected mailbox. */
 export async function sendOutreachDraft(
   pg: Db,
@@ -1020,7 +1050,10 @@ export async function sendOutreachDraft(
   }
 
   // Content safety + deliverability guardrails run right before any spend.
-  const violation = findDisallowedClaim(draft.subject, draft.body, playbook);
+  const resolvedDraft = await resolveBookingLinkPlaceholders(pg, {
+    accountId: opts.accountId, workspaceId: opts.workspaceId, userId: opts.userId,
+  }, draft.subject, draft.body);
+  const violation = findDisallowedClaim(resolvedDraft.subject, resolvedDraft.body, playbook);
   if (violation) {
     throw new OutreachError(
       422,
@@ -1076,7 +1109,7 @@ export async function sendOutreachDraft(
        VALUES ($1, NULL, $2, 'open', 'normal', $3::jsonb, $4, $5, $6::jsonb, NOW(), NOW(), NOW())
        RETURNING id, external_id, subject`,
       [
-        channel.id, draft.subject.slice(0, 500), JSON.stringify({
+        channel.id, resolvedDraft.subject.slice(0, 500), JSON.stringify({
           name: lead.contact_name || lead.company_name,
           email,
           company: lead.company_name,
@@ -1089,7 +1122,7 @@ export async function sendOutreachDraft(
   if (!convo) throw new OutreachError(500, 'OUTREACH_CONVERSATION_FAILED', 'Could not create the outreach conversation');
 
   try {
-    const bodyToSend = appendComplianceFooter(draft.body);
+    const bodyToSend = appendComplianceFooter(resolvedDraft.body);
     let senderEmail: string | null = null;
     try {
       const creds = decryptCredentials(channel.credentials) as Record<string, unknown>;
@@ -1103,8 +1136,8 @@ export async function sendOutreachDraft(
         id: channel.id, name: channel.name, credentials: channel.credentials,
         account_id: opts.accountId, workspace_id: opts.workspaceId, created_by: null,
       },
-      { id: convo.id, external_id: convo.external_id, subject: convo.subject ?? draft.subject },
-      { to: email, body: bodyToSend, subject: draft.subject, listUnsubscribe },
+      { id: convo.id, external_id: convo.external_id, subject: convo.subject ?? resolvedDraft.subject },
+      { to: email, body: bodyToSend, subject: resolvedDraft.subject, listUnsubscribe },
     );
 
     let externalId = convo.external_id;
@@ -1124,7 +1157,7 @@ export async function sendOutreachDraft(
          participant_data = participant_data || $4::jsonb,
          last_message_at = NOW(), updated_at = NOW()
        WHERE id = $1`,
-      [convo.id, externalId, draft.subject.slice(0, 500), JSON.stringify({ name: lead.contact_name || lead.company_name, email, company: lead.company_name })],
+      [convo.id, externalId, resolvedDraft.subject.slice(0, 500), JSON.stringify({ name: lead.contact_name || lead.company_name, email, company: lead.company_name })],
     );
 
     const message = await localSendMessage(pg, convo.id, opts.accountId, opts.workspaceId, { body: bodyToSend, direction: 'outbound' }, opts.userId);
@@ -1152,7 +1185,7 @@ export async function sendOutreachDraft(
        VALUES ($1, $2, $3, $4, $5, 'email.sent', $6, $7::jsonb)`,
       [
         opts.accountId, opts.workspaceId, lead.campaign_id, lead.id, opts.userId,
-        `Sent Email ${draft.step} to ${email} — ${draft.subject}`.slice(0, 500),
+        `Sent Email ${draft.step} to ${email} — ${resolvedDraft.subject}`.slice(0, 500),
         JSON.stringify({ step: draft.step, draftId: draft.id, conversationId: convo.id, providerMessageId: sent.gmailMessageId }),
       ],
     ).catch(() => undefined);

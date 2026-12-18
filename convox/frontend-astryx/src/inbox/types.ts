@@ -290,6 +290,8 @@ export interface OutreachLead {
   campaign_channel_id?: string | null;
   contact_id?: string | null;
   conversation_id?: string | null;
+  owner_id?: string | null;
+  owner_name?: string | null;
   company_name: string;
   domain?: string | null;
   website_url?: string | null;
@@ -477,6 +479,71 @@ export interface OutreachInsights {
     daily_send_limit: number;
   };
   generated_at: string;
+}
+
+export interface OutreachMeeting {
+  id: string;
+  account_id?: string;
+  workspace_id?: string | null;
+  assigned_to?: string | null;
+  assigned_to_name?: string | null;
+  assigned_to_email?: string | null;
+  lead_id?: string | null;
+  contact_id?: string | null;
+  conversation_id?: string | null;
+  title: string;
+  scheduled_at: string;
+  duration_minutes: number;
+  timezone: string;
+  status: 'scheduled' | 'completed' | 'cancelled' | 'no_show' | string;
+  location?: string | null;
+  booked_by_name?: string | null;
+  booked_by_email?: string | null;
+  booked_by_phone?: string | null;
+  notes?: string | null;
+  source?: string;
+  reminder_sent_at?: string | null;
+  contact_name?: string | null;
+  contact_email?: string | null;
+  contact_phone?: string | null;
+  company_name?: string | null;
+  lead_status?: string | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface BookingLink {
+  id: string;
+  token: string;
+  timezone: string;
+  avail_days: number[];
+  window_start: string;
+  window_end: string;
+  slot_minutes: number;
+  active: boolean;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface PublicBookingSlot { start: string; label: string; }
+export interface PublicBookingDay { date: string; label: string; slots: PublicBookingSlot[]; }
+export interface PublicBookingInfo {
+  agentName: string;
+  workspaceName: string;
+  timezone: string;
+  slotMinutes: number;
+  openDays: number[];
+  windowStart: string;
+  windowEnd: string;
+  days: PublicBookingDay[];
+}
+
+export interface MeetingDetail {
+  meeting: OutreachMeeting;
+  contact: Record<string, unknown> | null;
+  lead: Record<string, unknown> | null;
+  activities: OutreachActivity[];
+  drafts: Array<Pick<OutreachDraft, 'id' | 'step' | 'kind' | 'subject' | 'status' | 'sent_at' | 'scheduled_at'>>;
 }
 
 export interface OutreachImportRow {

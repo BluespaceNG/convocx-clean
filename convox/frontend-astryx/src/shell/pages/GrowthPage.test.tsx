@@ -25,6 +25,16 @@ const mockDeleteSuppression = vi.fn();
 const mockGetCalendar = vi.fn();
 const mockScheduleDraft = vi.fn();
 const mockUpdateCampaign = vi.fn();
+const mockGetBookingLink = vi.fn();
+const mockUpdateBookingLink = vi.fn();
+const mockListMeetings = vi.fn();
+const mockGetUpcomingMeetings = vi.fn();
+const mockGetMeeting = vi.fn();
+const mockCreateMeeting = vi.fn();
+const mockUpdateMeeting = vi.fn();
+const mockReassignMeeting = vi.fn();
+const mockReassignLead = vi.fn();
+const mockListTeamMembers = vi.fn();
 
 vi.mock('../../inbox/api', () => ({
   api: {
@@ -49,6 +59,16 @@ vi.mock('../../inbox/api', () => ({
     getOutreachCalendar: (...a: unknown[]) => mockGetCalendar(...a),
     scheduleOutreachDraft: (...a: unknown[]) => mockScheduleDraft(...a),
     updateOutreachCampaign: (...a: unknown[]) => mockUpdateCampaign(...a),
+    getBookingLink: (...a: unknown[]) => mockGetBookingLink(...a),
+    updateBookingLink: (...a: unknown[]) => mockUpdateBookingLink(...a),
+    listMeetings: (...a: unknown[]) => mockListMeetings(...a),
+    getUpcomingMeetings: (...a: unknown[]) => mockGetUpcomingMeetings(...a),
+    getMeeting: (...a: unknown[]) => mockGetMeeting(...a),
+    createMeeting: (...a: unknown[]) => mockCreateMeeting(...a),
+    updateMeeting: (...a: unknown[]) => mockUpdateMeeting(...a),
+    reassignMeeting: (...a: unknown[]) => mockReassignMeeting(...a),
+    reassignOutreachLead: (...a: unknown[]) => mockReassignLead(...a),
+    listTeamMembers: (...a: unknown[]) => mockListTeamMembers(...a),
   },
 }));
 
@@ -66,7 +86,7 @@ const lead = {
   contact_email: 'maya@harborphysio.com', location: 'Westfield', industry: 'Physio', source: 'import', status: 'qualified',
   score: 82, fit_reasons: ['Website reachable: Harbor Physio — Evening clinic', 'Contact email available'],
   research: { url: 'https://harborphysio.com', title: 'Harbor Physio', summary: 'Evening physiotherapy clinic in Westfield.' },
-  is_hot: false, draft_count: 3, sent_count: 0, created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+  owner_id: 'user-1', owner_name: 'Jordan Lee', is_hot: false, draft_count: 3, sent_count: 0, created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
 };
 const drafts = [1, 2, 3].map((step) => ({
   id: `draft-${step}`, lead_id: 'lead-1', step, kind: step === 1 ? 'email' : `follow_up_${step - 1}`,
@@ -134,6 +154,36 @@ describe('GrowthPage', () => {
       draft: { ...drafts[1], status: 'approved', scheduled_at: new Date(Date.now() + 2 * 86_400_000).toISOString() },
     });
     mockUpdateCampaign.mockResolvedValue({ campaign: overview.campaigns[0] });
+    mockGetBookingLink.mockResolvedValue({
+      bookingLink: { id: 'bl-1', token: 'booktok_abcdefghijklmnop', timezone: 'Africa/Lagos', avail_days: [1, 2, 3, 4, 5], window_start: '09:00', window_end: '17:00', slot_minutes: 30, active: true },
+      urlPath: '/book/booktok_abcdefghijklmnop',
+    });
+    mockUpdateBookingLink.mockImplementation(async () => ({
+      bookingLink: { id: 'bl-1', token: 'booktok_abcdefghijklmnop', timezone: 'Africa/Lagos', avail_days: [1, 2, 3, 4, 5], window_start: '09:00', window_end: '17:00', slot_minutes: 30, active: true },
+      urlPath: '/book/booktok_abcdefghijklmnop',
+    }));
+    mockListMeetings.mockResolvedValue({ meetings: [] });
+    mockGetUpcomingMeetings.mockResolvedValue({ meetings: [] });
+    mockListTeamMembers.mockResolvedValue({ members: [
+      { id: 'user-1', email: 'jordan@example.com', displayName: 'Jordan Lee', role: 'workspace_admin', status: 'active', avatarUrl: null },
+      { id: 'user-2', email: 'tola@example.com', displayName: 'Tola Ade', role: 'agent', status: 'active', avatarUrl: null },
+    ] });
+    mockGetMeeting.mockResolvedValue({
+      meeting: {
+        id: 'meet-1', title: 'Meeting with Ada Okafor', scheduled_at: new Date(Date.now() + 10 * 60_000).toISOString(),
+        duration_minutes: 30, timezone: 'Africa/Lagos', status: 'scheduled', assigned_to: 'user-1', assigned_to_name: 'Jordan Lee',
+        lead_id: 'lead-1', contact_id: 'ct-1', contact_name: 'Ada Okafor', contact_email: 'ada@example.com', contact_phone: '+2348012345678',
+        company_name: 'Brightsmile Clinic', lead_status: 'contacted', source: 'booking_link', location: 'Call +2348012345678',
+      },
+      contact: { id: 'ct-1', name: 'Ada Okafor', email: 'ada@example.com', phone: '+2348012345678', lifecycle_stage: 'lead' },
+      lead: { id: 'lead-1', company_name: 'Brightsmile Clinic', status: 'contacted', score: 88, fit_reasons: ['Website reachable', 'Clinic in Lagos'], research: { summary: 'Lagos dental clinic.' }, conversation_id: 'conv-1' },
+      activities: [{ id: 'a-m1', type: 'meeting.booked', detail: 'New meeting booked', created_at: new Date().toISOString() }],
+      drafts: [{ id: 'draft-1', step: 1, kind: 'email', subject: 'Quick idea', status: 'sent', sent_at: new Date().toISOString() }],
+    });
+    mockCreateMeeting.mockResolvedValue({ meeting: { id: 'meet-new', title: 'Meeting · Harbor Physio', scheduled_at: new Date(Date.now() + 86_400_000).toISOString(), duration_minutes: 30, timezone: 'UTC', status: 'scheduled' } });
+    mockUpdateMeeting.mockResolvedValue({ meeting: { id: 'meet-1', title: 'Meeting with Ada Okafor', scheduled_at: new Date(Date.now() + 20 * 60_000).toISOString(), duration_minutes: 30, timezone: 'Africa/Lagos', status: 'completed' } });
+    mockReassignMeeting.mockResolvedValue({ meeting: { id: 'meet-1', assigned_to: 'user-2' }, leadId: 'lead-1', contactId: 'ct-1' });
+    mockReassignLead.mockResolvedValue({ lead: { ...lead, owner_id: 'user-2' }, meetingsMoved: 1 });
     mockGetInsights.mockResolvedValue({
       pipeline: { total_leads: 8, qualified: 5, approved: 4, contacted: 4, replied: 2, hot: 1, unsubscribed: 1, rejected: 1, reply_rate: 0.5, hot_rate: 0.25, unsubscribe_rate: 0.25 },
       drafts: { total: 9, sent: 4, approved: 2, edited: 2, total_edits: 3, edit_rate: 0.222 },
@@ -245,6 +295,68 @@ describe('GrowthPage', () => {
     await waitFor(() => expect(mockUpdateCampaign).toHaveBeenCalledWith('camp-1', expect.objectContaining({
       timezone: 'Europe/London', autoFollowups: true, followUpDelayDays: 4,
     })));
+  });
+
+  it('shows booking link availability settings and saves them', async () => {
+    render(<Harness><GrowthPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('growth-tab-calendar')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('growth-tab-calendar'));
+    await waitFor(() => expect(screen.getByTestId('growth-booking-bar')).toBeTruthy());
+    expect(screen.getByTestId('growth-booking-url').textContent).toContain('/#/book/booktok_');
+    fireEvent.click(screen.getByTestId('growth-booking-settings'));
+    await waitFor(() => expect(screen.getByTestId('growth-booking-dialog')).toBeTruthy());
+    fireEvent.change(screen.getByTestId('growth-booking-timezone'), { target: { value: 'Africa/Lagos' } });
+    fireEvent.click(screen.getByTestId('growth-booking-day-6'));
+    fireEvent.change(screen.getByTestId('growth-booking-slot-minutes'), { target: { value: '45' } });
+    fireEvent.click(screen.getByTestId('growth-booking-save'));
+    await waitFor(() => expect(mockUpdateBookingLink).toHaveBeenCalledWith(expect.objectContaining({
+      timezone: 'Africa/Lagos', availDays: [1, 2, 3, 4, 5, 6], slotMinutes: 45,
+    })));
+  });
+
+  it('shows a meeting alert, opens the customer prep record and reassigns meeting/customer', async () => {
+    mockGetUpcomingMeetings.mockResolvedValue({ meetings: [{
+      id: 'meet-1', title: 'Meeting with Ada Okafor', scheduled_at: new Date(Date.now() + 10 * 60_000).toISOString(),
+      duration_minutes: 30, timezone: 'Africa/Lagos', status: 'scheduled', assigned_to: 'user-1', assigned_to_name: 'Jordan Lee',
+      contact_name: 'Ada Okafor', contact_email: 'ada@example.com', contact_phone: '+2348012345678', company_name: 'Brightsmile Clinic',
+    }] });
+    mockListMeetings.mockResolvedValue({ meetings: [{
+      id: 'meet-1', title: 'Meeting with Ada Okafor', scheduled_at: new Date(Date.now() + 10 * 60_000).toISOString(),
+      duration_minutes: 30, timezone: 'Africa/Lagos', status: 'scheduled', assigned_to: 'user-1', assigned_to_name: 'Jordan Lee',
+      contact_name: 'Ada Okafor', contact_email: 'ada@example.com', contact_phone: '+2348012345678', company_name: 'Brightsmile Clinic',
+    }] });
+    render(<Harness><GrowthPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('growth-meeting-alert-meet-1')).toBeTruthy());
+    expect(screen.getByTestId('growth-meeting-alert-meet-1').textContent).toContain('Meet');
+    fireEvent.click(screen.getByTestId('growth-meeting-open-meet-1'));
+    await waitFor(() => expect(screen.getByTestId('growth-meeting-prep')).toBeTruthy());
+    expect(screen.getByTestId('growth-meeting-customer-record').textContent).toContain('Ada Okafor');
+    expect(screen.getByTestId('growth-meeting-customer-record').textContent).toContain('+2348012345678');
+    expect(screen.getByTestId('growth-meeting-customer-record').textContent).toContain('Brightsmile Clinic');
+    expect(screen.getByTestId('growth-meeting-prep-call').getAttribute('href')).toBe('tel:+2348012345678');
+    expect(screen.getByTestId('growth-meeting-prep-inbox')).toBeTruthy();
+    fireEvent.change(screen.getByTestId('growth-meeting-reassign-to'), { target: { value: 'user-2' } });
+    fireEvent.change(screen.getByTestId('growth-meeting-reassign-reason'), { target: { value: 'Agent on sick leave' } });
+    fireEvent.click(screen.getByTestId('growth-meeting-reassign-submit'));
+    await waitFor(() => expect(mockReassignMeeting).toHaveBeenCalledWith('meet-1', { assignedTo: 'user-2', reason: 'Agent on sick leave' }));
+  });
+
+  it('reassigns a lead owner and books a meeting from the lead dialog', async () => {
+    render(<Harness><GrowthPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('growth-home-review-open-lead-1')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('growth-home-review-open-lead-1'));
+    await waitFor(() => expect(screen.getByTestId('growth-lead-dialog')).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId('growth-lead-owner')).toBeTruthy());
+    fireEvent.change(screen.getByTestId('growth-lead-owner'), { target: { value: 'user-2' } });
+    fireEvent.change(screen.getByTestId('growth-lead-reassign-reason'), { target: { value: 'Reassigning book of business' } });
+    fireEvent.click(screen.getByTestId('growth-lead-reassign'));
+    await waitFor(() => expect(mockReassignLead).toHaveBeenCalledWith('lead-1', { ownerId: 'user-2', reassignMeetings: true, reason: 'Reassigning book of business' }));
+    const future = new Date(Date.now() + 2 * 86_400_000);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const when = `${future.getFullYear()}-${pad(future.getMonth() + 1)}-${pad(future.getDate())}T14:00`;
+    fireEvent.change(screen.getByTestId('growth-lead-meeting-when'), { target: { value: when } });
+    fireEvent.click(screen.getByTestId('growth-lead-meeting-book'));
+    await waitFor(() => expect(mockCreateMeeting).toHaveBeenCalledWith(expect.objectContaining({ leadId: 'lead-1', scheduledAt: new Date(when).toISOString(), durationMinutes: 30 })));
   });
 
   it('shows learning, AI token/credits and safety insights', async () => {

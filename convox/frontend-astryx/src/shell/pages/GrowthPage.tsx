@@ -21,15 +21,19 @@ import { api } from '../../inbox/api';
 import { useAuth } from '../../inbox/auth';
 import { parseOutreachInput, OUTREACH_CSV_TEMPLATE } from '../../inbox/csv';
 import type {
+  BookingLink,
   GrowthPlaybook,
+  MeetingDetail,
   OutreachActivity,
   OutreachCalendarItem,
   OutreachCampaign,
   OutreachDraft,
   OutreachInsights,
   OutreachLead,
+  OutreachMeeting,
   OutreachOverview,
   OutreachSuppression,
+  TeamMember,
 } from '../../inbox/types';
 import { PageHeader } from '../ui';
 import './pages.css';
@@ -221,6 +225,32 @@ export function GrowthPage(_props: GrowthPageProps) {
   const [savingCampaignSchedule, setSavingCampaignSchedule] = useState(false);
   const [scheduleWhen, setScheduleWhen] = useState('');
 
+  // Phase 3B: meetings, booking link, prep & reassignment.
+  const [meetings, setMeetings] = useState<OutreachMeeting[]>([]);
+  const [upcomingMeetings, setUpcomingMeetings] = useState<OutreachMeeting[]>([]);
+  const [meetingDetailId, setMeetingDetailId] = useState<string | null>(null);
+  const [meetingDetail, setMeetingDetail] = useState<MeetingDetail | null>(null);
+  const [meetingDetailLoading, setMeetingDetailLoading] = useState(false);
+  const [meetingActionBusy, setMeetingActionBusy] = useState<string | null>(null);
+  const [meetingRescheduleAt, setMeetingRescheduleAt] = useState('');
+  const [reassignTo, setReassignTo] = useState('');
+  const [reassignReason, setReassignReason] = useState('');
+  const [teamMembers, setTeamMembers] = useState<TeamMember[]>([]);
+  const [bookingLink, setBookingLink] = useState<BookingLink | null>(null);
+  const [bookingDialogOpen, setBookingDialogOpen] = useState(false);
+  const [savingBookingLink, setSavingBookingLink] = useState(false);
+  const [bookingForm, setBookingForm] = useState({
+    timezone: 'UTC', availDays: [1, 2, 3, 4, 5] as number[],
+    windowStart: '09:00', windowEnd: '17:00', slotMinutes: 30, active: true,
+  });
+  const [leadOwnerId, setLeadOwnerId] = useState('');
+  const [leadReassignReason, setLeadReassignReason] = useState('');
+  const [leadReassignBusy, setLeadReassignBusy] = useState(false);
+  const [meetingWhen, setMeetingWhen] = useState('');
+  const [meetingDuration, setMeetingDuration] = useState(30);
+  const [meetingLocation, setMeetingLocation] = useState('');
+  const [creatingMeeting, setCreatingMeeting] = useState(false);
+
   const loadOverview = useCallback(async () => {
     const data = await api.getOutreachOverview();
     setOverview(data);
@@ -304,8 +334,15 @@ export function GrowthPage(_props: GrowthPageProps) {
     setCalendarLoading(true);
     const from = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth(), 1 - 7, 0, 0, 0);
     const to = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() + 1, 7, 23, 59, 59);
-    api.getOutreachCalendar({ from: from.toISOString(), to: to.toISOString() })
-      .then((res) => { if (!cancelled) setCalendarItems(res.scheduled ?? []); })
+    Promise.all([
+      api.getOutreachCalendar({ from: from.toISOString(), to: to.toISOString() }),
+      api.listMeetings({ from: from.toISOString(), to: to.toISOString() }),
+    ])
+      .then(([res, meetingRes]) => {
+        if (cancelled) return;
+        setCalendarItems(res.scheduled ?? []);
+        setMeetings(meetingRes.meetings ?? []);
+      })
       .catch((err: unknown) => {
         if (!cancelled) toast({ body: err instanceof Error ? err.message : 'Failed to load calendar', type: 'error' });
       })
@@ -323,6 +360,71 @@ export function GrowthPage(_props: GrowthPageProps) {
     const draft = detail.drafts.find((d) => d.step === activeStep) ?? detail.drafts[0];
     setScheduleWhen(draft?.scheduled_at ? toLocalDateTimeInput(draft.scheduled_at) : '');
   }, [detail, activeStep]);
+
+  const loadMeetingDetail = useCallback(async (id: string) => {
+    setMeetingDetailId(id);
+    setMeetingDetailLoading(true);
+    try {
+      const res = await api.getMeeting(id);
+      setMeetingDetail(res);
+      setMeetingRescheduleAt(toLocalDateTimeInput(res.meeting.scheduled_at));
+      setReassignTo(res.meeting.assigned_to || '');
+      setReassignReason('');
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not load meeting', type: 'error' });
+      setMeetingDetailId(null);
+      setMeetingDetail(null);
+    } finally {
+      setMeetingDetailLoading(false);
+    }
+  }, [toast]);
+
+  // Load the agent's booking link + teammate list for reassignment.
+  useEffect(() => {
+    let cancelled = false;
+    api.getBookingLink()
+      .then((res) => {
+        if (cancelled) return;
+        setBookingLink(res.bookingLink);
+        setBookingForm({
+          timezone: res.bookingLink.timezone || 'UTC',
+          availDays: res.bookingLink.avail_days?.length ? [...res.bookingLink.avail_days] : [1, 2, 3, 4, 5],
+          windowStart: res.bookingLink.window_start || '09:00',
+          windowEnd: res.bookingLink.window_end || '17:00',
+          slotMinutes: res.bookingLink.slot_minutes || 30,
+          active: res.bookingLink.active !== false,
+        });
+      })
+      .catch(() => undefined);
+    api.listTeamMembers()
+      .then((res) => { if (!cancelled) setTeamMembers(res.members ?? []); })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, []);
+
+  // Poll meetings that are starting soon so the in-app banner appears.
+  useEffect(() => {
+    let cancelled = false;
+    const poll = () => {
+      api.getUpcomingMeetings(30)
+        .then((res) => { if (!cancelled) setUpcomingMeetings(res.meetings ?? []); })
+        .catch(() => undefined);
+    };
+    poll();
+    const timer = window.setInterval(poll, 30_000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [refreshTick]);
+
+  // Push/deep link: /#/growth?meeting=<id> opens the prep view.
+  useEffect(() => {
+    const openFromHash = () => {
+      const match = /[?&]meeting=([0-9a-f-]{36})/i.exec(window.location.hash);
+      if (match) void loadMeetingDetail(match[1]);
+    };
+    openFromHash();
+    window.addEventListener('hashchange', openFromHash);
+    return () => window.removeEventListener('hashchange', openFromHash);
+  }, [loadMeetingDetail]);
 
   const refreshAfterAction = useCallback(async (leadId?: string | null) => {
     await loadOverview().catch(() => undefined);
@@ -345,6 +447,11 @@ export function GrowthPage(_props: GrowthPageProps) {
         email: res.lead.contact_email ?? '',
         company: res.lead.company_name ?? '',
       });
+      setLeadOwnerId(res.lead.owner_id ?? '');
+      setLeadReassignReason('');
+      setMeetingWhen('');
+      setMeetingDuration(30);
+      setMeetingLocation('');
       const mbs = overview?.mailboxes ?? [];
       if (!mailboxId) {
         const usable = mbs.find((m) => m.connected);
@@ -370,6 +477,7 @@ export function GrowthPage(_props: GrowthPageProps) {
         email: res.lead.contact_email ?? '',
         company: res.lead.company_name ?? '',
       });
+      setLeadOwnerId((prev) => prev || res.lead.owner_id || '');
     } catch (err: unknown) {
       toast({ body: err instanceof Error ? err.message : 'Failed to refresh lead', type: 'error' });
     } finally {
@@ -730,7 +838,196 @@ export function GrowthPage(_props: GrowthPageProps) {
     }
     return map;
   }, [calendarItems]);
+  const meetingByDay = useMemo(() => {
+    const map: Record<string, OutreachMeeting[]> = {};
+    for (const meeting of meetings) {
+      const key = localDateKey(new Date(meeting.scheduled_at));
+      (map[key] ??= []).push(meeting);
+    }
+    return map;
+  }, [meetings]);
   const todayKey = localDateKey(new Date());
+  const bookingUrl = bookingLink ? `${window.location.origin}/#/book/${bookingLink.token}` : '';
+
+  const copyBookingLink = async () => {
+    if (!bookingUrl) return;
+    try {
+      await navigator.clipboard.writeText(bookingUrl);
+      toast({ body: 'Booking link copied' });
+    } catch {
+      toast({ body: bookingUrl, type: 'info' });
+    }
+  };
+
+  const openBookingSettings = () => {
+    if (bookingLink) {
+      setBookingForm({
+        timezone: bookingLink.timezone || 'UTC',
+        availDays: bookingLink.avail_days?.length ? [...bookingLink.avail_days] : [1, 2, 3, 4, 5],
+        windowStart: bookingLink.window_start || '09:00',
+        windowEnd: bookingLink.window_end || '17:00',
+        slotMinutes: bookingLink.slot_minutes || 30,
+        active: bookingLink.active !== false,
+      });
+    }
+    setBookingDialogOpen(true);
+  };
+
+  const toggleBookingDay = (day: number) => {
+    setBookingForm((f) => {
+      const has = f.availDays.includes(day);
+      const next = has ? f.availDays.filter((d) => d !== day) : [...f.availDays, day].sort((a, b) => a - b);
+      return { ...f, availDays: next };
+    });
+  };
+
+  const saveBookingLink = async () => {
+    if (bookingForm.availDays.length === 0) {
+      toast({ body: 'Choose at least one available day', type: 'error' });
+      return;
+    }
+    setSavingBookingLink(true);
+    try {
+      const res = await api.updateBookingLink({
+        timezone: bookingForm.timezone,
+        availDays: bookingForm.availDays,
+        windowStart: bookingForm.windowStart,
+        windowEnd: bookingForm.windowEnd,
+        slotMinutes: bookingForm.slotMinutes,
+        active: bookingForm.active,
+      });
+      setBookingLink(res.bookingLink);
+      setBookingDialogOpen(false);
+      toast({ body: 'Booking availability saved' });
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not save booking availability', type: 'error' });
+    } finally {
+      setSavingBookingLink(false);
+    }
+  };
+
+  const createMeetingForLead = async () => {
+    if (!detail) return;
+    if (!meetingWhen.trim()) {
+      toast({ body: 'Pick a meeting date and time', type: 'error' });
+      return;
+    }
+    const when = new Date(meetingWhen);
+    if (Number.isNaN(when.getTime())) {
+      toast({ body: 'Enter a valid meeting date and time', type: 'error' });
+      return;
+    }
+    setCreatingMeeting(true);
+    try {
+      await api.createMeeting({
+        leadId: detail.lead.id,
+        scheduledAt: when.toISOString(),
+        durationMinutes: meetingDuration,
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+        location: meetingLocation.trim() || undefined,
+      });
+      setMeetingWhen('');
+      setMeetingLocation('');
+      toast({ body: 'Meeting booked — it appears on the Calendar and prep notifications' });
+      await refreshAfterAction(detail.lead.id);
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not book meeting', type: 'error' });
+    } finally {
+      setCreatingMeeting(false);
+    }
+  };
+
+  const reassignLeadOwnerAction = async () => {
+    if (!detail || !leadOwnerId) {
+      toast({ body: 'Choose a teammate to own this customer', type: 'error' });
+      return;
+    }
+    setLeadReassignBusy(true);
+    try {
+      const res = await api.reassignOutreachLead(detail.lead.id, {
+        ownerId: leadOwnerId,
+        reassignMeetings: true,
+        reason: leadReassignReason.trim() || null,
+      });
+      setLeadReassignReason('');
+      toast({ body: `Customer reassigned${res.meetingsMoved ? ` · ${res.meetingsMoved} meeting${res.meetingsMoved === 1 ? '' : 's'} moved` : ''}` });
+      await refreshAfterAction(detail.lead.id);
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not reassign customer', type: 'error' });
+    } finally {
+      setLeadReassignBusy(false);
+    }
+  };
+
+  const setMeetingStatus = async (status: 'completed' | 'cancelled' | 'no_show' | 'scheduled') => {
+    if (!meetingDetail) return;
+    setMeetingActionBusy(`status-${status}`);
+    try {
+      await api.updateMeeting(meetingDetail.meeting.id, { status });
+      toast({ body: `Meeting marked ${status.replace('_', ' ')}` });
+      await loadMeetingDetail(meetingDetail.meeting.id);
+      await refreshAfterAction(meetingDetail.meeting.lead_id ?? undefined);
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not update meeting', type: 'error' });
+    } finally {
+      setMeetingActionBusy(null);
+    }
+  };
+
+  const rescheduleMeeting = async () => {
+    if (!meetingDetail || !meetingRescheduleAt.trim()) {
+      toast({ body: 'Pick the new meeting date and time', type: 'error' });
+      return;
+    }
+    const when = new Date(meetingRescheduleAt);
+    if (Number.isNaN(when.getTime())) {
+      toast({ body: 'Enter a valid meeting date and time', type: 'error' });
+      return;
+    }
+    setMeetingActionBusy('reschedule');
+    try {
+      await api.updateMeeting(meetingDetail.meeting.id, { scheduledAt: when.toISOString() });
+      toast({ body: 'Meeting rescheduled — reminders updated' });
+      await loadMeetingDetail(meetingDetail.meeting.id);
+      await refreshAfterAction(meetingDetail.meeting.lead_id ?? undefined);
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not reschedule meeting', type: 'error' });
+    } finally {
+      setMeetingActionBusy(null);
+    }
+  };
+
+  const reassignCurrentMeeting = async () => {
+    if (!meetingDetail || !reassignTo) {
+      toast({ body: 'Choose a teammate for this meeting and customer', type: 'error' });
+      return;
+    }
+    setMeetingActionBusy('reassign');
+    try {
+      await api.reassignMeeting(meetingDetail.meeting.id, {
+        assignedTo: reassignTo,
+        reason: reassignReason.trim() || null,
+      });
+      setReassignReason('');
+      toast({ body: 'Meeting + customer reassigned' });
+      await loadMeetingDetail(meetingDetail.meeting.id);
+      await refreshAfterAction(meetingDetail.meeting.lead_id ?? undefined);
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not reassign meeting', type: 'error' });
+    } finally {
+      setMeetingActionBusy(null);
+    }
+  };
+
+  const prepContact = (meetingDetail?.contact ?? null) as Record<string, unknown> | null;
+  const prepLead = (meetingDetail?.lead ?? null) as Record<string, unknown> | null;
+  const prepPhone = String(prepContact?.phone ?? meetingDetail?.meeting.booked_by_phone ?? meetingDetail?.meeting.contact_phone ?? '').trim();
+  const prepEmail = String(prepContact?.email ?? meetingDetail?.meeting.booked_by_email ?? meetingDetail?.meeting.contact_email ?? '').trim();
+  const prepConversationId = meetingDetail
+    ? (meetingDetail.meeting.conversation_id || (typeof prepLead?.conversation_id === 'string' ? prepLead.conversation_id : null))
+    : null;
+  const prepFitReasons = Array.isArray(prepLead?.fit_reasons) ? (prepLead.fit_reasons as string[]) : [];
+  const prepResearch = (prepLead?.research && typeof prepLead.research === 'object' ? prepLead.research as Record<string, unknown> : null);
 
   const visibleQualifiedCount = leads.filter((l) => l.status === 'qualified').length;
 
@@ -745,6 +1042,25 @@ export function GrowthPage(_props: GrowthPageProps) {
           </>
         }
       />
+
+      {upcomingMeetings.length > 0 && (
+        <div className="ccx-growth__meeting-alerts" data-testid="growth-meeting-alerts">
+          {upcomingMeetings.map((m) => {
+            const diffMin = Math.round((new Date(m.scheduled_at).getTime() - Date.now()) / 60_000);
+            const whenLabel = diffMin <= 0 ? 'starting now' : diffMin < 60 ? `in ${diffMin} min` : formatLocalDateTime(m.scheduled_at);
+            return (
+              <div className="ccx-growth__meeting-alert" key={m.id} data-testid={`growth-meeting-alert-${m.id}`}>
+                <span className="ccx-growth__meeting-alert-dot" aria-hidden="true" />
+                <div className="ccx-growth__meeting-alert-body">
+                  <strong>Meeting {whenLabel} · {m.title}</strong>
+                  <span>{m.contact_name || m.company_name || m.booked_by_name || 'Customer'} · {formatLocalDateTime(m.scheduled_at)}</span>
+                </div>
+                <Button label="Open prep" variant="primary" size="sm" onClick={() => void loadMeetingDetail(m.id)} data-testid={`growth-meeting-open-${m.id}`} />
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       <div className="ccx-growth__tabs" role="tablist" aria-label="Growth workspace">
         <button type="button" role="tab" aria-selected={tab === 'home'} className={`ccx-growth__tab${tab === 'home' ? ' is-active' : ''}`} onClick={() => setTab('home')} data-testid="growth-tab-home">
@@ -1167,10 +1483,22 @@ export function GrowthPage(_props: GrowthPageProps) {
                   <Button label="Today" variant="ghost" size="sm" onClick={() => { const now = new Date(); setCalendarMonth(new Date(now.getFullYear(), now.getMonth(), 1)); }} data-testid="growth-calendar-today" />
                   <Button label="Next →" variant="ghost" size="sm" onClick={() => shiftCalendarMonth(1)} data-testid="growth-calendar-next" />
                 </div>
-                <span className="ccx-growth__muted">Shown in your local timezone · approved scheduled sends only</span>
+                <span className="ccx-growth__muted">Shown in your local timezone · booked meetings + approved scheduled sends</span>
               </div>
 
-              {calendarLoading && calendarItems.length === 0 ? (
+              <div className="ccx-growth__booking-bar" data-testid="growth-booking-bar">
+                <div>
+                  <strong>Your booking link</strong>
+                  <span className="ccx-growth__muted">Share this so customers can pick a slot on your calendar. Bookings link to their CRM record and notify you.</span>
+                  <code className="ccx-growth__booking-url" data-testid="growth-booking-url">{bookingUrl || 'Loading booking link…'}</code>
+                </div>
+                <div className="ccx-growth__booking-actions">
+                  <Button label="Copy link" variant="ghost" size="sm" isDisabled={!bookingUrl} onClick={() => void copyBookingLink()} data-testid="growth-booking-copy" />
+                  <Button label="Availability" variant="primary" size="sm" onClick={openBookingSettings} data-testid="growth-booking-settings" />
+                </div>
+              </div>
+
+              {calendarLoading && calendarItems.length === 0 && meetings.length === 0 ? (
                 <div className="ccx-growth__state" data-testid="growth-calendar-loading">Loading calendar…</div>
               ) : (
                 <>
@@ -1180,7 +1508,12 @@ export function GrowthPage(_props: GrowthPageProps) {
                     ))}
                     {calendarDays.map((day) => {
                       const key = localDateKey(day);
-                      const items = calendarByDay[key] ?? [];
+                      const dayMeetings = meetingByDay[key] ?? [];
+                      const dayEmails = calendarByDay[key] ?? [];
+                      const entries = [
+                        ...dayMeetings.map((m) => ({ type: 'meeting' as const, at: m.scheduled_at, meeting: m })),
+                        ...dayEmails.map((e) => ({ type: 'email' as const, at: e.scheduled_at, email: e })),
+                      ].sort((a, b) => new Date(a.at).getTime() - new Date(b.at).getTime());
                       const inMonth = day.getMonth() === calendarMonth.getMonth();
                       return (
                         <div
@@ -1190,19 +1523,30 @@ export function GrowthPage(_props: GrowthPageProps) {
                         >
                           <span className="ccx-growth__calendar-daynum">{day.getDate()}</span>
                           <div className="ccx-growth__calendar-events">
-                            {items.slice(0, 3).map((item) => (
+                            {entries.slice(0, 3).map((entry) => entry.type === 'meeting' ? (
                               <button
-                                key={item.id}
+                                key={`meeting-${entry.meeting.id}`}
+                                type="button"
+                                className="ccx-growth__calendar-event ccx-growth__calendar-event--meeting"
+                                onClick={() => void loadMeetingDetail(entry.meeting.id)}
+                                title={`${entry.meeting.title} · meeting`}
+                                data-testid={`growth-calendar-meeting-${entry.meeting.id}`}
+                              >
+                                {new Date(entry.meeting.scheduled_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} {entry.meeting.contact_name || entry.meeting.company_name || entry.meeting.title} · Meeting
+                              </button>
+                            ) : (
+                              <button
+                                key={`email-${entry.email.id}`}
                                 type="button"
                                 className="ccx-growth__calendar-event"
-                                onClick={() => void openLeadDetail(item.lead_id)}
-                                title={`${item.company_name} · ${item.step === 1 ? 'Email 1' : `Follow-up ${item.step - 1}`} · ${item.subject}`}
-                                data-testid={`growth-calendar-event-${item.id}`}
+                                onClick={() => void openLeadDetail(entry.email.lead_id)}
+                                title={`${entry.email.company_name} · ${entry.email.step === 1 ? 'Email 1' : `Follow-up ${entry.email.step - 1}`} · ${entry.email.subject}`}
+                                data-testid={`growth-calendar-event-${entry.email.id}`}
                               >
-                                {new Date(item.scheduled_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} {item.company_name} · {item.step === 1 ? 'Email 1' : `F${item.step - 1}`}
+                                {new Date(entry.email.scheduled_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} {entry.email.company_name} · {entry.email.step === 1 ? 'Email 1' : `F${entry.email.step - 1}`}
                               </button>
                             ))}
-                            {items.length > 3 && <span className="ccx-growth__calendar-more">+{items.length - 3} more</span>}
+                            {entries.length > 3 && <span className="ccx-growth__calendar-more">+{entries.length - 3} more</span>}
                           </div>
                         </div>
                       );
@@ -1236,6 +1580,40 @@ export function GrowthPage(_props: GrowthPageProps) {
                               {item.schedule_error && <span className="ccx-growth__warn-text">Last error: {item.schedule_error}</span>}
                             </div>
                             <Button label="Open lead" variant="ghost" size="sm" onClick={() => void openLeadDetail(item.lead_id)} data-testid={`growth-calendar-open-${item.id}`} />
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </section>
+
+                  <section className="ccx-growth__card" data-testid="growth-calendar-meetings">
+                    <div className="ccx-growth__card-head">
+                      <div>
+                        <h3 className="ccx-growth__card-title">Meetings</h3>
+                        <p className="ccx-growth__card-desc">Customer bookings and manually scheduled calls in this range. Open prep to see the full customer record before calling or messaging.</p>
+                      </div>
+                      <span className="ccx-growth__pill ccx-growth__pill--muted">{meetings.length} meeting{meetings.length === 1 ? '' : 's'}</span>
+                    </div>
+                    {meetings.length === 0 ? (
+                      <div className="ccx-growth__empty" data-testid="growth-calendar-meetings-empty">
+                        No meetings in this range. Copy your booking link so customers can book, or open a lead and book a meeting.
+                      </div>
+                    ) : (
+                      <ul className="ccx-growth__calendar-list" data-testid="growth-calendar-meeting-list">
+                        {meetings.map((m) => (
+                          <li key={m.id} className="ccx-growth__calendar-row" data-testid={`growth-calendar-meeting-row-${m.id}`}>
+                            <div>
+                              <strong>{m.title}</strong>
+                              <span className="ccx-growth__muted">
+                                {formatLocalDateTime(m.scheduled_at)} · {m.duration_minutes} min · {m.assigned_to_name || 'Unassigned'}
+                                {m.contact_name || m.company_name ? ` · ${m.contact_name || m.company_name}` : ''}
+                                {m.status && m.status !== 'scheduled' ? ` · ${m.status}` : ''}
+                              </span>
+                              <span className="ccx-growth__muted">
+                                {[m.booked_by_email || m.contact_email, m.contact_phone, m.location].filter(Boolean).join(' · ')}
+                              </span>
+                            </div>
+                            <Button label="Open prep" variant="ghost" size="sm" onClick={() => void loadMeetingDetail(m.id)} data-testid={`growth-calendar-meeting-open-${m.id}`} />
                           </li>
                         ))}
                       </ul>
@@ -1685,6 +2063,219 @@ export function GrowthPage(_props: GrowthPageProps) {
         />
       </Dialog>
 
+      {/* Booking link availability dialog */}
+      <Dialog isOpen={bookingDialogOpen} onOpenChange={setBookingDialogOpen} width={620}>
+        <Layout
+          header={<DialogHeader title="Booking availability" onOpenChange={setBookingDialogOpen} />}
+          content={
+            <LayoutContent>
+              <div className="ccx-growth__campaign-schedule" data-testid="growth-booking-dialog">
+                <p className="ccx-growth__muted">
+                  Customers opening your booking link only see slots inside these days/hours in your timezone.
+                  Existing meetings are blocked automatically; new bookings link to their CRM contact and notify you.
+                </p>
+                <div className="ccx-growth__form-grid ccx-growth__form-grid--2">
+                  <div className="ccx-growth__form-field">
+                    <label className="ccx-templates__field-label" htmlFor="growth-booking-timezone">Timezone (IANA)</label>
+                    <input id="growth-booking-timezone" list="growth-booking-tz-suggestions" className="ccx-growth__text-input" value={bookingForm.timezone} onChange={(e) => setBookingForm((f) => ({ ...f, timezone: e.target.value }))} data-testid="growth-booking-timezone" />
+                    <datalist id="growth-booking-tz-suggestions">
+                      {TIMEZONE_SUGGESTIONS.map((tz) => <option key={tz} value={tz} />)}
+                    </datalist>
+                  </div>
+                  <div className="ccx-growth__form-field">
+                    <label className="ccx-templates__field-label" htmlFor="growth-booking-slot">Slot length (minutes)</label>
+                    <input id="growth-booking-slot" type="number" min={10} max={240} className="ccx-growth__text-input" value={bookingForm.slotMinutes} onChange={(e) => setBookingForm((f) => ({ ...f, slotMinutes: Math.max(10, Math.min(240, Number(e.target.value) || 30)) }))} data-testid="growth-booking-slot-minutes" />
+                  </div>
+                  <div className="ccx-growth__form-field">
+                    <label className="ccx-templates__field-label" htmlFor="growth-booking-start">Window start (HH:MM)</label>
+                    <input id="growth-booking-start" className="ccx-growth__text-input" value={bookingForm.windowStart} onChange={(e) => setBookingForm((f) => ({ ...f, windowStart: e.target.value }))} data-testid="growth-booking-window-start" />
+                  </div>
+                  <div className="ccx-growth__form-field">
+                    <label className="ccx-templates__field-label" htmlFor="growth-booking-end">Window end (HH:MM)</label>
+                    <input id="growth-booking-end" className="ccx-growth__text-input" value={bookingForm.windowEnd} onChange={(e) => setBookingForm((f) => ({ ...f, windowEnd: e.target.value }))} data-testid="growth-booking-window-end" />
+                  </div>
+                </div>
+                <div className="ccx-growth__form-field">
+                  <span className="ccx-templates__field-label">Available days</span>
+                  <div className="ccx-growth__weekday-picker">
+                    {WEEKDAY_OPTIONS.map((w) => (
+                      <label key={w.value} className={`ccx-growth__weekday${bookingForm.availDays.includes(w.value) ? ' is-active' : ''}`}>
+                        <input type="checkbox" checked={bookingForm.availDays.includes(w.value)} onChange={() => toggleBookingDay(w.value)} data-testid={`growth-booking-day-${w.value}`} />
+                        {w.label}
+                      </label>
+                    ))}
+                  </div>
+                </div>
+                <label className="ccx-growth__toggle-row">
+                  <input type="checkbox" checked={bookingForm.active} onChange={(e) => setBookingForm((f) => ({ ...f, active: e.target.checked }))} data-testid="growth-booking-active" />
+                  <span>
+                    <strong>Booking link active</strong>
+                    <small>Turn off to stop new public bookings while keeping existing meetings.</small>
+                  </span>
+                </label>
+                <div className="ccx-growth__booking-url-row">
+                  <code className="ccx-growth__booking-url">{bookingUrl}</code>
+                  <Button label="Copy link" variant="ghost" size="sm" isDisabled={!bookingUrl} onClick={() => void copyBookingLink()} data-testid="growth-booking-dialog-copy" />
+                </div>
+                <div className="ccx-channels__cred-actions">
+                  <Button label="Cancel" variant="ghost" onClick={() => setBookingDialogOpen(false)} />
+                  <Button label={savingBookingLink ? 'Saving…' : 'Save availability'} variant="primary" isDisabled={savingBookingLink} onClick={() => void saveBookingLink()} data-testid="growth-booking-save" />
+                </div>
+              </div>
+            </LayoutContent>
+          }
+        />
+      </Dialog>
+
+      {/* Meeting prep dialog — customer record pulled up before calling/messaging */}
+      <Dialog
+        isOpen={meetingDetailId != null}
+        onOpenChange={(open) => { if (!open) { setMeetingDetailId(null); setMeetingDetail(null); } }}
+        width={880}
+      >
+        <Layout
+          header={<DialogHeader title={meetingDetail ? `Meeting prep · ${meetingDetail.meeting.title}` : 'Meeting prep'} onOpenChange={(open) => { if (!open) { setMeetingDetailId(null); setMeetingDetail(null); } }} />}
+          content={
+            <LayoutContent>
+              {meetingDetailLoading && !meetingDetail ? (
+                <div className="ccx-growth__state" data-testid="growth-meeting-prep-loading">Loading meeting prep…</div>
+              ) : !meetingDetail ? (
+                <div className="ccx-growth__state">Could not load this meeting.</div>
+              ) : (
+                <div className="ccx-growth__meeting-prep" data-testid="growth-meeting-prep">
+                  <div className="ccx-growth__meeting-prep-head">
+                    <div>
+                      <strong>{meetingDetail.meeting.contact_name || meetingDetail.meeting.company_name || meetingDetail.meeting.booked_by_name || 'Customer'}</strong>
+                      <span className="ccx-growth__muted">
+                        {formatLocalDateTime(meetingDetail.meeting.scheduled_at)} · {meetingDetail.meeting.duration_minutes} min · {meetingDetail.meeting.timezone}
+                        {' · '}Assigned to {meetingDetail.meeting.assigned_to_name || 'Unassigned'}
+                        {meetingDetail.meeting.location ? ` · ${meetingDetail.meeting.location}` : ''}
+                      </span>
+                    </div>
+                    <div className="ccx-growth__pills">
+                      <span className={`ccx-growth__pill ccx-growth__pill--${meetingDetail.meeting.status === 'scheduled' ? 'info' : meetingDetail.meeting.status === 'completed' ? 'good' : 'muted'}`}>
+                        {meetingDetail.meeting.status.replace('_', ' ')}
+                      </span>
+                      <span className="ccx-growth__pill ccx-growth__pill--muted">{meetingDetail.meeting.source === 'booking_link' ? 'Booked via link' : 'Manual'}</span>
+                    </div>
+                  </div>
+
+                  <div className="ccx-growth__meeting-prep-actions">
+                    {prepPhone && (
+                      <a className="ccx-growth__action-link" href={`tel:${prepPhone}`} data-testid="growth-meeting-prep-call">Call {prepPhone}</a>
+                    )}
+                    {prepConversationId && (
+                      <Button label="Open Inbox conversation" variant="primary" size="sm" onClick={() => openInboxConversation(prepConversationId)} data-testid="growth-meeting-prep-inbox" />
+                    )}
+                    {meetingDetail.meeting.status === 'scheduled' && (
+                      <>
+                        <Button label={meetingActionBusy === 'status-completed' ? 'Saving…' : 'Mark completed'} variant="ghost" size="sm" isDisabled={meetingActionBusy !== null} onClick={() => void setMeetingStatus('completed')} data-testid="growth-meeting-complete" />
+                        <Button label={meetingActionBusy === 'status-cancelled' ? 'Cancelling…' : 'Cancel meeting'} variant="ghost" size="sm" isDisabled={meetingActionBusy !== null} onClick={() => void setMeetingStatus('cancelled')} data-testid="growth-meeting-cancel" />
+                      </>
+                    )}
+                  </div>
+
+                  <div className="ccx-growth__detail-grid">
+                    <div className="ccx-growth__detail-main">
+                      <div className="ccx-growth__section" data-testid="growth-meeting-customer-record">
+                        <h4>Customer record</h4>
+                        <div className="ccx-growth__prep-facts">
+                          <span><em>Name</em><strong>{String(prepContact?.name || meetingDetail.meeting.contact_name || meetingDetail.meeting.booked_by_name || '—')}</strong></span>
+                          <span><em>Email</em><strong>{prepEmail || '—'}</strong></span>
+                          <span><em>Phone / WhatsApp</em><strong>{prepPhone || '—'}</strong></span>
+                          <span><em>Company</em><strong>{String(prepLead?.company_name || meetingDetail.meeting.company_name || '—')}</strong></span>
+                          <span><em>Lifecycle</em><strong>{String(prepContact?.lifecycle_stage || '—')}</strong></span>
+                          <span><em>Lead status</em><strong>{String(prepLead?.status || meetingDetail.meeting.lead_status || '—')}</strong></span>
+                          <span><em>Fit score</em><strong>{prepLead?.score != null ? String(prepLead.score) : '—'}</strong></span>
+                          <span><em>Lead source</em><strong>{String(prepLead?.source || prepContact?.lead_source || '—')}</strong></span>
+                        </div>
+                        {meetingDetail.meeting.notes && <p className="ccx-growth__summary">Customer note: {meetingDetail.meeting.notes}</p>}
+                      </div>
+
+                      {(prepResearch?.summary || prepFitReasons.length > 0) && (
+                        <div className="ccx-growth__section">
+                          <h4>Why the agent picked this customer</h4>
+                          {Boolean(prepResearch?.summary) && <p className="ccx-growth__summary">{String(prepResearch?.summary)}</p>}
+                          {prepFitReasons.length > 0 && (
+                            <ul className="ccx-growth__reasons">
+                              {prepFitReasons.map((r, i) => <li key={i}>{r}</li>)}
+                            </ul>
+                          )}
+                        </div>
+                      )}
+
+                      {meetingDetail.drafts.length > 0 && (
+                        <div className="ccx-growth__section">
+                          <h4>Outreach history</h4>
+                          <ul className="ccx-growth__prep-drafts">
+                            {meetingDetail.drafts.map((d) => (
+                              <li key={d.id}>
+                                <strong>{d.step === 1 ? 'Email 1' : `Follow-up ${d.step - 1}`}</strong>
+                                <span>{d.subject}</span>
+                                <span className="ccx-growth__muted">{d.status}{d.sent_at ? ` · ${timeAgo(d.sent_at)}` : d.scheduled_at ? ` · scheduled ${formatLocalDateTime(d.scheduled_at)}` : ''}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+
+                      <div className="ccx-growth__section">
+                        <h4>Recent activity</h4>
+                        {meetingDetail.activities.length === 0 ? (
+                          <p className="ccx-growth__muted">No activity yet.</p>
+                        ) : (
+                          <ul className="ccx-growth__activity ccx-growth__activity--compact" data-testid="growth-meeting-prep-activity">
+                            {meetingDetail.activities.map((a) => (
+                              <li key={a.id}>
+                                <span className="ccx-growth__activity-dot" aria-hidden="true" />
+                                <div>
+                                  <span className="ccx-growth__activity-detail">{a.detail || a.type}</span>
+                                  <span className="ccx-growth__activity-meta">{timeAgo(a.created_at)}</span>
+                                </div>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    </div>
+
+                    <aside className="ccx-growth__detail-side">
+                      <div className="ccx-growth__section" data-testid="growth-meeting-reschedule-section">
+                        <h4>Move meeting</h4>
+                        <div className="ccx-growth__form-field">
+                          <label className="ccx-templates__field-label" htmlFor="growth-meeting-reschedule">New date &amp; time</label>
+                          <input id="growth-meeting-reschedule" type="datetime-local" className="ccx-growth__text-input" value={meetingRescheduleAt} onChange={(e) => setMeetingRescheduleAt(e.target.value)} data-testid="growth-meeting-reschedule-at" />
+                        </div>
+                        <Button label={meetingActionBusy === 'reschedule' ? 'Rescheduling…' : 'Reschedule meeting'} size="sm" variant="ghost" isDisabled={!meetingRescheduleAt || meetingActionBusy !== null} onClick={() => void rescheduleMeeting()} data-testid="growth-meeting-reschedule" />
+                      </div>
+
+                      <div className="ccx-growth__section" data-testid="growth-meeting-reassign-section">
+                        <h4>Reassign meeting &amp; customer</h4>
+                        <p className="ccx-growth__muted">Use this when an agent is sick, on leave or resigns. The meeting, CRM contact, lead owner and linked Inbox conversation move to the new agent.</p>
+                        <div className="ccx-growth__form-field">
+                          <label className="ccx-templates__field-label" htmlFor="growth-meeting-reassign-to">New agent</label>
+                          <select id="growth-meeting-reassign-to" className="ccx-growth__select ccx-growth__select--full" value={reassignTo} onChange={(e) => setReassignTo(e.target.value)} data-testid="growth-meeting-reassign-to">
+                            <option value="">Choose teammate</option>
+                            {teamMembers.map((m) => (
+                              <option key={m.id} value={m.id}>{m.displayName || m.email}{m.email ? ` · ${m.email}` : ''}</option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="ccx-growth__form-field">
+                          <label className="ccx-templates__field-label" htmlFor="growth-meeting-reassign-reason">Reason (optional)</label>
+                          <input id="growth-meeting-reassign-reason" className="ccx-growth__text-input" value={reassignReason} onChange={(e) => setReassignReason(e.target.value)} placeholder="e.g. Agent on sick leave" data-testid="growth-meeting-reassign-reason" />
+                        </div>
+                        <Button label={meetingActionBusy === 'reassign' ? 'Reassigning…' : 'Reassign meeting'} size="sm" variant="primary" isDisabled={!reassignTo || meetingActionBusy !== null} onClick={() => void reassignCurrentMeeting()} data-testid="growth-meeting-reassign-submit" />
+                      </div>
+                    </aside>
+                  </div>
+                </div>
+              )}
+            </LayoutContent>
+          }
+        />
+      </Dialog>
+
       {/* Lead review / sequence / activity dialog */}
       <Dialog
         isOpen={selectedLeadId != null}
@@ -1953,6 +2544,71 @@ export function GrowthPage(_props: GrowthPageProps) {
                           <TextInput autoComplete="off" label="Company" value={editContact.company} onChange={(v) => setEditContact((p) => ({ ...p, company: v }))} data-testid="growth-edit-company" />
                         </div>
                         <Button label={busy === 'save-contact' ? 'Saving…' : 'Save lead details'} size="sm" variant="ghost" isDisabled={busy === 'save-contact'} onClick={() => void saveContact()} data-testid="growth-contact-save" />
+                      </div>
+
+                      <div className="ccx-growth__section" data-testid="growth-lead-owner-section">
+                        <h4>Owner &amp; reassignment</h4>
+                        <p className="ccx-growth__muted">Move this customer, their conversation and future meetings if an agent is sick, resigns or is unavailable.</p>
+                        <div className="ccx-growth__edit-grid">
+                          <label className="ccx-growth__form-field">
+                            <span className="ccx-templates__field-label">Customer owner</span>
+                            <select className="ccx-growth__select ccx-growth__select--full" value={leadOwnerId} onChange={(e) => setLeadOwnerId(e.target.value)} data-testid="growth-lead-owner">
+                              <option value="">Choose teammate</option>
+                              {teamMembers.map((m) => (
+                                <option key={m.id} value={m.id}>{m.displayName || m.email}{m.email ? ` · ${m.email}` : ''}</option>
+                              ))}
+                            </select>
+                          </label>
+                          <TextInput autoComplete="off" label="Reason (optional)" value={leadReassignReason} onChange={setLeadReassignReason} data-testid="growth-lead-reassign-reason" />
+                        </div>
+                        <Button
+                          label={leadReassignBusy ? 'Reassigning…' : 'Reassign customer'}
+                          size="sm"
+                          variant="ghost"
+                          isDisabled={!leadOwnerId || leadReassignBusy}
+                          onClick={() => void reassignLeadOwnerAction()}
+                          data-testid="growth-lead-reassign"
+                        />
+                      </div>
+
+                      <div className="ccx-growth__section" data-testid="growth-lead-meeting-section">
+                        <h4>Book meeting</h4>
+                        <p className="ccx-growth__muted">Book a call or appointment on the calendar. At meeting time the assigned agent is notified and can open the full customer record for prep.</p>
+                        <div className="ccx-growth__edit-grid">
+                          <div className="ccx-growth__form-field">
+                            <label className="ccx-templates__field-label" htmlFor="growth-lead-meeting-when">Date &amp; time</label>
+                            <input
+                              id="growth-lead-meeting-when"
+                              type="datetime-local"
+                              className="ccx-growth__text-input"
+                              value={meetingWhen}
+                              onChange={(e) => setMeetingWhen(e.target.value)}
+                              data-testid="growth-lead-meeting-when"
+                            />
+                          </div>
+                          <div className="ccx-growth__form-field">
+                            <label className="ccx-templates__field-label" htmlFor="growth-lead-meeting-duration">Duration (minutes)</label>
+                            <input
+                              id="growth-lead-meeting-duration"
+                              type="number"
+                              min={5}
+                              max={240}
+                              className="ccx-growth__text-input"
+                              value={meetingDuration}
+                              onChange={(e) => setMeetingDuration(Math.max(5, Math.min(240, Number(e.target.value) || 30)))}
+                              data-testid="growth-lead-meeting-duration"
+                            />
+                          </div>
+                        </div>
+                        <TextInput autoComplete="off" label="Location / call details (optional)" value={meetingLocation} onChange={setMeetingLocation} placeholder="Phone, Zoom, office…" data-testid="growth-lead-meeting-location" />
+                        <Button
+                          label={creatingMeeting ? 'Booking…' : 'Book meeting'}
+                          size="sm"
+                          variant="primary"
+                          isDisabled={!meetingWhen || creatingMeeting}
+                          onClick={() => void createMeetingForLead()}
+                          data-testid="growth-lead-meeting-book"
+                        />
                       </div>
 
                       <div className="ccx-growth__section">
