@@ -56,6 +56,7 @@ import { pollAllEmailChannels } from './services/emailIngest';
 import { recordOutreachReply } from './services/outreachReplies';
 import { processDueOutreachSchedules } from './services/outreachScheduler';
 import { processMeetingReminders } from './services/meetings';
+import { handleOutOfOfficeAutoReply, routeInboundEmailConversation } from './services/inboxRouting';
 import { syncBorrowedInbox } from './services/allpostInbox';
 import { allpostEnabled, createMixpostQueryFn } from './services/allpost';
 import { createWebSocketServer } from './ws/server';
@@ -227,7 +228,19 @@ async function start(): Promise<void> {
       void pollAllEmailChannels(pgPool, {
         publish: (ch: string, msg: string) => redis.publish(ch, msg),
         onInbound: (event) => {
-          void recordOutreachReply(pgPool, event).catch((err) => logger.warn({ err }, 'Outreach reply hook failed'));
+          // Shared mailbox: route to the customer's owner first, then evaluate
+          // Growth reply matching + agent/global out-of-office auto-reply.
+          void (async () => {
+            try {
+              await routeInboundEmailConversation(pgPool, event);
+            } catch (err) {
+              logger.warn({ err }, 'Inbound email routing hook failed');
+            }
+            await Promise.all([
+              recordOutreachReply(pgPool, event).catch((err) => logger.warn({ err }, 'Outreach reply hook failed')),
+              handleOutOfOfficeAutoReply(pgPool, event).catch((err) => logger.warn({ err }, 'Out-of-office reply hook failed')),
+            ]);
+          })();
         },
       })
         .then((results) => {

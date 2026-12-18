@@ -4,9 +4,15 @@ import request from 'supertest';
 
 vi.mock('../middleware/auth', () => ({
   authMiddleware: () => (req: Record<string, unknown>, _res: unknown, next: () => void) => {
+    const headers = (req.headers ?? {}) as Record<string, string | string[] | undefined>;
+    const role = typeof headers['x-test-role'] === 'string' ? headers['x-test-role'] : 'workspace_admin';
+    const permissions = typeof headers['x-test-permissions'] === 'string'
+      ? headers['x-test-permissions'].split(',').map((v) => v.trim()).filter(Boolean)
+      : [];
     req.auth = {
       userId: '11111111-1111-4111-8111-111111111111', userEmail: 'jordan@example.com', accountId: 'acct-1', accountName: 'Acme',
-      workspaceId: 'ws-1', role: 'workspace_admin', plan: { tier: 'business', status: 'active', level: 2 },
+      workspaceId: 'ws-1', role, permissions, isSuperAdmin: role.startsWith('super_admin'),
+      plan: { tier: 'business', status: 'active', level: 2 },
     };
     (req as any).db = undefined;
     next();
@@ -349,6 +355,58 @@ describe('outreach routes', () => {
     expect(res.body.lead.owner_id).toBe('22222222-2222-4222-8222-222222222222');
     expect(queryMock.mock.calls.some((c) => String(c[0]).includes('UPDATE contacts SET owner_id'))).toBe(true);
     expect(queryMock.mock.calls.some((c) => String(c[0]).includes('UPDATE conversations SET assigned_to'))).toBe(true);
+  });
+
+  it('restricts reassignment to supervisors/admins even if the caller has growth.manage', async () => {
+    const app = await richApp(vi.fn(async () => ({ rows: [] })));
+    const meetingRes = await request(app)
+      .post('/api/outreach/meetings/meet-1/reassign')
+      .set('x-test-role', 'agent')
+      .set('x-test-permissions', 'growth.manage')
+      .send({ assignedTo: '22222222-2222-4222-8222-222222222222' });
+    expect(meetingRes.status).toBe(403);
+    expect(meetingRes.body.code).toBe('GROWTH_REASSIGN_FORBIDDEN');
+    const leadRes = await request(app)
+      .post(`/api/outreach/leads/${lead.id}/reassign`)
+      .set('x-test-role', 'agent')
+      .set('x-test-permissions', 'growth.manage')
+      .send({ ownerId: '22222222-2222-4222-8222-222222222222' });
+    expect(leadRes.status).toBe(403);
+    expect(leadRes.body.code).toBe('GROWTH_REASSIGN_FORBIDDEN');
+  });
+
+  it('creates/lists/deletes calendar blocks with global restriction', async () => {
+    const ownBlock = {
+      id: '33333333-3333-4333-8333-333333333333', account_id: 'acct-1', workspace_id: 'ws-1', user_id: '11111111-1111-4111-8111-111111111111',
+      title: 'Annual leave', kind: 'leave', start_at: new Date(Date.now() + 3600_000).toISOString(),
+      end_at: new Date(Date.now() + 7200_000).toISOString(), timezone: 'Africa/Lagos', auto_reply_enabled: true,
+    };
+    const queryMock = vi.fn(async (sql: string, params: unknown[] = []) => {
+      if (sql.includes('FROM users u JOIN accounts a')) return { rows: [{ id: params[2] }] };
+      if (sql.includes('INSERT INTO outreach_calendar_blocks')) return { rows: [ownBlock] };
+      if (sql.includes('SELECT user_id FROM outreach_calendar_blocks')) return { rows: [{ user_id: ownBlock.user_id }] };
+      if (sql.includes('DELETE FROM outreach_calendar_blocks')) return { rows: [{ id: '33333333-3333-4333-8333-333333333333', title: 'Annual leave' }] };
+      if (sql.includes('FROM outreach_calendar_blocks b')) return { rows: [ownBlock] };
+      return { rows: [] };
+    });
+    const app = await richApp(queryMock);
+    const list = await request(app).get('/api/outreach/calendar-blocks');
+    expect(list.status).toBe(200);
+    expect(list.body.blocks).toHaveLength(1);
+    const created = await request(app).post('/api/outreach/calendar-blocks').send({
+      title: 'Annual leave', kind: 'leave', autoReplyEnabled: true,
+      startAt: new Date(Date.now() + 3600_000).toISOString(), endAt: new Date(Date.now() + 7200_000).toISOString(),
+    });
+    expect(created.status).toBe(201);
+    expect(created.body.block.id).toBe('33333333-3333-4333-8333-333333333333');
+    const forbidden = await request(app).post('/api/outreach/calendar-blocks')
+      .set('x-test-role', 'agent').set('x-test-permissions', '')
+      .send({ userId: null, title: 'Global closure', kind: 'holiday', startAt: new Date(Date.now() + 3600_000).toISOString(), endAt: new Date(Date.now() + 7200_000).toISOString() });
+    expect(forbidden.status).toBe(403);
+    expect(forbidden.body.code).toBe('CALENDAR_BLOCK_FORBIDDEN');
+    const deleted = await request(app).delete('/api/outreach/calendar-blocks/33333333-3333-4333-8333-333333333333');
+    expect(deleted.status).toBe(200);
+    expect(deleted.body.deleted).toBe(true);
   });
 
   it('paywalls Growth routes when the plan lacks campaigns', async () => {

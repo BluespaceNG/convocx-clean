@@ -512,6 +512,24 @@ export interface OutreachMeeting {
   updated_at?: string;
 }
 
+export interface CalendarBlock {
+  id: string;
+  user_id: string | null;
+  user_name?: string | null;
+  title: string;
+  kind: string;
+  start_at: string;
+  end_at: string;
+  timezone: string;
+  notes?: string | null;
+  auto_reply_enabled: boolean;
+  auto_reply_message?: string | null;
+  backup_user_id?: string | null;
+  backup_user_name?: string | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
 export interface BookingLink {
   id: string;
   token: string;

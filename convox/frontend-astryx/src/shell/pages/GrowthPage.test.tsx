@@ -35,6 +35,9 @@ const mockUpdateMeeting = vi.fn();
 const mockReassignMeeting = vi.fn();
 const mockReassignLead = vi.fn();
 const mockListTeamMembers = vi.fn();
+const mockListCalendarBlocks = vi.fn();
+const mockCreateCalendarBlock = vi.fn();
+const mockDeleteCalendarBlock = vi.fn();
 
 vi.mock('../../inbox/api', () => ({
   api: {
@@ -69,11 +72,18 @@ vi.mock('../../inbox/api', () => ({
     reassignMeeting: (...a: unknown[]) => mockReassignMeeting(...a),
     reassignOutreachLead: (...a: unknown[]) => mockReassignLead(...a),
     listTeamMembers: (...a: unknown[]) => mockListTeamMembers(...a),
+    listCalendarBlocks: (...a: unknown[]) => mockListCalendarBlocks(...a),
+    createCalendarBlock: (...a: unknown[]) => mockCreateCalendarBlock(...a),
+    deleteCalendarBlock: (...a: unknown[]) => mockDeleteCalendarBlock(...a),
   },
 }));
 
+let mockUser: Record<string, unknown> = {
+  id: 'user-1', displayName: 'Jordan Lee', email: 'jordan@example.com',
+  role: 'workspace_admin', permissions: ['growth.manage', 'growth.reassign'],
+};
 vi.mock('../../inbox/auth', () => ({
-  useAuth: () => ({ user: { displayName: 'Jordan Lee', email: 'jordan@example.com' } }),
+  useAuth: () => ({ user: mockUser }),
 }));
 
 function Harness({ children }: { children: React.ReactNode }) {
@@ -110,6 +120,10 @@ const overview = {
 describe('GrowthPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockUser = {
+      id: 'user-1', displayName: 'Jordan Lee', email: 'jordan@example.com',
+      role: 'workspace_admin', permissions: ['growth.manage', 'growth.reassign'],
+    };
     mockOverview.mockResolvedValue(overview);
     mockListLeads.mockResolvedValue({ leads: [lead], total: 1 });
     mockGetLead.mockResolvedValue({
@@ -164,6 +178,9 @@ describe('GrowthPage', () => {
     }));
     mockListMeetings.mockResolvedValue({ meetings: [] });
     mockGetUpcomingMeetings.mockResolvedValue({ meetings: [] });
+    mockListCalendarBlocks.mockResolvedValue({ blocks: [] });
+    mockCreateCalendarBlock.mockResolvedValue({ block: { id: 'blk-new', user_id: null, title: 'Christmas closure', kind: 'holiday', start_at: new Date().toISOString(), end_at: new Date(Date.now() + 86_400_000).toISOString(), timezone: 'Africa/Lagos', auto_reply_enabled: true } });
+    mockDeleteCalendarBlock.mockResolvedValue({ deleted: true });
     mockListTeamMembers.mockResolvedValue({ members: [
       { id: 'user-1', email: 'jordan@example.com', displayName: 'Jordan Lee', role: 'workspace_admin', status: 'active', avatarUrl: null },
       { id: 'user-2', email: 'tola@example.com', displayName: 'Tola Ade', role: 'agent', status: 'active', avatarUrl: null },
@@ -357,6 +374,45 @@ describe('GrowthPage', () => {
     fireEvent.change(screen.getByTestId('growth-lead-meeting-when'), { target: { value: when } });
     fireEvent.click(screen.getByTestId('growth-lead-meeting-book'));
     await waitFor(() => expect(mockCreateMeeting).toHaveBeenCalledWith(expect.objectContaining({ leadId: 'lead-1', scheduledAt: new Date(when).toISOString(), durationMinutes: 30 })));
+  });
+
+  it('creates and removes global/agent calendar blocks with OOO auto-reply settings', async () => {
+    mockListCalendarBlocks.mockResolvedValue({ blocks: [{
+      id: 'blk-1', user_id: null, user_name: null, title: 'Public holiday', kind: 'holiday',
+      start_at: new Date(Date.now() + 3600_000).toISOString(), end_at: new Date(Date.now() + 7200_000).toISOString(),
+      timezone: 'Africa/Lagos', auto_reply_enabled: true, backup_user_name: 'Tola Ade',
+    }] });
+    render(<Harness><GrowthPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('growth-tab-calendar')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('growth-tab-calendar'));
+    await waitFor(() => expect(screen.getByTestId('growth-calendar-blocks')).toBeTruthy());
+    expect(screen.getByTestId('growth-calendar-block-blk-1').textContent).toContain('Public holiday');
+    expect(screen.getByTestId('growth-calendar-block-blk-1').textContent).toContain('Global (everyone)');
+    fireEvent.click(screen.getByTestId('growth-calendar-block-open'));
+    await waitFor(() => expect(screen.getByTestId('growth-block-dialog')).toBeTruthy());
+    fireEvent.change(screen.getByTestId('growth-block-scope'), { target: { value: 'global' } });
+    fireEvent.change(screen.getByTestId('growth-block-title'), { target: { value: 'Christmas closure' } });
+    fireEvent.change(screen.getByTestId('growth-block-kind'), { target: { value: 'holiday' } });
+    fireEvent.change(screen.getByTestId('growth-block-backup'), { target: { value: 'user-2' } });
+    fireEvent.change(screen.getByTestId('growth-block-auto-message'), { target: { value: 'We are closed for the holidays — {{backup_name}} can help.' } });
+    fireEvent.click(screen.getByTestId('growth-block-save'));
+    await waitFor(() => expect(mockCreateCalendarBlock).toHaveBeenCalledWith(expect.objectContaining({
+      userId: null, title: 'Christmas closure', kind: 'holiday', autoReplyEnabled: true, backupUserId: 'user-2',
+      autoReplyMessage: 'We are closed for the holidays — {{backup_name}} can help.',
+    })));
+    await waitFor(() => expect(screen.getByTestId('growth-calendar-block-remove-blk-1')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('growth-calendar-block-remove-blk-1'));
+    await waitFor(() => expect(mockDeleteCalendarBlock).toHaveBeenCalledWith('blk-1'));
+  });
+
+  it('hides reassignment controls for non-supervisors', async () => {
+    mockUser = { id: 'user-9', displayName: 'Plain Agent', email: 'agent@example.com', role: 'agent', permissions: ['growth.manage'] };
+    render(<Harness><GrowthPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('growth-home-review-open-lead-1')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('growth-home-review-open-lead-1'));
+    await waitFor(() => expect(screen.getByTestId('growth-lead-dialog')).toBeTruthy());
+    expect(screen.getByTestId('growth-lead-reassign-restricted')).toBeTruthy();
+    expect(screen.queryByTestId('growth-lead-reassign')).toBeNull();
   });
 
   it('shows learning, AI token/credits and safety insights', async () => {

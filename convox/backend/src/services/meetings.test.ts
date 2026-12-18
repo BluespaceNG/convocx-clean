@@ -28,6 +28,28 @@ describe('public booking availability', () => {
     expect(res?.days[0].slots[0].start).toMatch(/T/);
   });
 
+  it('removes slots that overlap a global block or agent leave block', async () => {
+    const pg = {
+      query: vi.fn(async (sql: string) => {
+        if (sql.includes('FROM outreach_booking_links bl')) {
+          return { rows: [{
+            id: 'bl-1', account_id: 'acct-1', workspace_id: 'ws-1', user_id: 'agent-1', token: 'tok-1234567890',
+            timezone: 'UTC', avail_days: [1, 2, 3, 4, 5], window_start: '09:00', window_end: '17:00', slot_minutes: 30,
+            active: true, user_name: 'Ada Agent', account_name: 'Acme', workspace_name: 'Support',
+          }] };
+        }
+        if (sql.includes('FROM outreach_meetings')) return { rows: [] };
+        if (sql.includes('FROM outreach_calendar_blocks')) {
+          return { rows: [{ id: 'blk-1', account_id: 'acct-1', workspace_id: 'ws-1', user_id: null, title: 'Holiday', kind: 'holiday', start_at: new Date(Date.now() - 86_400_000).toISOString(), end_at: new Date(Date.now() + 30 * 86_400_000).toISOString(), timezone: 'UTC', auto_reply_enabled: false }] };
+        }
+        return { rows: [] };
+      }),
+    };
+    const res = await getPublicBookingAvailability(pg as never, 'tok-1234567890');
+    expect(res).not.toBeNull();
+    expect(res?.days).toEqual([]);
+  });
+
   it('returns null for missing/inactive links', async () => {
     const pg = { query: vi.fn().mockResolvedValueOnce({ rows: [] }) };
     expect(await getPublicBookingAvailability(pg as never, 'tok-unknown-12345')).toBeNull();

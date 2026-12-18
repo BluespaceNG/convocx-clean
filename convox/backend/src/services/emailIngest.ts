@@ -12,6 +12,7 @@ import {
   type GmailParsedMessage,
 } from './gmail';
 import { decryptCredentials } from '../utils/crypto';
+import { formatSenderAddress, resolveConversationSenderName } from './senderIdentity';
 import type { Db } from './conversations';
 
 // Email channel ingest — streams owned-Gmail-OAuth mail into the unified inbox
@@ -498,7 +499,7 @@ export async function sendEmailReply(
   pg: Db,
   channel: EmailChannelRow,
   conversation: { id: string; external_id: string | null; subject: string | null },
-  opts: { to: string; body: string; htmlBody?: string; subject?: string; cc?: string[]; bcc?: string[]; listUnsubscribe?: string },
+  opts: { to: string; body: string; htmlBody?: string; subject?: string; cc?: string[]; bcc?: string[]; listUnsubscribe?: string; senderName?: string },
 ): Promise<EmailReplyResult> {
   // Resolve the thread context (Message-ID / References) from the last inbound
   // message so the reply lands in the same thread on every transport.
@@ -509,6 +510,10 @@ export async function sendEmailReply(
     [conversation.id],
   );
   const meta = (lastMsg.rows[0]?.metadata ?? {}) as Record<string, unknown>;
+  let senderName = typeof opts.senderName === 'string' && opts.senderName.trim() ? opts.senderName.trim() : '';
+  if (!senderName) {
+    senderName = (await resolveConversationSenderName(pg, { accountId: channel.account_id, conversationId: conversation.id })) || '';
+  }
   const messageId = typeof meta.messageId === 'string' ? meta.messageId : undefined;
   const references = typeof meta.references === 'string' ? meta.references : undefined;
   const subjectLine = opts.subject?.trim()
@@ -533,6 +538,7 @@ export async function sendEmailReply(
       cc: opts.cc,
       bcc: opts.bcc,
       listUnsubscribe: opts.listUnsubscribe,
+      fromName: senderName || undefined,
     });
     return { gmailMessageId: sent.messageId, gmailThreadId: conversation.external_id ?? sent.messageId };
   }
@@ -546,7 +552,7 @@ export async function sendEmailReply(
     threadId: conversation.external_id ?? undefined,
     inReplyTo: messageId,
     references,
-    from: email,
+    from: formatSenderAddress(senderName, email),
     cc: opts.cc,
     bcc: opts.bcc,
     listUnsubscribe: opts.listUnsubscribe,
