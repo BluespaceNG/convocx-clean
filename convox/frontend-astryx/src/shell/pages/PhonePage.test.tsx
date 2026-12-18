@@ -143,7 +143,10 @@ describe('PhonePage', () => {
     fireEvent.click(screen.getByTestId('qa-call-call-1'));
     await waitFor(() => expect(screen.getByTestId('phone-qa-score-opening')).toBeTruthy(), { timeout: 3000 });
     // QA recording supports faster playback.
-    await waitFor(() => expect(screen.getByTestId('phone-qa-recording-audio')).toBeTruthy(), { timeout: 3000 });
+    await waitFor(() => expect(screen.queryByTestId('phone-qa-recording-audio') ?? screen.queryByTestId('phone-qa-recording-load')).toBeTruthy(), { timeout: 5000 });
+    const loadRecordingBtn = screen.queryByTestId('phone-qa-recording-load');
+    if (loadRecordingBtn) fireEvent.click(loadRecordingBtn);
+    await waitFor(() => expect(screen.getByTestId('phone-qa-recording-audio')).toBeTruthy(), { timeout: 6000 });
     fireEvent.click(screen.getByTestId('phone-speed-1.5'));
     expect(screen.getByTestId('phone-speed-1.5').getAttribute('aria-pressed')).toBe('true');
     // AI QA review stores a score plus a reason per criterion.
@@ -164,7 +167,7 @@ describe('PhonePage', () => {
       });
     }, { timeout: 3000 });
     await waitFor(() => expect(screen.getByTestId('phone-qa-detail-review-rev-1').textContent).toContain('77.78%'), { timeout: 3000 });
-  });
+  }, 15000);
 
   it('hides the dialpad for QA reviewers while keeping QA review tools', async () => {
     authState.user = { id: 'qa-1', role: 'qa_reviewer', permissions: [] };
