@@ -76,6 +76,12 @@ For full-platform calls/messages/AI/Growth, combine tools:
   CONCURRENCY=20 DURATION_SECONDS=60 ERROR_RATE_MAX=0.01 \
   node convox/scripts/loadtest/growth-load.mjs
   ```
+  **Rate limiter note (staging probe 2026-12-18):** the app `generalLimiter` defaults to
+  **100 requests/minute per IP** (`RATE_LIMIT_GENERAL_MAX`, see `middleware/rateLimit.ts`).
+  A 5-concurrency read probe attempted 68 RPS, got 92 × `200` (p95 ≈ 99 ms) then 598 × `429`.
+  For real stress runs, raise `RATE_LIMIT_GENERAL_MAX` on the dedicated staging load-test
+  instance (or distribute source IPs / allowlist the load generator) and track `429`s
+  separately from 5xx; do not raise production defaults for testing.
 - **Inbox/call/AI scenarios**: k6 or Artillery against staging using real API shapes;
   include WebSocket/SSE connections for live inbox clients, webhook endpoints for message/call
   events, and sink SMTP/IMAP for sends. Keep all recipients on sink domains.
