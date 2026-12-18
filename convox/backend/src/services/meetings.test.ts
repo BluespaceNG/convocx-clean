@@ -1,8 +1,10 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
+  MeetingError,
   bookMeetingFromToken,
   getPublicBookingAvailability,
   processMeetingReminders,
+  updateMeeting,
 } from './meetings';
 
 describe('public booking availability', () => {
@@ -141,5 +143,44 @@ describe('processMeetingReminders', () => {
     expect(activity?.params[5]).toBe('meeting.reminder');
     expect(String(activity?.params[6])).toContain('Meeting starting');
     expect(String(activity?.params[7])).toContain('meet-1');
+  });
+});
+
+describe('updateMeeting', () => {
+  it('reschedules with contiguous SQL parameters and resets reminder state', async () => {
+    const calls: Array<{ sql: string; params: unknown[] }> = [];
+    const pg = {
+      query: vi.fn(async (sql: string, params: unknown[] = []) => {
+        calls.push({ sql, params });
+        if (sql.includes('SELECT * FROM outreach_meetings WHERE id = $1')) {
+          return { rows: [{ id: 'meet-1', account_id: 'acct-1', workspace_id: 'ws-1', lead_id: 'lead-1', title: 'Meeting with Ada', scheduled_at: '2026-12-20T10:00:00.000Z', duration_minutes: 30, reminder_sent_at: '2026-12-20T09:50:00.000Z', status: 'scheduled' }] };
+        }
+        if (sql.includes('UPDATE outreach_meetings SET')) {
+          return { rows: [{ id: 'meet-1', title: params[2] || 'Meeting with Ada', scheduled_at: params[1], status: 'scheduled', duration_minutes: 30 }] };
+        }
+        return { rows: [] };
+      }),
+    };
+    const when = '2026-12-21T11:00:00.000Z';
+    const res = await updateMeeting(pg as never, {
+      accountId: 'acct-1', workspaceId: 'ws-1', userId: 'user-1', id: 'meet-1',
+      input: { scheduledAt: when },
+    });
+    expect(new Date(res.scheduled_at).toISOString()).toBe(when);
+    const update = calls.find((c) => c.sql.includes('UPDATE outreach_meetings SET'));
+    expect(update?.sql).toContain('scheduled_at = $2');
+    expect(update?.sql).toContain('reminder_sent_at = NULL');
+    expect(update?.params).toEqual(['meet-1', new Date(when)]);
+    expect(calls.some((c) => c.sql.includes('meeting.rescheduled'))).toBe(false); // type is a bound param, not SQL text
+    const activity = calls.find((c) => c.sql.includes('INSERT INTO outreach_activities'));
+    expect(activity?.params[5]).toBe('meeting.rescheduled');
+  });
+
+  it('rejects invalid/past reschedules and unknown meetings', async () => {
+    const pg = {
+      query: vi.fn(async (sql: string) => (sql.includes('SELECT * FROM outreach_meetings') ? { rows: [] } : { rows: [] })),
+    };
+    await expect(updateMeeting(pg as never, { accountId: 'acct-1', workspaceId: 'ws-1', userId: 'u1', id: 'm1', input: { scheduledAt: '2020-01-01T00:00:00Z' } }))
+      .rejects.toBeInstanceOf(MeetingError);
   });
 });
