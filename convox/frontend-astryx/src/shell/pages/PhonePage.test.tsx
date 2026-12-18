@@ -35,6 +35,8 @@ describe('PhonePage', () => {
 
   beforeEach(() => {
     authState.user = { id: 'user-1', role: 'workspace_admin', permissions: ['qa.review', 'phone.manage'] };
+    Object.defineProperty(URL, 'createObjectURL', { value: vi.fn(() => 'blob:mock-recording'), configurable: true });
+    Object.defineProperty(URL, 'revokeObjectURL', { value: vi.fn(), configurable: true });
     fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const method = (init?.method ?? 'GET').toUpperCase();
@@ -67,6 +69,18 @@ describe('PhonePage', () => {
         });
       }
       if (url.startsWith('/api/phone/calls/call-1/recording')) return new Response(new Blob(['audio']), { status: 200, headers: { 'Content-Type': 'audio/wav' } });
+      if (url === '/api/phone/calls/call-1/ai-review' && method === 'POST') {
+        return json({
+          mode: 'rules', flagged: false,
+          review: {
+            id: 'rev-ai', call_id: 'call-1', total_score: 84, status: 'completed', notes: 'Ada Agent handled the call with a clear opening and resolution.',
+            review_source: 'ai', ai_confidence: 0.78, requires_human_review: false,
+            review_reason: 'Ada Agent handled the call with a clear opening and resolution.',
+            scorecard_name: 'Support Call Quality',
+            criteria_reasons: [{ key: 'opening', label: 'Professional opening', score: 17, max: 20, reason: 'Opened with a greeting.' }],
+          },
+        }, 201);
+      }
       if (url.startsWith('/api/phone/qa/reviews') && method === 'POST') {
         const body = JSON.parse(String(init?.body ?? '{}'));
         return json({ review: { id: 'rev-1', call_id: body.callId, scorecard_id: body.scorecardId, scores: body.scores, total_score: 77.78, status: 'completed', notes: body.notes, scorecard_name: 'Support Call Quality', reviewer_name: 'Admin' } }, 201);
@@ -79,7 +93,7 @@ describe('PhonePage', () => {
       if (url.startsWith('/api/phone/calls/call-1/summarize') && method === 'POST') return json({ summary, memories: [], mode: 'rules' });
       if (url.startsWith('/api/phone/calls/call-1/transfer') && method === 'POST') return json({ error: 'Telephony provider is not configured', code: 'PHONE_PROVIDER_NOT_CONFIGURED' }, 503);
       if (url.startsWith('/api/phone/calls/call-1') && method === 'GET') {
-        return json({ call, recordings: [{ id: 'rec-1', status: 'ready', mime_type: 'audio/wav' }], transcript: null, summary: null, qaReviews: [] });
+        return json({ call, recordings: [{ id: 'rec-1', status: 'ready', mime_type: 'audio/wav' }], transcript, summary: null, qaReviews: [] });
       }
       if (url.startsWith('/api/phone/calls?')) return json({ calls: [call], limit: 50, offset: 0 });
       if (url.startsWith('/api/phone/calls')) return json({ calls: [call], limit: 50, offset: 0 });
@@ -128,6 +142,14 @@ describe('PhonePage', () => {
     await waitFor(() => expect(fetchMock.mock.calls.some(([u]) => String(u) === '/api/phone/qa/aggregate?days=7')).toBe(true), { timeout: 3000 });
     fireEvent.click(screen.getByTestId('qa-call-call-1'));
     await waitFor(() => expect(screen.getByTestId('phone-qa-score-opening')).toBeTruthy(), { timeout: 3000 });
+    // QA recording supports faster playback.
+    await waitFor(() => expect(screen.getByTestId('phone-qa-recording-audio')).toBeTruthy(), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('phone-speed-1.5'));
+    expect(screen.getByTestId('phone-speed-1.5').getAttribute('aria-pressed')).toBe('true');
+    // AI QA review stores a score plus a reason per criterion.
+    fireEvent.click(screen.getByTestId('phone-qa-ai-review'));
+    await waitFor(() => expect(screen.getByTestId('phone-qa-detail-review-rev-ai').textContent).toContain('AI'), { timeout: 3000 });
+    expect(screen.getByTestId('phone-qa-detail-review-rev-ai').textContent).toContain('clear opening');
 
     fireEvent.change(screen.getByTestId('phone-qa-score-opening'), { target: { value: '15' } });
     fireEvent.change(screen.getByTestId('phone-qa-score-resolution'), { target: { value: '20' } });
@@ -142,6 +164,17 @@ describe('PhonePage', () => {
       });
     }, { timeout: 3000 });
     await waitFor(() => expect(screen.getByTestId('phone-qa-detail-review-rev-1').textContent).toContain('77.78%'), { timeout: 3000 });
+  });
+
+  it('hides the dialpad for QA reviewers while keeping QA review tools', async () => {
+    authState.user = { id: 'qa-1', role: 'qa_reviewer', permissions: [] };
+    render(<Harness><PhonePage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('phone-tab-qa').textContent).toContain('QA Reviews'), { timeout: 3000 });
+    expect(screen.queryByTestId('phone-dialpad-open')).toBeNull();
+    expect(screen.queryByTestId('phone-add-number')).toBeNull();
+    fireEvent.click(screen.getByTestId('phone-tab-qa'));
+    await waitFor(() => expect(screen.getByTestId('phone-qa-tab')).toBeTruthy(), { timeout: 3000 });
+    expect(screen.getByTestId('phone-qa-ai-batch')).toBeTruthy();
   });
 
   it('lets agents see only their own QA score and coaching note, with no scorecards or review form', async () => {

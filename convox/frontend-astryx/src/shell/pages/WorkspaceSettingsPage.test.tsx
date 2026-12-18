@@ -73,8 +73,7 @@ describe('WorkspaceSettingsPage runtime appearance + AI ledger', () => {
     expect(document.documentElement.style.getPropertyValue('--color-primary-500')).toBe('');
   });
 
-  it('shows and saves workspace feature toggles', async () => {
-    window.location.hash = '#/workspace?section=modules';
+  it('shows and saves workspace feature toggles', async () => {    window.location.hash = '#/workspace?section=modules';
     fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const method = (init?.method ?? 'GET').toUpperCase();
@@ -94,6 +93,23 @@ describe('WorkspaceSettingsPage runtime appearance + AI ledger', () => {
     fireEvent.click(screen.getByTestId('ws-module-phone'));
     fireEvent.click(screen.getByTestId('ws-modules-save'));
     await waitFor(() => expect(lastPatch).toEqual({ disabledModules: ['growth'] }), { timeout: 3000 });
+  });
+
+  it('shows an unlimited workspace without trial countdown or cancellation controls', async () => {
+    window.location.hash = '#/workspace?section=subscription';
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+      if (url.startsWith('/api/account')) {
+        return json({ accountId: 'acc-1', accountName: 'Meta Tester', plan: { tier: 'unlimited', status: 'active' }, limits: {}, trial: null });
+      }
+      return json({ error: 'Not found' }, 404);
+    });
+    render(<Harness><WorkspaceSettingsPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('ws-subscription-unlimited')).toBeTruthy(), { timeout: 3000 });
+    expect(screen.getByTestId('ws-subscription-current').textContent).toContain('Enterprise Unlimited');
+    expect(screen.queryByTestId('ws-subscription-downgrade')).toBeNull();
+    expect(screen.queryByTestId('ws-subscription-cancel')).toBeNull();
   });
 
   it('shows the AI token-mode usage ledger in Usage', async () => {

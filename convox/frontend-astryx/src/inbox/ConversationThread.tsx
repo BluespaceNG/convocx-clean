@@ -21,6 +21,7 @@ import { buildRealtimeKitJoinHtml } from '../widget/joinHtml';
 import { approvedTemplates, buildTemplateComponents, substituteTemplateTokens, templateVarCount } from './whatsappTemplates';
 import type { Conversation, ConversationStatus, Message, TeamMember } from './types';
 import { BusinessContextSummary } from './BusinessContextSummary';
+import { BookMeetingDialog } from './BookMeetingDialog';
 import { describeIntegrationRecord, formatRecordAmount } from './integrationRecords';
 import { attachmentKind, inferContentType } from './fileTypes';
 import { platformLabel } from './platformLabels';
@@ -398,6 +399,7 @@ export function ConversationThread({ conversation, messages, loading, sending, o
   };
 
   const [callBusy, setCallBusy] = useState(false);
+  const [bookMeetingOpen, setBookMeetingOpen] = useState(false);
   const [callError, setCallError] = useState<string | null>(null);
   const [callOverrides, setCallOverrides] = useState<Record<string, { status?: string; muted?: boolean }>>({});
   const [callStartedAt, setCallStartedAt] = useState<Record<string, number>>({});
@@ -737,6 +739,16 @@ export function ConversationThread({ conversation, messages, loading, sending, o
               data-testid="thread-call"
             />
           )}
+          {conversation && (
+            <Button
+              label="Book meeting"
+              variant="ghost"
+              size="sm"
+              icon={uiIcon('phone', 15)}
+              onClick={() => setBookMeetingOpen(true)}
+              data-testid="thread-book-meeting"
+            />
+          )}
           <div className="ccx-thread__actions">
             <Button
               label={summarising ? 'Summarising…' : 'Summarise conversation'}
@@ -967,7 +979,9 @@ export function ConversationThread({ conversation, messages, loading, sending, o
                                 })()}</span>
                               </span>
                             )}
-                            {m.is_private ? renderNoteBody(m.body || '') : (m.body || '')}
+                            <div className="ccx-msg__body">
+                              {m.is_private ? renderNoteBody(m.body || '') : (m.body || '')}
+                            </div>
                             {(meta.attachments ?? []).length ? (
                               <div className="ccx-msg__attachments">
                                 {(meta.attachments ?? []).map((a, i) => (
@@ -1244,6 +1258,13 @@ export function ConversationThread({ conversation, messages, loading, sending, o
           </div>
         )}
         <AiSettingsDialog open={aiSettingsOpen} onOpenChange={setAiSettingsOpen} />
+        <BookMeetingDialog
+          open={bookMeetingOpen}
+          onClose={() => setBookMeetingOpen(false)}
+          conversationId={conversation?.id}
+          defaultTitle={`Meeting with ${displayName}`}
+          onBooked={() => { onRefreshMessages?.(); }}
+        />
         <ChatComposer
           value={draft}
           onChange={setDraft}

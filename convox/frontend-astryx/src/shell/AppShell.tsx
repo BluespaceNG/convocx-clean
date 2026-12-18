@@ -495,8 +495,8 @@ export function Shell({ mode, onToggleMode }: ShellProps) {
   if (adminOnly && !isAdmin) {
     route = routeByName(DEFAULT_ROUTE);
   }
-  // QA Reviewers are a focused role: Phone & QA (+ Help / My Settings) only.
-  if (isQaOnly && !['phone', 'help', 'my-settings'].includes(route.name)) {
+  // QA Reviewers are a focused role: Phone & QA, Reports/CSAT, Notifications, Help and My Settings.
+  if (isQaOnly && !['phone', 'reports', 'notifications', 'help', 'my-settings'].includes(route.name)) {
     route = routeByName('phone');
   }
   // Super-admin-only pages bounce non-super-admins with a clear notice

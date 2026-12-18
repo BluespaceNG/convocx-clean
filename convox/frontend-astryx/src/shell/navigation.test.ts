@@ -28,4 +28,15 @@ describe('workspace module visibility in navigation', () => {
     expect(names).toContain('growth');
     expect(names).toContain('phone');
   });
+
+  it('gives QA reviewers Reports/CSAT and Notifications in their focused nav', () => {
+    const names = visibleNavSections('qa_reviewer', [])
+      .flatMap((section) => section.items.map((item) => item.name));
+    expect(names).toContain('phone');
+    expect(names).toContain('reports');
+    expect(names).toContain('notifications');
+    expect(names).toContain('help');
+    expect(names).not.toContain('inbox');
+    expect(names).not.toContain('growth');
+  });
 });

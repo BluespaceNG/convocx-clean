@@ -95,6 +95,50 @@ describe('ConversationThread mobile header', () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
+  it('books a meeting from the conversation toolbar', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? 'GET').toUpperCase();
+      const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+      if (url === '/api/outreach/meetings' && method === 'POST') {
+        const body = JSON.parse(String(init?.body ?? '{}'));
+        expect(body.conversationId).toBe('conv-fold');
+        return json({ meeting: { id: 'meet-new', title: body.title, scheduled_at: body.scheduledAt, status: 'scheduled' } }, 201);
+      }
+      if (url.startsWith('/api/')) return json({ data: [], total: 0 });
+      return json({ error: 'Not found' }, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderThread();
+    await waitFor(() => expect(screen.getByTestId('thread-book-meeting')).toBeTruthy(), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('thread-book-meeting'));
+    expect(await screen.findByTestId('book-meeting-dialog')).toBeTruthy();
+    fireEvent.change(screen.getByTestId('book-meeting-title'), { target: { value: 'Follow-up with Jane' } });
+    fireEvent.click(screen.getByTestId('book-meeting-submit'));
+    await waitFor(() => expect(screen.getByTestId('book-meeting-success').textContent).toContain('Meeting booked'), { timeout: 3000 });
+    expect(fetchMock.mock.calls.some(([u, i]) => String(u) === '/api/outreach/meetings' && (i?.method ?? 'GET') === 'POST')).toBe(true);
+  });
+
+  it('renders email bodies inside a newline-preserving body wrapper', async () => {
+    const multiline = [{ ...(messages[1] as unknown as Record<string, unknown>), id: 'm-multi', body: 'Hi Jordan,\n\nThat is cool.\nSend me your calendar.' }] as unknown as Message[];
+    render(
+      <Harness>
+        <ConversationThread
+          conversation={conversation}
+          messages={multiline}
+          loading={false}
+          sending={false}
+          onSend={() => {}}
+          canSend
+          privateNote={false}
+          onPrivateNoteChange={() => {}}
+        />
+      </Harness>,
+    );
+    await waitFor(() => expect(document.querySelector('.ccx-msg__body')).toBeTruthy(), { timeout: 3000 });
+    expect(document.querySelector('.ccx-msg__body')?.textContent).toBe('Hi Jordan,\n\nThat is cool.\nSend me your calendar.');
+  });
+
   it('renders a compact icon back button with accessible name and the Profile toggle', () => {
     const onBack = vi.fn();
     const onToggleDetails = vi.fn();

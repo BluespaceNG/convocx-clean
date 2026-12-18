@@ -1310,6 +1310,15 @@
   overflow-wrap: anywhere;
 }
 
+/* Message text keeps the sender's line breaks (email paragraphs stay
+   paragraphs instead of collapsing into one wall of text). */
+.ccx-msg__body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  line-height: 1.55;
+}
+
 /* ── Chatwoot bubbles: blue right-aligned replies, yellow private notes ── */
 .ccx-msg-outbound.ccx-msg-outbound:not(.ccx-msg-private) {
   display: flex;

@@ -7,6 +7,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, useToast } from '@astryxdesign/core';
 import { api } from '../../inbox/api';
+import { useAuth } from '../../inbox/auth';
+import { canReviewQa } from '../navigation';
 import { CsatPage } from './CsatPage';
 import { PageHeader } from '../ui';
 import './pages.css';
@@ -18,6 +20,9 @@ export interface ReportsPageProps {
 
 export function ReportsPage(_props: ReportsPageProps) {
   const toast = useToast();
+  const { user } = useAuth();
+  const isQaOnly = user?.role === 'qa_reviewer';
+  const canSeeCsat = canReviewQa(user?.role, user?.permissions);
   const [summary, setSummary] = useState<Awaited<ReturnType<typeof api.reportsSummary>> | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -39,6 +44,10 @@ export function ReportsPage(_props: ReportsPageProps) {
   };
 
   const load = useCallback(async () => {
+    if (isQaOnly) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -49,7 +58,7 @@ export function ReportsPage(_props: ReportsPageProps) {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [isQaOnly]);
 
   useEffect(() => {
     void load();
@@ -103,6 +112,21 @@ export function ReportsPage(_props: ReportsPageProps) {
     { key: 'resolved', label: 'Resolved' },
     { key: 'resolution_rate', label: 'Resolution rate' },
   ];
+
+  if (isQaOnly) {
+    return (
+      <div className="ccx-reports ccx-page" data-testid="reports-qa-csat">
+        <PageHeader
+          title="Reports & CSAT"
+          description="Customer satisfaction survey results. Available to QA reviewers and admins."
+          testId="ccx-reports-page-header"
+        />
+        <div className="ccx-reports__csat" data-testid="reports-csat">
+          <CsatPage embedded />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="ccx-reports ccx-page">
@@ -252,9 +276,11 @@ export function ReportsPage(_props: ReportsPageProps) {
         </div>
       </>
     )}
-    <div className="ccx-reports__csat" data-testid="reports-csat">
-      <CsatPage />
-    </div>
+    {canSeeCsat && (
+      <div className="ccx-reports__csat" data-testid="reports-csat">
+        <CsatPage embedded />
+      </div>
+    )}
   </div>
   );
 }

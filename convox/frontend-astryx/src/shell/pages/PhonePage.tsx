@@ -9,6 +9,7 @@ import type { CallBusinessContext, CallRecording, CallSummary, CallTranscript, P
 import { useAuth } from '../../inbox/auth';
 import { canReviewQa } from '../navigation';
 import { BusinessContextSummary } from '../../inbox/BusinessContextSummary';
+import { BookMeetingDialog } from '../../inbox/BookMeetingDialog';
 import { consumePendingSoftphoneDial, SOFTPHONE_DIAL_EVENT } from '../../inbox/softphone';
 import { buildRealtimeKitJoinHtml } from '../../widget/joinHtml';
 import { PageHeader, EmptyBlock } from '../ui';
@@ -286,7 +287,15 @@ export function PhonePage(_props: PhonePageProps) {
   const [transferring, setTransferring] = useState(false);
   const [recordingUrl, setRecordingUrl] = useState<string | null>(null);
   const [recordingLoading, setRecordingLoading] = useState(false);
+  const [playbackRate, setPlaybackRate] = useState(1);
   const recordingUrlRef = useRef<string | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [aiReviewBusy, setAiReviewBusy] = useState(false);
+  const [aiBatchBusy, setAiBatchBusy] = useState(false);
+  const [aiReviewError, setAiReviewError] = useState<string | null>(null);
+  const [bookMeetingOpen, setBookMeetingOpen] = useState(false);
+  const [bookContactId, setBookContactId] = useState<string | null>(null);
+  const [bookTitle, setBookTitle] = useState('');
   const [scorecards, setScorecards] = useState<QaScorecard[]>([]);
   const [reviews, setReviews] = useState<QaReview[]>([]);
   const [reviewScorecardId, setReviewScorecardId] = useState('');
@@ -434,6 +443,84 @@ export function PhonePage(_props: PhonePageProps) {
       if (recordingUrlRef.current) URL.revokeObjectURL(recordingUrlRef.current);
     };
   }, []);
+
+  useEffect(() => {
+    if (audioRef.current) audioRef.current.playbackRate = playbackRate;
+  }, [playbackRate, recordingUrl]);
+
+  const changePlaybackRate = (rate: number) => {
+    setPlaybackRate(rate);
+    if (audioRef.current) audioRef.current.playbackRate = rate;
+  };
+
+  const renderRecordingAudio = (testId: string) => recordingUrl ? (
+    <div className="ccx-phone-audio-wrap">
+      <audio
+        ref={audioRef}
+        controls
+        src={recordingUrl}
+        data-testid={testId}
+        onLoadedMetadata={(e) => { e.currentTarget.playbackRate = playbackRate; }}
+      />
+      <div className="ccx-phone-speed" role="group" aria-label="Playback speed">
+        {[1, 1.25, 1.5, 2].map((rate) => (
+          <button
+            key={rate}
+            type="button"
+            className={`ccx-phone-speed__btn${playbackRate === rate ? ' is-active' : ''}`}
+            aria-pressed={playbackRate === rate}
+            onClick={() => changePlaybackRate(rate)}
+            data-testid={`phone-speed-${rate}`}
+          >{rate}x</button>
+        ))}
+      </div>
+    </div>
+  ) : (
+    <Button label={recordingLoading ? 'Loading recording…' : 'Load recording'} variant="ghost" size="sm" isDisabled={recordingLoading} onClick={() => void loadRecording()} data-testid={testId === 'phone-qa-recording-audio' ? 'phone-qa-recording-load' : 'phone-recording-load'} />
+  );
+
+  const runAiReview = async (callId: string) => {
+    if (!callId || aiReviewBusy) return;
+    setAiReviewBusy(true);
+    setAiReviewError(null);
+    try {
+      const res = await api.aiReviewPhoneCall(callId);
+      setDetail((prev) => prev && prev.call.id === callId
+        ? { ...prev, qaReviews: [res.review, ...prev.qaReviews.filter((r) => r.id !== res.review.id)] }
+        : prev);
+      toast({ body: res.flagged ? `AI review saved (${Math.round(Number(res.review.total_score ?? 0))}%) and flagged for human re-review` : `AI review saved (${Math.round(Number(res.review.total_score ?? 0))}%)` });
+      void loadOverview();
+      void loadQaQueue();
+      void loadQaAggregate(qaDays);
+      void loadCalls();
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Could not run AI review';
+      setAiReviewError(message);
+      toast({ body: message, type: 'error' });
+    } finally {
+      setAiReviewBusy(false);
+    }
+  };
+
+  const runAiReviewBatch = async () => {
+    if (aiBatchBusy) return;
+    setAiBatchBusy(true);
+    setAiReviewError(null);
+    try {
+      const res = await api.aiReviewPendingQa({ limit: 5 });
+      toast({ body: `AI reviewed ${res.reviewed} call${res.reviewed === 1 ? '' : 's'}${res.flagged ? `, ${res.flagged} flagged for human re-review` : ''}` });
+      void loadQaQueue();
+      void loadOverview();
+      void loadQaAggregate(qaDays);
+      void loadCalls();
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Could not run AI QA reviews';
+      setAiReviewError(message);
+      toast({ body: message, type: 'error' });
+    } finally {
+      setAiBatchBusy(false);
+    }
+  };
 
   const selectedScorecard = useMemo(
     () => scorecards.find((sc) => sc.id === reviewScorecardId) ?? scorecards[0] ?? null,
@@ -702,7 +789,9 @@ export function PhonePage(_props: PhonePageProps) {
         testId="ccx-phone-page-header"
         actions={
           <>
-            <Button label="Dialpad" variant="primary" size="sm" onClick={() => { setDialpadOpen(true); setDialError(null); }} data-testid="phone-dialpad-open" />
+            {user?.role !== 'qa_reviewer' && (
+              <Button label="Dialpad" variant="primary" size="sm" onClick={() => { setDialpadOpen(true); setDialError(null); }} data-testid="phone-dialpad-open" />
+            )}
             <Button label={overviewLoading ? 'Refreshing…' : 'Refresh'} variant="ghost" size="sm" isDisabled={overviewLoading} onClick={() => { void loadOverview(); void loadCalls(); void loadActiveCalls(); }} data-testid="phone-refresh" />
             {canManage && <Button label="Add number" variant="primary" onClick={() => setNumberDialogOpen(true)} data-testid="phone-add-number" />}
           </>
@@ -829,6 +918,17 @@ export function PhonePage(_props: PhonePageProps) {
                       <span className="ccx-phone-active__live" data-testid={`phone-active-live-${call.id}`}>
                         <i aria-hidden="true" />Live · {formatDuration(elapsedFor(call))}
                       </span>
+                      <Button
+                        label="Book follow-up"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          setBookContactId(call.context?.contact?.id ?? null);
+                          setBookTitle(`Follow-up with ${call.context?.contact?.name || callerLabel(call)}`);
+                          setBookMeetingOpen(true);
+                        }}
+                        data-testid={`phone-active-book-${call.id}`}
+                      />
                     </header>
                     <BusinessContextPanel call={call} />
                   </article>
@@ -946,11 +1046,7 @@ export function PhonePage(_props: PhonePageProps) {
                     <h3>Recording</h3>
                     {detail.call.recording_available ? (
                       <div className="ccx-phone-recording">
-                        {recordingUrl ? (
-                          <audio controls src={recordingUrl} data-testid="phone-recording-audio" />
-                        ) : (
-                          <Button label={recordingLoading ? 'Loading recording…' : 'Load recording'} variant="ghost" size="sm" isDisabled={recordingLoading} onClick={() => void loadRecording()} data-testid="phone-recording-load" />
-                        )}
+                        {renderRecordingAudio('phone-recording-audio')}
                         <span className="ccx-phone-detail-note">Consent recorded · playback access is logged</span>
                       </div>
                     ) : (
@@ -1002,24 +1098,41 @@ export function PhonePage(_props: PhonePageProps) {
                   <div className="ccx-phone-detail-section" data-testid="phone-qa-section">
                     <div className="ccx-phone-detail-section__head">
                       <h3>QA review</h3>
-                      {canReview && detail.call.recording_available && (
-                        <Button
-                          label="Review in QA Reviews"
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => { setTab('qa'); void loadQaQueue(); }}
-                          data-testid="phone-open-qa-tab"
-                        />
-                      )}
+                      <span className="ccx-phone-inline-actions">
+                        {canReview && (
+                          <Button
+                            label={aiReviewBusy ? 'AI reviewing…' : 'AI review'}
+                            variant="ghost"
+                            size="sm"
+                            isDisabled={aiReviewBusy || !detail.call.has_transcript}
+                            onClick={() => void runAiReview(detail.call.id)}
+                            data-testid="phone-qa-ai-review"
+                          />
+                        )}
+                        {canReview && detail.call.recording_available && (
+                          <Button
+                            label="Review in QA Reviews"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => { setTab('qa'); void loadQaQueue(); }}
+                            data-testid="phone-open-qa-tab"
+                          />
+                        )}
+                      </span>
                     </div>
+                    {aiReviewError && <p className="ccx-phone-detail-note" role="alert">{aiReviewError}</p>}
                     {detail.qaReviews?.length ? (
                       <div className="ccx-phone-qa-reviews" data-testid="phone-qa-reviews">
                         {detail.qaReviews.slice(0, 1).map((r) => (
                           <div key={r.id} className="ccx-phone-qa-summary" data-testid={`phone-qa-review-${r.id}`}>
                             <div className="ccx-phone-qa-summary__score">{r.total_score != null ? `${Math.round(Number(r.total_score) * 100) / 100}%` : '—'}</div>
                             <div>
-                              <strong>{r.total_score != null ? 'Latest QA score' : 'Pending'}</strong>
-                              <p className="ccx-phone-detail-note">{r.notes || 'No coaching note added.'}</p>
+                              <strong>
+                                {r.total_score != null ? 'Latest QA score' : 'Pending'}
+                                {r.review_source === 'ai' && <span className="ccx-phone-badge ccx-phone-badge--ai" data-testid="phone-qa-ai-badge">AI</span>}
+                                {r.requires_human_review && <span className="ccx-phone-badge ccx-phone-badge--rec" data-testid="phone-qa-needs-human">Needs human review</span>}
+                              </strong>
+                              <p className="ccx-phone-detail-note">{r.review_reason || r.notes || 'No coaching note added.'}</p>
                             </div>
                           </div>
                         ))}
@@ -1159,9 +1272,19 @@ export function PhonePage(_props: PhonePageProps) {
                     <div className="ccx-phone-card__head">
                       <div>
                         <h2>QA review queue <span className="ccx-contact-preview__count">{qaQueue.length}</span></h2>
-                        <p className="ccx-phone-card__desc">Recorded calls waiting for a quality review. Select a call to score it on the right.</p>
+                        <p className="ccx-phone-card__desc">Recorded calls waiting for a quality review, including AI-flagged calls that need a human decision. Select a call to score it on the right.</p>
                       </div>
-                      <Button label="Refresh" variant="ghost" size="sm" onClick={() => void loadQaQueue()} data-testid="phone-qa-refresh" />
+                      <span className="ccx-phone-inline-actions">
+                        <Button
+                          label={aiBatchBusy ? 'AI reviewing…' : 'AI review pending'}
+                          variant="ghost"
+                          size="sm"
+                          isDisabled={aiBatchBusy || qaQueue.length === 0}
+                          onClick={() => void runAiReviewBatch()}
+                          data-testid="phone-qa-ai-batch"
+                        />
+                        <Button label="Refresh" variant="ghost" size="sm" onClick={() => void loadQaQueue()} data-testid="phone-qa-refresh" />
+                      </span>
                     </div>
                     {qaLoading ? (
                       <div className="ccx-channels__state">Loading QA queue…</div>
@@ -1236,14 +1359,27 @@ export function PhonePage(_props: PhonePageProps) {
                         )}
                         {detail.call.recording_available && (
                           <div className="ccx-phone-recording">
-                            {recordingUrl ? (
-                              <audio controls src={recordingUrl} data-testid="phone-qa-recording-audio" />
-                            ) : (
-                              <Button label={recordingLoading ? 'Loading recording…' : 'Load recording'} variant="ghost" size="sm" isDisabled={recordingLoading} onClick={() => void loadRecording()} data-testid="phone-qa-recording-load" />
-                            )}
+                            {renderRecordingAudio('phone-qa-recording-audio')}
                             <span className="ccx-phone-detail-note">Playback access is logged for privacy.</span>
                           </div>
                         )}
+                        <div className="ccx-phone-inline-actions">
+                          <Button
+                            label={aiReviewBusy ? 'AI reviewing…' : 'AI review this call'}
+                            variant="ghost"
+                            size="sm"
+                            isDisabled={aiReviewBusy || !detail.transcript?.transcript}
+                            onClick={() => void runAiReview(detail.call.id)}
+                            data-testid="phone-qa-ai-review"
+                          />
+                          {(detail.qaReviews?.[0]?.review_source === 'ai' || detail.qaReviews?.[0]?.requires_human_review) && (
+                            <span className="ccx-phone-detail-note">
+                              {detail.qaReviews[0].review_source === 'ai' ? `AI confidence ${Math.round(Number(detail.qaReviews[0].ai_confidence ?? 0) * 100)}%` : ''}
+                              {detail.qaReviews[0].requires_human_review ? ' · needs human re-review' : ' · routine review complete'}
+                            </span>
+                          )}
+                        </div>
+                        {aiReviewError && <p className="ccx-phone-detail-note" role="alert">{aiReviewError}</p>}
                         {selectedScorecard ? (
                           <div className="ccx-phone-qa-form">
                             <label className="ccx-phone-field">
@@ -1293,8 +1429,20 @@ export function PhonePage(_props: PhonePageProps) {
                                   <strong>{r.total_score != null ? `${Math.round(Number(r.total_score) * 100) / 100}%` : 'Draft'}</strong>
                                   {r.scorecard_name ? <span> · {r.scorecard_name}</span> : null}
                                   {r.reviewer_name ? <span className="ccx-phone-detail-note"> · {r.reviewer_name}</span> : null}
+                                  {r.review_source === 'ai' && <span className="ccx-phone-badge ccx-phone-badge--ai">AI</span>}
+                                  {r.requires_human_review && <span className="ccx-phone-badge ccx-phone-badge--rec">Needs human review</span>}
                                 </div>
-                                {r.notes && <p className="ccx-phone-detail-note">{r.notes}</p>}
+                                {(r.review_reason || r.notes) && <p className="ccx-phone-detail-note">{r.review_reason || r.notes}</p>}
+                                {(r.criteria_reasons?.length ?? 0) > 0 && (
+                                  <details className="ccx-phone-qa-reasons" data-testid={`phone-qa-reasons-${r.id}`}>
+                                    <summary>Reason for each criterion</summary>
+                                    <ul>
+                                      {(r.criteria_reasons ?? []).map((cr) => (
+                                        <li key={cr.key}><strong>{cr.label} ({cr.score}/{cr.max}):</strong> {cr.reason}</li>
+                                      ))}
+                                    </ul>
+                                  </details>
+                                )}
                               </div>
                             ))}
                           </div>
@@ -1315,7 +1463,11 @@ export function PhonePage(_props: PhonePageProps) {
                       <div key={r.id} className="ccx-phone-qa-review" data-testid={`phone-review-${r.id}`}>
                         <div className="ccx-phone-qa-review__head">
                           <button type="button" className="ccx-phone-linkbtn" onClick={() => void openCall(r.call_id, false)}>{r.contact_name || r.from_number || 'Call'}</button>
-                          <strong>{r.total_score != null ? `${Math.round(Number(r.total_score) * 100) / 100}%` : '—'}</strong>
+                          <span>
+                            {r.review_source === 'ai' && <span className="ccx-phone-badge ccx-phone-badge--ai">AI</span>}
+                            {r.requires_human_review && <span className="ccx-phone-badge ccx-phone-badge--rec">Needs human</span>}
+                            <strong>{r.total_score != null ? `${Math.round(Number(r.total_score) * 100) / 100}%` : '—'}</strong>
+                          </span>
                         </div>
                         <div className="ccx-phone-detail-note">
                           {r.scorecard_name || 'Scorecard'}{r.reviewer_name ? ` · ${r.reviewer_name}` : ''} · {formatWhen(r.created_at)}
@@ -1446,6 +1598,13 @@ export function PhonePage(_props: PhonePageProps) {
           </div>
         </div>
       )}
+
+      <BookMeetingDialog
+        open={bookMeetingOpen}
+        onClose={() => setBookMeetingOpen(false)}
+        contactId={bookContactId}
+        defaultTitle={bookTitle}
+      />
 
       {rtkJoin && (
         <div className="ccx-rtk-modal" data-testid="phone-rtk-join-dialog">

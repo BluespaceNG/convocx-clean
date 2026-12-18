@@ -1574,6 +1574,7 @@ const manualMeetingSchema = z.object({
   assignedTo: z.string().uuid().optional(),
   leadId: z.string().uuid().optional(),
   contactId: z.string().uuid().optional(),
+  conversationId: z.string().uuid().optional(),
 });
 const meetingPatchSchema = z.object({
   title: z.string().max(255).optional(),

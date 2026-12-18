@@ -701,7 +701,7 @@ export async function createManualMeeting(
     accountId: string; workspaceId: string | null; userId: string;
     input: {
       title?: string; scheduledAt: string; durationMinutes?: number; timezone?: string;
-      location?: string; notes?: string; assignedTo?: string; leadId?: string; contactId?: string;
+      location?: string; notes?: string; assignedTo?: string; leadId?: string; contactId?: string; conversationId?: string;
     };
   },
 ): Promise<MeetingRow> {
@@ -719,19 +719,59 @@ export async function createManualMeeting(
     lead = leadRes.rows[0] ?? null;
     if (!lead) throw new MeetingError(404, 'MEETING_LEAD_NOT_FOUND', 'Lead not found');
   }
+  let conversationId = opts.input.conversationId ?? lead?.conversation_id ?? null;
+  if (opts.input.conversationId) {
+    const convo = await pg.query<{ id: string }>(
+      'SELECT id FROM conversations WHERE id = $1::uuid AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $3::uuid LIMIT 1',
+      [opts.input.conversationId, opts.accountId, opts.workspaceId],
+    );
+    if (!convo.rows[0]) throw new MeetingError(404, 'MEETING_CONVERSATION_NOT_FOUND', 'Conversation not found');
+  }
+  if (!lead && conversationId && !opts.input.contactId) {
+    try {
+      const foundLead = await pg.query<{ id: string }>(
+        `SELECT id FROM outreach_leads
+         WHERE conversation_id = $1::uuid AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $3::uuid
+         ORDER BY updated_at DESC LIMIT 1`,
+        [conversationId, opts.accountId, opts.workspaceId],
+      );
+      if (foundLead.rows[0]) {
+        const leadRes = await pg.query<LeadScheduleBrief>(
+          `SELECT id, campaign_id, contact_id, conversation_id, company_name, owner_id
+           FROM outreach_leads WHERE id = $1::uuid LIMIT 1`,
+          [foundLead.rows[0].id],
+        );
+        lead = leadRes.rows[0] ?? null;
+      }
+    } catch { /* lead link is optional */ }
+  }
   const contactId = opts.input.contactId ?? lead?.contact_id ?? null;
-  if (contactId) {
+  let resolvedContactId = contactId;
+  if (!resolvedContactId && conversationId) {
+    try {
+      const { resolveContactForConversation } = await import('./contacts');
+      const contact = await resolveContactForConversation(
+        pg as unknown as Pool, opts.accountId, opts.workspaceId, conversationId,
+      );
+      resolvedContactId = contact?.id ?? null;
+    } catch { /* contact link is optional */ }
+  }
+  if (!resolvedContactId && opts.input.contactId) {
+    throw new MeetingError(404, 'MEETING_CONTACT_NOT_FOUND', 'Contact not found');
+  }
+  if (resolvedContactId) {
     const c = await pg.query<{ id: string }>(
       'SELECT id FROM contacts WHERE id = $1::uuid AND account_id = $2 LIMIT 1',
-      [contactId, opts.accountId],
+      [resolvedContactId, opts.accountId],
     );
     if (!c.rows[0]) throw new MeetingError(404, 'MEETING_CONTACT_NOT_FOUND', 'Contact not found');
+    resolvedContactId = c.rows[0].id;
   }
   const assignedTo = opts.input.assignedTo || lead?.owner_id || opts.userId;
   if (!(await isActiveWorkspaceUser(pg, opts.accountId, opts.workspaceId, assignedTo))) {
     throw new MeetingError(422, 'MEETING_ASSIGNEE_INVALID', 'Choose an active team member for this meeting.');
   }
-  const title = (opts.input.title?.trim() || (lead ? `Meeting · ${lead.company_name}` : 'Meeting')).slice(0, 255);
+  const title = (opts.input.title?.trim() || (lead ? `Meeting · ${lead.company_name}` : conversationId ? 'Follow-up meeting' : 'Meeting')).slice(0, 255);
   const timezone = (opts.input.timezone || 'UTC').trim().slice(0, 64);
   const inserted = await pg.query<MeetingRow>(
     `INSERT INTO outreach_meetings (
@@ -740,7 +780,7 @@ export async function createManualMeeting(
      ) VALUES ($1, $2, $3::uuid, $4::uuid, $5::uuid, $6::uuid, $7, $8, $9, $10, 'scheduled', $11, $12, 'manual', $13::uuid)
      RETURNING *`,
     [
-      opts.accountId, opts.workspaceId, assignedTo, lead?.id ?? null, contactId, lead?.conversation_id ?? null,
+      opts.accountId, opts.workspaceId, assignedTo, lead?.id ?? null, resolvedContactId, conversationId,
       title, when, duration, timezone, opts.input.location?.trim().slice(0, 500) || null,
       opts.input.notes?.trim().slice(0, 5000) || null, opts.userId,
     ],
@@ -756,7 +796,7 @@ export async function createManualMeeting(
     accountId: opts.accountId, workspaceId: opts.workspaceId, campaignId: lead?.campaign_id ?? null,
     leadId: lead?.id ?? null, actorUserId: opts.userId, type: 'meeting.created',
     detail: `Scheduled meeting: ${title} · ${when.toISOString()}`,
-    metadata: { meetingId: meeting.id, assignedTo, leadId: lead?.id ?? null, contactId },
+    metadata: { meetingId: meeting.id, assignedTo, leadId: lead?.id ?? null, contactId: resolvedContactId, conversationId },
   });
   return meeting;
 }
