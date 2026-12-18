@@ -897,9 +897,9 @@ export async function sendOutreachDraft(
 
   const preferredChannel = opts.channelId || lead.campaign_channel_id || null;
   const channelRes = await pg.query<{
-    id: string; name: string; platform: string; credentials: Record<string, unknown>; account_id: string; workspace_id: string | null; created_by: string | null; is_active: boolean; connection_status: string | null;
+    id: string; name: string; platform: string; credentials: Record<string, unknown>; account_id: string; workspace_id: string | null; is_active: boolean; connection_status: string | null;
   }>(
-    `SELECT id, name, platform, credentials, account_id, workspace_id, created_by, is_active, connection_status
+    `SELECT id, name, platform, credentials, account_id, workspace_id, is_active, connection_status
      FROM channels
      WHERE account_id = $1 AND workspace_id IS NOT DISTINCT FROM $2::uuid
        AND platform = 'email' AND is_active = true AND COALESCE(connection_status, 'connected') <> 'unauthorized'
