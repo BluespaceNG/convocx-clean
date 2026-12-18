@@ -950,6 +950,30 @@ export const api = {
     return request(`/api/booking/${encodeURIComponent(token)}`, { method: 'POST', body: JSON.stringify(payload) }, null);
   },
 
+  // Growth Phase 3C — calendar blocks / leave / OOO settings
+  listCalendarBlocks(params?: { from?: string; to?: string }): Promise<{ blocks: import('./types').CalendarBlock[] }> {
+    const qs = new URLSearchParams();
+    if (params?.from) qs.set('from', params.from);
+    if (params?.to) qs.set('to', params.to);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request(`/api/outreach/calendar-blocks${suffix}`);
+  },
+  createCalendarBlock(payload: {
+    userId?: string | null; title: string; kind?: string; startAt: string; endAt: string; timezone?: string;
+    notes?: string | null; autoReplyEnabled?: boolean; autoReplyMessage?: string | null; backupUserId?: string | null;
+  }): Promise<{ block: import('./types').CalendarBlock }> {
+    return request('/api/outreach/calendar-blocks', { method: 'POST', body: JSON.stringify(payload) });
+  },
+  updateCalendarBlock(id: string, patch: {
+    title?: string; kind?: string; startAt?: string; endAt?: string; timezone?: string;
+    notes?: string | null; autoReplyEnabled?: boolean; autoReplyMessage?: string | null; backupUserId?: string | null;
+  }): Promise<{ block: import('./types').CalendarBlock }> {
+    return request(`/api/outreach/calendar-blocks/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) });
+  },
+  deleteCalendarBlock(id: string): Promise<{ deleted: boolean }> {
+    return request(`/api/outreach/calendar-blocks/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+
   // ── Team invites ──────────────────────────────────────────────────────
   listInvites(): Promise<{ invites: { id: string; email: string; role: string; expiresAt: string; createdAt: string }[] }> {
     return request('/api/teams/invites');

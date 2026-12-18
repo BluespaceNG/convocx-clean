@@ -63,6 +63,19 @@ export function canManageGrowth(auth: {
   return (auth.permissions ?? []).includes('growth.manage');
 }
 
+/** Supervisor-only reassignment: moving customers/meetings/conversations to
+ *  another agent requires admin/super-admin or the dedicated `growth.reassign`
+ *  permission. `growth.manage` alone does NOT grant reassignment. */
+export function canReassignGrowth(auth: {
+  role?: string | null;
+  permissions?: string[] | null;
+  isSuperAdmin?: boolean | null;
+} | null | undefined): boolean {
+  if (!auth) return false;
+  if (auth.isSuperAdmin || isAdminRoleKey(auth.role)) return true;
+  return (auth.permissions ?? []).includes('growth.reassign');
+}
+
 export const SSO_PROVIDERS = ['google', 'microsoft', 'oidc', 'allpost'] as const;
 export type SsoProvider = (typeof SSO_PROVIDERS)[number];
 

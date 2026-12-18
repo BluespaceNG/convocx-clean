@@ -47,7 +47,7 @@ describe('sendEmailReply — IMAP channel', () => {
     } as never;
     const res = await sendEmailReply(pg, channel as never,
       { id: 'c1', external_id: '<orig@test>', subject: 'Testing ConvoCX' },
-      { to: 'cust@example.com', body: 'Reply body', subject: 'Custom subject', cc: ['cc@example.com'], listUnsubscribe: '<mailto:events@afcokearo.org?subject=unsubscribe>' });
+      { to: 'cust@example.com', body: 'Reply body', subject: 'Custom subject', cc: ['cc@example.com'], listUnsubscribe: '<mailto:events@afcokearo.org?subject=unsubscribe>', senderName: 'Ada Agent' });
     expect(mockSendImapEmail).toHaveBeenCalledTimes(1);
     const opts = mockSendImapEmail.mock.calls[0][1];
     expect(opts.to).toBe('cust@example.com');
@@ -55,6 +55,7 @@ describe('sendEmailReply — IMAP channel', () => {
     expect(opts.cc).toEqual(['cc@example.com']);
     expect(opts.inReplyTo).toBe('<orig@test>');
     expect(opts.listUnsubscribe).toBe('<mailto:events@afcokearo.org?subject=unsubscribe>');
+    expect(opts.fromName).toBe('Ada Agent');
     expect(res.gmailMessageId).toBe('<m1@afcokearo.org>');
   });
 
@@ -64,5 +65,19 @@ describe('sendEmailReply — IMAP channel', () => {
       { id: 'c1', external_id: null, subject: 'Testing ConvoCX' },
       { to: 'cust@example.com', body: 'hi' });
     expect(mockSendImapEmail.mock.calls[0][1].subject).toBe('Re: Testing ConvoCX');
+  });
+
+  it('resolves the assigned agent display name for shared-mailbox replies', async () => {
+    const pg = {
+      query: vi.fn(async (sql: string) => {
+        if (sql.includes('FROM conversations c')) return { rows: [{ sender_name: 'Tola Ade' }] };
+        return { rows: [{ metadata: {} }] };
+      }),
+    } as never;
+    await sendEmailReply(pg, channel as never,
+      { id: '11111111-1111-4111-8111-111111111111', external_id: null, subject: 'Testing ConvoCX' },
+      { to: 'cust@example.com', body: 'hi' });
+    const opts = mockSendImapEmail.mock.calls[0][1];
+    expect(opts.fromName).toBe('Tola Ade');
   });
 });

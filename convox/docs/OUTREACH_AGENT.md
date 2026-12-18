@@ -1,4 +1,4 @@
-# Growth Agent — Phase 1 + Phase 2 + Phase 3A + Phase 3B
+# Growth Agent — Phase 1 + Phase 2 + Phase 3A + Phase 3B + Phase 3C
 
 Approval-first outbound layered on ConvoCX's existing Contacts/CRM, Inbox, AI credits and connected email mailboxes. Nothing sends without a human approving the lead/draft.
 
@@ -55,7 +55,9 @@ Approval-first outbound layered on ConvoCX's existing Contacts/CRM, Inbox, AI cr
 | GET | `/api/outreach/meetings/:id` | Meeting prep detail: meeting + contact + lead + research/drafts + activity |
 | POST/PATCH | `/api/outreach/meetings` / `/meetings/:id` | Book a manual meeting / reschedule, edit, complete or cancel |
 | POST | `/api/outreach/meetings/:id/reassign` | Manager: reassign meeting + contact owner + lead owner + conversation assignee |
-| POST | `/api/outreach/leads/:id/reassign` | Manager: reassign lead owner, contact, conversation and future scheduled meetings |
+| POST | `/api/outreach/leads/:id/reassign` | Supervisor/admin (`growth.reassign`): reassign lead owner, contact, conversation and future scheduled meetings |
+| GET/POST | `/api/outreach/calendar-blocks` | List/create global or agent calendar blocks/leave with OOO settings |
+| PATCH/DELETE | `/api/outreach/calendar-blocks/:id` | Edit/remove block (own agent allowed; global/others require admin/supervisor) |
 | GET/POST | `/api/booking/:token` (public, no auth) | Customer-facing booking availability + atomic slot booking linked to CRM/lead |
 | GET/PUT | `/api/outreach/playbook` | Read/update workspace playbook (agents skills, AI mode, cap) |
 | GET | `/api/outreach/insights` | Learning, pipeline, AI token/credit and safety insights |
@@ -70,6 +72,7 @@ All routes require auth and the `campaigns` plan feature (Growth plan and above)
 - Migration `057_outreach_phase2.sql`: draft `original_subject`/`original_body`/`edit_count`/`edited_at`, `outreach_suppressions` table (+ RLS, unique indexes), `growth.manage` permission and default role grants.
 - Migration `058_outreach_phase3_schedule.sql`: campaign timezone/window/send days/follow-up delay/auto follow-ups; draft `scheduled_at`/`scheduled_by`/`schedule_error`/`schedule_attempts`/`schedule_lock_until` + scheduled indexes.
 - Migration `059_growth_meetings_booking_phase3b.sql`: `outreach_leads.owner_id`, `outreach_booking_links` (per-user public token + availability), `outreach_meetings` (scheduled_at/status/assigned_to/lead/contact/conversation/reminder_sent_at).
+- Migration `060_growth_phase3c_calendar_blocks_ooo.sql`: `outreach_calendar_blocks` (global `user_id NULL` or agent leave/block, timezone, auto-reply flag/message, backup agent) + `growth.reassign` permission.
 - New tables are workspace-scoped in every query. No new env vars.
 
 ## Safety / limits
@@ -83,7 +86,8 @@ All routes require auth and the `campaigns` plan feature (Growth plan and above)
 - SSRF guard on research URLs (private IPv4/IPv6/localhost blocked before fetch, DNS re-checked each redirect), 350KB response cap, 4.5s timeout.
 - AI usage recorded in `ai_usage_ledger` (`feature = outreach_agent`), consumes 1 AI credit per researched lead only when `ai_assist` is in-plan, AI mode is on and a key is configured; falls back cleanly when not. Template-only mode spends 0 credits/tokens.
 - **Phase 3B (shipped)**: agent meeting calendar, public customer booking links (availability timezone/days/window/slot length, double-book protection), meeting prep view pulling the full contact/lead/Inbox/activity record, meeting reminders (~10 min before start via in-app banner/activity + web push when configured), reschedule/complete/cancel, reassign meeting + customer/lead/contact/conversation to another active agent, `{{booking_link}}` placeholder replacement at send time.
-- **Phase 3C (next)**: multi-mailbox rotation/warm-up, A/B subject/sequence tests, discovery sources, advanced deliverability/analytics.
+- **Phase 3C (shipped)**: global + per-agent calendar blocks/leave, OOO auto-replies on inbound shared-mailbox email, shared-mailbox routing to the customer’s owner, agent display-name sender identity that follows reassignment, supervisor-only reassignment (`growth.reassign`).
+- **Phase 3D (next)**: multi-mailbox rotation/warm-up, A/B subject/sequence tests, discovery sources, advanced deliverability/analytics.
 
 ## Meetings, booking & reassignment (Phase 3B)
 
@@ -91,7 +95,16 @@ All routes require auth and the `campaigns` plan feature (Growth plan and above)
 - **Public booking**: `GET/POST /api/booking/:token` (no auth) returns open slots and atomically books a slot under a row lock; creates/links the CRM contact, matches an existing Growth lead by email, creates `outreach_meetings`, logs activity and notifies the agent (push if configured).
 - **Meeting prep**: Calendar shows meeting events; opening prep (`GET /api/outreach/meetings/:id`) shows customer contact/company/lifecycle/lead score/fit reasons/research summary/outreach drafts/activity, plus `tel:` call link, Open Inbox conversation, complete/cancel, reschedule, and reassign.
 - **Reminders**: backend 60s worker calls `processMeetingReminders()`: meetings within 10 minutes (or up to 30 minutes past start) get `reminder_sent_at`, a `meeting.reminder` activity and push to the assigned agent (`/#/growth?meeting=<id>` opens prep); Growth polls `/meetings/upcoming` for the in-app alert banner.
-- **Reassignment**: managers (`growth.manage`) can reassign a meeting (`POST /meetings/:id/reassign`) or a lead (`POST /leads/:id/reassign`, optionally moving future meetings). This updates meeting `assigned_to`, contact `owner_id`, lead `owner_id` and linked conversation `assigned_to`, with audit activity.
+- **Reassignment**: **supervisors/admins only** (`growth.reassign`, seeded true for workspace_admin/super_admin; `growth.manage` alone is not enough). Reassign a meeting (`POST /meetings/:id/reassign`) or a lead (`POST /leads/:id/reassign`, optionally moving future meetings). Updates meeting `assigned_to`, contact `owner_id`, lead `owner_id`, linked conversation `assigned_to`, with audit activity. UI hides reassignment controls for non-supervisors.
 - **Booking placeholder**: drafts can include `{{booking_link}}` (AI prompt mentions it); at send time it is replaced with `https://<APP_DOMAIN>/#/book/<sender token>`.
+
+## Calendar blocks, leave & shared-mailbox identity (Phase 3C)
+
+- **Blocks/leave**: `outreach_calendar_blocks` can be workspace-wide (`user_id NULL`, e.g. public holiday/closure) or per-agent (leave/training/busy), with start/end in a timezone, optional notes, backup agent, and optional OOO auto-reply message. Global/other-agent blocks require `growth.manage`/supervisor; an agent can block their own calendar.
+- **Booking availability** (`GET/POST /api/booking/:token`) excludes any slot overlapping a global block or that agent's own blocks (existing meetings are still excluded too).
+- **Out-of-office auto-reply**: when an inbound email lands on a shared mailbox and the conversation's assigned agent (or a global block) has an active block with `auto_reply_enabled`, the shared mailbox sends one auto-reply per conversation per 12h using the agent's display name, return date and backup agent. The auto-reply is stored in the Inbox thread with `metadata.ooo=true/autoReply=true`; automated senders/no-reply addresses and self-mail are skipped. Custom message supports `{{agent_name}}`, `{{return_date}}`, `{{backup_name}}`.
+- **Shared mailbox routing**: inbound email on an unassigned conversation is routed to the lead/contact owner (`routeInboundEmailConversation` callback in the email poller). When a supervisor reassigns the meeting/customer, meeting `assigned_to`, contact/lead owner and conversation `assigned_to` move to the new active agent.
+- **Agent sender name**: the mailbox address stays the one shared connected mailbox; outbound replies use `"Agent Name" <shared@domain>` resolved from the current conversation assignee/lead owner/contact owner. After reassignment the next reply/outreach email automatically uses the new agent’s display name. Gmail raw From header and IMAP/SMTP From name both support this.
+- **Supervisor-only reassignment**: new RBAC permission `growth.reassign` (admins/super admins default; agents/custom roles false). Reassignment endpoints reject callers with only `growth.manage`; UI shows a restricted notice.
 
 See `docs/GROWTH_AGENT_GUIDE.md` for a plain-language tutorial covering tokens, learning, connected mailboxes, anti-abuse, scheduling, booking and reassignment. See `docs/GROWTH_LOAD_TEST.md` for the stress/load test plan.

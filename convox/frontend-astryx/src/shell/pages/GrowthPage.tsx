@@ -22,6 +22,7 @@ import { useAuth } from '../../inbox/auth';
 import { parseOutreachInput, OUTREACH_CSV_TEMPLATE } from '../../inbox/csv';
 import type {
   BookingLink,
+  CalendarBlock,
   GrowthPlaybook,
   MeetingDetail,
   OutreachActivity,
@@ -167,6 +168,12 @@ const LEAD_FILTERS: Array<{ value: string; label: string }> = [
 export function GrowthPage(_props: GrowthPageProps) {
   const toast = useToast();
   const { user } = useAuth();
+  const roleKey = String(user?.role ?? '');
+  const userPermissions = (user?.permissions ?? []) as string[];
+  const isAdmin = ['workspace_admin', 'super_admin_s1', 'super_admin_s2', 'admin'].includes(roleKey);
+  // Reassignment is supervisor-only (admin or explicit growth.reassign).
+  const canReassign = isAdmin || userPermissions.includes('growth.reassign');
+  const canManageOtherCalendars = canReassign || isAdmin || userPermissions.includes('growth.manage');
   const [tab, setTab] = useState<GrowthTab>('home');
   const [overview, setOverview] = useState<OutreachOverview | null>(null);
   const [loading, setLoading] = useState(true);
@@ -250,6 +257,14 @@ export function GrowthPage(_props: GrowthPageProps) {
   const [meetingDuration, setMeetingDuration] = useState(30);
   const [meetingLocation, setMeetingLocation] = useState('');
   const [creatingMeeting, setCreatingMeeting] = useState(false);
+  const [blocks, setBlocks] = useState<CalendarBlock[]>([]);
+  const [blockDialogOpen, setBlockDialogOpen] = useState(false);
+  const [savingBlock, setSavingBlock] = useState(false);
+  const [blockForm, setBlockForm] = useState({
+    scope: 'me', kind: 'leave', title: 'Out of office', startAt: '', endAt: '',
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+    notes: '', autoReplyEnabled: true, autoReplyMessage: '', backupUserId: '',
+  });
 
   const loadOverview = useCallback(async () => {
     const data = await api.getOutreachOverview();
@@ -337,11 +352,13 @@ export function GrowthPage(_props: GrowthPageProps) {
     Promise.all([
       api.getOutreachCalendar({ from: from.toISOString(), to: to.toISOString() }),
       api.listMeetings({ from: from.toISOString(), to: to.toISOString() }),
+      api.listCalendarBlocks({ from: from.toISOString(), to: to.toISOString() }),
     ])
-      .then(([res, meetingRes]) => {
+      .then(([res, meetingRes, blockRes]) => {
         if (cancelled) return;
         setCalendarItems(res.scheduled ?? []);
         setMeetings(meetingRes.meetings ?? []);
+        setBlocks(blockRes.blocks ?? []);
       })
       .catch((err: unknown) => {
         if (!cancelled) toast({ body: err instanceof Error ? err.message : 'Failed to load calendar', type: 'error' });
@@ -904,6 +921,75 @@ export function GrowthPage(_props: GrowthPageProps) {
     } finally {
       setSavingBookingLink(false);
     }
+  };
+
+  const openBlockDialog = () => {
+    const start = new Date(Date.now() + 60 * 60_000);
+    start.setMinutes(0, 0, 0);
+    const end = new Date(start.getTime() + 60 * 60_000);
+    setBlockForm({
+      scope: 'me', kind: 'leave', title: 'Out of office',
+      startAt: toLocalDateTimeInput(start.toISOString()),
+      endAt: toLocalDateTimeInput(end.toISOString()),
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+      notes: '', autoReplyEnabled: true, autoReplyMessage: '', backupUserId: '',
+    });
+    setBlockDialogOpen(true);
+  };
+
+  const saveCalendarBlock = async () => {
+    if (!blockForm.title.trim()) {
+      toast({ body: 'Give this block a title', type: 'error' });
+      return;
+    }
+    const start = new Date(blockForm.startAt);
+    const end = new Date(blockForm.endAt);
+    if (!blockForm.startAt || !blockForm.endAt || Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+      toast({ body: 'Pick valid start and end times', type: 'error' });
+      return;
+    }
+    if (end.getTime() <= start.getTime()) {
+      toast({ body: 'End time must be after start time', type: 'error' });
+      return;
+    }
+    const userId = blockForm.scope === 'global' ? null : blockForm.scope === 'me' ? user?.id : blockForm.scope;
+    setSavingBlock(true);
+    try {
+      await api.createCalendarBlock({
+        userId,
+        title: blockForm.title.trim(),
+        kind: blockForm.kind,
+        startAt: start.toISOString(),
+        endAt: end.toISOString(),
+        timezone: blockForm.timezone.trim() || 'UTC',
+        notes: blockForm.notes.trim() || null,
+        autoReplyEnabled: blockForm.autoReplyEnabled,
+        autoReplyMessage: blockForm.autoReplyMessage.trim() || null,
+        backupUserId: blockForm.backupUserId || null,
+      });
+      setBlockDialogOpen(false);
+      toast({ body: blockForm.scope === 'global' ? 'Workspace-wide calendar block saved' : 'Calendar block saved' });
+      await refreshAfterAction();
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not save calendar block', type: 'error' });
+    } finally {
+      setSavingBlock(false);
+    }
+  };
+
+  const removeCalendarBlock = async (id: string) => {
+    try {
+      await api.deleteCalendarBlock(id);
+      toast({ body: 'Calendar block removed' });
+      await refreshAfterAction();
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not remove calendar block', type: 'error' });
+    }
+  };
+
+  const canModifyBlock = (block: CalendarBlock): boolean => {
+    if (isAdmin || canManageOtherCalendars) return true;
+    return Boolean(block.user_id && block.user_id === user?.id);
   };
 
   const createMeetingForLead = async () => {
@@ -1483,7 +1569,10 @@ export function GrowthPage(_props: GrowthPageProps) {
                   <Button label="Today" variant="ghost" size="sm" onClick={() => { const now = new Date(); setCalendarMonth(new Date(now.getFullYear(), now.getMonth(), 1)); }} data-testid="growth-calendar-today" />
                   <Button label="Next →" variant="ghost" size="sm" onClick={() => shiftCalendarMonth(1)} data-testid="growth-calendar-next" />
                 </div>
-                <span className="ccx-growth__muted">Shown in your local timezone · booked meetings + approved scheduled sends</span>
+                <div className="ccx-growth__calendar-head-actions">
+                  <span className="ccx-growth__muted">Shown in your local timezone · booked meetings + approved scheduled sends</span>
+                  <Button label="Block dates / Leave" variant="ghost" size="sm" onClick={openBlockDialog} data-testid="growth-calendar-block-open" />
+                </div>
               </div>
 
               <div className="ccx-growth__booking-bar" data-testid="growth-booking-bar">
@@ -1515,13 +1604,26 @@ export function GrowthPage(_props: GrowthPageProps) {
                         ...dayEmails.map((e) => ({ type: 'email' as const, at: e.scheduled_at, email: e })),
                       ].sort((a, b) => new Date(a.at).getTime() - new Date(b.at).getTime());
                       const inMonth = day.getMonth() === calendarMonth.getMonth();
+                      const dayStartMs = new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime();
+                      const dayEndMs = dayStartMs + 86_400_000;
+                      const dayBlocks = blocks.filter((b) =>
+                        new Date(b.start_at).getTime() < dayEndMs && new Date(b.end_at).getTime() > dayStartMs);
                       return (
                         <div
                           key={key}
-                          className={`ccx-growth__calendar-cell${inMonth ? '' : ' is-outside'}${key === todayKey ? ' is-today' : ''}`}
+                          className={`ccx-growth__calendar-cell${inMonth ? '' : ' is-outside'}${key === todayKey ? ' is-today' : ''}${dayBlocks.length ? ' is-blocked' : ''}`}
                           data-testid={`growth-calendar-day-${key}`}
                         >
                           <span className="ccx-growth__calendar-daynum">{day.getDate()}</span>
+                          {dayBlocks.slice(0, 2).map((b) => (
+                            <span
+                              key={`block-${b.id}`}
+                              className="ccx-growth__calendar-block-chip"
+                              title={`${b.title} · ${b.user_id ? (b.user_name || 'Agent') : 'Global'}`}
+                            >
+                              {b.user_id ? (b.user_name?.split(' ')[0] || 'Agent') : 'Global'} · {b.title}
+                            </span>
+                          ))}
                           <div className="ccx-growth__calendar-events">
                             {entries.slice(0, 3).map((entry) => entry.type === 'meeting' ? (
                               <button
@@ -1614,6 +1716,46 @@ export function GrowthPage(_props: GrowthPageProps) {
                               </span>
                             </div>
                             <Button label="Open prep" variant="ghost" size="sm" onClick={() => void loadMeetingDetail(m.id)} data-testid={`growth-calendar-meeting-open-${m.id}`} />
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </section>
+
+                  <section className="ccx-growth__card" data-testid="growth-calendar-blocks">
+                    <div className="ccx-growth__card-head">
+                      <div>
+                        <h3 className="ccx-growth__card-title">Blocked dates &amp; leave</h3>
+                        <p className="ccx-growth__card-desc">Global blocks apply to every agent (holidays/company offsites); agent blocks apply to that agent (leave/training/busy). Blocks remove booking slots and active OOO blocks auto-reply to inbound email on the shared mailbox.</p>
+                      </div>
+                      <Button label="Block dates / Leave" variant="primary" size="sm" onClick={openBlockDialog} data-testid="growth-calendar-block-add" />
+                    </div>
+                    {blocks.length === 0 ? (
+                      <div className="ccx-growth__empty" data-testid="growth-calendar-blocks-empty">
+                        No blocks in this range.
+                      </div>
+                    ) : (
+                      <ul className="ccx-growth__calendar-list" data-testid="growth-calendar-block-list">
+                        {blocks.map((b) => (
+                          <li key={b.id} className="ccx-growth__calendar-row" data-testid={`growth-calendar-block-${b.id}`}>
+                            <div>
+                              <strong>
+                                {b.title}
+                                <span className="ccx-growth__block-scope"> · {b.user_id ? (b.user_name || 'Agent') : 'Global (everyone)'}</span>
+                              </strong>
+                              <span className="ccx-growth__muted">
+                                {formatLocalDateTime(b.start_at)} → {formatLocalDateTime(b.end_at)} · {b.kind} · {b.timezone}
+                              </span>
+                              <span className="ccx-growth__muted">
+                                {b.auto_reply_enabled
+                                  ? `OOO auto-reply on${b.backup_user_name ? ` · backup ${b.backup_user_name}` : ''}`
+                                  : 'No auto-reply'}
+                                {b.notes ? ` · ${b.notes}` : ''}
+                              </span>
+                            </div>
+                            {canModifyBlock(b) && (
+                              <Button label="Remove" variant="ghost" size="sm" onClick={() => void removeCalendarBlock(b.id)} data-testid={`growth-calendar-block-remove-${b.id}`} />
+                            )}
                           </li>
                         ))}
                       </ul>
@@ -2063,6 +2205,84 @@ export function GrowthPage(_props: GrowthPageProps) {
         />
       </Dialog>
 
+      {/* Calendar block / leave / out-of-office dialog */}
+      <Dialog isOpen={blockDialogOpen} onOpenChange={setBlockDialogOpen} width={620}>
+        <Layout
+          header={<DialogHeader title="Block dates / agent leave" onOpenChange={setBlockDialogOpen} />}
+          content={
+            <LayoutContent>
+              <div className="ccx-growth__campaign-schedule" data-testid="growth-block-dialog">
+                <p className="ccx-growth__muted">
+                  Blocking a date removes matching booking slots. Choose <strong>Everyone (global)</strong> for holidays/company closure or an agent for leave/training.
+                  When OOO auto-reply is on, customers emailing the shared mailbox while the block is active get one automatic reply (12h per conversation) from the agent’s display name.
+                </p>
+                <div className="ccx-growth__form-grid ccx-growth__form-grid--2">
+                  <label className="ccx-templates__field">
+                    <span className="ccx-templates__field-label">Applies to</span>
+                    <select className="ccx-growth__select ccx-growth__select--full" value={blockForm.scope} onChange={(e) => setBlockForm((f) => ({ ...f, scope: e.target.value }))} data-testid="growth-block-scope">
+                      <option value="me">Only me</option>
+                      {canManageOtherCalendars && <option value="global">Everyone (global)</option>}
+                      {teamMembers.map((m) => (
+                        <option key={m.id} value={m.id}>{m.displayName || m.email}{m.email ? ` · ${m.email}` : ''}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="ccx-templates__field">
+                    <span className="ccx-templates__field-label">Type</span>
+                    <select className="ccx-growth__select ccx-growth__select--full" value={blockForm.kind} onChange={(e) => setBlockForm((f) => ({ ...f, kind: e.target.value }))} data-testid="growth-block-kind">
+                      <option value="leave">Agent leave</option>
+                      <option value="holiday">Holiday / closure</option>
+                      <option value="training">Training</option>
+                      <option value="blocked">Busy / blocked</option>
+                    </select>
+                  </label>
+                </div>
+                <TextInput autoComplete="off" label="Title" value={blockForm.title} onChange={(v) => setBlockForm((f) => ({ ...f, title: v }))} placeholder="e.g. Annual leave — Ada" data-testid="growth-block-title" />
+                <div className="ccx-growth__form-grid ccx-growth__form-grid--2">
+                  <div className="ccx-growth__form-field">
+                    <label className="ccx-templates__field-label" htmlFor="growth-block-start">Start</label>
+                    <input id="growth-block-start" type="datetime-local" className="ccx-growth__text-input" value={blockForm.startAt} onChange={(e) => setBlockForm((f) => ({ ...f, startAt: e.target.value }))} data-testid="growth-block-start" />
+                  </div>
+                  <div className="ccx-growth__form-field">
+                    <label className="ccx-templates__field-label" htmlFor="growth-block-end">End</label>
+                    <input id="growth-block-end" type="datetime-local" className="ccx-growth__text-input" value={blockForm.endAt} onChange={(e) => setBlockForm((f) => ({ ...f, endAt: e.target.value }))} data-testid="growth-block-end" />
+                  </div>
+                  <div className="ccx-growth__form-field">
+                    <label className="ccx-templates__field-label" htmlFor="growth-block-timezone">Timezone</label>
+                    <input id="growth-block-timezone" list="growth-block-tz" className="ccx-growth__text-input" value={blockForm.timezone} onChange={(e) => setBlockForm((f) => ({ ...f, timezone: e.target.value }))} data-testid="growth-block-timezone" />
+                    <datalist id="growth-block-tz">{TIMEZONE_SUGGESTIONS.map((tz) => <option key={tz} value={tz} />)}</datalist>
+                  </div>
+                  <div className="ccx-growth__form-field">
+                    <label className="ccx-templates__field-label" htmlFor="growth-block-backup">Backup agent (optional)</label>
+                    <select id="growth-block-backup" className="ccx-growth__select ccx-growth__select--full" value={blockForm.backupUserId} onChange={(e) => setBlockForm((f) => ({ ...f, backupUserId: e.target.value }))} data-testid="growth-block-backup">
+                      <option value="">No backup</option>
+                      {teamMembers.map((m) => <option key={m.id} value={m.id}>{m.displayName || m.email}</option>)}
+                    </select>
+                  </div>
+                </div>
+                <label className="ccx-growth__toggle-row">
+                  <input type="checkbox" checked={blockForm.autoReplyEnabled} onChange={(e) => setBlockForm((f) => ({ ...f, autoReplyEnabled: e.target.checked }))} data-testid="growth-block-auto-reply" />
+                  <span>
+                    <strong>Out-of-office auto-reply on inbound email</strong>
+                    <small>Shared mailbox replies use the assigned agent’s display name and mention the return date/backup. One auto-reply per conversation per 12h.</small>
+                  </span>
+                </label>
+                {blockForm.autoReplyEnabled && (
+                  <div className="ccx-growth__form-field">
+                    <label className="ccx-templates__field-label" htmlFor="growth-block-auto-message">Custom auto-reply message (optional)</label>
+                    <textarea id="growth-block-auto-message" className="ccx-growth__text-input" rows={3} value={blockForm.autoReplyMessage} onChange={(e) => setBlockForm((f) => ({ ...f, autoReplyMessage: e.target.value }))} placeholder={'Leave blank to use the default OOO message. Placeholders: {{agent_name}}, {{return_date}}, {{backup_name}}'} data-testid="growth-block-auto-message" />
+                  </div>
+                )}
+                <div className="ccx-channels__cred-actions">
+                  <Button label="Cancel" variant="ghost" onClick={() => setBlockDialogOpen(false)} />
+                  <Button label={savingBlock ? 'Saving…' : 'Save block'} variant="primary" isDisabled={savingBlock} onClick={() => void saveCalendarBlock()} data-testid="growth-block-save" />
+                </div>
+              </div>
+            </LayoutContent>
+          }
+        />
+      </Dialog>
+
       {/* Booking link availability dialog */}
       <Dialog isOpen={bookingDialogOpen} onOpenChange={setBookingDialogOpen} width={620}>
         <Layout
@@ -2251,21 +2471,27 @@ export function GrowthPage(_props: GrowthPageProps) {
 
                       <div className="ccx-growth__section" data-testid="growth-meeting-reassign-section">
                         <h4>Reassign meeting &amp; customer</h4>
-                        <p className="ccx-growth__muted">Use this when an agent is sick, on leave or resigns. The meeting, CRM contact, lead owner and linked Inbox conversation move to the new agent.</p>
-                        <div className="ccx-growth__form-field">
-                          <label className="ccx-templates__field-label" htmlFor="growth-meeting-reassign-to">New agent</label>
-                          <select id="growth-meeting-reassign-to" className="ccx-growth__select ccx-growth__select--full" value={reassignTo} onChange={(e) => setReassignTo(e.target.value)} data-testid="growth-meeting-reassign-to">
-                            <option value="">Choose teammate</option>
-                            {teamMembers.map((m) => (
-                              <option key={m.id} value={m.id}>{m.displayName || m.email}{m.email ? ` · ${m.email}` : ''}</option>
-                            ))}
-                          </select>
-                        </div>
-                        <div className="ccx-growth__form-field">
-                          <label className="ccx-templates__field-label" htmlFor="growth-meeting-reassign-reason">Reason (optional)</label>
-                          <input id="growth-meeting-reassign-reason" className="ccx-growth__text-input" value={reassignReason} onChange={(e) => setReassignReason(e.target.value)} placeholder="e.g. Agent on sick leave" data-testid="growth-meeting-reassign-reason" />
-                        </div>
-                        <Button label={meetingActionBusy === 'reassign' ? 'Reassigning…' : 'Reassign meeting'} size="sm" variant="primary" isDisabled={!reassignTo || meetingActionBusy !== null} onClick={() => void reassignCurrentMeeting()} data-testid="growth-meeting-reassign-submit" />
+                        <p className="ccx-growth__muted">Use this when an agent is sick, on leave or resigns. The meeting, CRM contact, lead owner and linked Inbox conversation move to the new agent; shared-mailbox replies will use the new owner’s display name.</p>
+                        {canReassign ? (
+                          <>
+                            <div className="ccx-growth__form-field">
+                              <label className="ccx-templates__field-label" htmlFor="growth-meeting-reassign-to">New agent</label>
+                              <select id="growth-meeting-reassign-to" className="ccx-growth__select ccx-growth__select--full" value={reassignTo} onChange={(e) => setReassignTo(e.target.value)} data-testid="growth-meeting-reassign-to">
+                                <option value="">Choose teammate</option>
+                                {teamMembers.map((m) => (
+                                  <option key={m.id} value={m.id}>{m.displayName || m.email}{m.email ? ` · ${m.email}` : ''}</option>
+                                ))}
+                              </select>
+                            </div>
+                            <div className="ccx-growth__form-field">
+                              <label className="ccx-templates__field-label" htmlFor="growth-meeting-reassign-reason">Reason (optional)</label>
+                              <input id="growth-meeting-reassign-reason" className="ccx-growth__text-input" value={reassignReason} onChange={(e) => setReassignReason(e.target.value)} placeholder="e.g. Agent on sick leave" data-testid="growth-meeting-reassign-reason" />
+                            </div>
+                            <Button label={meetingActionBusy === 'reassign' ? 'Reassigning…' : 'Reassign meeting'} size="sm" variant="primary" isDisabled={!reassignTo || meetingActionBusy !== null} onClick={() => void reassignCurrentMeeting()} data-testid="growth-meeting-reassign-submit" />
+                          </>
+                        ) : (
+                          <p className="ccx-growth__muted" data-testid="growth-meeting-reassign-restricted">Only a supervisor or workspace admin can reassign this meeting and customer.</p>
+                        )}
                       </div>
                     </aside>
                   </div>
@@ -2548,27 +2774,33 @@ export function GrowthPage(_props: GrowthPageProps) {
 
                       <div className="ccx-growth__section" data-testid="growth-lead-owner-section">
                         <h4>Owner &amp; reassignment</h4>
-                        <p className="ccx-growth__muted">Move this customer, their conversation and future meetings if an agent is sick, resigns or is unavailable.</p>
-                        <div className="ccx-growth__edit-grid">
-                          <label className="ccx-growth__form-field">
-                            <span className="ccx-templates__field-label">Customer owner</span>
-                            <select className="ccx-growth__select ccx-growth__select--full" value={leadOwnerId} onChange={(e) => setLeadOwnerId(e.target.value)} data-testid="growth-lead-owner">
-                              <option value="">Choose teammate</option>
-                              {teamMembers.map((m) => (
-                                <option key={m.id} value={m.id}>{m.displayName || m.email}{m.email ? ` · ${m.email}` : ''}</option>
-                              ))}
-                            </select>
-                          </label>
-                          <TextInput autoComplete="off" label="Reason (optional)" value={leadReassignReason} onChange={setLeadReassignReason} data-testid="growth-lead-reassign-reason" />
-                        </div>
-                        <Button
-                          label={leadReassignBusy ? 'Reassigning…' : 'Reassign customer'}
-                          size="sm"
-                          variant="ghost"
-                          isDisabled={!leadOwnerId || leadReassignBusy}
-                          onClick={() => void reassignLeadOwnerAction()}
-                          data-testid="growth-lead-reassign"
-                        />
+                        <p className="ccx-growth__muted">Move this customer, their conversation and future meetings if an agent is sick, resigns or is unavailable. Shared-mailbox replies will use the new owner’s display name.</p>
+                        {canReassign ? (
+                          <>
+                            <div className="ccx-growth__edit-grid">
+                              <label className="ccx-growth__form-field">
+                                <span className="ccx-templates__field-label">Customer owner</span>
+                                <select className="ccx-growth__select ccx-growth__select--full" value={leadOwnerId} onChange={(e) => setLeadOwnerId(e.target.value)} data-testid="growth-lead-owner">
+                                  <option value="">Choose teammate</option>
+                                  {teamMembers.map((m) => (
+                                    <option key={m.id} value={m.id}>{m.displayName || m.email}{m.email ? ` · ${m.email}` : ''}</option>
+                                  ))}
+                                </select>
+                              </label>
+                              <TextInput autoComplete="off" label="Reason (optional)" value={leadReassignReason} onChange={setLeadReassignReason} data-testid="growth-lead-reassign-reason" />
+                            </div>
+                            <Button
+                              label={leadReassignBusy ? 'Reassigning…' : 'Reassign customer'}
+                              size="sm"
+                              variant="ghost"
+                              isDisabled={!leadOwnerId || leadReassignBusy}
+                              onClick={() => void reassignLeadOwnerAction()}
+                              data-testid="growth-lead-reassign"
+                            />
+                          </>
+                        ) : (
+                          <p className="ccx-growth__muted" data-testid="growth-lead-reassign-restricted">Only a supervisor or workspace admin can reassign customers.</p>
+                        )}
                       </div>
 
                       <div className="ccx-growth__section" data-testid="growth-lead-meeting-section">

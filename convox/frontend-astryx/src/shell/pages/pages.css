@@ -6743,3 +6743,14 @@ select.ccx-services__field .ccx-input,
   .ccx-growth__booking-bar { align-items: flex-start; }
   .ccx-growth__booking-actions { width: 100%; }
 }
+
+/* ── Growth Phase 3C: calendar blocks / leave / OOO ───────────────────── */
+.ccx-growth__calendar-head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ccx-growth__calendar-cell.is-blocked { background: color-mix(in srgb, var(--color-warning) 7%, var(--color-background-body)); }
+.ccx-growth__calendar-block-chip {
+  display: block; font-size: 9px; font-weight: 700; line-height: 1.25; padding: 2px 4px;
+  border-radius: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  background: color-mix(in srgb, var(--color-warning) 18%, transparent);
+  color: color-mix(in srgb, var(--color-warning) 75%, var(--color-text-primary));
+}
+.ccx-growth__block-scope { font-weight: 500; color: var(--color-text-secondary); }
