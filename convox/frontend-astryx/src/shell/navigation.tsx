@@ -103,6 +103,49 @@ export function canReviewQa(role: AgentRole, permissions?: string[] | null): boo
   return (permissions ?? []).includes('qa.review');
 }
 
+/** Optional workspace modules (keys match backend workspaceModules.ts).
+ *  Disabled modules are hidden from nav; deep links fall back to Inbox. */
+export const MODULE_LABELS: Array<{ key: string; label: string; description: string }> = [
+  { key: 'growth', label: 'Growth Agent', description: 'Lead research, outbound sequences, calendar, bookings and Growth insights.' },
+  { key: 'phone', label: 'Phone & QA', description: 'Business phone numbers, outbound calls, recordings, transcripts and QA reviews.' },
+  { key: 'ai', label: 'AI assistant & Brand Voice', description: 'AI reply assistance, Brand Voice, learned memories and AI usage.' },
+  { key: 'campaigns', label: 'Campaigns & broadcasts', description: 'Bulk template/broadcast campaigns to conversation segments.' },
+  { key: 'automations', label: 'Automations', description: 'Inbound routing rules by keywords, tone and channel.' },
+  { key: 'webhooks', label: 'Outgoing webhooks', description: 'Push conversation, campaign and channel events to external systems.' },
+  { key: 'knowledge', label: 'Knowledge Base', description: 'Shared help-centre answers used by AI and agents.' },
+  { key: 'templates', label: 'Message Templates', description: 'Saved replies, message templates and WhatsApp template approval.' },
+  { key: 'labels', label: 'Tags & Labels', description: 'Conversation tags and label management.' },
+  { key: 'tasks', label: 'Tasks & follow-ups', description: 'CRM tasks, due dates and follow-ups attached to contacts.' },
+  { key: 'reports', label: 'Reports & CSAT', description: 'Conversation analytics, agent/team performance and CSAT surveys.' },
+  { key: 'audit', label: 'Audit Log', description: 'Workspace security trail of admin and safety-sensitive actions.' },
+  { key: 'apps', label: 'Apps & integrations', description: 'Connected business apps, payments, e-commerce and lead-capture webhooks.' },
+];
+
+export const MODULE_KEYS = MODULE_LABELS.map((m) => m.key);
+
+/** Route/nav name → optional module key. */
+export function moduleForRoute(name: string): string | null {
+  const map: Record<string, string> = {
+    growth: 'growth',
+    phone: 'phone',
+    'ai-assistant': 'ai',
+    ai: 'ai',
+    brandvoice: 'ai',
+    campaigns: 'campaigns',
+    automations: 'automations',
+    webhooks: 'webhooks',
+    knowledge: 'knowledge',
+    templates: 'templates',
+    canned: 'templates',
+    labels: 'labels',
+    tasks: 'tasks',
+    reports: 'reports',
+    audit: 'audit',
+    integrations: 'apps',
+  };
+  return map[name] ?? null;
+}
+
 const SUPER_ADMIN_ROLES = ['super_admin_s1', 'super_admin_s2'];
 
 export function isSuperAdminRole(role: AgentRole): boolean {
@@ -157,21 +200,26 @@ export const NAV_SECTIONS: ShellNavSection[] = [
  *  (OAuth Services, the Super Admin console) stay hidden from workspace
  *  admins — those APIs would 403 with 'Super admin access required'.
  *  QA Reviewers are a focused role: only Phone & QA (plus help/back-nav). */
-export function visibleNavSections(role: AgentRole): ShellNavSection[] {
+export function visibleNavSections(role: AgentRole, disabledModules?: string[] | null): ShellNavSection[] {
   const admin = isAdminRole(role);
   const superAdmin = isSuperAdminRole(role);
   const bundleHost = isAllPostBundleHost();
+  const disabled = new Set((disabledModules ?? []).map((m) => String(m).toLowerCase()));
   const hostAllowed = (item: ShellNavItem) => !item.bundleOnly || bundleHost;
+  const moduleAllowed = (item: ShellNavItem) => {
+    const mod = moduleForRoute(item.name);
+    return !mod || !disabled.has(mod);
+  };
   if (isQaReviewerRole(role)) {
     const allowed = new Set(['phone', 'notifications', 'help', 'allpost']);
     return NAV_SECTIONS.map((section) => ({
       ...section,
-      items: section.items.filter((item) => allowed.has(item.name) && hostAllowed(item)),
+      items: section.items.filter((item) => allowed.has(item.name) && hostAllowed(item) && moduleAllowed(item)),
     })).filter((section) => section.items.length > 0);
   }
   return NAV_SECTIONS.map((section) => ({
     ...section,
     items: section.items.filter((item) =>
-      hostAllowed(item) && (item.superAdminOnly ? superAdmin : true) && (!item.adminOnly || admin)),
+      hostAllowed(item) && moduleAllowed(item) && (item.superAdminOnly ? superAdmin : true) && (!item.adminOnly || admin)),
   })).filter((section) => section.items.length > 0);
 }

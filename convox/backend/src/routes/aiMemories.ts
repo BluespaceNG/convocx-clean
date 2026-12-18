@@ -8,6 +8,7 @@ import { Router, Response } from 'express';
 import type { Pool } from 'pg';
 import { z } from 'zod';
 import { authMiddleware } from '../middleware/auth';
+import { moduleGate } from '../services/workspaceModules';
 import { AuthenticatedRequest } from '../middleware/types';
 import { validate } from '../validation';
 import { logger } from '../config/logger';
@@ -23,6 +24,7 @@ export const aiMemoriesRouter: Router = Router();
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 aiMemoriesRouter.use(authMiddleware(true));
+aiMemoriesRouter.use(moduleGate('ai'));
 
 const kindSchema = z.enum(MEMORY_KINDS);
 

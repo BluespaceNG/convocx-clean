@@ -6,6 +6,7 @@
 import { Router, Response } from 'express';
 import type { Pool } from 'pg';
 import { authMiddleware } from '../middleware/auth';
+import { moduleGate } from '../services/workspaceModules';
 import { AuthenticatedRequest } from '../middleware/types';
 import { logger } from '../config/logger';
 
@@ -13,6 +14,7 @@ export const reportsRouter: Router = Router();
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 reportsRouter.use(authMiddleware(true));
+reportsRouter.use(moduleGate('reports'));
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 reportsRouter.get('/summary', async (req: AuthenticatedRequest, res: Response): Promise<void> => {

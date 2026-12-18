@@ -10,6 +10,7 @@ import { Router, Response } from 'express';
 import type { Pool } from 'pg';
 import { z } from 'zod';
 import { authMiddleware } from '../middleware/auth';
+import { moduleGate } from '../services/workspaceModules';
 import type { AuthenticatedRequest } from '../middleware/types';
 import type { Db } from '../services/conversations';
 import { validate } from '../validation';
@@ -72,6 +73,7 @@ export const outreachRouter: Router = Router();
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 outreachRouter.use(authMiddleware(true));
+outreachRouter.use(moduleGate('growth'));
 
 /** Growth belongs to paid plans that include campaign/outreach automation. */
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility

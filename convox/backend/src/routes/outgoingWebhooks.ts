@@ -16,12 +16,14 @@ import type { AuthenticatedRequest } from '../middleware/types';
 import type { Db } from '../services/conversations';
 import { logger } from '../config/logger';
 import { authMiddleware } from '../middleware/auth';
+import { moduleGate } from '../services/workspaceModules';
 import { getPlanLimits, hasPlanFeature } from '../services/planLimits';
 
 export const outgoingWebhooksRouter: Router = Router();
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 outgoingWebhooksRouter.use(authMiddleware(true));
+outgoingWebhooksRouter.use(moduleGate('webhooks'));
 
 export type WebhookEvent =
   | 'conversation.created'

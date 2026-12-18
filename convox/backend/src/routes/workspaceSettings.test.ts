@@ -9,6 +9,9 @@ vi.mock('../middleware/auth', () => ({
   authMiddleware: () => (req: any, _res: any, next: any) => {
     req.auth = {
       userId: 'user-1', accountId: 'acct-1', workspaceId: 'ws-1',
+      role: req.headers?.['x-test-role'] ?? 'workspace_admin',
+      permissions: typeof req.headers?.['x-test-permissions'] === 'string'
+        ? String(req.headers['x-test-permissions']).split(',').filter(Boolean) : [],
       plan: { tier: 'growth' },
     };
     next();
@@ -58,6 +61,28 @@ describe('workspace settings appearance', () => {
       primaryColor: '#112233', accentColor: '#445566', radius: 'rounded',
       density: 'compact', defaultMode: 'dark',
     });
+  });
+
+  it('validates and stores workspace disabled module switches for admins only', async () => {
+    const queryMock = vi.fn(async () => ({ rows: [] }));
+    const app = await settingsApp(queryMock);
+    const tooMany = await request(app).patch('/api/settings/workspace').send({ disabledModules: 'growth' });
+    expect(tooMany.status).toBe(422);
+    const saved = await request(app).patch('/api/settings/workspace').send({ disabledModules: ['growth', 'PHONE', 'growth', 'not-a-module'] });
+    expect(saved.status).toBe(200);
+    const insert = queryMock.mock.calls.find((c) => String(c[0]).includes('INSERT INTO workspace_settings'));
+    expect(insert).toBeTruthy();
+    expect(insert![1][1]).toBe('disabledModules');
+    expect(JSON.parse(insert![1][2])).toEqual(['growth', 'phone']);
+    const denied = await request(app).patch('/api/settings/workspace')
+      .set('x-test-role', 'agent').set('x-test-permissions', '')
+      .send({ disabledModules: ['ai'] });
+    expect(denied.status).toBe(403);
+    expect(denied.body.code).toBe('MODULE_SETTINGS_FORBIDDEN');
+    const customRole = await request(app).patch('/api/settings/workspace')
+      .set('x-test-role', 'agent').set('x-test-permissions', 'settings.manage')
+      .send({ disabledModules: ['ai'] });
+    expect(customRole.status).toBe(200);
   });
 
   it('returns stored settings including appearance', async () => {

@@ -36,7 +36,7 @@ describe('audit logs route', () => {
     injectAuth('agent');
     const res = await request(app).get('/api/audit-logs');
     expect(res.status).toBe(403);
-    expect(queryMock).not.toHaveBeenCalled();
+    expect(queryMock.mock.calls.some((c) => String(c[0]).includes('FROM audit_logs'))).toBe(false);
   });
 
   it('lists workspace audit entries with parsed metadata + actions', async () => {
