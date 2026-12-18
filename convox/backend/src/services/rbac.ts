@@ -50,6 +50,19 @@ export function canManagePhone(auth: {
   return (auth.permissions ?? []).includes('phone.manage');
 }
 
+/** Growth management: playbook/suppressions, approvals and sending outreach.
+ *  Workspace admins + super admins by default, or custom roles explicitly
+ *  granted `growth.manage` in the RBAC matrix. */
+export function canManageGrowth(auth: {
+  role?: string | null;
+  permissions?: string[] | null;
+  isSuperAdmin?: boolean | null;
+} | null | undefined): boolean {
+  if (!auth) return false;
+  if (auth.isSuperAdmin || isAdminRoleKey(auth.role)) return true;
+  return (auth.permissions ?? []).includes('growth.manage');
+}
+
 export const SSO_PROVIDERS = ['google', 'microsoft', 'oidc', 'allpost'] as const;
 export type SsoProvider = (typeof SSO_PROVIDERS)[number];
 

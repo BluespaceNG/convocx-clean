@@ -11,6 +11,7 @@ import {
   SUPER_ADMIN_ROLES,
   canReviewQa,
   canManagePhone,
+  canManageGrowth,
 } from './rbac';
 
 type MockQuery = ReturnType<typeof vi.fn>;
@@ -151,5 +152,12 @@ describe('rbac service', () => {
     expect(canReviewQa({ role: 'custom_qa', permissions: ['qa.review'] })).toBe(true);
     expect(canManagePhone({ role: 'custom_phone', permissions: ['phone.manage'] })).toBe(true);
     expect(canReviewQa(null)).toBe(false);
+    // Growth: admins + explicit growth.manage grants only; plain agents stay read-only.
+    expect(canManageGrowth({ role: 'workspace_admin' })).toBe(true);
+    expect(canManageGrowth({ role: 'super_admin_s1' })).toBe(true);
+    expect(canManageGrowth({ role: 'agent', permissions: ['growth.manage'] })).toBe(true);
+    expect(canManageGrowth({ role: 'agent', permissions: [] })).toBe(false);
+    expect(canManageGrowth({ role: 'qa_reviewer' })).toBe(false);
+    expect(canManageGrowth(null)).toBe(false);
   });
 });

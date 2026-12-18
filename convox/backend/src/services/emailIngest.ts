@@ -498,7 +498,7 @@ export async function sendEmailReply(
   pg: Db,
   channel: EmailChannelRow,
   conversation: { id: string; external_id: string | null; subject: string | null },
-  opts: { to: string; body: string; htmlBody?: string; subject?: string; cc?: string[]; bcc?: string[] },
+  opts: { to: string; body: string; htmlBody?: string; subject?: string; cc?: string[]; bcc?: string[]; listUnsubscribe?: string },
 ): Promise<EmailReplyResult> {
   // Resolve the thread context (Message-ID / References) from the last inbound
   // message so the reply lands in the same thread on every transport.
@@ -532,6 +532,7 @@ export async function sendEmailReply(
       references,
       cc: opts.cc,
       bcc: opts.bcc,
+      listUnsubscribe: opts.listUnsubscribe,
     });
     return { gmailMessageId: sent.messageId, gmailThreadId: conversation.external_id ?? sent.messageId };
   }
@@ -548,6 +549,7 @@ export async function sendEmailReply(
     from: email,
     cc: opts.cc,
     bcc: opts.bcc,
+    listUnsubscribe: opts.listUnsubscribe,
   });
 
   return { gmailMessageId: result.id, gmailThreadId: result.threadId };
