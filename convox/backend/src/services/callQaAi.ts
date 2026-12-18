@@ -21,14 +21,16 @@ export interface QaCriterion {
   key: string;
   label: string;
   max: number;
+  /** Optional company guidance: what the reviewer (AI or human) should check. */
+  guidance?: string | null;
 }
 
 export const DEFAULT_QA_CRITERIA: QaCriterion[] = [
-  { key: 'opening', label: 'Professional opening', max: 20 },
-  { key: 'listening', label: 'Listening & empathy', max: 20 },
-  { key: 'resolution', label: 'Issue resolution', max: 25 },
-  { key: 'accuracy', label: 'Accuracy & compliance', max: 20 },
-  { key: 'closing', label: 'Clear next steps / closing', max: 15 },
+  { key: 'opening', label: 'Professional opening', max: 20, guidance: 'Greets the caller, gives their name or team and asks how they can help.' },
+  { key: 'listening', label: 'Listening & empathy', max: 20, guidance: 'Acknowledges the issue, confirms details and shows empathy without interrupting.' },
+  { key: 'resolution', label: 'Issue resolution', max: 25, guidance: 'Takes ownership, solves the issue or agrees a clear specific follow-up.' },
+  { key: 'accuracy', label: 'Accuracy & compliance', max: 20, guidance: 'Gives accurate information, avoids risky promises and follows company policy.' },
+  { key: 'closing', label: 'Clear next steps / closing', max: 15, guidance: 'Summarises the outcome, confirms next steps and closes politely.' },
 ];
 
 export interface QaCriteriaReason {
@@ -284,8 +286,8 @@ export async function aiReviewCall(pg: Pool, input: QaAiReviewInput): Promise<Qa
                 {
                   role: 'user',
                   content: `QA scorecard: ${scorecard.name}
-Criteria (score each 0 to max):
-${scorecard.criteria.map((c) => `- key=${c.key}; label=${c.label}; max=${c.max}`).join('\n')}
+Criteria (score each 0 to max; follow any company guidance exactly):
+${scorecard.criteria.map((c) => `- key=${c.key}; label=${c.label}; max=${c.max}${c.guidance ? `; what to check: ${c.guidance}` : ''}`).join('\n')}
 
 Recent human reviews on this scorecard for calibration (follow their standards; do not copy their wording):
 ${JSON.stringify(calibration)}

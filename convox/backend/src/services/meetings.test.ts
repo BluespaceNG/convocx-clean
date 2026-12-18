@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import {
   MeetingError,
   bookMeetingFromToken,
+  createManualMeeting,
   getPublicBookingAvailability,
   getPublicMeetingForManage,
   rescheduleMeetingFromToken,
@@ -328,5 +329,90 @@ describe('updateMeeting', () => {
     };
     await expect(updateMeeting(pg as never, { accountId: 'acct-1', workspaceId: 'ws-1', userId: 'u1', id: 'm1', input: { scheduledAt: '2020-01-01T00:00:00Z' } }))
       .rejects.toBeInstanceOf(MeetingError);
+  });
+});
+
+describe('manual meeting availability checks', () => {
+  const accountId = 'acct-1';
+  const workspaceId = 'ws-1';
+  const userId = '11111111-1111-4111-8111-111111111111';
+  const when = new Date(Date.now() + 3 * 86_400_000);
+  // Pick a weekday in the future at 10:00 UTC for predictable availability checks.
+  when.setUTCHours(10, 0, 0, 0);
+  while (when.getUTCDay() === 0 || when.getUTCDay() === 6) when.setUTCDate(when.getUTCDate() + 1);
+
+  function makePg(overrides: {
+    block?: Record<string, unknown> | null;
+    overlap?: Record<string, unknown> | null;
+    link?: Record<string, unknown> | null;
+  } = {}) {
+    const calls: Array<{ sql: string; params: unknown[] }> = [];
+    const pg = {
+      query: vi.fn(async (sql: string, params: unknown[] = []) => {
+        calls.push({ sql, params });
+        if (sql.includes('FROM outreach_calendar_blocks')) return { rows: overrides.block ? [overrides.block] : [] };
+        if (sql.includes('FROM outreach_meetings') && sql.includes('assigned_to = $3::uuid')) return { rows: overrides.overlap ? [overrides.overlap] : [] };
+        if (sql.includes('FROM outreach_booking_links')) return { rows: overrides.link ? [overrides.link] : [] };
+        if (sql.includes('FROM users u JOIN accounts a') || sql.includes('FROM workspace_members')) return { rows: [{ id: userId }] };
+        if (sql.includes('INSERT INTO outreach_meetings')) {
+          return { rows: [{ id: 'meet-ok', title: params[6], scheduled_at: params[7], duration_minutes: params[8], status: 'scheduled' }] };
+        }
+        return { rows: [] };
+      }),
+    };
+    return { pg, calls };
+  }
+
+  it('books when the slot is free and inside availability', async () => {
+    const { pg } = makePg({
+      link: { timezone: 'UTC', avail_days: [1, 2, 3, 4, 5], window_start: '09:00', window_end: '17:00', slot_minutes: 30 },
+    });
+    const meeting = await createManualMeeting(pg as never, {
+      accountId, workspaceId, userId,
+      input: { scheduledAt: when.toISOString(), title: 'Follow-up call', durationMinutes: 30 },
+    });
+    expect(meeting.id).toBe('meet-ok');
+  });
+
+  it('rejects a slot inside a global or agent calendar block', async () => {
+    const { pg, calls } = makePg({ block: { title: 'Annual leave', kind: 'leave' } });
+    await expect(createManualMeeting(pg as never, {
+      accountId, workspaceId, userId,
+      input: { scheduledAt: when.toISOString(), title: 'Follow-up call', durationMinutes: 30 },
+    })).rejects.toMatchObject({ status: 409, code: 'MEETING_TIME_BLOCKED' });
+    const blockSql = calls.find((c) => c.sql.includes('FROM outreach_calendar_blocks'))?.sql ?? '';
+    expect(blockSql).toContain('user_id IS NULL OR user_id = $3::uuid');
+    expect(calls.some((c) => c.sql.includes('INSERT INTO outreach_meetings'))).toBe(false);
+  });
+
+  it('rejects overlapping scheduled meetings for the assigned agent', async () => {
+    const { pg } = makePg({ overlap: { title: 'Discovery call' } });
+    await expect(createManualMeeting(pg as never, {
+      accountId, workspaceId, userId,
+      input: { scheduledAt: when.toISOString(), title: 'Follow-up call', durationMinutes: 30 },
+    })).rejects.toMatchObject({ status: 409, code: 'MEETING_TIME_CONFLICT' });
+  });
+
+  it('rejects times outside the agent booking-link working days or hours', async () => {
+    const { pg } = makePg({ link: { timezone: 'UTC', avail_days: [1, 2, 3, 4, 5], window_start: '09:00', window_end: '11:00', slot_minutes: 30 } });
+    await expect(createManualMeeting(pg as never, {
+      accountId, workspaceId, userId,
+      input: { scheduledAt: new Date(when.getTime() + 3 * 3_600_000).toISOString(), title: 'Late call', durationMinutes: 30 },
+    })).rejects.toMatchObject({ status: 422, code: 'MEETING_OUTSIDE_AVAILABILITY' });
+  });
+
+  it('does not let rescheduling overlap another meeting', async () => {
+    const pg = {
+      query: vi.fn(async (sql: string) => {
+        if (sql.includes('SELECT * FROM outreach_meetings WHERE id = $1')) {
+          return { rows: [{ id: 'meet-1', account_id: accountId, workspace_id: workspaceId, lead_id: null, assigned_to: userId, title: 'Meeting', scheduled_at: '2026-12-20T10:00:00.000Z', duration_minutes: 30, status: 'scheduled' }] };
+        }
+        if (sql.includes('FROM outreach_meetings') && sql.includes('assigned_to = $3::uuid')) return { rows: [{ title: 'Existing call' }] };
+        return { rows: [] };
+      }),
+    };
+    await expect(updateMeeting(pg as never, {
+      accountId, workspaceId, userId, id: 'meet-1', input: { scheduledAt: when.toISOString() },
+    })).rejects.toMatchObject({ status: 409, code: 'MEETING_TIME_CONFLICT' });
   });
 });

@@ -100,6 +100,52 @@ export function buildMeetingIcs(input: InviteBuildInput): string {
   return lines.map(foldIcsLine).join('\r\n') + '\r\n';
 }
 
+function compactIcsUtc(value: string | Date): string {
+  const d = value instanceof Date ? value : new Date(value);
+  return d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+}
+
+/** Clickable add-to-calendar links for meeting confirmation emails. The .ics
+ *  link is the same UID/sequence as the attachment, so re-importing updates
+ *  the calendar entry instead of creating a duplicate. */
+export function buildCalendarLinks(input: {
+  meeting: InviteMeeting;
+  bookingToken: string;
+  frontendUrl?: string;
+}): { google: string; outlook: string; ics: string; startIso: string; endIso: string } {
+  const start = new Date(input.meeting.scheduled_at);
+  const end = new Date(start.getTime() + Math.max(5, Number(input.meeting.duration_minutes) || 30) * 60_000);
+  const title = input.meeting.title || 'Meeting';
+  const details = [input.meeting.notes?.trim(), input.meeting.timezone ? `Time zone: ${input.meeting.timezone}` : '']
+    .filter(Boolean).join('\n');
+  const location = input.meeting.location?.trim() || '';
+  const googleParams = new URLSearchParams({
+    action: 'TEMPLATE',
+    text: title,
+    dates: `${compactIcsUtc(start)}/${compactIcsUtc(end)}`,
+    details,
+  });
+  if (location) googleParams.set('location', location);
+  const outlookParams = new URLSearchParams({
+    path: '/calendar/action/compose',
+    rru: 'addevent',
+    subject: title,
+    startdt: start.toISOString(),
+    enddt: end.toISOString(),
+    body: details,
+  });
+  if (location) outlookParams.set('location', location);
+  const base = String(input.frontendUrl || config.frontendUrl || 'https://app.convocx.com').replace(/\/$/, '');
+  const ics = `${base}/api/booking/${encodeURIComponent(input.bookingToken)}/meetings/${encodeURIComponent(input.meeting.id)}/ics?manage=${encodeURIComponent(input.meeting.manage_token ?? '')}`;
+  return {
+    google: `https://calendar.google.com/calendar/render?${googleParams.toString()}`,
+    outlook: `https://outlook.live.com/calendar/0/deeplink/compose?${outlookParams.toString()}`,
+    ics,
+    startIso: start.toISOString(),
+    endIso: end.toISOString(),
+  };
+}
+
 export function formatMeetingWhen(iso: string | Date, timezone: string): string {
   const d = iso instanceof Date ? iso : new Date(iso);
   try {
@@ -194,6 +240,10 @@ export async function sendMeetingInviteEmail(
       rescheduleUrl,
     });
     const when = formatMeetingWhen(opts.meeting.scheduled_at, opts.meeting.timezone);
+    const calendarLinks = buildCalendarLinks({
+      meeting: opts.meeting,
+      bookingToken: opts.bookingToken,
+    });
     const firstName = opts.attendeeName.trim().split(/\s+/)[0] || 'there';
     const subject = opts.rescheduled
       ? `Meeting rescheduled: ${opts.meeting.title}`
@@ -208,7 +258,12 @@ export async function sendMeetingInviteEmail(
       opts.meeting.location ? `Location: ${opts.meeting.location}` : '',
       `Host: ${agentName}${opts.workspaceName ? `, ${opts.workspaceName}` : ''}`,
       '',
-      'The calendar invite is attached. Open it to add the meeting to your calendar.',
+      'Add this meeting to your calendar:',
+      `Google Calendar: ${calendarLinks.google}`,
+      `Outlook Calendar: ${calendarLinks.outlook}`,
+      `Apple or other calendar (.ics download): ${calendarLinks.ics}`,
+      '',
+      'The calendar invite is also attached to this email.',
       `Need a different time? You can change this booking here: ${rescheduleUrl}`,
       '',
       'Thanks,',

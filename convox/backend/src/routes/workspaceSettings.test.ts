@@ -95,3 +95,18 @@ describe('workspace settings appearance', () => {
     expect(res.body.appearance).toEqual({ primaryColor: '#112233', radius: 'rounded' });
   });
 });
+
+describe('CSAT workspace settings', () => {
+  it('sanitises the CSAT toggle, message and agent-visibility flag', async () => {
+    const queryMock = vi.fn(async () => ({ rows: [] }));
+    const app = await settingsApp(queryMock);
+    const res = await request(app).patch('/api/settings/workspace').send({
+      csat: { sendAfterClose: true, message: '  Rate us!  ', visibleToAgents: true, ignored: 'x' },
+    });
+    expect(res.status).toBe(200);
+    const insert = queryMock.mock.calls.find((c) => String(c[0]).includes('INSERT INTO workspace_settings'));
+    expect(JSON.parse(insert![1][2])).toEqual({ sendAfterClose: true, enabled: true, message: 'Rate us!', visibleToAgents: true });
+    const bad = await request(app).patch('/api/settings/workspace').send({ csat: { message: 123 } });
+    expect(bad.status).toBe(422);
+  });
+});

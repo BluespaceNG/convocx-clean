@@ -137,7 +137,32 @@ workspaceSettingsRouter.patch('/', async (req: AuthenticatedRequest, res: Respon
     }
     updates.aiAssistant = clean;
   }
-  // CSAT configuration is a plan feature ('csat' toggle).
+  // CSAT configuration is a plan feature ('csat' toggle). Validate the
+  // nested object so the survey toggle, message and agent visibility flag
+  // stay bounded and typed.
+  if (updates.csat !== undefined) {
+    const raw = updates.csat;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      res.status(422).json({ error: 'csat must be an object' });
+      return;
+    }
+    const c = raw as Record<string, unknown>;
+    const clean: Record<string, unknown> = {};
+    if (c.enabled !== undefined) clean.enabled = c.enabled === true;
+    if (c.sendAfterClose !== undefined) {
+      clean.sendAfterClose = c.sendAfterClose === true;
+      if (clean.enabled === undefined) clean.enabled = clean.sendAfterClose;
+    }
+    if (c.message !== undefined) {
+      if (typeof c.message !== 'string') {
+        res.status(422).json({ error: 'csat.message must be text' });
+        return;
+      }
+      clean.message = c.message.trim().slice(0, 500);
+    }
+    if (c.visibleToAgents !== undefined) clean.visibleToAgents = c.visibleToAgents === true;
+    updates.csat = clean;
+  }
   if (Object.keys(updates).some((k) => k === 'csat' || k.startsWith('csat.'))) {
     const limits = await getPlanLimits(req.app.locals.pg as Pool, req.auth!.plan.tier, req.auth!.accountId);
     if (!hasPlanFeature(limits, 'csat')) {

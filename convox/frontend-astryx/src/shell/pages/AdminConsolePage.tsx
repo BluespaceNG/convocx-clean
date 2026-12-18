@@ -219,7 +219,7 @@ function RolesSection() {
               <div className="ccx-templates__editor">
                 <p className="ccx-channels__cred-desc">Create a workspace role such as <strong>Department lead</strong> or <strong>Supervisor</strong>. Permissions are enforced on write routes; assign the role to members in Enterprise → Workspace members or Team.</p>
                 <div className="ccx-channels__cred-actions">
-                  <Button label="Preset: Supervisor" variant="ghost" size="sm" onClick={() => void createRole({ name: 'Supervisor', perms: ['inbox.view', 'inbox.respond', 'inbox.assign', 'analytics.view'] })} data-testid="admin-role-preset-supervisor" />
+                  <Button label="Preset: Supervisor" variant="ghost" size="sm" onClick={() => void createRole({ name: 'Supervisor', perms: ['inbox.view', 'inbox.respond', 'inbox.assign', 'analytics.view', 'phone.view', 'phone.manage', 'qa.review', 'growth.manage', 'growth.reassign'] })} data-testid="admin-role-preset-supervisor" />
                   <Button label="Preset: Department lead" variant="ghost" size="sm" onClick={() => void createRole({ name: 'Department lead', perms: ['inbox.view', 'inbox.respond', 'inbox.assign', 'analytics.view', 'team.manage'] })} data-testid="admin-role-preset-lead" />
                 </div>
                 <TextInput autoComplete="off" label="Role name" value={roleName} onChange={setRoleName} placeholder="e.g. Department lead" data-testid="admin-role-name" />

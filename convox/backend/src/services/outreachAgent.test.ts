@@ -90,6 +90,10 @@ describe('heuristic qualification + drafts', () => {
     expect(result.drafts).toHaveLength(3);
     expect(result.drafts[0].body).toContain('Hi Maya');
     expect(result.drafts[0].body).toContain('Harbor Physio');
+    expect(result.drafts[0].body).toContain('noticed the “Book an appointment” section');
+    expect(result.drafts[0].body).toContain('enquiries turning into booked appointments');
+    expect(result.drafts[0].body).not.toContain('I came across');
+    expect(result.drafts[0].subject).toContain('Book an appointment');
     expect(result.drafts[2].body).toContain('not interested');
     expect(result.drafts[0].body).toContain('Jordan');
   });

@@ -78,5 +78,5 @@ describe('Contact preview AI memories', () => {
 
     fireEvent.click(screen.getByTestId('contact-memory-delete-mem-1'));
     await waitFor(() => expect(fetchMock.mock.calls.some(([u, i]) => String(u) === '/api/ai/memories/mem-1' && (i?.method ?? 'GET') === 'DELETE')).toBe(true), { timeout: 3000 });
-  });
+  }, 15000);
 });

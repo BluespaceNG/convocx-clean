@@ -15,11 +15,13 @@ import './pages.css';
 interface CsatConfig {
   sendAfterClose: boolean;
   message: string;
+  visibleToAgents: boolean;
 }
 
 const DEFAULT_CONFIG: CsatConfig = {
   sendAfterClose: true,
   message: 'How did we do? Rate this conversation from 1 to 5.',
+  visibleToAgents: false,
 };
 
 const FACES = ['😡', '🙁', '😐', '🙂', '😍'];
@@ -88,7 +90,15 @@ export function CsatPage({ embedded = false }: CsatPageProps) {
   const saveConfig = async (next: CsatConfig) => {
     setConfig(next);
     try {
-      await api.updateWorkspaceSettings({ csat: next });
+      const saved = (await api.workspaceSettings().catch(() => ({}))) as { csat?: Partial<CsatConfig> };
+      const existing = saved.csat ?? {};
+      await api.updateWorkspaceSettings({
+        csat: {
+          ...existing,
+          ...next,
+          enabled: next.sendAfterClose,
+        },
+      });
       setSaveState('saved');
     } catch {
       setError('Could not save CSAT settings');
@@ -152,7 +162,7 @@ export function CsatPage({ embedded = false }: CsatPageProps) {
       {canConfigure && (
       <section className="ccx-notifications__prefs">
         <h2 className="ccx-templates__wa-title">Survey settings</h2>
-        <p className="ccx-channels__cred-desc">Saved on this device.</p>
+        <p className="ccx-channels__cred-desc">Saved for this workspace.</p>
         <label className="ccx-notifications__pref" data-testid="csat-toggle">
           <input
             type="checkbox"
@@ -162,6 +172,17 @@ export function CsatPage({ embedded = false }: CsatPageProps) {
           <span className="ccx-notifications__pref-text">
             <strong>Send survey when a conversation is resolved</strong>
             <span>The rating request goes to the same channel the customer writes on.</span>
+          </span>
+        </label>
+        <label className="ccx-notifications__pref" data-testid="csat-visible-agents-toggle">
+          <input
+            type="checkbox"
+            checked={config.visibleToAgents}
+            onChange={(e) => saveConfig({ ...config, visibleToAgents: e.target.checked })}
+          />
+          <span className="ccx-notifications__pref-text">
+            <strong>Let agents see CSAT in Reports</strong>
+            <span>Off by default. Admins and QA Reviewers always see CSAT and these settings.</span>
           </span>
         </label>
         <div className="ccx-templates__field">
