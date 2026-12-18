@@ -6285,7 +6285,7 @@ select.ccx-services__field .ccx-input,
 .ccx-growth__card-title { margin: 0; font-size: 14px; font-weight: 650; color: var(--color-text-primary); letter-spacing: -0.01em; }
 .ccx-growth__card-desc { margin: 2px 0 0; font-size: 11.5px; color: var(--color-text-secondary); }
 
-.ccx-growth__metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(105px, 1fr)); gap: 8px; }
+.ccx-growth__metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .ccx-growth__metric {
   border: 1px solid var(--color-border);
   border-radius: 10px;
@@ -6466,6 +6466,7 @@ select.ccx-services__field .ccx-input,
   .ccx-growth__search input { width: 100%; }
   .ccx-growth__select { flex: 1 1 auto; }
   .ccx-growth__edit-grid { grid-template-columns: minmax(0, 1fr); }
+  .ccx-growth__metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ccx-growth__meta-item { font-size: 11px; }
   .ccx-growth__detail-actions { justify-content: flex-start; }
   .ccx-growth__campaign-stats { flex-wrap: wrap; }
