@@ -1107,6 +1107,9 @@ describe('IntegrationsPage (per-workspace e-commerce / payments / custom webhook
     expect(screen.getByTestId('integrations-card-shopify')).toBeTruthy();
     expect(screen.getByTestId('integrations-card-custom')).toBeTruthy();
     expect((screen.getByTestId('integrations-status-paystack')).textContent).toBe('Not connected');
+    // Super-admin platform services (Google Translate, RealtimeKit) are not workspace apps.
+    expect(screen.queryByTestId('integrations-card-google-translate')).toBeNull();
+    expect(screen.queryByTestId('integrations-card-realtimekit')).toBeNull();
   });
 
   it('connects an integration for THIS workspace with its own webhook URL', async () => {

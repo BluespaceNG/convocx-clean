@@ -22,7 +22,7 @@ reportsRouter.get('/summary', async (req: AuthenticatedRequest, res: Response): 
   try {
     const scope = 'account_id = $1 AND workspace_id IS NOT DISTINCT FROM $2::uuid';
   const scopeC = 'c.account_id = $1 AND c.workspace_id IS NOT DISTINCT FROM $2::uuid';
-    const [totals, byStatus, byChannel, byDay] = await Promise.all([
+    const [totals, byStatus, byChannel, byDay, byAgent, byTeam] = await Promise.all([
       pg.query<{ total: number; unassigned: number; unread: number; starred: number }>(
         `SELECT COUNT(*)::int AS total,
                 COUNT(*) FILTER (WHERE assigned_to IS NULL)::int AS unassigned,
@@ -52,6 +52,48 @@ reportsRouter.get('/summary', async (req: AuthenticatedRequest, res: Response): 
          GROUP BY 1 ORDER BY 1`,
         [accountId, workspaceId],
       ),
+      pg.query<{
+        agent_id: string; agent_name: string; total: number; open: number; resolved: number; resolution_rate: number;
+      }>(
+        `SELECT COALESCE(u.id::text, 'unassigned') AS agent_id,
+                COALESCE(NULLIF(u.display_name, ''), u.email, 'Unassigned') AS agent_name,
+                COUNT(*)::int AS total,
+                COUNT(*) FILTER (WHERE c.status = 'open')::int AS open,
+                COUNT(*) FILTER (WHERE c.status = 'resolved')::int AS resolved,
+                CASE WHEN COUNT(*) > 0
+                  THEN ROUND((COUNT(*) FILTER (WHERE c.status = 'resolved'))::numeric * 100 / COUNT(*))::int
+                  ELSE 0 END AS resolution_rate
+         FROM conversations c
+         LEFT JOIN users u ON u.id = c.assigned_to
+         WHERE ${scopeC}
+         GROUP BY u.id, u.display_name, u.email
+         ORDER BY total DESC, agent_name ASC`,
+        [accountId, workspaceId],
+      ),
+      pg.query<{
+        team_id: string; team_name: string; total: number; open: number; resolved: number; resolution_rate: number;
+      }>(
+        `SELECT COALESCE(t.id::text, 'unassigned') AS team_id,
+                COALESCE(t.name, 'Unassigned') AS team_name,
+                COUNT(*)::int AS total,
+                COUNT(*) FILTER (WHERE c.status = 'open')::int AS open,
+                COUNT(*) FILTER (WHERE c.status = 'resolved')::int AS resolved,
+                CASE WHEN COUNT(*) > 0
+                  THEN ROUND((COUNT(*) FILTER (WHERE c.status = 'resolved'))::numeric * 100 / COUNT(*))::int
+                  ELSE 0 END AS resolution_rate
+         FROM conversations c
+         LEFT JOIN LATERAL (
+           SELECT tm.team_id FROM team_members tm
+           JOIN teams tt ON tt.id = tm.team_id
+           WHERE tm.user_id = c.assigned_to AND tt.workspace_id = c.workspace_id
+           ORDER BY tt.name ASC LIMIT 1
+         ) atm ON TRUE
+         LEFT JOIN teams t ON t.id = COALESCE(c.team_id, atm.team_id)
+         WHERE ${scopeC}
+         GROUP BY t.id, t.name
+         ORDER BY total DESC, team_name ASC`,
+        [accountId, workspaceId],
+      ),
     ]);
 
     const t = totals.rows[0] ?? { total: 0, unassigned: 0, unread: 0, starred: 0 };
@@ -76,6 +118,8 @@ reportsRouter.get('/summary', async (req: AuthenticatedRequest, res: Response): 
       resolved,
       resolutionRate: t.total ? Math.round((resolved / t.total) * 100) : 0,
       days,
+      byAgent: byAgent.rows,
+      byTeam: byTeam.rows,
     });
   } catch (err) {
     logger.error({ err }, 'Failed to load reports summary');

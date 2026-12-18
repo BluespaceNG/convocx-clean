@@ -1178,14 +1178,25 @@ phoneRouter.post('/calls/:id/transfer', validate(z.object({
   const pg = req.app.locals.pg as Pool;
   const auth = req.auth!;
   const body = req.body as { target: string; mode?: 'cold' | 'warm' };
-  if (!canManagePhone(auth)) { res.status(403).json({ error: 'Admin or team lead access required to transfer calls' }); return; }
   try {
-    const callRes = await pg.query<{ id: string; provider_call_id: string | null; status: string; provider: string; metadata: Record<string, unknown> | null }>(
-      'SELECT id, provider_call_id, status, provider, metadata FROM calls WHERE id = $1::uuid AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $3::uuid LIMIT 1',
+    const callRes = await pg.query<{ id: string; provider_call_id: string | null; status: string; provider: string; metadata: Record<string, unknown> | null; agent_id: string | null }>(
+      'SELECT id, provider_call_id, status, provider, metadata, agent_id FROM calls WHERE id = $1::uuid AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $3::uuid LIMIT 1',
       [req.params.id, auth.accountId, auth.workspaceId ?? null],
     );
     const call = callRes.rows[0];
-    if (!call) { res.status(404).json({ error: 'Call not found' }); return; }
+    if (!call) {
+      if (!canManagePhone(auth)) {
+        res.status(403).json({ error: 'Admin access or the assigned call agent is required to transfer this call' });
+        return;
+      }
+      res.status(404).json({ error: 'Call not found' });
+      return;
+    }
+    // Admins can transfer any live call; an agent can transfer their own call.
+    if (!canManagePhone(auth) && call.agent_id !== auth.userId) {
+      res.status(403).json({ error: 'Admin access or the assigned call agent is required to transfer this call' });
+      return;
+    }
     if (!['ringing', 'in_progress'].includes(call.status)) {
       res.status(409).json({ error: 'Only ringing or in-progress calls can be transferred' });
       return;
@@ -1424,6 +1435,93 @@ phoneRouter.patch('/qa/scorecards/:id', validate(scorecardSchema.partial()), asy
   } catch (err) {
     logger.error({ err }, 'Failed to update QA scorecard');
     res.status(500).json({ error: 'Failed to update QA scorecard' });
+  }
+});
+
+// GET /api/phone/qa/aggregate?days=30 — QA performance rollup for the period.
+// Reviewers/admins see team totals, per-agent scores and per-criterion averages.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+phoneRouter.get('/qa/aggregate', async (req: AuthenticatedRequest, res: Response) => {
+  const pg = req.app.locals.pg as Pool;
+  const auth = req.auth!;
+  if (!canReviewQa(auth)) { res.status(403).json({ error: 'QA / team lead access required to view QA aggregates' }); return; }
+  const requested = Number(req.query.days);
+  const days = [7, 30, 90, 365].includes(requested) ? requested : 30;
+  const workspaceId = auth.workspaceId ?? null;
+  const scope = `r.account_id = $1 AND r.workspace_id IS NOT DISTINCT FROM $2::uuid
+    AND r.status = 'completed' AND r.created_at >= NOW() - ($3::int * INTERVAL '1 day')`;
+  try {
+    const [summaryRes, agentRes, criteriaRes, trendRes, pendingRes] = await Promise.all([
+      pg.query<{ total_reviews: number; avg_score: number | null }>(
+        `SELECT COUNT(*)::int AS total_reviews,
+                ROUND(AVG(r.total_score)::numeric, 1)::float AS avg_score
+         FROM qa_reviews r
+         JOIN calls c ON c.id = r.call_id
+         WHERE ${scope}`,
+        [auth.accountId, workspaceId, days],
+      ),
+      pg.query<{ agent_id: string | null; agent_name: string; reviews: number; avg_score: number | null }>(
+        `SELECT c.agent_id::text AS agent_id,
+                COALESCE(NULLIF(u.display_name, ''), u.email, 'Unassigned') AS agent_name,
+                COUNT(*)::int AS reviews,
+                ROUND(AVG(r.total_score)::numeric, 1)::float AS avg_score
+         FROM qa_reviews r
+         JOIN calls c ON c.id = r.call_id
+         LEFT JOIN users u ON u.id = c.agent_id
+         WHERE ${scope}
+         GROUP BY c.agent_id, u.display_name, u.email
+         ORDER BY avg_score DESC NULLS LAST, reviews DESC`,
+        [auth.accountId, workspaceId, days],
+      ),
+      pg.query<{ key: string; label: string; avg_score: number | null; avg_max: number | null; count: number }>(
+        `SELECT COALESCE(s->>'key', 'criterion') AS key,
+                COALESCE(MAX(s->>'label'), s->>'key', 'Criterion') AS label,
+                ROUND(AVG((s->>'score')::numeric), 1)::float AS avg_score,
+                ROUND(AVG((s->>'max')::numeric), 1)::float AS avg_max,
+                COUNT(*)::int AS count
+         FROM qa_reviews r
+         JOIN calls c ON c.id = r.call_id
+         CROSS JOIN LATERAL jsonb_array_elements(COALESCE(r.scores, '[]'::jsonb)) AS s
+         WHERE ${scope}
+         GROUP BY 1
+         ORDER BY 1`,
+        [auth.accountId, workspaceId, days],
+      ),
+      pg.query<{ day: string; avg_score: number | null; reviews: number }>(
+        `SELECT to_char(r.created_at, 'YYYY-MM-DD') AS day,
+                ROUND(AVG(r.total_score)::numeric, 1)::float AS avg_score,
+                COUNT(*)::int AS reviews
+         FROM qa_reviews r
+         JOIN calls c ON c.id = r.call_id
+         WHERE ${scope}
+         GROUP BY 1
+         ORDER BY 1`,
+        [auth.accountId, workspaceId, days],
+      ),
+      pg.query<{ pending: number }>(
+        `SELECT COUNT(*)::int AS pending
+         FROM calls c
+         WHERE c.account_id = $1 AND c.workspace_id IS NOT DISTINCT FROM $2::uuid
+           AND c.recording_available = TRUE
+           AND NOT EXISTS (
+             SELECT 1 FROM qa_reviews r WHERE r.call_id = c.id AND r.status = 'completed'
+           )`,
+        [auth.accountId, workspaceId],
+      ),
+    ]);
+    const summary = summaryRes.rows[0] ?? { total_reviews: 0, avg_score: null };
+    res.json({
+      days,
+      totalReviews: Number(summary.total_reviews ?? 0),
+      avgScore: summary.avg_score != null ? Number(summary.avg_score) : null,
+      pendingCalls: Number(pendingRes.rows[0]?.pending ?? 0),
+      agents: agentRes.rows,
+      criteria: criteriaRes.rows,
+      trend: trendRes.rows,
+    });
+  } catch (err) {
+    logger.error({ err }, 'Failed to load QA aggregate');
+    res.status(500).json({ error: 'Failed to load QA performance' });
   }
 });
 
