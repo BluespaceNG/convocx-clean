@@ -15,6 +15,7 @@ import { validate } from '../validation';
 import { createChannelSchema, updateChannelSchema } from '../validation/channels';
 import { validatePageAccessToken } from '../services/metaGraph';
 import { pollWorkspaceEmailChannels } from '../services/emailIngest';
+import { recordOutreachReply } from '../services/outreachReplies';
 import {
   createMixpostQueryFn,
   fetchAllpostSocialAccounts,
@@ -683,9 +684,13 @@ channelsRouter.post('/sync/email', async (req: AuthenticatedRequest, res: Respon
     const pg = req.db ?? (req.app.locals.pg as Pool);
     const since = req.query.since as string | undefined;
     const redis = req.app.locals.redis as { publish: (ch: string, msg: string) => Promise<unknown> } | undefined;
+    const pool = req.app.locals.pg as Pool;
     const results = await pollWorkspaceEmailChannels(pg, {
       since,
       publish: redis ? (ch, msg) => redis.publish(ch, msg) : undefined,
+      onInbound: (event) => {
+        void recordOutreachReply(pool, event).catch((err) => logger.warn({ err }, 'Outreach reply hook failed'));
+      },
     });
     const totals = results.reduce(
       (acc, r) => ({ newConversations: acc.newConversations + r.newConversations, newMessages: acc.newMessages + r.newMessages }),

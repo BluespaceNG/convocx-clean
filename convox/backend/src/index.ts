@@ -40,6 +40,7 @@ import { widgetRouter } from './routes/widget';
 import { errorsRouter } from './routes/errors';
 import { adminRouter } from './routes/admin';
 import { templatesRouter, campaignsRouter, aiRouter } from './routes/campaigns';
+import { outreachRouter } from './routes/outreach';
 import { deployRouter } from './routes/deploy';
 import { internalRouter } from './routes/internal';
 import { rbacRouter } from './routes/rbac';
@@ -51,6 +52,7 @@ import { reportsRouter } from './routes/reports';
 import { createPostgresPool } from './db/postgres';
 import { createRedisClient } from './db/redis';
 import { pollAllEmailChannels } from './services/emailIngest';
+import { recordOutreachReply } from './services/outreachReplies';
 import { syncBorrowedInbox } from './services/allpostInbox';
 import { allpostEnabled, createMixpostQueryFn } from './services/allpost';
 import { createWebSocketServer } from './ws/server';
@@ -170,6 +172,7 @@ app.use('/api/internal', internalRouter);
 app.use('/api/admin', adminRouter);
 app.use('/api/templates', templatesRouter);
 app.use('/api/campaigns', campaignsRouter);
+app.use('/api/outreach', outreachRouter);
 app.use('/api/ai/memories', aiMemoriesRouter);
 app.use('/api/ai', aiRouter);
 app.use('/api/deploy', deployRouter);
@@ -217,7 +220,12 @@ async function start(): Promise<void> {
     const pollEmailAndPublish = () => {
       if (emailPollBusy) return;
       emailPollBusy = true;
-      void pollAllEmailChannels(pgPool, { publish: (ch: string, msg: string) => redis.publish(ch, msg) })
+      void pollAllEmailChannels(pgPool, {
+        publish: (ch: string, msg: string) => redis.publish(ch, msg),
+        onInbound: (event) => {
+          void recordOutreachReply(pgPool, event).catch((err) => logger.warn({ err }, 'Outreach reply hook failed'));
+        },
+      })
         .then((results) => {
           const withMail = results.filter((r) => r.newMessages > 0);
           if (withMail.length > 0) {
