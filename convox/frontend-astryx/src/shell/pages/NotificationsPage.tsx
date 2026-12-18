@@ -192,6 +192,7 @@ export function NotificationsPage(_props: NotificationsPageProps) {
         </div>
       </div>
     <div className="ccx-notifications">
+      <div className="ccx-notifications__col">
       <section className="ccx-notifications__feed" data-testid="notifications-mentions">
         <h2 className="ccx-templates__wa-title">Mentions ({mentions.length})</h2>
         <p className="ccx-channels__cred-desc">Private notes where you or your team were @mentioned.</p>
@@ -250,6 +251,8 @@ export function NotificationsPage(_props: NotificationsPageProps) {
         )}
       </section>
 
+      </div>
+      <div className="ccx-notifications__col">
       <section className="ccx-notifications__prefs">
         <h2 className="ccx-templates__wa-title">Notification preferences</h2>
         <p className="ccx-channels__cred-desc">Saved to your account.</p>
@@ -324,7 +327,9 @@ export function NotificationsPage(_props: NotificationsPageProps) {
           )}
         </div>
       </section>
-    </div>
+      </div>
+  </div>
   </div>
   );
 }
+

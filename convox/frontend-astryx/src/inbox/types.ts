@@ -800,7 +800,7 @@ export interface PhoneCall {
   contact_email?: string | null;
   contact_phone?: string | null;
   agent_name?: string | null;
-  qa_review?: { id: string; total_score: number | null; status?: string; notes?: string | null; created_at?: string } | null;
+  qa_review?: { id: string; total_score: number | null; status?: string; notes?: string | null; created_at?: string; review_source?: string; requires_human_review?: boolean } | null;
   has_transcript?: boolean;
   has_summary?: boolean;
   recording_count?: number;
@@ -934,6 +934,11 @@ export interface QaReview {
   scorecard_name?: string | null;
   reviewer_id?: string | null;
   reviewer_name?: string | null;
+  review_source?: 'human' | 'ai' | string;
+  ai_confidence?: number | null;
+  requires_human_review?: boolean;
+  review_reason?: string | null;
+  criteria_reasons?: Array<{ key: string; label: string; score: number; max: number; reason: string }>;
   scores: Array<{ key?: string; label?: string; score: number; max: number }>;
   total_score: number | null;
   status: string;

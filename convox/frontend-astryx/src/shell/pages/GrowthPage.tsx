@@ -1550,6 +1550,7 @@ export function GrowthPage(_props: GrowthPageProps) {
                 </div>
               </div>
 
+              <div className={`ccx-growth__leads-grid${inboxContacts.length > 0 ? ' has-inbox' : ''}`} data-testid="growth-leads-grid">
               {inboxContacts.length > 0 && (
                 <section className="ccx-growth__card ccx-growth__inbox-contacts" data-testid="growth-inbox-contacts">
                   <div className="ccx-growth__card-head">
@@ -1596,7 +1597,7 @@ export function GrowthPage(_props: GrowthPageProps) {
                   )}
                 </section>
               )}
-
+              <div className="ccx-growth__leads-main">
               {leadsLoading ? (
                 <div className="ccx-growth__state" data-testid="growth-leads-loading">Loading leads…</div>
               ) : leads.length === 0 ? (
@@ -1650,6 +1651,8 @@ export function GrowthPage(_props: GrowthPageProps) {
                   ))}
                 </div>
               )}
+              </div>
+              </div>
             </div>
           )}
 

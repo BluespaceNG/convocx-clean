@@ -768,7 +768,7 @@ function WorkspaceDrilldown({ id, onBack }: { id: string; onBack: () => void }) 
   };
 
   if (!data) return <div className="ccx-channels__state">Loading workspace…</div>;
-  const planNames: Record<string, string> = { starter: 'Starter', growth: 'Growth', business: 'Business', unlimited: 'Unlimited (no subscription)' };
+  const planNames: Record<string, string> = { starter: 'Starter', growth: 'Growth', business: 'Business', unlimited: 'Enterprise Unlimited' };
 
   const savePlan = async () => {
     setSavingPlan(true);
@@ -840,21 +840,31 @@ function WorkspaceDrilldown({ id, onBack }: { id: string; onBack: () => void }) 
         <div className="ccx-adminconsole__row" data-testid="enterprise-ws-trial">
           <span className="ccx-adminconsole__row-label">Trial</span>
           <span className="ccx-adminconsole__row-value">
-            <span className="ccx-channels__cred-desc">
-              {data.workspace.trialEndsAt ? `Ends ${new Date(data.workspace.trialEndsAt).toLocaleString()}` : 'No explicit trial end (account created + 14 days default for starter).'}
-            </span>
-            <Button label="End trial now" variant="ghost" size="sm" isDisabled={busyAction !== null} onClick={() => void act('end-trial', async () => { await api.enterpriseEndTrial(id); }, 'Trial ended')} data-testid="enterprise-ws-end-trial" />
-            <Button label="Extend 14 days" variant="ghost" size="sm" isDisabled={busyAction !== null} onClick={() => void act('extend-trial', async () => { await api.enterpriseSetTrialEnd(id, new Date(Date.now() + 14 * 86400000).toISOString()); }, 'Trial extended 14 days')} data-testid="enterprise-ws-extend-trial" />
+            {data.workspace.plan === 'starter' ? (
+              <>
+                <span className="ccx-channels__cred-desc">
+                  {data.workspace.trialEndsAt ? `Ends ${new Date(data.workspace.trialEndsAt).toLocaleString()}` : 'No explicit trial end (account created + 14 days default for starter).'}
+                </span>
+                <Button label="End trial now" variant="ghost" size="sm" isDisabled={busyAction !== null} onClick={() => void act('end-trial', async () => { await api.enterpriseEndTrial(id); }, 'Trial ended')} data-testid="enterprise-ws-end-trial" />
+                <Button label="Extend 14 days" variant="ghost" size="sm" isDisabled={busyAction !== null} onClick={() => void act('extend-trial', async () => { await api.enterpriseSetTrialEnd(id, new Date(Date.now() + 14 * 86400000).toISOString()); }, 'Trial extended 14 days')} data-testid="enterprise-ws-extend-trial" />
+              </>
+            ) : (
+              <span className="ccx-channels__cred-desc" data-testid="enterprise-ws-no-trial">
+                No trial. This workspace is on the {planNames[data.workspace.plan] ?? data.workspace.plan} plan{data.workspace.plan === 'unlimited' ? ' with no subscription billing' : ''}.
+              </span>
+            )}
           </span>
         </div>
         <div className="ccx-adminconsole__row" data-testid="enterprise-ws-subscription-actions">
           <span className="ccx-adminconsole__row-label">Subscription</span>
           <span className="ccx-adminconsole__row-value">
             <span className="ccx-channels__cred-desc">Status: {data.workspace.planStatus ?? 'active'}</span>
-            {data.workspace.planStatus === 'canceled' ? (
-              <Button label="Reactivate subscription" variant="primary" size="sm" isDisabled={busyAction !== null} onClick={() => void act('reactivate', async () => { await api.enterpriseSetWorkspacePlan(id, data.workspace.plan as 'starter' | 'growth' | 'business' | 'unlimited', 'active'); }, 'Subscription reactivated')} data-testid="enterprise-ws-reactivate" />
-            ) : (
-              <Button label="Cancel subscription" variant="ghost" size="sm" isDisabled={busyAction !== null} onClick={() => void act('cancel', async () => { await api.enterpriseSetWorkspacePlan(id, data.workspace.plan as 'starter' | 'growth' | 'business' | 'unlimited', 'canceled'); }, 'Subscription cancelled')} data-testid="enterprise-ws-cancel-sub" />
+            {data.workspace.plan !== 'unlimited' && data.workspace.plan !== 'starter' && (
+              data.workspace.planStatus === 'canceled' ? (
+                <Button label="Reactivate subscription" variant="primary" size="sm" isDisabled={busyAction !== null} onClick={() => void act('reactivate', async () => { await api.enterpriseSetWorkspacePlan(id, data.workspace.plan as 'starter' | 'growth' | 'business' | 'unlimited', 'active'); }, 'Subscription reactivated')} data-testid="enterprise-ws-reactivate" />
+              ) : (
+                <Button label="Cancel subscription" variant="ghost" size="sm" isDisabled={busyAction !== null} onClick={() => void act('cancel', async () => { await api.enterpriseSetWorkspacePlan(id, data.workspace.plan as 'starter' | 'growth' | 'business' | 'unlimited', 'canceled'); }, 'Subscription cancelled')} data-testid="enterprise-ws-cancel-sub" />
+              )
             )}
           </span>
         </div>

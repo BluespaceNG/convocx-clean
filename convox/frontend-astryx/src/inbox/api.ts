@@ -935,7 +935,7 @@ export const api = {
   },
   createMeeting(payload: {
     title?: string; scheduledAt: string; durationMinutes?: number; timezone?: string;
-    location?: string; notes?: string; assignedTo?: string; leadId?: string; contactId?: string;
+    location?: string; notes?: string; assignedTo?: string; leadId?: string; contactId?: string; conversationId?: string;
   }): Promise<{ meeting: import('./types').OutreachMeeting }> {
     return request('/api/outreach/meetings', { method: 'POST', body: JSON.stringify(payload) });
   },
@@ -1948,6 +1948,14 @@ export const api = {
     notes?: string | null; status?: 'completed' | 'draft';
   }): Promise<{ review: import('./types').QaReview }> {
     return request('/api/phone/qa/reviews', { method: 'POST', body: JSON.stringify(payload) });
+  },
+
+  aiReviewPhoneCall(id: string, payload?: { scorecardId?: string | null }): Promise<{ review: import('./types').QaReview; mode: string; flagged: boolean }> {
+    return request(`/api/phone/calls/${encodeURIComponent(id)}/ai-review`, { method: 'POST', body: JSON.stringify(payload ?? {}) });
+  },
+
+  aiReviewPendingQa(payload?: { scorecardId?: string | null; limit?: number }): Promise<{ reviewed: number; flagged: number; remaining: number; results: Array<Record<string, unknown>> }> {
+    return request('/api/phone/qa/ai-review', { method: 'POST', body: JSON.stringify(payload ?? {}) });
   },
 
   // ── AI memories ───────────────────────────────────────────────────────

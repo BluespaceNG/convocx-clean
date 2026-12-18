@@ -128,6 +128,17 @@ working.
   call from the Call Log. Only admins (or `phone.manage` custom roles) can
   mutate business numbers.
 
+
+## 4d. AI QA review, playback speed & role visibility
+
+- **AI QA reviewer** — `POST /api/phone/calls/:id/ai-review` scores a call against the active scorecard and returns a reason for every criterion plus an overall reason. `POST /api/phone/qa/ai-review` reviews up to 5 recent calls with transcripts in one batch. It uses OpenAI when configured and the workspace has AI credits; otherwise it falls back to transparent transcript rules. Recent human reviews on the same scorecard are passed as calibration examples (few-shot), so the review follows the team's standards without a separate training job.
+- **Human re-review** — routine calls are scored automatically; calls are flagged for human re-review when confidence is low, the transcript is very short, the score is low, or sensitive topics appear (refund, legal, complaint, cancellation, escalation and similar). Flagged AI reviews stay in the QA queue until a human scores the call. The detail and queue show AI confidence, the overall reason and an expandable reason per criterion.
+- **Playback speed** — recording players in Call Log and QA Reviews have 1x, 1.25x, 1.5x and 2x speed buttons.
+- **QA Reviewer focus** — QA Reviewers no longer see the Dialpad or Add number controls. They can open Notifications and Reports & CSAT; CSAT is hidden from agents, and QA Reviewers see only the CSAT snapshot (no conversation analytics and no survey settings). Admins keep CSAT settings and full Reports.
+- **Book a meeting while chatting or on a call** — conversations have a **Book meeting** action, and each live call has **Book follow-up**. Both create a Growth calendar meeting linked to the conversation/contact. The backend accepts `conversationId` on `POST /api/outreach/meetings` and resolves the contact/lead when available.
+- **Email replies** — custom IMAP polling now fetches messages with the correct UID option and re-scans a small window behind the cursor, so replies are not skipped after a parse failure or cursor advance. Message bubbles preserve line breaks with `white-space: pre-wrap`, matching the email's paragraphs.
+- **Plans** — Enterprise Unlimited workspaces no longer show trial countdowns or subscription cancel/downgrade controls. Trial counts and warnings apply only to Starter workspaces.
+
 ## 4c. Softphone launch, QA performance & listen-and-grade
 
 - **In-app softphone launch** — phone numbers on the Contact preview and
