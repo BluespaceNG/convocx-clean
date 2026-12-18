@@ -10,6 +10,7 @@ import { Router, Response } from 'express';
 import type { Pool } from 'pg';
 import { z } from 'zod';
 import { authMiddleware } from '../middleware/auth';
+import { moduleGate } from '../services/workspaceModules';
 import type { AuthenticatedRequest } from '../middleware/types';
 import type { Db } from '../services/conversations';
 import { validate } from '../validation';
@@ -67,11 +68,13 @@ import {
   sendOutreachDraft,
   websiteUrlFromInput,
 } from '../services/outreachAgent';
+import { isActiveWorkspaceUser } from '../services/workspaceUsers';
 
 export const outreachRouter: Router = Router();
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 outreachRouter.use(authMiddleware(true));
+outreachRouter.use(moduleGate('growth'));
 
 /** Growth belongs to paid plans that include campaign/outreach automation. */
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
@@ -520,6 +523,199 @@ outreachRouter.post('/import', growthManagerOnly, validate(importSchema), async 
   } catch (err) {
     logger.error({ err }, 'Failed to import outreach leads');
     res.status(500).json({ error: 'Failed to import leads' });
+  }
+});
+
+interface InboxContactRow {
+  id: string;
+  contact_name: string | null;
+  contact_email: string;
+  phone: string | null;
+  lifecycle_stage: string | null;
+  company_name: string | null;
+  owner_id: string | null;
+  conversation_id: string | null;
+  conversation_subject: string | null;
+  conversation_count: number;
+  last_message_at: string | null;
+  created_at: string;
+}
+
+const INBOX_CONTACTS_SQL = `
+  SELECT ct.id, ct.name AS contact_name, lower(btrim(ct.email)) AS contact_email,
+         ct.phone, ct.lifecycle_stage, COALESCE(NULLIF(btrim(co.name), ''), NULL) AS company_name,
+         ct.owner_id,
+         cv.id AS conversation_id, cv.subject AS conversation_subject,
+         COALESCE(cvc.count, 0)::int AS conversation_count,
+         cv.last_message_at, ct.created_at
+  FROM contacts ct
+  LEFT JOIN companies co ON co.id = ct.company_id
+  LEFT JOIN LATERAL (
+    SELECT c.id, c.subject, c.last_message_at
+    FROM conversations c
+    WHERE c.account_id = ct.account_id
+      AND c.workspace_id IS NOT DISTINCT FROM ct.workspace_id
+      AND lower(COALESCE(c.participant_data->>'email', '')) = lower(ct.email)
+    ORDER BY c.last_message_at DESC NULLS LAST, c.created_at DESC
+    LIMIT 1
+  ) cv ON TRUE
+  LEFT JOIN LATERAL (
+    SELECT COUNT(*)::int AS count
+    FROM conversations c
+    WHERE c.account_id = ct.account_id
+      AND c.workspace_id IS NOT DISTINCT FROM ct.workspace_id
+      AND lower(COALESCE(c.participant_data->>'email', '')) = lower(ct.email)
+  ) cvc ON TRUE
+  WHERE ct.account_id = $1 AND ct.workspace_id IS NOT DISTINCT FROM $2::uuid
+    AND ct.email IS NOT NULL AND btrim(ct.email) <> ''
+    AND NOT EXISTS (
+      SELECT 1 FROM outreach_leads ol
+      WHERE ol.account_id = ct.account_id
+        AND ol.workspace_id IS NOT DISTINCT FROM ct.workspace_id
+        AND (ol.contact_id = ct.id OR lower(ol.contact_email) = lower(ct.email))
+    )
+    AND ($3::uuid[] IS NULL OR ct.id = ANY($3::uuid[]))
+  ORDER BY COALESCE(cv.last_message_at, ct.created_at) DESC
+  LIMIT 100`;
+
+// GET /api/outreach/inbox-contacts — existing Contacts/Inbox people with an
+// email who are not in Growth yet, so prior interactions are never invisible.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+outreachRouter.get('/inbox-contacts', async (req: AuthenticatedRequest, res: Response) => {
+  const pg = pgOf(req);
+  const [accountId, workspaceId] = scopeParams(req);
+  try {
+    const { rows } = await pg.query<InboxContactRow>(INBOX_CONTACTS_SQL, [accountId, workspaceId, null]);
+    res.json({ contacts: rows, total: rows.length });
+  } catch (err) {
+    logger.error({ err }, 'Failed to load inbox contacts for Growth');
+    res.status(500).json({ error: 'Failed to load Inbox contacts' });
+  }
+});
+
+// POST /api/outreach/inbox-contacts/import — add selected (or all) existing
+// Contacts/Inbox people to Growth under a campaign, linking their contact and
+// latest conversation so replies stay in the same Inbox thread.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+outreachRouter.post('/inbox-contacts/import', growthManagerOnly, validate(z.object({
+  contactIds: z.array(z.string().uuid()).max(100).optional(),
+  campaignId: z.string().uuid().optional(),
+})), async (req: AuthenticatedRequest, res: Response) => {
+  const pg = pgOf(req);
+  const [accountId, workspaceId] = scopeParams(req);
+  const body = req.body as { contactIds?: string[]; campaignId?: string };
+  try {
+    const contactsRes = await pg.query<InboxContactRow>(INBOX_CONTACTS_SQL, [accountId, workspaceId, body.contactIds?.length ? body.contactIds : null]);
+    const contacts = contactsRes.rows;
+    if (contacts.length === 0) {
+      res.status(409).json({ error: 'Every Inbox contact with an email is already in Growth.', code: 'OUTREACH_DUPLICATES' });
+      return;
+    }
+    // Check the do-not-contact list before importing (send-time check remains authoritative).
+    const emails = contacts.map((c) => c.contact_email).filter(Boolean);
+    const domains = emails.map((e) => normalizeDomainValue(e.split('@')[1] ?? '')).filter((d): d is string => Boolean(d));
+    let blockedEmails = new Set<string>();
+    let blockedDomains = new Set<string>();
+    try {
+      const sup = await pg.query<{ email: string | null; domain: string | null }>(
+        `SELECT lower(email) AS email, lower(domain) AS domain FROM outreach_suppressions
+         WHERE account_id = $1 AND workspace_id IS NOT DISTINCT FROM $2::uuid
+           AND ((email IS NOT NULL AND lower(email) = ANY($3::text[]))
+             OR (domain IS NOT NULL AND lower(domain) = ANY($4::text[])))`,
+        [accountId, workspaceId, emails, domains],
+      );
+      blockedEmails = new Set(sup.rows.map((r) => r.email).filter((v): v is string => Boolean(v)));
+      blockedDomains = new Set(sup.rows.map((r) => r.domain).filter((v): v is string => Boolean(v)));
+    } catch { /* deploy lag */ }
+    let suppressed = 0;
+    const eligible = contacts.filter((c) => {
+      const domain = normalizeDomainValue(c.contact_email.split('@')[1] ?? '');
+      if (blockedEmails.has(c.contact_email) || (domain && blockedDomains.has(domain))) {
+        suppressed += 1;
+        return false;
+      }
+      return true;
+    });
+    if (eligible.length === 0) {
+      res.status(422).json({ error: `All of these contacts are on the do-not-contact list (${suppressed} skipped).`, code: 'OUTREACH_SUPPRESSED', skipped: suppressed });
+      return;
+    }
+    let campaign: { id: string; name: string } | null = null;
+    if (body.campaignId) {
+      const camp = await pg.query<{ id: string; name: string }>(
+        'SELECT id, name FROM outreach_campaigns WHERE id = $1::uuid AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $3::uuid LIMIT 1',
+        [body.campaignId, accountId, workspaceId],
+      );
+      campaign = camp.rows[0] ?? null;
+      if (!campaign) {
+        res.status(404).json({ error: 'Campaign not found' });
+        return;
+      }
+    } else {
+      const existingCamp = await pg.query<{ id: string; name: string }>(
+        `SELECT id, name FROM outreach_campaigns
+         WHERE account_id = $1 AND workspace_id IS NOT DISTINCT FROM $2::uuid AND name = 'Inbox contacts'
+         ORDER BY created_at DESC LIMIT 1`,
+        [accountId, workspaceId],
+      );
+      campaign = existingCamp.rows[0] ?? null;
+      if (!campaign) {
+        const created = await pg.query<{ id: string; name: string }>(
+          `INSERT INTO outreach_campaigns (account_id, workspace_id, name, status, created_by)
+           VALUES ($1, $2, 'Inbox contacts', 'active', $3::uuid) RETURNING id, name`,
+          [accountId, workspaceId, req.auth!.userId],
+        );
+        campaign = created.rows[0] ?? null;
+      }
+    }
+    if (!campaign) {
+      res.status(500).json({ error: 'Could not create a campaign for Inbox contacts' });
+      return;
+    }
+    const leads: Array<Record<string, unknown>> = [];
+    for (const c of eligible) {
+      const email = c.contact_email.trim().toLowerCase();
+      const domain = normalizeDomainValue(email.split('@')[1] ?? '') || null;
+      const company = (c.company_name || (domain ? titleCaseDomain(domain) : '') || c.contact_name || email).slice(0, 255);
+      const reasons: string[] = ['Existing Inbox contact'];
+      if (c.conversation_id) {
+        reasons.push(c.conversation_subject ? `Conversation: ${String(c.conversation_subject).slice(0, 120)}` : 'Has an existing conversation thread');
+      }
+      const status = c.conversation_id ? 'qualified' : 'new';
+      const score = c.conversation_id ? 70 : null;
+      const ins = await pg.query<Record<string, unknown>>(
+        `INSERT INTO outreach_leads (
+           campaign_id, account_id, workspace_id, contact_id, conversation_id,
+           company_name, domain, contact_name, contact_email, source, source_ref,
+           status, score, fit_reasons, owner_id, created_by, last_activity_at
+         ) VALUES ($1::uuid, $2, $3, $4::uuid, $5::uuid,
+                   $6, $7, $8, $9, 'inbox', $10,
+                   $11, $12, $13::jsonb, COALESCE($14::uuid, $15::uuid), $15::uuid, NOW())
+         RETURNING *`,
+        [
+          campaign.id, accountId, workspaceId, c.id, c.conversation_id,
+          company, domain, c.contact_name, email, `inbox-contact:${c.id}`,
+          status, score, JSON.stringify(reasons), c.owner_id, req.auth!.userId,
+        ],
+      );
+      if (ins.rows[0]) leads.push(ins.rows[0]);
+    }
+    await pg.query(
+      `INSERT INTO outreach_activities (account_id, workspace_id, campaign_id, actor_user_id, type, detail, metadata)
+       VALUES ($1, $2, $3::uuid, $4::uuid, 'contacts.imported', $5, $6::jsonb)`,
+      [
+        accountId, workspaceId, campaign.id, req.auth!.userId,
+        `Imported ${leads.length} existing Inbox contact${leads.length === 1 ? '' : 's'} into ${campaign.name}${suppressed ? ` (${suppressed} suppressed skipped)` : ''}`,
+        JSON.stringify({ imported: leads.length, suppressed }),
+      ],
+    ).catch(() => undefined);
+    res.status(201).json({
+      campaign: { ...campaign, lead_count: leads.length, pending_count: leads.filter((l) => l.status === 'new').length },
+      imported: leads.length, skipped: suppressed, suppressed, leads,
+    });
+  } catch (err) {
+    logger.error({ err }, 'Failed to import Inbox contacts into Growth');
+    res.status(500).json({ error: 'Failed to import Inbox contacts' });
   }
 });
 
@@ -1285,8 +1481,25 @@ const bookingLinkSchema = z.object({
 outreachRouter.get('/booking-link', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const workspaceId = req.auth!.workspaceId ?? null;
+    const requested = typeof req.query.userId === 'string' ? req.query.userId.trim() : '';
+    let targetUserId = req.auth!.userId;
+    if (requested && requested !== req.auth!.userId) {
+      if (!/^[0-9a-f-]{36}$/i.test(requested)) {
+        res.status(422).json({ error: 'Invalid team member id.' });
+        return;
+      }
+      if (!canManageOtherCalendars(req)) {
+        res.status(403).json({ error: 'Supervisor access required to view another agent’s booking link.', code: 'CALENDAR_BLOCK_FORBIDDEN' });
+        return;
+      }
+      if (!(await isActiveWorkspaceUser(pgOf(req), req.auth!.accountId, workspaceId, requested))) {
+        res.status(422).json({ error: 'Choose an active team member.' });
+        return;
+      }
+      targetUserId = requested;
+    }
     const link = await ensureBookingLink(pgOf(req), {
-      accountId: req.auth!.accountId, workspaceId, userId: req.auth!.userId,
+      accountId: req.auth!.accountId, workspaceId, userId: targetUserId,
     });
     res.json({ bookingLink: link, urlPath: `/book/${link.token}` });
   } catch (err) {
@@ -1296,8 +1509,8 @@ outreachRouter.get('/booking-link', async (req: AuthenticatedRequest, res: Respo
 });
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
-outreachRouter.put('/booking-link', validate(bookingLinkSchema), async (req: AuthenticatedRequest, res: Response) => {
-  const body = req.body as z.infer<typeof bookingLinkSchema>;
+outreachRouter.put('/booking-link', validate(bookingLinkSchema.extend({ userId: z.string().uuid().optional() })), async (req: AuthenticatedRequest, res: Response) => {
+  const body = req.body as z.infer<typeof bookingLinkSchema> & { userId?: string };
   if (body.timezone !== undefined && !isValidTimezone(body.timezone)) {
     res.status(422).json({ error: 'Choose a valid IANA timezone (e.g. Africa/Lagos, Europe/London, UTC).', code: 'BOOKING_INVALID_TIMEZONE' });
     return;
@@ -1312,8 +1525,20 @@ outreachRouter.put('/booking-link', validate(bookingLinkSchema), async (req: Aut
   }
   try {
     const workspaceId = req.auth!.workspaceId ?? null;
+    let targetUserId = req.auth!.userId;
+    if (body.userId && body.userId !== req.auth!.userId) {
+      if (!canManageOtherCalendars(req)) {
+        res.status(403).json({ error: 'Supervisor access required to edit another agent’s availability.', code: 'CALENDAR_BLOCK_FORBIDDEN' });
+        return;
+      }
+      if (!(await isActiveWorkspaceUser(pgOf(req), req.auth!.accountId, workspaceId, body.userId))) {
+        res.status(422).json({ error: 'Choose an active team member.' });
+        return;
+      }
+      targetUserId = body.userId;
+    }
     const current = await ensureBookingLink(pgOf(req), {
-      accountId: req.auth!.accountId, workspaceId, userId: req.auth!.userId,
+      accountId: req.auth!.accountId, workspaceId, userId: targetUserId,
     });
     const next = normalizeBookingAvailability({
       ...current,
@@ -1325,7 +1550,7 @@ outreachRouter.put('/booking-link', validate(bookingLinkSchema), async (req: Aut
       ...(body.active !== undefined ? { active: body.active } : {}),
     });
     const link = await updateBookingLink(pgOf(req), {
-      accountId: req.auth!.accountId, workspaceId, userId: req.auth!.userId,
+      accountId: req.auth!.accountId, workspaceId, userId: targetUserId,
       input: {
         timezone: next.timezone, avail_days: next.availDays,
         window_start: next.windowStart, window_end: next.windowEnd,

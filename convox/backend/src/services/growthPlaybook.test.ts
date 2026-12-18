@@ -4,6 +4,7 @@ import {
   normalizeGrowthPlaybook,
   splitPlaybookList,
   buildGrowthPlaybookPrompt,
+  humanizeAiCopy,
   loadGrowthPlaybook,
 } from './growthPlaybook';
 
@@ -34,6 +35,10 @@ describe('growth playbook', () => {
     expect(prompt).toContain('Reply in seconds');
     expect(prompt).toContain('never use');
     expect(prompt).toContain('English');
+    expect(prompt).toContain('Never use em dashes');
+    expect(prompt).toContain('AI clichés');
+    expect(humanizeAiCopy('Short note — clear next step.')).toBe('Short note, clear next step.');
+    expect(humanizeAiCopy('Here is the idea — It saves time.')).toBe('Here is the idea. It saves time.');
   });
 
   it('loads workspace settings safely with fallbacks', async () => {

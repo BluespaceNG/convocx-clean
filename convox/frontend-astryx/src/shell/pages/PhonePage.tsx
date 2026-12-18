@@ -5,10 +5,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, TextArea, TextInput, useToast } from '@astryxdesign/core';
 import { api } from '../../inbox/api';
-import type { CallBusinessContext, CallRecording, CallSummary, CallTranscript, PhoneActiveCall, PhoneCall, PhoneNumber, QaReview, QaScorecard } from '../../inbox/types';
+import type { CallBusinessContext, CallRecording, CallSummary, CallTranscript, PhoneActiveCall, PhoneCall, PhoneNumber, QaAggregate, QaReview, QaScorecard } from '../../inbox/types';
 import { useAuth } from '../../inbox/auth';
 import { canReviewQa } from '../navigation';
 import { BusinessContextSummary } from '../../inbox/BusinessContextSummary';
+import { consumePendingSoftphoneDial, SOFTPHONE_DIAL_EVENT } from '../../inbox/softphone';
 import { buildRealtimeKitJoinHtml } from '../../widget/joinHtml';
 import { PageHeader, EmptyBlock } from '../ui';
 import './pages.css';
@@ -271,6 +272,9 @@ export function PhonePage(_props: PhonePageProps) {
   const [filters, setFilters] = useState({ search: '', direction: '', status: '', qa: '' });
   const [qaQueue, setQaQueue] = useState<PhoneCall[]>([]);
   const [qaLoading, setQaLoading] = useState(false);
+  const [qaDays, setQaDays] = useState(30);
+  const [qaAggregate, setQaAggregate] = useState<QaAggregate | null>(null);
+  const [qaAggregateLoading, setQaAggregateLoading] = useState(false);
   const [selectedCallId, setSelectedCallId] = useState<string | null>(null);
   const [detail, setDetail] = useState<CallDetailData | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -289,9 +293,11 @@ export function PhonePage(_props: PhonePageProps) {
   const [reviewScores, setReviewScores] = useState<Record<string, number>>({});
   const [reviewNotes, setReviewNotes] = useState('');
   const [reviewSaving, setReviewSaving] = useState(false);
-  const [dialpadOpen, setDialpadOpen] = useState(false);
+  const initialDialRef = useRef<string | null | undefined>(undefined);
+  if (initialDialRef.current === undefined) initialDialRef.current = consumePendingSoftphoneDial();
+  const [dialpadOpen, setDialpadOpen] = useState(() => Boolean(initialDialRef.current));
   const [dialMode, setDialMode] = useState<'phone' | 'realtimekit'>('phone');
-  const [dialNumber, setDialNumber] = useState('');
+  const [dialNumber, setDialNumber] = useState(() => initialDialRef.current ?? '');
   const [dialLabel, setDialLabel] = useState('');
   const [dialBusy, setDialBusy] = useState(false);
   const [dialError, setDialError] = useState<string | null>(null);
@@ -388,10 +394,40 @@ export function PhonePage(_props: PhonePageProps) {
     return () => window.clearInterval(id);
   }, [loadActiveCalls]);
 
+  const loadQaAggregate = useCallback(async (days: number) => {
+    if (!canReview) return;
+    setQaAggregateLoading(true);
+    try {
+      setQaAggregate(await api.qaAggregate(days));
+    } catch {
+      /* aggregate is best-effort; queue and reviews stay usable */
+    } finally {
+      setQaAggregateLoading(false);
+    }
+  }, [canReview]);
+
+  useEffect(() => {
+    const onDial = (event: Event) => {
+      const detail = (event as CustomEvent<{ number?: string }>).detail;
+      const number = String(detail?.number ?? '').trim();
+      if (!number) return;
+      setDialNumber(number);
+      setDialMode('phone');
+      setDialpadOpen(true);
+      setDialError(null);
+    };
+    window.addEventListener(SOFTPHONE_DIAL_EVENT, onDial);
+    return () => window.removeEventListener(SOFTPHONE_DIAL_EVENT, onDial);
+  }, []);
+
   useEffect(() => {
     if (tab === 'qa') void loadQaQueue();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab]);
+
+  useEffect(() => {
+    if (tab === 'qa' && canReview) void loadQaAggregate(qaDays);
+  }, [tab, qaDays, canReview, loadQaAggregate]);
 
   useEffect(() => {
     return () => {
@@ -413,6 +449,23 @@ export function PhonePage(_props: PhonePageProps) {
   useEffect(() => {
     if (scorecards.length > 0 && !reviewScorecardId) setReviewScorecardId(scorecards[0].id);
   }, [scorecards, reviewScorecardId]);
+
+  const loadRecording = useCallback(async (callId?: string) => {
+    const id = callId ?? selectedCallId;
+    if (!id) return;
+    setRecordingLoading(true);
+    try {
+      const blob = await api.phoneRecordingBlob(id);
+      if (recordingUrlRef.current) URL.revokeObjectURL(recordingUrlRef.current);
+      const url = URL.createObjectURL(blob);
+      recordingUrlRef.current = url;
+      setRecordingUrl(url);
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Recording unavailable', type: 'error' });
+    } finally {
+      setRecordingLoading(false);
+    }
+  }, [selectedCallId, toast]);
 
   const openCall = useCallback(async (id: string, switchTab = false) => {
     if (switchTab) setTab('calls');
@@ -441,28 +494,15 @@ export function PhonePage(_props: PhonePageProps) {
       }
       setReviewScores(nextScores);
       setReviewNotes(latestReview?.notes ?? '');
+      // Listen-and-grade: reviewers get the recording loaded immediately when
+      // they pick a call from the QA queue (no extra click).
+      if (tab === 'qa' && res.call?.recording_available) void loadRecording(id);
     } catch (err: unknown) {
       toast({ body: err instanceof Error ? err.message : 'Failed to load call', type: 'error' });
     } finally {
       setDetailLoading(false);
     }
-  }, [scorecards, toast]);
-
-  const loadRecording = async () => {
-    if (!selectedCallId) return;
-    setRecordingLoading(true);
-    try {
-      const blob = await api.phoneRecordingBlob(selectedCallId);
-      if (recordingUrlRef.current) URL.revokeObjectURL(recordingUrlRef.current);
-      const url = URL.createObjectURL(blob);
-      recordingUrlRef.current = url;
-      setRecordingUrl(url);
-    } catch (err: unknown) {
-      toast({ body: err instanceof Error ? err.message : 'Recording unavailable', type: 'error' });
-    } finally {
-      setRecordingLoading(false);
-    }
-  };
+  }, [loadRecording, scorecards, tab, toast]);
 
   const saveTranscript = async () => {
     if (!selectedCallId || !transcriptDraft.trim()) return;
@@ -529,6 +569,7 @@ export function PhonePage(_props: PhonePageProps) {
 
   const submitReview = async () => {
     if (!selectedCallId || !selectedScorecard) return;
+    const nextCall = qaQueue.find((c) => c.id !== selectedCallId) ?? null;
     setReviewSaving(true);
     try {
       const scores = selectedScorecard.criteria.map((c) => ({
@@ -538,10 +579,12 @@ export function PhonePage(_props: PhonePageProps) {
         callId: selectedCallId, scorecardId: selectedScorecard.id, scores, notes: reviewNotes.trim() || null,
       });
       setDetail((prev) => prev ? { ...prev, qaReviews: [res.review, ...prev.qaReviews] } : prev);
-      toast({ body: `QA review saved — ${res.review.total_score ?? 0}%` });
+      toast({ body: `QA review saved — ${res.review.total_score ?? 0}%.${nextCall ? ' Next call loaded.' : ''}` });
       void loadCalls();
       void loadOverview();
       void loadQaQueue();
+      void loadQaAggregate(qaDays);
+      if (nextCall) void openCall(nextCall.id, false);
     } catch (err: unknown) {
       toast({ body: err instanceof Error ? err.message : 'Could not save QA review', type: 'error' });
     } finally {
@@ -881,7 +924,7 @@ export function PhonePage(_props: PhonePageProps) {
                     <a className="ccx-tasks-page__link" href={`#/contacts?contact=${encodeURIComponent(detail.call.contact_id)}`}>Open CRM contact →</a>
                   )}
 
-                  {canManage && (
+                  {(canManage || detail.call.agent_id === user?.id) && (
                     <div className="ccx-phone-detail-section" data-testid="phone-transfer-section">
                       <h3>Transfer call</h3>
                       <div className="ccx-phone-inline-form">
@@ -1032,6 +1075,84 @@ export function PhonePage(_props: PhonePageProps) {
             </section>
           ) : (
             <>
+              <section className="ccx-phone-card ccx-phone-qa-aggregate" data-testid="phone-qa-aggregate">
+                <div className="ccx-phone-card__head">
+                  <div>
+                    <h2>QA performance</h2>
+                    <p className="ccx-phone-card__desc">Review volume, average score and coaching focus for the selected period.</p>
+                  </div>
+                  <div className="ccx-phone-qa-period" role="group" aria-label="QA period">
+                    {[7, 30, 90].map((days) => (
+                      <button
+                        key={days}
+                        type="button"
+                        className={`ccx-phone-qa-period__btn${qaDays === days ? ' is-active' : ''}`}
+                        aria-pressed={qaDays === days}
+                        onClick={() => setQaDays(days)}
+                        data-testid={`phone-qa-period-${days}`}
+                      >Last {days} days</button>
+                    ))}
+                  </div>
+                </div>
+                {qaAggregateLoading && !qaAggregate ? (
+                  <div className="ccx-channels__state">Loading QA performance…</div>
+                ) : !qaAggregate ? (
+                  <div className="ccx-phone-empty">No QA performance data for this period yet.</div>
+                ) : (
+                  <>
+                    <div className="ccx-phone-stats" data-testid="phone-qa-aggregate-cards">
+                      <div className="ccx-phone-stat"><span>Reviews</span><strong data-testid="phone-qa-agg-total">{qaAggregate.totalReviews}</strong></div>
+                      <div className="ccx-phone-stat"><span>Avg score</span><strong data-testid="phone-qa-agg-avg">{qaAggregate.avgScore != null ? `${Math.round(Number(qaAggregate.avgScore))}%` : '—'}</strong></div>
+                      <div className="ccx-phone-stat"><span>Awaiting review</span><strong data-testid="phone-qa-agg-pending">{qaAggregate.pendingCalls}</strong></div>
+                      <div className="ccx-phone-stat"><span>Agents reviewed</span><strong>{qaAggregate.agents.length}</strong></div>
+                    </div>
+                    <div className="ccx-phone-qa-aggregate__grid">
+                      <div>
+                        <h3>By agent</h3>
+                        {qaAggregate.agents.length === 0 ? (
+                          <p className="ccx-phone-detail-note">No reviewed calls from agents in this period.</p>
+                        ) : (
+                          <div className="ccx-phone-qa-agg-list" data-testid="phone-qa-agg-agents">
+                            {qaAggregate.agents.map((agent) => (
+                              <div
+                                key={agent.agent_id ?? agent.agent_name}
+                                className="ccx-phone-qa-agg-row"
+                                data-testid={`phone-qa-agg-agent-${agent.agent_id ?? 'unassigned'}`}
+                              >
+                                <span>{agent.agent_name}</span>
+                                <span className="ccx-phone-qa-agg-row__count">{agent.reviews} review{agent.reviews === 1 ? '' : 's'}</span>
+                                <strong>{agent.avg_score != null ? `${Math.round(Number(agent.avg_score))}%` : '—'}</strong>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                      <div>
+                        <h3>By criterion</h3>
+                        {qaAggregate.criteria.length === 0 ? (
+                          <p className="ccx-phone-detail-note">No criterion scores in this period.</p>
+                        ) : (
+                          <div className="ccx-phone-qa-agg-list" data-testid="phone-qa-agg-criteria">
+                            {qaAggregate.criteria.map((c) => {
+                              const pct = c.avg_score != null && c.avg_max ? Math.max(0, Math.min(100, Math.round((Number(c.avg_score) / Number(c.avg_max)) * 100))) : 0;
+                              return (
+                                <div key={c.key} className="ccx-phone-qa-agg-criterion" data-testid={`phone-qa-agg-criterion-${c.key}`}>
+                                  <div className="ccx-phone-qa-agg-row">
+                                    <span>{c.label}</span>
+                                    <strong>{c.avg_score != null ? `${Math.round(Number(c.avg_score))}/${Math.round(Number(c.avg_max ?? 0))}` : '—'}</strong>
+                                  </div>
+                                  <span className="ccx-phone-qa-agg-bar"><span style={{ width: `${pct}%` }} /></span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </>
+                )}
+              </section>
+
               <div className="ccx-phone-qa-layout">
                 <div className="ccx-phone-qa__col">
                   <section className="ccx-phone-card">

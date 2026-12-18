@@ -57,7 +57,7 @@ describe('ContactsPage contact preview layout', () => {
     expect(screen.getByTestId('contact-details-card').textContent).toContain('Email');
     expect(screen.getByTestId('contact-details-card').textContent).toContain('Lagos, Nigeria');
     expect(screen.getByRole('link', { name: 'ada@example.com' }).getAttribute('href')).toBe('mailto:ada@example.com');
-    expect(screen.getByRole('link', { name: '+234 801 234 5678' }).getAttribute('href')).toBe('tel:+234 801 234 5678');
+    expect(screen.getByTestId('contact-phone-call').textContent).toBe('+234 801 234 5678');
     expect(screen.getByTestId('contact-social-website').getAttribute('href')).toBe('https://ada.example.com');
     expect(screen.getByTestId('contact-social-instagram').getAttribute('href')).toBe('https://instagram.com/ada');
 

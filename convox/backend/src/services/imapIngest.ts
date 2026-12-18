@@ -180,7 +180,11 @@ export async function pollImapChannel(
 /** Send an outbound email through the channel's SMTP server. */
 export async function sendImapEmail(
   channel: EmailChannelRow,
-  opts: { to: string; subject: string; body: string; inReplyTo?: string; references?: string; cc?: string[]; bcc?: string[]; listUnsubscribe?: string; fromName?: string },
+  opts: {
+    to: string; subject: string; body: string; inReplyTo?: string; references?: string;
+    cc?: string[]; bcc?: string[]; listUnsubscribe?: string; fromName?: string;
+    attachments?: Array<{ filename: string; contentType: string; content: Buffer }>;
+  },
 ): Promise<{ messageId: string }> {
   const creds = parseImapCredentials(channel);
   const port = Number(creds.smtpPort ?? 587);
@@ -201,6 +205,11 @@ export async function sendImapEmail(
     inReplyTo: opts.inReplyTo,
     references: opts.references,
     headers: opts.listUnsubscribe ? { 'List-Unsubscribe': opts.listUnsubscribe } : undefined,
+    attachments: opts.attachments?.map((a) => ({
+      filename: a.filename,
+      contentType: a.contentType,
+      content: a.content,
+    })),
   });
   return { messageId: info.messageId ?? '' };
 }

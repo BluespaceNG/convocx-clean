@@ -495,11 +495,20 @@ export interface EmailReplyResult {
  * the Gmail-side message + thread ids so the caller can persist the outbound
  * message with the correct external_id.
  */
+export interface EmailAttachment {
+  filename: string;
+  contentType: string;
+  data: Buffer;
+}
+
 export async function sendEmailReply(
   pg: Db,
   channel: EmailChannelRow,
   conversation: { id: string; external_id: string | null; subject: string | null },
-  opts: { to: string; body: string; htmlBody?: string; subject?: string; cc?: string[]; bcc?: string[]; listUnsubscribe?: string; senderName?: string },
+  opts: {
+    to: string; body: string; htmlBody?: string; subject?: string; cc?: string[]; bcc?: string[];
+    listUnsubscribe?: string; senderName?: string; attachments?: EmailAttachment[];
+  },
 ): Promise<EmailReplyResult> {
   // Resolve the thread context (Message-ID / References) from the last inbound
   // message so the reply lands in the same thread on every transport.
@@ -539,6 +548,11 @@ export async function sendEmailReply(
       bcc: opts.bcc,
       listUnsubscribe: opts.listUnsubscribe,
       fromName: senderName || undefined,
+      attachments: opts.attachments?.map((a) => ({
+        filename: a.filename,
+        contentType: a.contentType,
+        content: a.data,
+      })),
     });
     return { gmailMessageId: sent.messageId, gmailThreadId: conversation.external_id ?? sent.messageId };
   }
@@ -556,7 +570,62 @@ export async function sendEmailReply(
     cc: opts.cc,
     bcc: opts.bcc,
     listUnsubscribe: opts.listUnsubscribe,
+    attachments: opts.attachments?.map((a) => ({
+      filename: a.filename,
+      mimeType: a.contentType,
+      data: a.data,
+    })),
   });
 
   return { gmailMessageId: result.id, gmailThreadId: result.threadId };
+}
+
+/**
+ * Send a standalone (new-thread) email from a workspace mailbox, e.g. a
+ * booking confirmation with an .ics invite. Uses the same shared-mailbox
+ * credentials as replies and keeps the agent display name on the From header.
+ */
+export async function sendTransactionalEmail(
+  channel: EmailChannelRow,
+  opts: {
+    to: string; subject: string; body: string; senderName?: string;
+    attachments?: EmailAttachment[]; listUnsubscribe?: string;
+    cc?: string[]; bcc?: string[];
+  },
+): Promise<{ messageId: string }> {
+  const creds = decryptCredentials(channel.credentials) as Record<string, string>;
+  if (!creds.refreshToken) {
+    const { sendImapEmail } = await import('./imapIngest');
+    const sent = await sendImapEmail(channel, {
+      to: opts.to,
+      subject: opts.subject,
+      body: opts.body,
+      cc: opts.cc,
+      bcc: opts.bcc,
+      listUnsubscribe: opts.listUnsubscribe,
+      fromName: opts.senderName?.trim() || undefined,
+      attachments: opts.attachments?.map((a) => ({
+        filename: a.filename,
+        contentType: a.contentType,
+        content: a.data,
+      })),
+    });
+    return { messageId: sent.messageId };
+  }
+  const { accessToken, email } = await getGmailCredentials(channel);
+  const result = await sendGmailMessage(accessToken, {
+    to: opts.to,
+    subject: opts.subject,
+    textBody: opts.body,
+    from: formatSenderAddress(opts.senderName ?? '', email),
+    cc: opts.cc,
+    bcc: opts.bcc,
+    listUnsubscribe: opts.listUnsubscribe,
+    attachments: opts.attachments?.map((a) => ({
+      filename: a.filename,
+      mimeType: a.contentType,
+      data: a.data,
+    })),
+  });
+  return { messageId: result.id };
 }

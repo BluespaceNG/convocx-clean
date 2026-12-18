@@ -2,6 +2,7 @@ import { Router, Response } from 'express';
 import { Pool } from 'pg';
 import { z } from 'zod';
 import { authMiddleware } from '../middleware/auth';
+import { moduleGate } from '../services/workspaceModules';
 import type { AuthenticatedRequest } from '../middleware/types';
 import { validate } from '../validation';
 import type { Db } from '../services/conversations';
@@ -22,8 +23,10 @@ const campaignsRouter = Router();
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 templatesRouter.use(authMiddleware(true));
+templatesRouter.use(moduleGate('templates'));
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 campaignsRouter.use(authMiddleware(true));
+campaignsRouter.use(moduleGate('campaigns'));
 
 const templateSchema = z.object({
   platform: z.enum(['inline', 'email', 'sms', 'whatsapp']).optional(),
@@ -559,6 +562,7 @@ async function aiGate(
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 aiRouter.use(authMiddleware(true));
+aiRouter.use(moduleGate('ai'));
 
 // GET /api/ai/usage — AI token-mode usage ledger + summary for this workspace.
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility

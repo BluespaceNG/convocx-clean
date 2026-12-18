@@ -259,6 +259,12 @@ const INTEGRATIONS: IntegrationDef[] = [
 
 const GROUPS = ['E-commerce', 'Payments', 'Communication', 'AI & Translation', 'CRM', 'Lead Generation', 'Custom'];
 const OAUTH_ONLY = new Set(['slack', 'wordpress', 'zoho-crm', 'shopify']);
+/** Platform services configured once by a super admin in Services. They are
+ *  not workspace apps: Google Translate uses the platform key and RealtimeKit
+ *  is a platform media service, so they never appear in the workspace Apps
+ *  catalogue. */
+const SUPER_ADMIN_ONLY_APPS = new Set(['google-translate', 'realtimekit']);
+const WORKSPACE_APPS = INTEGRATIONS.filter((def) => !SUPER_ADMIN_ONLY_APPS.has(def.id));
 
 interface Connection {
   id: string;
@@ -311,7 +317,7 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
     // One-click callbacks land back here flagged (?provider=connected|error).
     const connected = /([a-z-]+)=connected/.exec(window.location.hash);
     if (connected) {
-      const label = INTEGRATIONS.find((i) => i.id === connected[1])?.name ?? connected[1];
+      const label = WORKSPACE_APPS.find((i) => i.id === connected[1])?.name ?? connected[1];
       toast({ body: `${label} connected to this workspace` });
       window.history.replaceState(null, '', '#/integrations');
     } else if (/([a-z-]+)=error/.test(window.location.hash)) {
@@ -546,7 +552,8 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
       Apps connect this workspace’s own tools — Shopify, Slack, Stripe, Paystack … — so orders, payments and
       conversations stay synced with the same contact records. Where a provider supports OAuth, your admin
       sets the app up once in Services and you only approve access with one click here. No keys or secrets
-      needed unless a provider has no OAuth/delegated connect.
+      needed unless a provider has no OAuth/delegated connect. Platform services such as translation and
+      video calling are configured by your super admin under Services, not here.
     </p>
 
     {!planHas && (
@@ -575,7 +582,7 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
             <span className="ccx-templates__group-name">{group}</span>
           </div>
           <div className="ccx-channels__grid" data-testid="integrations-grid">
-            {INTEGRATIONS.filter((d) => d.group === group).map((def) => {
+            {WORKSPACE_APPS.filter((d) => d.group === group).map((def) => {
               const c = connectionOf(def.id);
               return (
                 <button

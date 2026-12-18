@@ -166,6 +166,8 @@ export interface LoginResponse {
     accountId: string;
     accountName: string;
     plan: string;
+    /** Optional workspace modules disabled by admins or bundle host. */
+    disabledModules?: string[];
   };
 }
 
@@ -183,6 +185,7 @@ export interface MeResponse {
     isSuperAdmin?: boolean;
     superAdminStage?: number | null;
     avatarUrl?: string | null;
+    disabledModules?: string[];
   };
   account: {
     id: string;
@@ -190,6 +193,7 @@ export interface MeResponse {
     plan: string;
     planStatus?: string;
   };
+  disabledModules?: string[];
 }
 /** Workspace message template (email / SMS / canned reply / broadcast body). */
 export interface MessageTemplate {
@@ -318,6 +322,21 @@ export interface OutreachLead {
   sent_count?: number;
   next_send_step?: number | null;
   approved_drafts?: number;
+}
+
+export interface OutreachInboxContact {
+  id: string;
+  contact_name?: string | null;
+  contact_email: string;
+  phone?: string | null;
+  lifecycle_stage?: string | null;
+  company_name?: string | null;
+  owner_id?: string | null;
+  conversation_id?: string | null;
+  conversation_subject?: string | null;
+  conversation_count: number;
+  last_message_at?: string | null;
+  created_at?: string;
 }
 
 export interface OutreachCampaign {
@@ -926,6 +945,16 @@ export interface QaReview {
   started_at?: string | null;
   direction?: string | null;
   contact_name?: string | null;
+}
+
+export interface QaAggregate {
+  days: number;
+  totalReviews: number;
+  avgScore: number | null;
+  pendingCalls: number;
+  agents: Array<{ agent_id: string | null; agent_name: string; reviews: number; avg_score: number | null }>;
+  criteria: Array<{ key: string; label: string; avg_score: number | null; avg_max: number | null; count: number }>;
+  trend: Array<{ day: string; avg_score: number | null; reviews: number }>;
 }
 
 export interface AiMemory {

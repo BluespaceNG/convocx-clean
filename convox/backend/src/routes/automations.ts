@@ -7,6 +7,7 @@ import { Router, Response } from 'express';
 import type { Pool } from 'pg';
 import { z } from 'zod';
 import { authMiddleware } from '../middleware/auth';
+import { moduleGate } from '../services/workspaceModules';
 import { AuthenticatedRequest } from '../middleware/types';
 import { logger } from '../config/logger';
 import { validate } from '../validation';
@@ -39,6 +40,7 @@ const ruleSchema = z.object({
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 automationsRouter.use(authMiddleware(true));
+automationsRouter.use(moduleGate('automations'));
 
 function adminGate(req: AuthenticatedRequest, res: Response): boolean {
   if (hasPermission(req.auth, 'settings.manage')) return true;

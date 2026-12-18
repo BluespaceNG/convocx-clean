@@ -50,7 +50,7 @@ describe('crmTasksRouter', () => {
     expect(res.status).toBe(200);
     expect(res.body.tasks).toHaveLength(1);
     expect(res.body.tasks[0].assigned_to_name).toBe('Ada Agent');
-    const [sql, params] = queryMock.mock.calls[0] as unknown as [string, unknown[]];
+    const [sql, params] = queryMock.mock.calls.find((c) => String(c[0]).includes('FROM crm_tasks t')) as unknown as [string, unknown[]];
     expect(sql).toContain('FROM crm_tasks t');
     expect(sql).toContain('t.contact_id = $3::uuid');
     expect(sql).toContain('t.assigned_to = $5::uuid');
@@ -99,7 +99,7 @@ describe('crmTasksRouter', () => {
     const res = await request(app).patch('/api/crm/tasks/task-1').send({ status: 'done' });
     expect(res.status).toBe(200);
     expect(res.body.task.status).toBe('done');
-    const [sql] = queryMock.mock.calls[0] as unknown as [string, unknown[]];
+    const [sql] = queryMock.mock.calls.find((c) => String(c[0]).includes('status = $4::varchar')) as unknown as [string, unknown[]];
     expect(sql).toContain('status = $4::varchar');
     expect(sql).toContain('completed_at = CASE WHEN $4::varchar = \'done\'');
   });

@@ -54,7 +54,7 @@ describe('aiMemoriesRouter', () => {
     expect(res.status).toBe(200);
     expect(res.body.memories).toHaveLength(1);
     expect(res.body.summary).toEqual({ total: 1, byKind: { preference: 1 }, bySource: { chat: 1 } });
-    const [sql, params] = queryMock.mock.calls[0] as unknown as [string, unknown[]];
+    const [sql, params] = queryMock.mock.calls.find((c) => String(c[0]).includes('FROM ai_memories m')) as unknown as [string, unknown[]];
     expect(sql).toContain('FROM ai_memories m');
     expect(params).toEqual(['acct-1', 'ws-1', 'ct-1', 'preference', 25]);
   });

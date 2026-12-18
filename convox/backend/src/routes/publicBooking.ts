@@ -9,7 +9,13 @@ import type { Pool } from 'pg';
 import { z } from 'zod';
 import { validate } from '../validation';
 import { logger } from '../config/logger';
-import { bookMeetingFromToken, getPublicBookingAvailability } from '../services/meetings';
+import {
+  bookMeetingFromToken,
+  getPublicBookingAvailability,
+  getPublicMeetingForManage,
+  getPublicMeetingIcs,
+  rescheduleMeetingFromToken,
+} from '../services/meetings';
 
 export const publicBookingRouter: Router = Router();
 
@@ -52,5 +58,65 @@ publicBookingRouter.post('/:token', validate(bookSchema), async (req: Request, r
   } catch (err) {
     logger.error({ err }, 'Failed to book public meeting');
     res.status(500).json({ error: 'Could not book this meeting' });
+  }
+});
+
+const rescheduleSchema = z.object({
+  manageToken: z.string().min(10).max(80),
+  scheduledAt: z.string().min(1).max(64),
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+publicBookingRouter.post('/:token/meetings/:meetingId/reschedule', validate(rescheduleSchema), async (req: Request, res: Response) => {
+  try {
+    const pg = req.app.locals.pg as Pool;
+    const body = req.body as z.infer<typeof rescheduleSchema>;
+    const result = await rescheduleMeetingFromToken(
+      pg, String(req.params.token), String(req.params.meetingId), body.manageToken, body.scheduledAt,
+    );
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error, code: result.code });
+      return;
+    }
+    res.json({ meeting: result.meeting });
+  } catch (err) {
+    logger.error({ err }, 'Failed to reschedule public meeting');
+    res.status(500).json({ error: 'Could not change this meeting' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+publicBookingRouter.get('/:token/meetings/:meetingId', async (req: Request, res: Response) => {
+  try {
+    const pg = req.app.locals.pg as Pool;
+    const manageToken = typeof req.query.manage === 'string' ? req.query.manage : '';
+    const info = await getPublicMeetingForManage(pg, String(req.params.token), String(req.params.meetingId), manageToken);
+    if (!info) {
+      res.status(404).json({ error: 'This booking could not be found or the manage link is invalid.' });
+      return;
+    }
+    res.json({ meeting: info });
+  } catch (err) {
+    logger.error({ err }, 'Failed to load public meeting');
+    res.status(500).json({ error: 'Could not load this booking' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+publicBookingRouter.get('/:token/meetings/:meetingId/ics', async (req: Request, res: Response) => {
+  try {
+    const pg = req.app.locals.pg as Pool;
+    const manageToken = typeof req.query.manage === 'string' ? req.query.manage : '';
+    const file = await getPublicMeetingIcs(pg, String(req.params.token), String(req.params.meetingId), manageToken);
+    if (!file) {
+      res.status(404).json({ error: 'Calendar file not available for this booking.' });
+      return;
+    }
+    res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${file.filename}"`);
+    res.send(file.ics);
+  } catch (err) {
+    logger.error({ err }, 'Failed to download public meeting calendar file');
+    res.status(500).json({ error: 'Could not download the calendar file' });
   }
 });

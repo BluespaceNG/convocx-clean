@@ -3,6 +3,8 @@ import {
   MeetingError,
   bookMeetingFromToken,
   getPublicBookingAvailability,
+  getPublicMeetingForManage,
+  rescheduleMeetingFromToken,
   processMeetingReminders,
   updateMeeting,
 } from './meetings';
@@ -138,6 +140,101 @@ describe('bookMeetingFromToken', () => {
     });
     expect(badSlot).toMatchObject({ ok: false, status: 422, code: 'BOOKING_SLOT_TAKEN' });
     expect(client2.query).toHaveBeenCalledWith('ROLLBACK');
+  });
+});
+
+describe('rescheduleMeetingFromToken', () => {
+  function makeReschedulePool() {
+    const calls: Array<{ sql: string; params: unknown[] }> = [];
+    const client = {
+      query: vi.fn(async (sql: string, params: unknown[] = []) => {
+        calls.push({ sql, params });
+        if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [] };
+        if (sql.includes('FROM outreach_booking_links bl') && sql.includes('FOR UPDATE')) {
+          return { rows: [{
+            id: '11111111-1111-4111-8111-111111111111', account_id: 'acct-1', workspace_id: 'ws-1', assigned_to: 'agent-1',
+            title: 'Meeting with Ada Okafor', scheduled_at: '2026-12-21T08:00:00.000Z', duration_minutes: 30,
+            timezone: 'UTC', status: 'scheduled', booked_by_name: 'Ada Okafor', booked_by_email: 'ada@example.com',
+            manage_token: '22222222-2222-4222-8222-222222222222', ics_sequence: 0,
+            link_user_id: 'agent-1', user_name: 'Ada Agent', account_name: 'Acme', workspace_name: 'Support',
+          }] };
+        }
+        if (sql.includes('FROM outreach_meetings') && sql.includes("status = 'scheduled'") && sql.includes('id <>')) return { rows: [] };
+        if (sql.includes('FROM outreach_calendar_blocks')) return { rows: [] };
+        if (sql.includes('FROM outreach_booking_links WHERE token')) {
+          return { rows: [{
+            id: 'bl-1', account_id: 'acct-1', workspace_id: 'ws-1', user_id: 'agent-1', token: 'tok-1234567890',
+            timezone: 'UTC', avail_days: [1, 2, 3, 4, 5], window_start: '00:00', window_end: '23:00', slot_minutes: 30, active: true,
+          }] };
+        }
+        if (sql.includes('UPDATE outreach_meetings')) {
+          return { rows: [{
+            id: '11111111-1111-4111-8111-111111111111', account_id: 'acct-1', workspace_id: 'ws-1', assigned_to: 'agent-1',
+            title: 'Meeting with Ada Okafor', scheduled_at: params[1], duration_minutes: 30, timezone: 'UTC',
+            status: 'scheduled', booked_by_name: 'Ada Okafor', booked_by_email: 'ada@example.com',
+            manage_token: '22222222-2222-4222-8222-222222222222', ics_sequence: 1,
+          }] };
+        }
+        return { rows: [] };
+      }),
+      release: vi.fn(),
+    };
+    const pool = { connect: vi.fn(async () => client), query: vi.fn(async () => ({ rows: [] })) };
+    return { pool, client, calls };
+  }
+
+  it('moves the same meeting, bumps the .ics sequence and logs the reschedule', async () => {
+    const { pool, calls } = makeReschedulePool();
+    const whenDate = new Date(Date.now() + 3 * 86_400_000);
+    whenDate.setUTCHours(10, 0, 0, 0);
+    while (whenDate.getUTCDay() === 0 || whenDate.getUTCDay() === 6) whenDate.setUTCDate(whenDate.getUTCDate() + 1);
+    const res = await rescheduleMeetingFromToken(
+      pool as never, 'tok-1234567890', '11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222', whenDate.toISOString(),
+    );
+    expect(res.ok).toBe(true);
+    expect(res.status).toBe(200);
+    expect(res.meeting).toMatchObject({ id: '11111111-1111-4111-8111-111111111111', agentName: 'Ada Agent', workspaceName: 'Support' });
+    expect(calls.some((c) => c.sql === 'COMMIT')).toBe(true);
+    const update = calls.find((c) => c.sql.includes('UPDATE outreach_meetings'));
+    expect(update?.sql).toContain('ics_sequence = COALESCE(ics_sequence, 0) + 1');
+    const activity = calls.filter((c) => c.sql.includes('INSERT INTO outreach_activities'));
+    expect(String(activity[0]?.params[5])).toBe('meeting.rescheduled');
+  });
+
+  it('returns 404 for a wrong manage token and 422 for a taken slot', async () => {
+    const { pool, client } = makeReschedulePool();
+    client.query = vi.fn(async (sql: string) => {
+      if (sql === 'BEGIN' || sql === 'ROLLBACK') return { rows: [] };
+      if (sql.includes('FOR UPDATE')) return { rows: [] };
+      return { rows: [] };
+    });
+    const missing = await rescheduleMeetingFromToken(
+      pool as never, 'tok-1234567890', '11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222', new Date(Date.now() + 86_400_000).toISOString(),
+    );
+    expect(missing).toMatchObject({ ok: false, status: 404, code: 'BOOKING_NOT_FOUND' });
+
+    const { pool: p2, client: c2 } = makeReschedulePool();
+    const offGrid = new Date(Date.now() + 2 * 86_400_000);
+    offGrid.setUTCSeconds(0, 0);
+    offGrid.setUTCMinutes(17);
+    const taken = await rescheduleMeetingFromToken(
+      p2 as never, 'tok-1234567890', '11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222', offGrid.toISOString(),
+    );
+    expect(taken).toMatchObject({ ok: false, status: 422, code: 'BOOKING_SLOT_TAKEN' });
+    expect(c2.query).toHaveBeenCalledWith('ROLLBACK');
+  });
+
+  it('loads a managed public meeting for the email manage link', async () => {
+    const pg = {
+      query: vi.fn().mockResolvedValueOnce({ rows: [{
+        id: '11111111-1111-4111-8111-111111111111', title: 'Meeting with Ada Okafor', scheduled_at: '2026-12-21T08:00:00.000Z',
+        duration_minutes: 30, timezone: 'Africa/Lagos', status: 'scheduled', location: 'Call',
+        booked_by_name: 'Ada Okafor', user_name: 'Ada Agent', account_name: 'Acme', workspace_name: 'Support',
+      }] }),
+    };
+    const info = await getPublicMeetingForManage(pg as never, 'tok-1234567890', '11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222');
+    expect(info).toMatchObject({ id: '11111111-1111-4111-8111-111111111111', agentName: 'Ada Agent', status: 'scheduled' });
+    expect(await getPublicMeetingForManage(pg as never, 'short', '11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222')).toBeNull();
   });
 });
 

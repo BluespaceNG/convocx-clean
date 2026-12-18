@@ -152,6 +152,12 @@ export const config = {
       .split(',')
       .map((h) => h.trim().toLowerCase())
       .filter(Boolean),
+    // Extra modules disabled on the AllPost bundle host regardless of the
+    // workspace setting (e.g. ALLPOST_DISABLED_MODULES=growth,phone,ai).
+    disabledModules: (process.env.ALLPOST_DISABLED_MODULES || '')
+      .split(',')
+      .map((h) => h.trim().toLowerCase())
+      .filter(Boolean),
     // Host(s) that run the AllPost bundle (shared SSO + billing). All other
     // hosts are standalone ConvoCX with independent login and billing.
     bundleHosts: (process.env.ALLPOST_BUNDLE_HOSTS || 'inbox.allpost.co')

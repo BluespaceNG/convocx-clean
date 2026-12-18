@@ -8,6 +8,8 @@ const mockOverview = vi.fn();
 const mockListLeads = vi.fn();
 const mockGetLead = vi.fn();
 const mockImport = vi.fn();
+const mockListInboxContacts = vi.fn();
+const mockImportInboxContacts = vi.fn();
 const mockRunCampaign = vi.fn();
 const mockApproveLead = vi.fn();
 const mockBulkApprove = vi.fn();
@@ -45,6 +47,8 @@ vi.mock('../../inbox/api', () => ({
     listOutreachLeads: (...a: unknown[]) => mockListLeads(...a),
     getOutreachLead: (...a: unknown[]) => mockGetLead(...a),
     importOutreach: (...a: unknown[]) => mockImport(...a),
+    listInboxContacts: (...a: unknown[]) => mockListInboxContacts(...a),
+    importInboxContacts: (...a: unknown[]) => mockImportInboxContacts(...a),
     runOutreachCampaign: (...a: unknown[]) => mockRunCampaign(...a),
     approveOutreachLead: (...a: unknown[]) => mockApproveLead(...a),
     bulkApproveOutreach: (...a: unknown[]) => mockBulkApprove(...a),
@@ -133,6 +137,8 @@ describe('GrowthPage', () => {
     });
     mockApproveLead.mockResolvedValue({ lead: { ...lead, status: 'approved' }, drafts });
     mockImport.mockResolvedValue({ campaign: { id: 'camp-new', name: 'Dental groups' }, imported: 2, skipped: 0, leads: [] });
+    mockListInboxContacts.mockResolvedValue({ contacts: [], total: 0 });
+    mockImportInboxContacts.mockResolvedValue({ campaign: { id: 'camp-inbox', name: 'Inbox contacts' }, imported: 1, skipped: 0, leads: [] });
     mockRunCampaign.mockResolvedValue({ processed: 2, qualified: 2, rejected: 0, failed: 0, remaining: 0 });
     mockSendLead.mockResolvedValue({ lead: { ...lead, status: 'contacted' }, draft: { ...drafts[0], status: 'sent' }, conversationId: 'conv-1', providerMessageId: 'm1' });
     mockGetPlaybook.mockResolvedValue({
@@ -350,7 +356,7 @@ describe('GrowthPage', () => {
     expect(screen.getByTestId('growth-meeting-customer-record').textContent).toContain('Ada Okafor');
     expect(screen.getByTestId('growth-meeting-customer-record').textContent).toContain('+2348012345678');
     expect(screen.getByTestId('growth-meeting-customer-record').textContent).toContain('Brightsmile Clinic');
-    expect(screen.getByTestId('growth-meeting-prep-call').getAttribute('href')).toBe('tel:+2348012345678');
+    expect(screen.getByTestId('growth-meeting-prep-call').textContent).toBe('Call +2348012345678');
     expect(screen.getByTestId('growth-meeting-prep-inbox')).toBeTruthy();
     fireEvent.change(screen.getByTestId('growth-meeting-reassign-to'), { target: { value: 'user-2' } });
     fireEvent.change(screen.getByTestId('growth-meeting-reassign-reason'), { target: { value: 'Agent on sick leave' } });
@@ -413,6 +419,47 @@ describe('GrowthPage', () => {
     await waitFor(() => expect(screen.getByTestId('growth-lead-dialog')).toBeTruthy());
     expect(screen.getByTestId('growth-lead-reassign-restricted')).toBeTruthy();
     expect(screen.queryByTestId('growth-lead-reassign')).toBeNull();
+  });
+
+  it('surfaces existing Inbox contacts not in Growth and adds them with one click', async () => {
+    mockListInboxContacts.mockResolvedValue({
+      contacts: [{
+        id: 'ct-tobs', contact_name: 'Oluwatobi Owolabi', contact_email: 'tobsowo@gmail.com',
+        company_name: 'Tobs Studio', conversation_id: 'conv-tobs', conversation_subject: 'Testing ConvoCX',
+        conversation_count: 1, last_message_at: new Date().toISOString(),
+      }],
+      total: 1,
+    });
+    render(<Harness><GrowthPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('growth-tab-leads')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('growth-tab-leads'));
+    await waitFor(() => expect(screen.getByTestId('growth-inbox-contacts')).toBeTruthy(), { timeout: 3000 });
+    expect(screen.getByTestId('growth-inbox-contact-ct-tobs').textContent).toContain('tobsowo@gmail.com');
+    expect(screen.getByTestId('growth-inbox-contact-ct-tobs').textContent).toContain('Testing ConvoCX');
+    fireEvent.click(screen.getByTestId('growth-inbox-import-ct-tobs'));
+    await waitFor(() => expect(mockImportInboxContacts).toHaveBeenCalledWith({ contactIds: ['ct-tobs'] }));
+  });
+
+  it('prefills OOO reply templates by block type, signed by the agent, and offers supervisor calendar view', async () => {
+    render(<Harness><GrowthPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('growth-tab-calendar')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('growth-tab-calendar'));
+    await waitFor(() => expect(screen.getByTestId('growth-calendar-agent')).toBeTruthy(), { timeout: 3000 });
+    expect(document.querySelector('.ccx-growth__calendar-layout')).toBeTruthy();
+    fireEvent.change(screen.getByTestId('growth-calendar-agent'), { target: { value: 'user-2' } });
+    await waitFor(() => expect(mockGetBookingLink).toHaveBeenLastCalledWith('user-2'));
+    expect(screen.getAllByTestId('growth-calendar-blocks').length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByTestId('growth-calendar-block-open'));
+    await waitFor(() => expect(screen.getByTestId('growth-block-dialog')).toBeTruthy());
+    const msg = screen.getByTestId('growth-block-auto-message') as HTMLTextAreaElement;
+    expect(msg.value).toContain('I am on leave until {{return_date}}');
+    expect(msg.value).toContain('{{agent_name}}');
+    fireEvent.change(screen.getByTestId('growth-block-kind'), { target: { value: 'holiday' } });
+    expect((screen.getByTestId('growth-block-auto-message') as HTMLTextAreaElement).value).toContain('Our team is closed until {{return_date}}');
+    expect((screen.getByTestId('growth-block-title') as HTMLInputElement).value).toBe('Holiday closure');
+    fireEvent.change(screen.getByTestId('growth-block-backup'), { target: { value: 'user-2' } });
+    expect((screen.getByTestId('growth-block-auto-message') as HTMLTextAreaElement).value).toContain('{{backup_name}}');
+    expect((screen.getByTestId('growth-block-scope') as HTMLSelectElement).value).toBe('user-2');
   });
 
   it('shows learning, AI token/credits and safety insights', async () => {

@@ -27,6 +27,7 @@ import {
   verifyAllpostState,
 } from '../services/allpost';
 import { isAllPostBundleHostname } from '../services/deploymentMode';
+import { getEffectiveDisabledModules } from '../services/workspaceModules';
 import { validate } from '../validation';
 import { registerSchema, loginSchema, createWorkspaceSchema, forgotPasswordSchema, resetPasswordSchema } from '../validation/auth';
 import nodemailer from 'nodemailer';
@@ -506,8 +507,10 @@ authRouter.get(
 
       const user = result.rows[0];
       const limits = await getPlanLimits(pg, auth.plan.tier, auth.accountId);
+      const disabledModules = await getEffectiveDisabledModules(pg, auth.workspaceId ?? null, req.hostname || req.headers?.host);
 
       res.json({
+        disabledModules,
         user: {
           id: user.id,
           email: user.email,

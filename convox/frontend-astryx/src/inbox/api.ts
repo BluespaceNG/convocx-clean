@@ -824,6 +824,14 @@ export const api = {
     return request('/api/outreach/import', { method: 'POST', body: JSON.stringify(payload) });
   },
 
+  listInboxContacts(): Promise<{ contacts: import('./types').OutreachInboxContact[]; total: number }> {
+    return request('/api/outreach/inbox-contacts');
+  },
+
+  importInboxContacts(payload?: { contactIds?: string[]; campaignId?: string }): Promise<{ campaign?: OutreachCampaign; imported: number; skipped: number; suppressed?: number; leads: OutreachLead[] }> {
+    return request('/api/outreach/inbox-contacts/import', { method: 'POST', body: JSON.stringify(payload ?? {}) });
+  },
+
   runOutreachCampaign(id: string): Promise<{ processed: number; qualified: number; rejected: number; failed: number; remaining: number; message?: string }> {
     return request(`/api/outreach/campaigns/${encodeURIComponent(id)}/run`, { method: 'POST', body: JSON.stringify({}) });
   },
@@ -903,11 +911,11 @@ export const api = {
   },
 
   // Growth Phase 3B — booking link, meetings, reminders, reassignment
-  getBookingLink(): Promise<{ bookingLink: import('./types').BookingLink; urlPath: string }> {
-    return request('/api/outreach/booking-link');
+  getBookingLink(userId?: string): Promise<{ bookingLink: import('./types').BookingLink; urlPath: string }> {
+    return request(`/api/outreach/booking-link${userId ? `?userId=${encodeURIComponent(userId)}` : ''}`);
   },
   updateBookingLink(patch: Partial<Pick<import('./types').BookingLink, 'timezone' | 'avail_days' | 'window_start' | 'window_end' | 'slot_minutes' | 'active'>> & {
-    availDays?: number[]; windowStart?: string; windowEnd?: string; slotMinutes?: number;
+    availDays?: number[]; windowStart?: string; windowEnd?: string; slotMinutes?: number; userId?: string;
   }): Promise<{ bookingLink: import('./types').BookingLink; urlPath: string }> {
     return request('/api/outreach/booking-link', { method: 'PUT', body: JSON.stringify(patch) });
   },
@@ -1165,6 +1173,8 @@ export const api = {
     unassigned: number; unread: number; starred: number;
     open: number; resolved: number; resolutionRate: number;
     days: Array<{ label: string; iso: string; count: number }>;
+    byAgent: Array<{ agent_id: string; agent_name: string; total: number; open: number; resolved: number; resolution_rate: number }>;
+    byTeam: Array<{ team_id: string; team_name: string; total: number; open: number; resolved: number; resolution_rate: number }>;
   }> {
     return request('/api/reports/summary');
   },
@@ -1926,6 +1936,10 @@ export const api = {
     if (params?.status) qs.set('status', params.status);
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return request(`/api/phone/qa/reviews${suffix}`);
+  },
+
+  qaAggregate(days = 30): Promise<import('./types').QaAggregate> {
+    return request(`/api/phone/qa/aggregate?days=${encodeURIComponent(String(days))}`);
   },
 
   createQaReview(payload: {
