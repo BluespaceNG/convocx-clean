@@ -9,9 +9,10 @@ This guide explains what exists today, what it costs, how it learns, where email
 | **Phase 1** | **Shipped** | Import leads (CSV/domains), safe public website research, AI or template qualification + 3-email drafts, approval-first review, send via connected mailbox, reply detection → Inbox hand-off, Growth Home/Leads/Campaigns UI. |
 | **Phase 2** | **Shipped in this cycle** | Workspace Playbook (agent skills), edit/reply learning loop + Insights tab, do-not-contact suppression list, opt-out footer + `List-Unsubscribe`, banned/scam phrase lint, daily send cap, plan gating (`campaigns`) + `growth.manage` permission, token/credit transparency. |
 | **Phase 3A** | **Shipped in this cycle** | Follow-up scheduling + Calendar tab, campaign timezone/send windows/send days, auto follow-ups for already-approved drafts, scheduled-send worker with leases/retries, extended Nigerian/African scam-pattern lint. |
-| **Phase 3B** | **Not built yet** | Multi-mailbox rotation + warm-up, sequence A/B tests, lead discovery sources, deeper deliverability analytics. |
+| **Phase 3B** | **Shipped in this cycle** | Agent meeting calendar, public customer booking link, double-book protection, meeting reminders + prep view (customer record pulled up before calling/messaging), reschedule, reassign meeting/customer/contact/conversation to another active agent, `{{booking_link}}` placeholder in outreach emails. |
+| **Phase 3C** | **Not built yet** | Multi-mailbox rotation + warm-up, sequence A/B tests, lead discovery sources, deeper deliverability analytics. |
 
-The product is **not finished** yet; **Phase 3B** above is the remaining Growth work. Existing Inbox, Contacts/CRM, channels, billing and mobile work remain intact.
+The product is **not finished** yet; **Phase 3C** above is the remaining Growth work. Existing Inbox, Contacts/CRM, channels, billing and mobile work remain intact.
 
 ## 2. Ten-minute walkthrough
 
@@ -22,8 +23,11 @@ The product is **not finished** yet; **Phase 3B** above is the remaining Growth 
 5. Review in **Leads**: read why the lead was picked, edit contact details or any draft, then **Approve**. Nothing sends automatically.
 6. Pick the connected mailbox and **Send Email 1**. Follow-ups 1 and 2 stay ready for later sends.
 7. **Schedule follow-ups** (optional): in Campaigns → **Edit schedule**, set the timezone (e.g. `Africa/Lagos`), weekday send days, send window (e.g. 09:00–17:00), follow-up delay (days) and whether **auto follow-ups** should schedule the next *already approved* draft after each send. You can also schedule/reschedule/cancel any approved draft manually from the lead dialog. **Calendar** shows scheduled sends on a month grid + list; click an event to open the lead. The backend worker sends due scheduled drafts through the same approval/compliance/mailbox guardrails and stops on reply/unsubscribe.
-8. When the prospect replies, the email lands in the normal **Inbox**. The lead turns **Replied/Hot**, remaining drafts are skipped, and the Growth Home shows an **Answer in Inbox** link. Opt-out replies mark the lead **Unsubscribed** and add them to the do-not-contact list automatically.
-9. **Insights** shows reply/hot/unsubscribe rates, human edits, step performance, token/credit usage, suppression count and today's send volume.
+8. **Customer books a meeting** (optional): in Growth → Calendar copy your **booking link** and share it; set your availability (timezone, days, hours, slot length). The customer picks a slot and enters their details — the meeting is booked atomically, linked to their CRM contact/lead, and the assigned agent is notified. You can also book a meeting directly from a lead dialog.
+9. At meeting time the system notifies the assigned agent (in-app banner + web push where configured) and **Open prep** pulls up the customer record: contact/email/phone/company, lifecycle, lead score/fit reasons/research, outreach history and recent activity, with Call (`tel:`) and Open Inbox actions.
+10. **If an agent is sick/resigns**: a manager can reassign the meeting from prep (moves meeting, CRM contact, lead owner and Inbox conversation to the new active agent) or reassign the whole customer from the lead dialog (optionally moving their future meetings). Meetings can also be rescheduled/completed/cancelled.
+11. When the prospect replies, the email lands in the normal **Inbox**. The lead turns **Replied/Hot**, remaining drafts are skipped, and the Growth Home shows an **Answer in Inbox** link. Opt-out replies mark the lead **Unsubscribed** and add them to the do-not-contact list automatically.
+12. **Insights** shows reply/hot/unsubscribe rates, human edits, step performance, token/credit usage, suppression count and today's send volume.
 
 ## 3. Tokens and cost — designed to stay small
 
@@ -36,6 +40,8 @@ The product is **not finished** yet; **Phase 3B** above is the remaining Growth 
 ## 4. Skills and learning
 
 **Skills = your Playbook.** Instead of repeating instructions in every chat, the workspace stores structured rules: ICP, offer, proof, tone, CTA, banned claims, language. Every AI prompt and template draft reads the same playbook, so quality improves through better context, not gigantic prompts.
+
+**Booking link placeholder:** drafts may include `{{booking_link}}` (the AI prompt allows it); it is replaced on send with the sender's public booking link (`https://<host>/#/book/<token>`).
 
 **Brand Voice vs Growth Playbook:** they are different layers and both remain.
 - **Brand Voice** (AI hub) is the long-lived workspace voice for *inbound AI replies, widget AI and general assistant tone*: business identity, mission, audience, tone sliders and example responses.

@@ -1,4 +1,4 @@
-# Growth Agent — Phase 1 + Phase 2 + Phase 3A
+# Growth Agent — Phase 1 + Phase 2 + Phase 3A + Phase 3B
 
 Approval-first outbound layered on ConvoCX's existing Contacts/CRM, Inbox, AI credits and connected email mailboxes. Nothing sends without a human approving the lead/draft.
 
@@ -49,6 +49,14 @@ Approval-first outbound layered on ConvoCX's existing Contacts/CRM, Inbox, AI cr
 | PATCH | `/api/outreach/campaigns/:id` | Edit campaign timezone, send window, send days, follow-up delay, auto follow-ups |
 | GET | `/api/outreach/calendar` | Scheduled approved drafts in a date range (Calendar tab) |
 | POST | `/api/outreach/drafts/:id/schedule` | Schedule / reschedule / cancel an approved draft for future send |
+| GET/PUT | `/api/outreach/booking-link` | Read/create or update the current agent's public booking availability |
+| GET | `/api/outreach/meetings` | List workspace meetings in a date range (Calendar) |
+| GET | `/api/outreach/meetings/upcoming` | Meetings starting soon for current agent (in-app alert) |
+| GET | `/api/outreach/meetings/:id` | Meeting prep detail: meeting + contact + lead + research/drafts + activity |
+| POST/PATCH | `/api/outreach/meetings` / `/meetings/:id` | Book a manual meeting / reschedule, edit, complete or cancel |
+| POST | `/api/outreach/meetings/:id/reassign` | Manager: reassign meeting + contact owner + lead owner + conversation assignee |
+| POST | `/api/outreach/leads/:id/reassign` | Manager: reassign lead owner, contact, conversation and future scheduled meetings |
+| GET/POST | `/api/booking/:token` (public, no auth) | Customer-facing booking availability + atomic slot booking linked to CRM/lead |
 | GET/PUT | `/api/outreach/playbook` | Read/update workspace playbook (agents skills, AI mode, cap) |
 | GET | `/api/outreach/insights` | Learning, pipeline, AI token/credit and safety insights |
 | GET/POST | `/api/outreach/suppressions` | List/add workspace do-not-contact entries |
@@ -61,6 +69,7 @@ All routes require auth and the `campaigns` plan feature (Growth plan and above)
 - Migration `056_outreach_agent.sql`: `outreach_campaigns`, `outreach_leads`, `outreach_drafts`, `outreach_activities`.
 - Migration `057_outreach_phase2.sql`: draft `original_subject`/`original_body`/`edit_count`/`edited_at`, `outreach_suppressions` table (+ RLS, unique indexes), `growth.manage` permission and default role grants.
 - Migration `058_outreach_phase3_schedule.sql`: campaign timezone/window/send days/follow-up delay/auto follow-ups; draft `scheduled_at`/`scheduled_by`/`schedule_error`/`schedule_attempts`/`schedule_lock_until` + scheduled indexes.
+- Migration `059_growth_meetings_booking_phase3b.sql`: `outreach_leads.owner_id`, `outreach_booking_links` (per-user public token + availability), `outreach_meetings` (scheduled_at/status/assigned_to/lead/contact/conversation/reminder_sent_at).
 - New tables are workspace-scoped in every query. No new env vars.
 
 ## Safety / limits
@@ -73,7 +82,16 @@ All routes require auth and the `campaigns` plan feature (Growth plan and above)
 - Plan gating (`campaigns`) + admin permission (`growth.manage`); all key events written to `outreach_activities`.
 - SSRF guard on research URLs (private IPv4/IPv6/localhost blocked before fetch, DNS re-checked each redirect), 350KB response cap, 4.5s timeout.
 - AI usage recorded in `ai_usage_ledger` (`feature = outreach_agent`), consumes 1 AI credit per researched lead only when `ai_assist` is in-plan, AI mode is on and a key is configured; falls back cleanly when not. Template-only mode spends 0 credits/tokens.
-- **Phase 3A (shipped)**: follow-up scheduling/calendar, campaign timezone + send windows/days, auto follow-ups on approved drafts, scheduled-send worker with lease/retries.
-- **Phase 3B (next)**: multi-mailbox rotation/warm-up, A/B subject/sequence tests, discovery sources, advanced deliverability/analytics.
+- **Phase 3B (shipped)**: agent meeting calendar, public customer booking links (availability timezone/days/window/slot length, double-book protection), meeting prep view pulling the full contact/lead/Inbox/activity record, meeting reminders (~10 min before start via in-app banner/activity + web push when configured), reschedule/complete/cancel, reassign meeting + customer/lead/contact/conversation to another active agent, `{{booking_link}}` placeholder replacement at send time.
+- **Phase 3C (next)**: multi-mailbox rotation/warm-up, A/B subject/sequence tests, discovery sources, advanced deliverability/analytics.
 
-See `docs/GROWTH_AGENT_GUIDE.md` for a plain-language tutorial covering tokens, learning, connected mailboxes, anti-abuse and scheduling. See `docs/GROWTH_LOAD_TEST.md` for the stress/load test plan.
+## Meetings, booking & reassignment (Phase 3B)
+
+- **Booking link**: every agent has a per-user token under `outreach_booking_links` (`GET/PUT /api/outreach/booking-link`). Availability is timezone, weekdays, window start/end and slot minutes. Calendar tab shows the link + copy button + Availability dialog.
+- **Public booking**: `GET/POST /api/booking/:token` (no auth) returns open slots and atomically books a slot under a row lock; creates/links the CRM contact, matches an existing Growth lead by email, creates `outreach_meetings`, logs activity and notifies the agent (push if configured).
+- **Meeting prep**: Calendar shows meeting events; opening prep (`GET /api/outreach/meetings/:id`) shows customer contact/company/lifecycle/lead score/fit reasons/research summary/outreach drafts/activity, plus `tel:` call link, Open Inbox conversation, complete/cancel, reschedule, and reassign.
+- **Reminders**: backend 60s worker calls `processMeetingReminders()`: meetings within 10 minutes (or up to 30 minutes past start) get `reminder_sent_at`, a `meeting.reminder` activity and push to the assigned agent (`/#/growth?meeting=<id>` opens prep); Growth polls `/meetings/upcoming` for the in-app alert banner.
+- **Reassignment**: managers (`growth.manage`) can reassign a meeting (`POST /meetings/:id/reassign`) or a lead (`POST /leads/:id/reassign`, optionally moving future meetings). This updates meeting `assigned_to`, contact `owner_id`, lead `owner_id` and linked conversation `assigned_to`, with audit activity.
+- **Booking placeholder**: drafts can include `{{booking_link}}` (AI prompt mentions it); at send time it is replaced with `https://<APP_DOMAIN>/#/book/<sender token>`.
+
+See `docs/GROWTH_AGENT_GUIDE.md` for a plain-language tutorial covering tokens, learning, connected mailboxes, anti-abuse, scheduling, booking and reassignment. See `docs/GROWTH_LOAD_TEST.md` for the stress/load test plan.

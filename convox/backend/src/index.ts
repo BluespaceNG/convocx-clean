@@ -41,6 +41,7 @@ import { errorsRouter } from './routes/errors';
 import { adminRouter } from './routes/admin';
 import { templatesRouter, campaignsRouter, aiRouter } from './routes/campaigns';
 import { outreachRouter } from './routes/outreach';
+import { publicBookingRouter } from './routes/publicBooking';
 import { deployRouter } from './routes/deploy';
 import { internalRouter } from './routes/internal';
 import { rbacRouter } from './routes/rbac';
@@ -54,6 +55,7 @@ import { createRedisClient } from './db/redis';
 import { pollAllEmailChannels } from './services/emailIngest';
 import { recordOutreachReply } from './services/outreachReplies';
 import { processDueOutreachSchedules } from './services/outreachScheduler';
+import { processMeetingReminders } from './services/meetings';
 import { syncBorrowedInbox } from './services/allpostInbox';
 import { allpostEnabled, createMixpostQueryFn } from './services/allpost';
 import { createWebSocketServer } from './ws/server';
@@ -125,6 +127,7 @@ app.use(oauthSettingsMiddleware as unknown as RequestHandler);
 app.use('/api/metrics', metricsRouter);
 app.use('/api', inboxCollabRouter);
 app.use('/api/csat', csatRouter);
+app.use('/api/booking', publicBookingRouter);
 app.use('/api/knowledge', knowledgeRouter);
 app.use('/api/reports', reportsRouter);
 app.use('/api/health', healthRouter);
@@ -260,6 +263,25 @@ async function start(): Promise<void> {
     };
     const outreachScheduleTimer = setInterval(runOutreachScheduler, 60_000);
     outreachScheduleTimer.unref?.();
+
+    // ── Growth meeting reminder worker (Phase 3B) ───────────────────────
+    // Notifies assigned agents ~10 min before a booked meeting and logs a
+    // meeting.reminder activity that opens the customer prep view in-app.
+    let meetingReminderBusy = false;
+    const runMeetingReminders = () => {
+      if (meetingReminderBusy) return;
+      meetingReminderBusy = true;
+      void processMeetingReminders(pgPool)
+        .then((summary) => {
+          if (summary.due > 0) {
+            logger.info({ due: summary.due, reminded: summary.reminded, pushSent: summary.pushSent }, 'Meeting reminder tick');
+          }
+        })
+        .catch((err: unknown) => logger.error({ err }, 'Meeting reminder tick failed'))
+        .finally(() => { meetingReminderBusy = false; });
+    };
+    const meetingReminderTimer = setInterval(runMeetingReminders, 60_000);
+    meetingReminderTimer.unref?.();
 
     // ── Borrowed AllPost inbox bridge (M2 inbound, CON-921) ──────────────
     // Borrowed channels link by Mixpost uuid; without this nothing pulled

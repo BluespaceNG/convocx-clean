@@ -902,6 +902,54 @@ export const api = {
     return request(`/api/outreach/drafts/${encodeURIComponent(id)}/schedule`, { method: 'POST', body: JSON.stringify({ scheduledAt }) });
   },
 
+  // Growth Phase 3B — booking link, meetings, reminders, reassignment
+  getBookingLink(): Promise<{ bookingLink: import('./types').BookingLink; urlPath: string }> {
+    return request('/api/outreach/booking-link');
+  },
+  updateBookingLink(patch: Partial<Pick<import('./types').BookingLink, 'timezone' | 'avail_days' | 'window_start' | 'window_end' | 'slot_minutes' | 'active'>> & {
+    availDays?: number[]; windowStart?: string; windowEnd?: string; slotMinutes?: number;
+  }): Promise<{ bookingLink: import('./types').BookingLink; urlPath: string }> {
+    return request('/api/outreach/booking-link', { method: 'PUT', body: JSON.stringify(patch) });
+  },
+  listMeetings(params?: { from?: string; to?: string; assigned_to?: string }): Promise<{ meetings: import('./types').OutreachMeeting[] }> {
+    const qs = new URLSearchParams();
+    if (params?.from) qs.set('from', params.from);
+    if (params?.to) qs.set('to', params.to);
+    if (params?.assigned_to) qs.set('assigned_to', params.assigned_to);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request(`/api/outreach/meetings${suffix}`);
+  },
+  getUpcomingMeetings(windowMinutes = 30): Promise<{ meetings: import('./types').OutreachMeeting[] }> {
+    return request(`/api/outreach/meetings/upcoming?window=${encodeURIComponent(String(windowMinutes))}`);
+  },
+  getMeeting(id: string): Promise<import('./types').MeetingDetail> {
+    return request(`/api/outreach/meetings/${encodeURIComponent(id)}`);
+  },
+  createMeeting(payload: {
+    title?: string; scheduledAt: string; durationMinutes?: number; timezone?: string;
+    location?: string; notes?: string; assignedTo?: string; leadId?: string; contactId?: string;
+  }): Promise<{ meeting: import('./types').OutreachMeeting }> {
+    return request('/api/outreach/meetings', { method: 'POST', body: JSON.stringify(payload) });
+  },
+  updateMeeting(id: string, patch: {
+    title?: string; scheduledAt?: string; durationMinutes?: number; location?: string; notes?: string;
+    status?: 'scheduled' | 'completed' | 'cancelled' | 'no_show';
+  }): Promise<{ meeting: import('./types').OutreachMeeting }> {
+    return request(`/api/outreach/meetings/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) });
+  },
+  reassignMeeting(id: string, payload: { assignedTo: string; reason?: string | null }): Promise<{ meeting: import('./types').OutreachMeeting; leadId: string | null; contactId: string | null }> {
+    return request(`/api/outreach/meetings/${encodeURIComponent(id)}/reassign`, { method: 'POST', body: JSON.stringify(payload) });
+  },
+  reassignOutreachLead(id: string, payload: { ownerId: string; reassignMeetings?: boolean; reason?: string | null }): Promise<{ lead: import('./types').OutreachLead; meetingsMoved: number }> {
+    return request(`/api/outreach/leads/${encodeURIComponent(id)}/reassign`, { method: 'POST', body: JSON.stringify(payload) });
+  },
+  getPublicBooking(token: string): Promise<import('./types').PublicBookingInfo> {
+    return request(`/api/booking/${encodeURIComponent(token)}`, {}, null);
+  },
+  bookPublicMeeting(token: string, payload: { scheduledAt: string; name: string; email: string; phone?: string; company?: string; notes?: string }): Promise<{ meeting: { id: string; title: string; scheduled_at: string; duration_minutes: number; timezone: string; agentName?: string; workspaceName?: string; location?: string } }> {
+    return request(`/api/booking/${encodeURIComponent(token)}`, { method: 'POST', body: JSON.stringify(payload) }, null);
+  },
+
   // ── Team invites ──────────────────────────────────────────────────────
   listInvites(): Promise<{ invites: { id: string; email: string; role: string; expiresAt: string; createdAt: string }[] }> {
     return request('/api/teams/invites');

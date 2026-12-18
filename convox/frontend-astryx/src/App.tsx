@@ -10,6 +10,7 @@ import { useAuth } from './inbox/auth';
 import { LoginGate } from './inbox/LoginGate';
 import { Shell } from './shell/AppShell';
 import { CsatSurveyPage } from './shell/pages/CsatSurveyPage';
+import { PublicBookingPage } from './shell/pages/PublicBookingPage';
 import { JoinPage, ForgotPasswordPage, ResetPasswordPage } from './shell/pages/PublicAuthPages';
 import type { ThemeMode } from './inbox/InboxPage';
 
@@ -49,6 +50,12 @@ export function App({ mode, onToggleMode }: AppProps) {
   const csatMatch = /^#\/csat\/([0-9a-fA-F-]{10,})$/.exec(hash);
   if (csatMatch) {
     return <CsatSurveyPage conversationId={csatMatch[1]} />;
+  }
+
+  // Public Growth booking link (customer books on an agent's calendar) — no auth.
+  const bookingMatch = /^#\/book\/([A-Za-z0-9_-]{10,160})/.exec(hash);
+  if (bookingMatch) {
+    return <PublicBookingPage token={bookingMatch[1]} />;
   }
 
   if (!token) {

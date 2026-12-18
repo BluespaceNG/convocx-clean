@@ -41,6 +41,19 @@ import {
   normalizeTimeHHMM,
 } from '../services/outreachSchedule';
 import {
+  MeetingError,
+  createManualMeeting,
+  ensureBookingLink,
+  getMeetingDetail,
+  listMeetings,
+  listUpcomingMeetings,
+  reassignLeadOwner,
+  reassignMeeting,
+  updateBookingLink,
+  updateMeeting,
+} from '../services/meetings';
+import { normalizeBookingAvailability } from '../services/meetingSchedule';
+import {
   OutreachError,
   normalizeDomainValue,
   processOutreachLead,
@@ -654,7 +667,7 @@ async function approveLead(pg: Db, req: AuthenticatedRequest, leadId: string): P
     throw new OutreachError(409, 'OUTREACH_NO_DRAFTS', 'Run the agent on this lead before approving.');
   }
   const updated = await pg.query<Record<string, unknown>>(
-    `UPDATE outreach_leads SET status = 'approved', approved_at = COALESCE(approved_at, NOW()), approved_by = COALESCE(approved_by, $2::uuid), updated_at = NOW(), last_activity_at = NOW()
+    `UPDATE outreach_leads SET status = 'approved', approved_at = COALESCE(approved_at, NOW()), approved_by = COALESCE(approved_by, $2::uuid), owner_id = COALESCE(owner_id, $2::uuid), updated_at = NOW(), last_activity_at = NOW()
      WHERE id = $1 RETURNING *`,
     [lead.id, req.auth!.userId],
   );
@@ -693,7 +706,7 @@ outreachRouter.post('/leads/bulk-approve', growthManagerOnly, validate(z.object(
     }
     const ids = leads.rows.map((l) => l.id);
     await pg.query(
-      `UPDATE outreach_leads SET status = 'approved', approved_at = COALESCE(approved_at, NOW()), approved_by = COALESCE(approved_by, $3::uuid), updated_at = NOW(), last_activity_at = NOW()
+      `UPDATE outreach_leads SET status = 'approved', approved_at = COALESCE(approved_at, NOW()), approved_by = COALESCE(approved_by, $3::uuid), owner_id = COALESCE(owner_id, $3::uuid), updated_at = NOW(), last_activity_at = NOW()
        WHERE id = ANY($1::uuid[]) AND account_id = $2`,
       [ids, accountId, req.auth!.userId],
     );
@@ -1231,5 +1244,239 @@ outreachRouter.post('/drafts/:id/schedule', growthManagerOnly, validate(draftSch
   } catch (err) {
     logger.error({ err }, 'Failed to schedule outreach draft');
     res.status(500).json({ error: 'Failed to schedule the draft' });
+  }
+});
+
+// ── Phase 3B: booking link, meetings, prep, reminders & reassignment ──
+const bookingLinkSchema = z.object({
+  timezone: z.string().max(64).optional(),
+  availDays: z.array(z.number().int().min(1).max(7)).min(1).max(7).optional(),
+  windowStart: z.string().max(5).optional(),
+  windowEnd: z.string().max(5).optional(),
+  slotMinutes: z.number().int().min(10).max(240).optional(),
+  active: z.boolean().optional(),
+}).refine((v) => Object.keys(v).length > 0, { message: 'No booking link fields to update' });
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+outreachRouter.get('/booking-link', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const workspaceId = req.auth!.workspaceId ?? null;
+    const link = await ensureBookingLink(pgOf(req), {
+      accountId: req.auth!.accountId, workspaceId, userId: req.auth!.userId,
+    });
+    res.json({ bookingLink: link, urlPath: `/book/${link.token}` });
+  } catch (err) {
+    logger.error({ err }, 'Failed to load booking link');
+    res.status(500).json({ error: 'Failed to load booking link' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+outreachRouter.put('/booking-link', validate(bookingLinkSchema), async (req: AuthenticatedRequest, res: Response) => {
+  const body = req.body as z.infer<typeof bookingLinkSchema>;
+  if (body.timezone !== undefined && !isValidTimezone(body.timezone)) {
+    res.status(422).json({ error: 'Choose a valid IANA timezone (e.g. Africa/Lagos, Europe/London, UTC).', code: 'BOOKING_INVALID_TIMEZONE' });
+    return;
+  }
+  const start = body.windowStart !== undefined ? normalizeTimeHHMM(body.windowStart, '') : undefined;
+  const end = body.windowEnd !== undefined ? normalizeTimeHHMM(body.windowEnd, '') : undefined;
+  const toMin = (t: string) => { const [h, m] = t.split(':').map(Number); return (h || 0) * 60 + (m || 0); };
+  if ((body.windowStart !== undefined && !start) || (body.windowEnd !== undefined && !end)
+    || (start && end && toMin(end) <= toMin(start))) {
+    res.status(422).json({ error: 'Availability window must use HH:MM times and end after it starts.', code: 'BOOKING_INVALID_WINDOW' });
+    return;
+  }
+  try {
+    const workspaceId = req.auth!.workspaceId ?? null;
+    const current = await ensureBookingLink(pgOf(req), {
+      accountId: req.auth!.accountId, workspaceId, userId: req.auth!.userId,
+    });
+    const next = normalizeBookingAvailability({
+      ...current,
+      ...(body.timezone !== undefined ? { timezone: body.timezone } : {}),
+      ...(body.availDays !== undefined ? { avail_days: body.availDays } : {}),
+      ...(body.windowStart !== undefined ? { window_start: start } : {}),
+      ...(body.windowEnd !== undefined ? { window_end: end } : {}),
+      ...(body.slotMinutes !== undefined ? { slot_minutes: body.slotMinutes } : {}),
+      ...(body.active !== undefined ? { active: body.active } : {}),
+    });
+    const link = await updateBookingLink(pgOf(req), {
+      accountId: req.auth!.accountId, workspaceId, userId: req.auth!.userId,
+      input: {
+        timezone: next.timezone, avail_days: next.availDays,
+        window_start: next.windowStart, window_end: next.windowEnd,
+        slot_minutes: next.slotMinutes, ...(body.active !== undefined ? { active: body.active } : {}),
+      },
+    });
+    res.json({ bookingLink: link, urlPath: `/book/${link.token}` });
+  } catch (err) {
+    logger.error({ err }, 'Failed to save booking link');
+    res.status(500).json({ error: 'Failed to save booking link' });
+  }
+});
+
+const manualMeetingSchema = z.object({
+  title: z.string().max(255).optional(),
+  scheduledAt: z.string().max(64),
+  durationMinutes: z.number().int().min(5).max(240).optional(),
+  timezone: z.string().max(64).optional(),
+  location: z.string().max(500).optional(),
+  notes: z.string().max(5000).optional(),
+  assignedTo: z.string().uuid().optional(),
+  leadId: z.string().uuid().optional(),
+  contactId: z.string().uuid().optional(),
+});
+const meetingPatchSchema = z.object({
+  title: z.string().max(255).optional(),
+  scheduledAt: z.string().max(64).optional(),
+  durationMinutes: z.number().int().min(5).max(240).optional(),
+  location: z.string().max(500).optional(),
+  notes: z.string().max(5000).optional(),
+  status: z.enum(['scheduled', 'completed', 'cancelled', 'no_show']).optional(),
+}).refine((v) => Object.keys(v).length > 0, { message: 'No meeting fields to update' });
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+outreachRouter.get('/meetings/upcoming', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const [accountId, workspaceId] = scopeParams(req);
+    const windowMinutes = Number(req.query.window) || 30;
+    const meetings = await listUpcomingMeetings(pgOf(req), {
+      accountId, workspaceId, userId: req.auth!.userId, windowMinutes,
+    });
+    res.json({ meetings, generated_at: new Date().toISOString() });
+  } catch (err) {
+    logger.error({ err }, 'Failed to load upcoming meetings');
+    res.status(500).json({ error: 'Failed to load upcoming meetings' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+outreachRouter.get('/meetings', async (req: AuthenticatedRequest, res: Response) => {
+  const [accountId, workspaceId] = scopeParams(req);
+  const parse = (raw: unknown): Date | null => {
+    if (typeof raw !== 'string' || !raw.trim()) return null;
+    const d = new Date(raw);
+    return Number.isNaN(d.getTime()) ? null : d;
+  };
+  const from = parse(req.query.from);
+  const to = parse(req.query.to);
+  if ((from && to) && (to.getTime() <= from.getTime() || to.getTime() - from.getTime() > 366 * 86_400_000)) {
+    res.status(422).json({ error: 'Choose a meeting date range up to 366 days.' });
+    return;
+  }
+  const assignedRaw = typeof req.query.assigned_to === 'string' ? req.query.assigned_to.trim() : '';
+  const assignedTo = assignedRaw === 'me' ? req.auth!.userId : (/^[0-9a-f-]{36}$/i.test(assignedRaw) ? assignedRaw : null);
+  try {
+    const meetings = await listMeetings(pgOf(req), { accountId, workspaceId, from, to, assignedTo });
+    res.json({ meetings, from: from?.toISOString() ?? null, to: to?.toISOString() ?? null });
+  } catch (err) {
+    logger.error({ err }, 'Failed to list meetings');
+    res.status(500).json({ error: 'Failed to load meetings' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+outreachRouter.get('/meetings/:id', async (req: AuthenticatedRequest, res: Response) => {
+  const [accountId, workspaceId] = scopeParams(req);
+  if (!/^[0-9a-f-]{36}$/i.test(req.params.id)) {
+    res.status(404).json({ error: 'Meeting not found' });
+    return;
+  }
+  try {
+    const detail = await getMeetingDetail(pgOf(req), { accountId, workspaceId, id: req.params.id });
+    if (!detail) {
+      res.status(404).json({ error: 'Meeting not found' });
+      return;
+    }
+    res.json(detail);
+  } catch (err) {
+    logger.error({ err }, 'Failed to load meeting detail');
+    res.status(500).json({ error: 'Failed to load meeting' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+outreachRouter.post('/meetings', validate(manualMeetingSchema), async (req: AuthenticatedRequest, res: Response) => {
+  const [accountId, workspaceId] = scopeParams(req);
+  try {
+    const meeting = await createManualMeeting(pgOf(req), {
+      accountId, workspaceId, userId: req.auth!.userId,
+      input: req.body as z.infer<typeof manualMeetingSchema>,
+    });
+    res.status(201).json({ meeting });
+  } catch (err) {
+    if (err instanceof MeetingError) {
+      res.status(err.status).json({ error: err.message, code: err.code });
+      return;
+    }
+    logger.error({ err }, 'Failed to create meeting');
+    res.status(500).json({ error: 'Failed to create meeting' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+outreachRouter.patch('/meetings/:id', validate(meetingPatchSchema), async (req: AuthenticatedRequest, res: Response) => {
+  const [accountId, workspaceId] = scopeParams(req);
+  try {
+    const meeting = await updateMeeting(pgOf(req), {
+      accountId, workspaceId, userId: req.auth!.userId, id: req.params.id,
+      input: req.body as z.infer<typeof meetingPatchSchema>,
+    });
+    res.json({ meeting });
+  } catch (err) {
+    if (err instanceof MeetingError) {
+      res.status(err.status).json({ error: err.message, code: err.code });
+      return;
+    }
+    logger.error({ err }, 'Failed to update meeting');
+    res.status(500).json({ error: 'Failed to update meeting' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+outreachRouter.post('/meetings/:id/reassign', growthManagerOnly, validate(z.object({
+  assignedTo: z.string().uuid(),
+  reason: z.string().max(500).nullable().optional(),
+})), async (req: AuthenticatedRequest, res: Response) => {
+  const [accountId, workspaceId] = scopeParams(req);
+  const { assignedTo, reason = null } = req.body as { assignedTo: string; reason?: string | null };
+  try {
+    const result = await reassignMeeting(pgOf(req), {
+      accountId, workspaceId, actorUserId: req.auth!.userId, id: req.params.id, assignedTo, reason,
+    });
+    res.json(result);
+  } catch (err) {
+    if (err instanceof MeetingError) {
+      res.status(err.status).json({ error: err.message, code: err.code });
+      return;
+    }
+    logger.error({ err }, 'Failed to reassign meeting');
+    res.status(500).json({ error: 'Failed to reassign meeting' });
+  }
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+outreachRouter.post('/leads/:id/reassign', growthManagerOnly, validate(z.object({
+  ownerId: z.string().uuid(),
+  reassignMeetings: z.boolean().optional(),
+  reason: z.string().max(500).nullable().optional(),
+})), async (req: AuthenticatedRequest, res: Response) => {
+  const [accountId, workspaceId] = scopeParams(req);
+  const { ownerId, reassignMeetings = true, reason = null } = req.body as {
+    ownerId: string; reassignMeetings?: boolean; reason?: string | null;
+  };
+  try {
+    const result = await reassignLeadOwner(pgOf(req), {
+      accountId, workspaceId, actorUserId: req.auth!.userId, leadId: req.params.id,
+      ownerId, reassignMeetings, reason,
+    });
+    res.json(result);
+  } catch (err) {
+    if (err instanceof MeetingError) {
+      res.status(err.status).json({ error: err.message, code: err.code });
+      return;
+    }
+    logger.error({ err }, 'Failed to reassign lead');
+    res.status(500).json({ error: 'Failed to reassign lead' });
   }
 });

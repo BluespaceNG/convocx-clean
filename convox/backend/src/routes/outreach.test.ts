@@ -5,7 +5,7 @@ import request from 'supertest';
 vi.mock('../middleware/auth', () => ({
   authMiddleware: () => (req: Record<string, unknown>, _res: unknown, next: () => void) => {
     req.auth = {
-      userId: 'user-1', userEmail: 'jordan@example.com', accountId: 'acct-1', accountName: 'Acme',
+      userId: '11111111-1111-4111-8111-111111111111', userEmail: 'jordan@example.com', accountId: 'acct-1', accountName: 'Acme',
       workspaceId: 'ws-1', role: 'workspace_admin', plan: { tier: 'business', status: 'active', level: 2 },
     };
     (req as any).db = undefined;
@@ -276,6 +276,79 @@ describe('outreach routes', () => {
     const past = await request(app).post('/api/outreach/drafts/draft-2/schedule').send({ scheduledAt: '2020-01-01T00:00:00Z' });
     expect(past.status).toBe(422);
     expect(past.body.code).toBe('OUTREACH_SCHEDULE_PAST');
+  });
+
+  it('GET/PUT /booking-link returns and saves the current agent booking link', async () => {
+    const link = {
+      id: 'bl-1', account_id: 'acct-1', workspace_id: 'ws-1', user_id: 'user-1', token: 'booktok_abcdefghijklmnop',
+      timezone: 'UTC', avail_days: [1, 2, 3, 4, 5], window_start: '09:00', window_end: '17:00', slot_minutes: 30, active: true,
+    };
+    const queryMock = vi.fn(async (sql: string, params: unknown[] = []) => {
+      if (sql.includes('FROM outreach_booking_links') && sql.includes('WHERE user_id')) return { rows: [link] };
+      if (sql.includes('UPDATE outreach_booking_links SET')) {
+        return { rows: [{ ...link, timezone: params[1], avail_days: params[2], window_start: params[3], window_end: params[4], slot_minutes: params[5] }] };
+      }
+      return { rows: [] };
+    });
+    const app = await richApp(queryMock);
+    const getRes = await request(app).get('/api/outreach/booking-link');
+    expect(getRes.status).toBe(200);
+    expect(getRes.body.bookingLink.token).toBe(link.token);
+    expect(getRes.body.urlPath).toBe(`/book/${link.token}`);
+    const putRes = await request(app).put('/api/outreach/booking-link').send({
+      timezone: 'Africa/Lagos', availDays: [1, 2, 3, 4], windowStart: '10:00', windowEnd: '16:00', slotMinutes: 45,
+    });
+    expect(putRes.status).toBe(200);
+    expect(putRes.body.bookingLink).toMatchObject({ timezone: 'Africa/Lagos', avail_days: [1, 2, 3, 4], window_start: '10:00', window_end: '16:00', slot_minutes: 45 });
+    const bad = await request(app).put('/api/outreach/booking-link').send({ timezone: 'Not/AZone' });
+    expect(bad.status).toBe(422);
+  });
+
+  it('lists, creates and reassigns meetings', async () => {
+    const meeting = {
+      id: 'meet-1', account_id: 'acct-1', workspace_id: 'ws-1', assigned_to: 'user-1', title: 'Meeting with Ada',
+      scheduled_at: new Date(Date.now() + 86_400_000).toISOString(), duration_minutes: 30, timezone: 'Africa/Lagos',
+      status: 'scheduled', lead_id: null, contact_id: null, conversation_id: null, source: 'manual',
+    };
+    const queryMock = vi.fn(async (sql: string, params: unknown[] = []) => {
+      if (sql.includes('FROM users u JOIN accounts a')) return { rows: [{ id: params[2] }] };
+      if (sql.includes('FROM outreach_meetings m') && sql.includes('assigned_to = $3')) return { rows: [{ ...meeting, contact_name: 'Ada' }] };
+      if (sql.includes('SELECT * FROM outreach_meetings WHERE id = $1')) return { rows: [meeting] };
+      if (sql.includes('INSERT INTO outreach_meetings')) return { rows: [meeting] };
+      if (sql.includes('UPDATE outreach_meetings SET assigned_to = $2')) return { rows: [{ ...meeting, assigned_to: params[1] }] };
+      return { rows: [] };
+    });
+    const app = await richApp(queryMock);
+    const upcoming = await request(app).get('/api/outreach/meetings/upcoming?window=30');
+    expect(upcoming.status).toBe(200);
+    expect(upcoming.body.meetings).toHaveLength(1);
+    const created = await request(app).post('/api/outreach/meetings').send({
+      scheduledAt: new Date(Date.now() + 86_400_000).toISOString(), durationMinutes: 30, timezone: 'Africa/Lagos',
+    });
+    expect(created.status).toBe(201);
+    expect(created.body.meeting.id).toBe('meet-1');
+    const reassigned = await request(app).post('/api/outreach/meetings/meet-1/reassign').send({ assignedTo: '22222222-2222-4222-8222-222222222222', reason: 'Sick leave' });
+    expect(reassigned.status).toBe(200);
+    expect(reassigned.body.meeting.assigned_to).toBe('22222222-2222-4222-8222-222222222222');
+  });
+
+  it('POST /leads/:id/reassign moves the lead/contact/conversation/future meetings', async () => {
+    const queryMock = vi.fn(async (sql: string, params: unknown[] = []) => {
+      if (sql.includes('FROM users u JOIN accounts a')) return { rows: [{ id: params[2] }] };
+      if (sql.includes('SELECT * FROM outreach_leads WHERE id = $1::uuid')) {
+        return { rows: [{ ...lead, owner_id: 'user-1', contact_id: 'ct-1', conversation_id: 'conv-1' }] };
+      }
+      if (sql.includes('UPDATE outreach_leads SET owner_id = $2::uuid')) return { rows: [{ ...lead, owner_id: params[1] }] };
+      if (sql.includes('UPDATE outreach_meetings SET assigned_to = $2::uuid')) return { rows: [{ id: 'meet-1' }] };
+      return { rows: [] };
+    });
+    const app = await richApp(queryMock);
+    const res = await request(app).post(`/api/outreach/leads/${lead.id}/reassign`).send({ ownerId: '22222222-2222-4222-8222-222222222222', reason: 'Agent resigned' });
+    expect(res.status).toBe(200);
+    expect(res.body.meetingsMoved).toBe(1);
+    expect(res.body.lead.owner_id).toBe('22222222-2222-4222-8222-222222222222');
+    expect(queryMock.mock.calls.some((c) => String(c[0]).includes('UPDATE contacts SET owner_id'))).toBe(true);
+    expect(queryMock.mock.calls.some((c) => String(c[0]).includes('UPDATE conversations SET assigned_to'))).toBe(true);
   });
 
   it('paywalls Growth routes when the plan lacks campaigns', async () => {
