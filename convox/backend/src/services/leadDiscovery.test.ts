@@ -8,7 +8,7 @@ describe('OpenStreetMap lead discovery', () => {
       if (url.includes('nominatim.openstreetmap.org')) {
         return new Response(JSON.stringify([{ lat: '6.5244', lon: '3.3792', display_name: 'Lagos, Nigeria' }]), { status: 200, headers: { 'Content-Type': 'application/json' } });
       }
-      if (url.includes('overpass-api.de')) {
+      if (url.includes('overpass.openstreetmap.fr')) {
         expect(String(init?.body)).toContain('around');
         return new Response(JSON.stringify({ elements: [
           { type: 'node', id: 1, tags: { name: 'BrightSmile Dental', shop: 'dentist', website: 'https://brightsmile.example/', 'addr:street': '12 Awolowo Rd', 'addr:city': 'Lagos' } },

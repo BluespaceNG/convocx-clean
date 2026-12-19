@@ -82,37 +82,29 @@ export async function discoverBusinesses(
   const timeoutMs = opts.timeoutMs ?? 20_000;
   const headers = { 'User-Agent': 'ConvoCX-Growth/1.0 (support@bluespace.ng)', Accept: 'application/json' };
 
-  let geoRes: Response;
-  try {
-    geoRes = await fetchImpl(
-      `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=${encodeURIComponent(`${query} ${location}`)}`,
-      { headers, signal: AbortSignal.timeout(timeoutMs) },
-    );
-  } catch (err: unknown) {
-    throw new LeadDiscoveryError(502, 'DISCOVERY_UNAVAILABLE', `Could not reach OpenStreetMap location search: ${err instanceof Error ? err.message : 'network error'}`);
-  }
-  if (!geoRes.ok) throw new LeadDiscoveryError(502, 'DISCOVERY_UNAVAILABLE', `OpenStreetMap location search returned HTTP ${geoRes.status}.`);
-  let geoBody: Array<{ lat?: string; lon?: string; display_name?: string }>;
-  try { geoBody = await geoRes.json() as Array<{ lat?: string; lon?: string; display_name?: string }>; } catch { geoBody = []; }
-  let lat = Number(geoBody[0]?.lat);
-  let lon = Number(geoBody[0]?.lon);
-  if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
-    // Retry with location only (helps when query is a category like "dentist").
+  const geocode = async (q: string): Promise<{ lat: number; lon: number } | null> => {
+    let res: Response;
     try {
-      const locRes = await fetchImpl(
-        `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=${encodeURIComponent(location)}`,
+      res = await fetchImpl(
+        `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=${encodeURIComponent(q)}`,
         { headers, signal: AbortSignal.timeout(timeoutMs) },
       );
-      if (locRes.ok) {
-        const locBody = await locRes.json() as Array<{ lat?: string; lon?: string }>;
-        lat = Number(locBody[0]?.lat);
-        lon = Number(locBody[0]?.lon);
-      }
-    } catch { /* handled below */ }
-  }
-  if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+    } catch (err: unknown) {
+      throw new LeadDiscoveryError(502, 'DISCOVERY_UNAVAILABLE', `Could not reach OpenStreetMap location search: ${err instanceof Error ? err.message : 'network error'}`);
+    }
+    if (!res.ok) throw new LeadDiscoveryError(502, 'DISCOVERY_UNAVAILABLE', `OpenStreetMap location search returned HTTP ${res.status}.`);
+    let body: Array<{ lat?: string; lon?: string }>;
+    try { body = await res.json() as Array<{ lat?: string; lon?: string }>; } catch { body = []; }
+    const lat = Number(body[0]?.lat);
+    const lon = Number(body[0]?.lon);
+    return Number.isFinite(lat) && Number.isFinite(lon) ? { lat, lon } : null;
+  };
+  let point = await geocode(location);
+  if (!point) point = await geocode(`${query} ${location}`);
+  if (!point) {
     throw new LeadDiscoveryError(422, 'DISCOVERY_LOCATION_NOT_FOUND', 'Could not find that location. Try a city, area or postcode.');
   }
+  const { lat, lon } = point;
 
   const safeQuery = query.replace(/"/g, '').replace(/[^\w\s-]/g, ' ').trim();
   const around = `(around:${radiusKm * 1000},${lat},${lon})`;
@@ -127,18 +119,30 @@ export async function discoverBusinesses(
 );
 out tags center ${Math.min(300, Math.max(limit * 4, 40))};`;
 
-  let opRes: Response;
-  try {
-    opRes = await fetchImpl('https://overpass-api.de/api/interpreter', {
-      method: 'POST',
-      headers: { ...headers, 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: `data=${encodeURIComponent(overpassQuery)}`,
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-  } catch (err: unknown) {
-    throw new LeadDiscoveryError(502, 'DISCOVERY_UNAVAILABLE', `Could not reach OpenStreetMap business search: ${err instanceof Error ? err.message : 'network error'}`);
+  const endpoints = [
+    'https://overpass.openstreetmap.fr/api/interpreter',
+    'https://overpass.osm.ch/api/interpreter',
+    'https://overpass-api.de/api/interpreter',
+  ];
+  let opRes: Response | null = null;
+  let lastError = '';
+  for (const endpoint of endpoints) {
+    try {
+      const attempt = await fetchImpl(endpoint, {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: `data=${encodeURIComponent(overpassQuery)}`,
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (attempt.ok) { opRes = attempt; break; }
+      lastError = `HTTP ${attempt.status}`;
+    } catch (err: unknown) {
+      lastError = err instanceof Error ? err.message : 'network error';
+    }
   }
-  if (!opRes.ok) throw new LeadDiscoveryError(502, 'DISCOVERY_UNAVAILABLE', `OpenStreetMap business search returned HTTP ${opRes.status}.`);
+  if (!opRes) {
+    throw new LeadDiscoveryError(502, 'DISCOVERY_UNAVAILABLE', `Could not reach OpenStreetMap business search: ${lastError || 'network error'}`);
+  }
   let elements: OverpassElement[] = [];
   try {
     const body = await opRes.json() as { elements?: OverpassElement[] };
