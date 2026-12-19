@@ -83,6 +83,21 @@ batch below.
   and production; `/api/push/vapid-public-key` returns the public key on both
   hosts and backend containers have both keys loaded. No further key setup is
   needed.
+- **A/B Email 1 body variant + winner apply** (migration
+  `068_campaign_ab_body_winner.sql`): campaigns gain optional `ab_body_b` and
+  `ab_winner`. Variant B can render a body template with personalization
+  placeholders for new drafts. Insights now groups A/B results by campaign,
+  suggests a winner only after at least 10 sends per variant, and exposes
+  Apply winner (POST `/api/outreach/campaigns/:id/ab-winner`); applying sets
+  the winner for future leads without relabeling historical A/B results.
+- **Deeper deliverability analytics**: Insights adds 7d/30d sent windows,
+  30d replies/bounces and rates, plus a per-mailbox table (sent 7d/30d,
+  replies, reply rate, bounce rate).
+- **Google Places discovery provider (optional)**: `/api/outreach/discover`
+  accepts `provider: 'osm' | 'google_places'`; `GET
+  /api/outreach/discover/providers` reports server configuration; Google uses
+  `GOOGLE_PLACES_API_KEY` (server env) with the Places API (New) and requires a
+  website on each result. OpenStreetMap remains the free default.
 
 ## Still open
 
@@ -102,10 +117,11 @@ batch below.
 - Production DNS/host smoke test, backup restore drill, monitoring alert test.
 
 ### B. Growth
-- A/B tests currently cover Email 1 subjects only; body/sequence variant
-  testing and automatic significance/winner selection are not built.
-- Lead discovery currently uses OpenStreetMap; paid/other sources (Google
-  Places, directories, LinkedIn manual saved-lead import) would need provider
+- A/B tests cover Email 1 subject and optional body with suggested winner
+  apply; follow-up/sequence-step variants and fully automatic (no-click)
+  winner enforcement are not built.
+- Lead discovery supports OpenStreetMap (free) and optional Google Places;
+  other paid directories or LinkedIn saved-lead import would need provider
   decisions/keys.
 - Listclean bulk cleaning handles up to 10 unsent leads per explicit click via
   the single verification API; large async batch upload/list cleaning through

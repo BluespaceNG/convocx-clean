@@ -77,7 +77,9 @@ export interface OutreachLeadRow {
   campaign_channel_id?: string | null;
   ab_test_enabled?: boolean | null;
   ab_subject_b?: string | null;
+  ab_body_b?: string | null;
   ab_split_percent?: number | null;
+  ab_winner?: string | null;
   ab_variant?: string | null;
 }
 
@@ -687,6 +689,51 @@ function renderEmailTemplate(template: string, vars: Record<string, string>): st
   });
 }
 
+export function renderCampaignAbBody(
+  template: string,
+  opts: {
+    lead: Pick<OutreachLeadRow, 'company_name' | 'contact_name'>;
+    research: OutreachResearch | null;
+    playbook?: GrowthPlaybook | null;
+    brandVoice?: Record<string, unknown> | null;
+    senderName?: string | null;
+  },
+): string {
+  const lead = opts.lead;
+  const research = opts.research;
+  const playbook = opts.playbook;
+  const company = lead.company_name || 'this prospect';
+  const firstName = (lead.contact_name ?? '').trim().split(/\s+/)[0] || 'there';
+  const bv = opts.brandVoice ?? {};
+  const sender = opts.senderName?.trim()
+    || (typeof bv.businessName === 'string' && bv.businessName.trim() ? bv.businessName.trim() : '')
+    || 'The team';
+  const description = sanitizeVisibleText(research?.description ?? '');
+  const excerpt = sanitizeVisibleText(research?.textExcerpt ?? '');
+  const heading = (research?.headings ?? []).map((h) => sanitizeVisibleText(h)).find(Boolean) ?? '';
+  const evidence = (description || excerpt || research?.title || company).trim().slice(0, 180);
+  const finding = [heading ? `the “${heading}” section` : '', description || excerpt ? `the line “${evidence}”` : ''].filter(Boolean).join(' and') || research?.title || company;
+  const offer = playbook?.offer?.trim() || '';
+  const proof = splitPlaybookList(playbook?.proofPoints, 2)[0] ?? '';
+  const cta = playbook?.cta?.trim() || `Would it be worth a quick 15-minute call to see if this could help ${company}?`;
+  const vars: Record<string, string> = {
+    first_name: firstName,
+    name: firstName,
+    company,
+    finding,
+    evidence,
+    problem: `The usual gap for teams like ${company} is between someone showing interest and your team following up fast enough to win the enquiry.`,
+    offer: offer || `We help teams like ${company} respond to enquiries faster and book more customers.`,
+    value: offer || proof || `We help teams like ${company} respond to enquiries faster and book more customers.`,
+    proof,
+    cta,
+    agenda: `On a short call I can walk through how it would work for ${company}, share a couple of ideas you can use right away, and answer your questions on setup, timing and cost.`,
+    sender,
+    booking_link: '{{booking_link}}',
+  };
+  return humanizeAiCopy(renderEmailTemplate(template, vars)).slice(0, 12000);
+}
+
 export function heuristicQualification(
   lead: LeadResearchInput,
   research: OutreachResearch | null,
@@ -1122,7 +1169,7 @@ export async function processOutreachLead(
   const ab = normalizeCampaignAb(lead as unknown as Record<string, unknown>);
   const abEnabled = ab.enabled && Boolean(ab.subjectB);
   const abVariant: 'A' | 'B' | null = abEnabled
-    ? (lead.ab_variant === 'A' || lead.ab_variant === 'B' ? lead.ab_variant : assignAbVariant(lead.id, ab.splitPercent))
+    ? (ab.winner ?? (lead.ab_variant === 'A' || lead.ab_variant === 'B' ? lead.ab_variant : assignAbVariant(lead.id, ab.splitPercent)))
     : null;
 
   const targetUrl = lead.website_url || (lead.domain ? websiteUrlFromInput(lead.domain) : null);
@@ -1225,9 +1272,12 @@ export async function processOutreachLead(
   const drafts: OutreachDraftRow[] = [];
   for (const d of qualification.drafts.slice(0, 3)) {
     const baseSubject = d.subject.slice(0, 250);
-    const subject = d.step === 1 && abEnabled && abVariant === 'B' && ab.subjectB
-      ? ab.subjectB.slice(0, 250)
-      : baseSubject;
+    const baseBody = d.body.slice(0, 12000);
+    const useB = d.step === 1 && abEnabled && abVariant === 'B';
+    const subject = useB && ab.subjectB ? ab.subjectB.slice(0, 250) : baseSubject;
+    const body = useB && ab.bodyB
+      ? renderCampaignAbBody(ab.bodyB, { lead: updatedLead, research, playbook: ctx.playbook, brandVoice: ctx.brandVoice, senderName: ctx.senderName })
+      : baseBody;
     const up = await pg.query<OutreachDraftRow>(
       `INSERT INTO outreach_drafts (lead_id, step, kind, subject, body, status, ab_subject_a)
        VALUES ($1, $2, $3, $4, $5, 'draft', $6)
@@ -1236,7 +1286,7 @@ export async function processOutreachLead(
          ab_subject_a = CASE WHEN EXCLUDED.step = 1 THEN EXCLUDED.ab_subject_a ELSE outreach_drafts.ab_subject_a END,
          status = 'draft', approved_at = NULL, updated_at = NOW()
        RETURNING *`,
-      [updatedLead.id, d.step, d.kind, subject, d.body.slice(0, 12000), d.step === 1 ? baseSubject : null],
+      [updatedLead.id, d.step, d.kind, subject, body, d.step === 1 ? baseSubject : null],
     );
     if (up.rows[0]) drafts.push(up.rows[0]);
   }

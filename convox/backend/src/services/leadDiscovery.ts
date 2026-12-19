@@ -13,17 +13,92 @@ export interface DiscoveredBusiness {
   contactEmail: string | null;
   location: string | null;
   industry: string | null;
-  source: 'osm';
+  source: 'osm' | 'google_places';
   sourceRef: string;
   phone: string | null;
 }
 
 export interface DiscoveryResult {
+  provider: 'osm' | 'google_places';
   query: string;
   location: string;
   radiusKm: number;
   candidates: DiscoveredBusiness[];
   attribution: string;
+}
+
+export function googlePlacesConfigured(): boolean {
+  return Boolean(process.env.GOOGLE_PLACES_API_KEY?.trim());
+}
+
+async function discoverGooglePlaces(
+  input: { query: string; location: string; limit?: number },
+  opts: { fetchImpl?: typeof fetch; timeoutMs?: number },
+): Promise<DiscoveryResult> {
+  const apiKey = process.env.GOOGLE_PLACES_API_KEY?.trim() ?? '';
+  if (!apiKey) {
+    throw new LeadDiscoveryError(422, 'DISCOVERY_PROVIDER_NOT_CONFIGURED', 'Google Places discovery needs GOOGLE_PLACES_API_KEY on the server. Use OpenStreetMap or add the key.');
+  }
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const timeoutMs = opts.timeoutMs ?? 20_000;
+  let res: Response;
+  try {
+    res = await fetchImpl('https://places.googleapis.com/v1/places:searchText', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Goog-Api-Key': apiKey,
+        'X-Goog-FieldMask': 'places.id,places.displayName,places.websiteUri,places.formattedAddress,places.primaryTypeDisplayName,places.types,places.nationalPhoneNumber',
+      },
+      body: JSON.stringify({ textQuery: `${input.query} in ${input.location}`, maxResultCount: input.limit ?? 20, languageCode: 'en' }),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (err: unknown) {
+    throw new LeadDiscoveryError(502, 'DISCOVERY_UNAVAILABLE', `Could not reach Google Places: ${err instanceof Error ? err.message : 'network error'}`);
+  }
+  if (res.status === 401 || res.status === 403) {
+    throw new LeadDiscoveryError(422, 'DISCOVERY_AUTH_FAILED', 'Google Places rejected the API key or it lacks Places API access.');
+  }
+  if (!res.ok) throw new LeadDiscoveryError(502, 'DISCOVERY_UNAVAILABLE', `Google Places returned HTTP ${res.status}.`);
+  interface GooglePlace {
+    id?: string;
+    displayName?: { text?: string };
+    websiteUri?: string;
+    formattedAddress?: string;
+    primaryTypeDisplayName?: { text?: string };
+    types?: string[];
+    nationalPhoneNumber?: string;
+  }
+  let body: { places?: GooglePlace[] };
+  try { body = await res.json() as { places?: GooglePlace[] }; } catch {
+    throw new LeadDiscoveryError(502, 'DISCOVERY_INVALID_RESPONSE', 'Google Places returned an invalid response.');
+  }
+  const seen = new Set<string>();
+  const candidates: DiscoveredBusiness[] = [];
+  for (const place of body.places ?? []) {
+    const name = String(place.displayName?.text ?? '').trim();
+    if (!name) continue;
+    const website = normalizeWebsite(place.websiteUri);
+    if (!website.websiteUrl || !website.domain) continue;
+    if (seen.has(website.domain)) continue;
+    seen.add(website.domain);
+    candidates.push({
+      companyName: name.slice(0, 255),
+      websiteUrl: website.websiteUrl,
+      domain: website.domain,
+      contactEmail: null,
+      location: (place.formattedAddress ?? input.location).slice(0, 255),
+      industry: (place.primaryTypeDisplayName?.text ?? place.types?.[0] ?? input.query).slice(0, 120),
+      source: 'google_places',
+      sourceRef: `google:${place.id ?? ''}`.slice(0, 500),
+      phone: place.nationalPhoneNumber ?? null,
+    });
+    if (candidates.length >= (input.limit ?? 20)) break;
+  }
+  return {
+    provider: 'google_places', query: input.query, location: input.location, radiusKm: 0, candidates,
+    attribution: 'Business data from Google Places API. Google terms and billing apply.',
+  };
 }
 
 export class LeadDiscoveryError extends Error {
@@ -69,7 +144,7 @@ interface OverpassElement {
 }
 
 export async function discoverBusinesses(
-  input: { query: string; location: string; radiusKm?: number; limit?: number },
+  input: { query: string; location: string; radiusKm?: number; limit?: number; provider?: 'osm' | 'google_places' },
   opts: { fetchImpl?: typeof fetch; timeoutMs?: number } = {},
 ): Promise<DiscoveryResult> {
   const query = String(input.query ?? '').trim().slice(0, 120);
@@ -78,6 +153,7 @@ export async function discoverBusinesses(
   const limit = Math.max(1, Math.min(40, Math.round(Number(input.limit) || 20)));
   if (query.length < 2) throw new LeadDiscoveryError(422, 'DISCOVERY_QUERY_REQUIRED', 'Enter a business type or keyword (for example dentists or accountants).');
   if (location.length < 2) throw new LeadDiscoveryError(422, 'DISCOVERY_LOCATION_REQUIRED', 'Enter a city, area or postcode to search around.');
+  if (input.provider === 'google_places') return discoverGooglePlaces({ query, location, limit }, opts);
   const fetchImpl = opts.fetchImpl ?? fetch;
   const timeoutMs = opts.timeoutMs ?? 20_000;
   const headers = { 'User-Agent': 'ConvoCX-Growth/1.0 (support@bluespace.ng)', Accept: 'application/json' };
@@ -195,7 +271,7 @@ out tags center ${Math.min(300, Math.max(limit * 4, 40))};`;
     if (candidates.length >= limit) break;
   }
   return {
-    query, location, radiusKm, candidates,
+    provider: 'osm', query, location, radiusKm, candidates,
     attribution: 'Business data © OpenStreetMap contributors (ODbL). Search uses free public Nominatim and Overpass APIs; keep searches modest.',
   };
 }

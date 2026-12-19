@@ -255,6 +255,7 @@ export interface OutreachCampaignSchedule {
   autoFollowups: boolean;
   abTestEnabled?: boolean;
   abSubjectB?: string | null;
+  abBodyB?: string | null;
   abSplitPercent?: number;
 }
 
@@ -370,11 +371,19 @@ export interface OutreachDiscoveryCandidate {
 }
 
 export interface OutreachDiscoveryResult {
+  provider?: string;
   query: string;
   location: string;
   radiusKm: number;
   candidates: OutreachDiscoveryCandidate[];
   attribution: string;
+}
+
+export interface OutreachDiscoveryProvider {
+  key: 'osm' | 'google_places' | string;
+  label: string;
+  configured: boolean;
+  note: string;
 }
 
 export interface OutreachBulkCleanResult {
@@ -423,7 +432,9 @@ export interface OutreachCampaign {
   auto_followups?: boolean | null;
   ab_test_enabled?: boolean | null;
   ab_subject_b?: string | null;
+  ab_body_b?: string | null;
   ab_split_percent?: number | null;
+  ab_winner?: 'A' | 'B' | null;
   created_at: string;
   updated_at: string;
 }
@@ -531,6 +542,7 @@ export interface OutreachInsights {
     bounce_rate: number;
   };
   ab_test?: {
+    min_sample?: number;
     variants: Array<{
       variant: 'A' | 'B';
       leads: number;
@@ -541,6 +553,26 @@ export interface OutreachInsights {
       reply_rate: number;
       bounce_rate: number;
     }>;
+    campaigns?: Array<{
+      campaign_id: string;
+      campaign_name: string;
+      enabled: boolean;
+      subject_b: string | null;
+      has_body_b: boolean;
+      winner: 'A' | 'B' | null;
+      suggested_winner: 'A' | 'B' | null;
+      can_apply_winner: boolean;
+      variants: Array<{
+        variant: 'A' | 'B';
+        leads: number;
+        sent: number;
+        replied: number;
+        hot: number;
+        bounced: number;
+        reply_rate: number;
+        bounce_rate: number;
+      }>;
+    }>;
   };
   deliverability?: {
     sent: number;
@@ -548,6 +580,24 @@ export interface OutreachInsights {
     soft_bounced: number;
     bounce_rate: number;
     hard_bounce_rate: number;
+    windows?: {
+      sent_7d: number;
+      sent_30d: number;
+      replied_30d: number;
+      bounced_30d: number;
+      bounce_rate_30d: number;
+      reply_rate_30d: number;
+    };
+    by_mailbox?: Array<{
+      channel_id: string;
+      channel_name: string;
+      sent_7d: number;
+      sent_30d: number;
+      replied_30d: number;
+      bounced_30d: number;
+      reply_rate_30d: number;
+      bounce_rate_30d: number;
+    }>;
     by_campaign: Array<{
       campaign_id: string;
       campaign_name: string;
