@@ -253,6 +253,9 @@ export interface OutreachCampaignSchedule {
   sendDays: number[];
   followUpDelayDays: number;
   autoFollowups: boolean;
+  abTestEnabled?: boolean;
+  abSubjectB?: string | null;
+  abSplitPercent?: number;
 }
 
 export interface OutreachCalendarItem {
@@ -354,6 +357,35 @@ export interface OutreachCampaignMailbox {
   effectiveDailyCap: number | null;
 }
 
+export interface OutreachDiscoveryCandidate {
+  companyName: string;
+  websiteUrl: string | null;
+  domain: string | null;
+  contactEmail: string | null;
+  location: string | null;
+  industry: string | null;
+  source: string;
+  sourceRef: string;
+  phone: string | null;
+}
+
+export interface OutreachDiscoveryResult {
+  query: string;
+  location: string;
+  radiusKm: number;
+  candidates: OutreachDiscoveryCandidate[];
+  attribution: string;
+}
+
+export interface OutreachBulkCleanResult {
+  processed: number;
+  valid: number;
+  role_based: number;
+  unknown: number;
+  invalid: number;
+  results: Array<{ leadId: string; email: string; status: string; reason: string }>;
+}
+
 export interface OutreachInboxContact {
   id: string;
   contact_name?: string | null;
@@ -389,6 +421,9 @@ export interface OutreachCampaign {
   send_days?: number[] | null;
   follow_up_delay_days?: number | null;
   auto_followups?: boolean | null;
+  ab_test_enabled?: boolean | null;
+  ab_subject_b?: string | null;
+  ab_split_percent?: number | null;
   created_at: string;
   updated_at: string;
 }
@@ -494,6 +529,18 @@ export interface OutreachInsights {
     hot_rate: number;
     unsubscribe_rate: number;
     bounce_rate: number;
+  };
+  ab_test?: {
+    variants: Array<{
+      variant: 'A' | 'B';
+      leads: number;
+      sent: number;
+      replied: number;
+      hot: number;
+      bounced: number;
+      reply_rate: number;
+      bounce_rate: number;
+    }>;
   };
   deliverability?: {
     sent: number;

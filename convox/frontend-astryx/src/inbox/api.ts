@@ -832,6 +832,10 @@ export const api = {
     return request('/api/outreach/inbox-contacts');
   },
 
+  discoverOutreach(payload: { query: string; location: string; radiusKm?: number; limit?: number }): Promise<import('./types').OutreachDiscoveryResult> {
+    return request<import('./types').OutreachDiscoveryResult>('/api/outreach/discover', { method: 'POST', body: JSON.stringify(payload) });
+  },
+
   importInboxContacts(payload?: { contactIds?: string[]; campaignId?: string }): Promise<{ campaign?: OutreachCampaign; imported: number; skipped: number; suppressed?: number; leads: OutreachLead[] }> {
     return request('/api/outreach/inbox-contacts/import', { method: 'POST', body: JSON.stringify(payload ?? {}) });
   },
@@ -890,6 +894,10 @@ export const api = {
 
   saveOutreachProviders(payload: { hunterApiKey?: string; hunterEnabled?: boolean; clearHunterKey?: boolean; listcleanApiKey?: string; listcleanEnabled?: boolean; clearListcleanKey?: boolean }): Promise<import('./types').GrowthProviderStatus> {
     return request<import('./types').GrowthProviderStatus>('/api/outreach/providers', { method: 'PUT', body: JSON.stringify(payload) });
+  },
+
+  cleanOutreachLeadsWithListclean(payload?: { campaignId?: string | null; limit?: number }): Promise<import('./types').OutreachBulkCleanResult> {
+    return request<import('./types').OutreachBulkCleanResult>('/api/outreach/providers/listclean/clean-leads', { method: 'POST', body: JSON.stringify(payload ?? {}) });
   },
 
   enrichOutreachLead(id: string): Promise<{ provider: string; domain: string; candidates: import('./types').EnrichmentCandidate[] }> {

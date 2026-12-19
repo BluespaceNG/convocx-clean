@@ -58,13 +58,40 @@ batch below.
     records the attempt in `webhook_deliveries`, and returns the result.
   - Webhook list includes `lastDelivery`, rendered as a status dot with tooltip
     plus a Send test action on the Webhooks page.
+- **A/B Email 1 subject tests** (migration `067_campaign_ab_tests.sql`):
+  - Campaign schedule dialog enables A/B testing, sets the variant B Email 1
+    subject and split percentage. Leads get a stable variant from a SHA-256
+    hash of their id; variant B drafts use the alternate subject and keep the
+    base subject in `ab_subject_a`.
+  - Changing/disabling the test updates unedited Email 1 drafts only and
+    restores variant A subjects; human-edited drafts are never overwritten.
+  - Growth Insights adds an A/B results table by variant (leads, sent, replies,
+    reply rate, bounces, bounce rate).
+- **Free OpenStreetMap lead discovery**:
+  - Import dialog adds a Discover local businesses tab: keyword/business type,
+    location, radius; calls `POST /api/outreach/discover` (Nominatim geocode +
+    Overpass public business data with website/email), shows selectable
+    candidates with attribution, then imports/researches through the existing
+    Growth pipeline. No API key or scraping of restricted directories.
+- **Bulk Listclean cleaning**:
+  - Playbook Listclean card adds Clean unsent leads (up to 10 credits per
+    click): `POST /api/outreach/providers/listclean/clean-leads` cleans up to
+    10 unverified/unknown unsent leads using the workspace's Listclean credits,
+    updates email status/notes, skips local-invalid emails without spending
+    credits, and logs one `provider.listclean_cleaned` activity.
+- **Browser push verification**: VAPID keys were already present on staging
+  and production; `/api/push/vapid-public-key` returns the public key on both
+  hosts and backend containers have both keys loaded. No further key setup is
+  needed.
 
 ## Still open
 
 ### A. Launch blockers and configuration
 - Real provider keys and live smoke tests: OpenAI, Twilio/RealtimeKit, Meta
   verification/credentials, Hunter.io, Listclean, Companies House.
-- VAPID keys for browser push (if push is in launch scope).
+- Browser push VAPID keys are configured on staging and production and the
+  public-key endpoint responds; device-level push delivery still needs a real
+  subscribed browser test.
 - Move `inbox.allpost.co` from the staging stack to production and retest
   AllPost SSO plus shared billing.
 - Remove/disable production test super-admin `qa.super@bluespace.ng`; rotate
@@ -75,10 +102,14 @@ batch below.
 - Production DNS/host smoke test, backup restore drill, monitoring alert test.
 
 ### B. Growth
-- Sequence/subject A/B tests.
-- Lead discovery sources beyond pasted domains/CSV/Inbox contacts.
-- Optional bulk list cleaning through Listclean (single explicit mailbox
-  checks work; bulk upload/batch flow is not exposed in Growth).
+- A/B tests currently cover Email 1 subjects only; body/sequence variant
+  testing and automatic significance/winner selection are not built.
+- Lead discovery currently uses OpenStreetMap; paid/other sources (Google
+  Places, directories, LinkedIn manual saved-lead import) would need provider
+  decisions/keys.
+- Listclean bulk cleaning handles up to 10 unsent leads per explicit click via
+  the single verification API; large async batch upload/list cleaning through
+  Listclean's upload/batch endpoints is not exposed.
 - Deeper deliverability analytics: time-window trends, mailbox/provider
   dimensions, soft-bounce rechecks or provider-webhook bounce ingestion.
 - Soft bounces are logged only; no automatic retry or threshold-based pause.

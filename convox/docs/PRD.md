@@ -242,3 +242,10 @@ Status tags: **[Shipped]** live in prod · **[Phase 3]** to build for bundle lau
 - RBAC permission checks added for team, billing, workspace settings and outgoing webhook mutations; API token create/rotate/revoke require current account password confirmation.
 - Outgoing webhooks: list shows last-delivery status, `POST /:id/test` sends a signed test payload and records the delivery.
 - Current remaining work: `docs/REMAINING_WORK.md`; provider compliance: `docs/PROVIDER_COMPLIANCE.md`.
+
+## A/B subject tests, OpenStreetMap discovery & Listclean bulk cleaning (2026-12-19)
+
+- Migration `067_campaign_ab_tests.sql`: campaigns store A/B toggle, variant B Email 1 subject and split percent; leads store stable A/B variant; drafts store base subject in `ab_subject_a`. Campaign schedule dialog configures the test; unedited Email 1 drafts update/restore safely; Insights shows results by variant.
+- Import dialog adds free OpenStreetMap discovery (Nominatim + Overpass) with selectable candidates imported through the existing research pipeline (attribution ODbL).
+- Listclean card adds explicit-click cleaning of up to 10 unsent unverified/unknown leads per run, updating email status and skipping local-invalid addresses without spending credits.
+- Browser push VAPID keys verified present on staging and production.

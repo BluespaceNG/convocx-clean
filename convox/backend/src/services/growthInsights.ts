@@ -41,6 +41,18 @@ export interface GrowthInsights {
     unsubscribe_rate: number;
     bounce_rate: number;
   };
+  ab_test: {
+    variants: Array<{
+      variant: 'A' | 'B';
+      leads: number;
+      sent: number;
+      replied: number;
+      hot: number;
+      bounced: number;
+      reply_rate: number;
+      bounce_rate: number;
+    }>;
+  };
   deliverability: {
     sent: number;
     hard_bounced: number;
@@ -120,7 +132,7 @@ export async function getGrowthInsights(
   const { accountId, workspaceId } = opts;
   const playbook = await loadGrowthPlaybook(pg, workspaceId);
   const score = workspaceId ?? null;
-  const [pipelineRes, draftRes, stepsRes, repliesRes, aiRes, creditsRes, suppressedRes, sentWindowRes, campaignsRes, bouncesRes] = await Promise.all([
+  const [pipelineRes, draftRes, stepsRes, repliesRes, aiRes, creditsRes, suppressedRes, sentWindowRes, campaignsRes, bouncesRes, abRes] = await Promise.all([
     pg.query<Record<string, number>>(
       `SELECT
          COUNT(*)::int AS total_leads,
@@ -240,6 +252,22 @@ export async function getGrowthInsights(
        LIMIT 5`,
       [accountId, score],
     ),
+    pg.query<{ variant: string; leads: number; sent: number; replied: number; hot: number; bounced: number }>(
+      `SELECT l.ab_variant AS variant,
+              COUNT(*)::int AS leads,
+              COUNT(*) FILTER (WHERE EXISTS (
+                SELECT 1 FROM outreach_drafts d WHERE d.lead_id = l.id AND d.status = 'sent'
+              ))::int AS sent,
+              COUNT(*) FILTER (WHERE l.status = 'replied')::int AS replied,
+              COUNT(*) FILTER (WHERE l.is_hot = TRUE)::int AS hot,
+              COUNT(*) FILTER (WHERE l.status = 'bounced')::int AS bounced
+       FROM outreach_leads l
+       WHERE l.account_id = $1 AND l.workspace_id IS NOT DISTINCT FROM $2::uuid
+         AND l.ab_variant IN ('A', 'B')
+       GROUP BY l.ab_variant
+       ORDER BY l.ab_variant ASC`,
+      [accountId, score],
+    ),
   ]);
 
   const p = pipelineRes.rows[0] ?? {};
@@ -272,6 +300,24 @@ export async function getGrowthInsights(
       hot_rate: ratio(hot, contacted),
       unsubscribe_rate: ratio(unsubscribed, contacted),
       bounce_rate: ratio(totalBounced, contacted),
+    },
+    ab_test: {
+      variants: abRes.rows.map((row) => {
+        const variant = row.variant === 'B' ? 'B' : 'A';
+        const sent = Number(row.sent ?? 0);
+        const replied = Number(row.replied ?? 0);
+        const bounced = Number(row.bounced ?? 0);
+        return {
+          variant,
+          leads: Number(row.leads ?? 0),
+          sent,
+          replied,
+          hot: Number(row.hot ?? 0),
+          bounced,
+          reply_rate: ratio(replied, sent),
+          bounce_rate: ratio(bounced, sent),
+        };
+      }),
     },
     deliverability: {
       sent: Number(d.sent ?? 0),

@@ -147,6 +147,19 @@ describe('outreach routes', () => {
     expect(res.body.lead.email_status).toBe('invalid');
   });
 
+  it('validates discovery input and requires Listclean for bulk cleaning', async () => {
+    const queryMock = vi.fn(async (sql: string) => {
+      if (sql.includes('FROM workspace_settings WHERE workspace_id')) return { rows: [] };
+      return { rows: [] };
+    });
+    const app = await richApp(queryMock);
+    const badDiscover = await request(app).post('/api/outreach/discover').send({ query: 'a', location: '' });
+    expect(badDiscover.status).toBe(422);
+    const clean = await request(app).post('/api/outreach/providers/listclean/clean-leads').send({ limit: 10 });
+    expect(clean.status).toBe(422);
+    expect(clean.body.code).toBe('ENRICHMENT_NOT_CONFIGURED');
+  });
+
   it('POST /leads/:id/verify-mailbox requires a configured Hunter.io provider', async () => {
     const queryMock = vi.fn(async (sql: string) => {
       if (sql.includes('SELECT id, campaign_id, contact_email FROM outreach_leads')) return { rows: [{ id: lead.id, campaign_id: lead.campaign_id, contact_email: 'maya@harborphysio.com' }] };
@@ -299,6 +312,25 @@ describe('outreach routes', () => {
     const badWindow = await request(app).patch('/api/outreach/campaigns/camp-1').send({ sendWindowStart: '17:00', sendWindowEnd: '09:00' });
     expect(badWindow.status).toBe(422);
     expect(badWindow.body.code).toBe('OUTREACH_INVALID_WINDOW');
+  });
+
+  it('PATCH /campaigns/:id saves A/B subject test config and requires variant B subject', async () => {
+    const camp = { id: 'camp-1', name: 'Dental', timezone: 'UTC', send_window_start: '09:00', send_window_end: '17:00', send_days: [1, 2, 3, 4, 5], follow_up_delay_days: 3, auto_followups: false, ab_test_enabled: false, ab_subject_b: null, ab_split_percent: 50 };
+    const queryMock = vi.fn(async (sql: string) => {
+      if (sql.includes('SELECT * FROM outreach_campaigns')) return { rows: [camp] };
+      if (sql.includes('UPDATE outreach_campaigns SET')) return { rows: [{ ...camp, ab_test_enabled: true, ab_subject_b: 'Alt subject', ab_split_percent: 40 }] };
+      if (sql.includes('SELECT id, ab_variant FROM outreach_leads')) return { rows: [] };
+      return { rows: [] };
+    });
+    const app = await richApp(queryMock);
+    const missing = await request(app).patch('/api/outreach/campaigns/camp-1').send({ abTestEnabled: true });
+    expect(missing.status).toBe(422);
+    expect(missing.body.code).toBe('OUTREACH_AB_SUBJECT_REQUIRED');
+    const saved = await request(app).patch('/api/outreach/campaigns/camp-1').send({ abTestEnabled: true, abSubjectB: 'Alt subject', abSplitPercent: 40 });
+    expect(saved.status).toBe(200);
+    const update = queryMock.mock.calls.find((c) => String(c[0]).includes('UPDATE outreach_campaigns SET'));
+    expect(update?.[1]).toEqual(expect.arrayContaining([true, 'Alt subject', 40]));
+    expect(queryMock.mock.calls.some((c) => String(c[0]).includes('SET subject = CASE'))).toBe(true);
   });
 
   it('GET/PUT /campaigns/:id/mailboxes lists and saves rotation/warm-up mailboxes', async () => {

@@ -72,8 +72,10 @@ import {
 import { isActiveWorkspaceUser } from '../services/workspaceUsers';
 import { verifyEmailAddress } from '../services/emailVerification';
 import { deepRegistrySearch, RegistryLookupError } from '../services/registryLookup';
-import { EnrichmentError, enrichLeadFromHunter, getProviderStatus, saveProviderSettings, verifyLeadMailbox } from '../services/contactEnrichment';
+import { EnrichmentError, cleanUnsentLeadsWithListclean, enrichLeadFromHunter, getProviderStatus, saveProviderSettings, verifyLeadMailbox } from '../services/contactEnrichment';
 import { listCampaignMailboxes, saveCampaignMailboxes, OutreachMailboxError } from '../services/outreachMailboxes';
+import { normalizeAbSplit, normalizeCampaignAb, syncCampaignAbTest } from '../services/growthAbTests';
+import { discoverBusinesses, LeadDiscoveryError } from '../services/leadDiscovery';
 
 export const outreachRouter: Router = Router();
 
@@ -884,6 +886,29 @@ outreachRouter.post('/leads/:id/verify-mailbox', growthManagerOnly, validate(ver
   }
 });
 
+const cleanLeadsSchema = z.object({
+  campaignId: z.string().uuid().nullable().optional(),
+  limit: z.number().int().min(1).max(10).optional(),
+});
+
+// POST /providers/listclean/clean-leads — explicit-click bulk clean (max 10
+// unsent leads per run) using the workspace's Listclean credits.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+outreachRouter.post('/providers/listclean/clean-leads', growthManagerOnly, validate(cleanLeadsSchema), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const body = (req.body ?? {}) as z.infer<typeof cleanLeadsSchema>;
+    const result = await cleanUnsentLeadsWithListclean(pgOf(req), {
+      accountId: req.auth!.accountId, workspaceId: req.auth!.workspaceId ?? null,
+      userId: req.auth!.userId, campaignId: body.campaignId ?? null, limit: body.limit,
+    });
+    res.json(result);
+  } catch (err) {
+    if (err instanceof EnrichmentError) { res.status(err.status).json({ error: err.message, code: err.code }); return; }
+    logger.error({ err }, 'Failed to bulk clean leads with Listclean');
+    res.status(500).json({ error: 'Could not clean leads with Listclean' });
+  }
+});
+
 // GET /registry-search?company=... — UK Companies House deep search when key
 // is configured, otherwise official registry links + fee notes.
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
@@ -1504,7 +1529,31 @@ const campaignScheduleSchema = z.object({
   sendDays: z.array(z.number().int().min(1).max(7)).min(1).max(7).optional(),
   followUpDelayDays: z.number().int().min(0).max(60).optional(),
   autoFollowups: z.boolean().optional(),
+  abTestEnabled: z.boolean().optional(),
+  abSubjectB: z.string().max(250).nullable().optional(),
+  abSplitPercent: z.number().int().min(5).max(95).optional(),
 }).refine((v) => Object.keys(v).length > 0, { message: 'No schedule fields to update' });
+
+const discoverSchema = z.object({
+  query: z.string().min(2).max(120),
+  location: z.string().min(2).max(160),
+  radiusKm: z.number().min(1).max(50).optional(),
+  limit: z.number().int().min(1).max(40).optional(),
+});
+
+// POST /discover — free OpenStreetMap local business discovery (no API key).
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+outreachRouter.post('/discover', growthManagerOnly, validate(discoverSchema), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const body = req.body as z.infer<typeof discoverSchema>;
+    const result = await discoverBusinesses(body);
+    res.json(result);
+  } catch (err) {
+    if (err instanceof LeadDiscoveryError) { res.status(err.status).json({ error: err.message, code: err.code }); return; }
+    logger.error({ err }, 'Lead discovery failed');
+    res.status(500).json({ error: 'Could not search for local businesses' });
+  }
+});
 
 // GET /campaigns/:id/mailboxes — connected mailboxes + rotation/warm-up state.
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
@@ -1603,24 +1652,38 @@ outreachRouter.patch('/campaigns/:id', growthManagerOnly, validate(campaignSched
       followUpDelayDays: body.followUpDelayDays !== undefined ? normalizeFollowUpDelayDays(body.followUpDelayDays) : current.followUpDelayDays,
       autoFollowups: body.autoFollowups !== undefined ? body.autoFollowups : current.autoFollowups,
     });
+    const currentAb = normalizeCampaignAb(camp);
+    const nextAb = {
+      enabled: body.abTestEnabled !== undefined ? body.abTestEnabled : currentAb.enabled,
+      subjectB: body.abSubjectB !== undefined
+        ? (body.abSubjectB ? body.abSubjectB.trim().slice(0, 250) || null : null)
+        : currentAb.subjectB,
+      splitPercent: body.abSplitPercent !== undefined ? normalizeAbSplit(body.abSplitPercent) : currentAb.splitPercent,
+    };
+    if (nextAb.enabled && !nextAb.subjectB) {
+      res.status(422).json({ error: 'Add the alternate Email 1 subject (variant B) before enabling A/B testing.', code: 'OUTREACH_AB_SUBJECT_REQUIRED' });
+      return;
+    }
     const updated = await pg.query<Record<string, unknown>>(
       `UPDATE outreach_campaigns SET
          timezone = $2, send_window_start = $3, send_window_end = $4,
          send_days = $5::int[], follow_up_delay_days = $6, auto_followups = $7,
+         ab_test_enabled = $8, ab_subject_b = $9, ab_split_percent = $10,
          updated_at = NOW()
        WHERE id = $1 RETURNING *`,
-      [camp.id, schedule.timezone, schedule.sendWindowStart, schedule.sendWindowEnd, schedule.sendDays, schedule.followUpDelayDays, schedule.autoFollowups],
+      [camp.id, schedule.timezone, schedule.sendWindowStart, schedule.sendWindowEnd, schedule.sendDays, schedule.followUpDelayDays, schedule.autoFollowups, nextAb.enabled, nextAb.subjectB, nextAb.splitPercent],
     );
+    const abSync = await syncCampaignAbTest(pg, { accountId, campaignId: camp.id, config: nextAb }).catch(() => ({ assigned: 0, draftsUpdated: 0 }));
     await pg.query(
       `INSERT INTO outreach_activities (account_id, workspace_id, campaign_id, actor_user_id, type, detail, metadata)
        VALUES ($1, $2, $3, $4, 'campaign.schedule_updated', $5, $6::jsonb)`,
       [
         accountId, workspaceId, camp.id, req.auth!.userId,
         `Updated schedule for ${camp.name}: ${schedule.sendDays.join(',')} ${schedule.sendWindowStart}-${schedule.sendWindowEnd} ${schedule.timezone}, follow-up delay ${schedule.followUpDelayDays}d, auto follow-ups ${schedule.autoFollowups ? 'on' : 'off'}`.slice(0, 500),
-        JSON.stringify(schedule),
+        JSON.stringify({ schedule, ab: nextAb, abSync }),
       ],
     ).catch(() => undefined);
-    res.json({ campaign: updated.rows[0] ?? { ...camp, ...schedule } });
+    res.json({ campaign: updated.rows[0] ?? { ...camp, ...schedule, ab_test_enabled: nextAb.enabled, ab_subject_b: nextAb.subjectB, ab_split_percent: nextAb.splitPercent } });
   } catch (err) {
     logger.error({ err }, 'Failed to update campaign schedule');
     res.status(500).json({ error: 'Failed to update campaign schedule' });
