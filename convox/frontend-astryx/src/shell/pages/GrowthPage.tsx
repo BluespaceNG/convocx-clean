@@ -78,6 +78,12 @@ const COMMON_TLDS = new Set([
   'partners', 'ventures', 'works', 'team', 'support', 'example', 'test',
 ]);
 
+const FREE_EMAIL_DOMAIN_RE = /^(?:gmail|googlemail|yahoo|ymail|hotmail|outlook|live|aol|icloud|proton|protonmail)\./;
+
+function isFreeInboxEmail(email: string): boolean {
+  return FREE_EMAIL_DOMAIN_RE.test(String(email ?? '').trim().toLowerCase().split('@')[1] ?? '');
+}
+
 function cleanLegacyResearchEmails(emails: unknown, lead: { domain?: string | null; website_url?: string | null }): string[] {
   if (!Array.isArray(emails)) return [];
   let host = String(lead.domain ?? '').trim().toLowerCase().replace(/^www\./, '');
@@ -96,13 +102,18 @@ function cleanLegacyResearchEmails(emails: unknown, lead: { domain?: string | nu
     if (/(?:^|\.)(?:mailinator|guerrillamail|10minutemail|yopmail|temp-mail)\./.test(domain)) return false;
     return true;
   });
-  const nonFree = valid.filter((email) => !/^(?:gmail|googlemail|yahoo|ymail|hotmail|outlook|live|aol|icloud|proton|protonmail)\./.test(email.split('@')[1] ?? ''));
-  if (!host) return nonFree;
-  const site = nonFree.filter((email) => {
+  const isSite = (email: string) => {
+    if (!host) return false;
     const d = email.split('@')[1] ?? '';
     return d === host || d.endsWith(`.${host}`) || host.endsWith(`.${d}`);
-  });
-  return site.length > 0 ? site : nonFree;
+  };
+  const sameSite = valid.filter(isSite);
+  const freeInboxes = valid.filter(isFreeInboxEmail);
+  // Many genuine small businesses publish a Gmail/Yahoo address. Keep free
+  // inboxes; order company-domain emails first, then free inboxes.
+  const preferred = [...sameSite, ...freeInboxes.filter((email) => !sameSite.includes(email))];
+  if (preferred.length > 0) return preferred;
+  return valid.filter((email) => !isFreeInboxEmail(email));
 }
 
 function normalizePlaybookUi(p: GrowthPlaybook): GrowthPlaybook {
@@ -287,6 +298,7 @@ export function GrowthPage(_props: GrowthPageProps) {
   const [draftEdits, setDraftEdits] = useState<Record<string, { subject: string; body: string }>>({});
   const [editContact, setEditContact] = useState({ name: '', title: '', email: '', company: '' });
   const [emailVerifying, setEmailVerifying] = useState(false);
+  const [mailboxVerifying, setMailboxVerifying] = useState(false);
   const [linkedinMethod, setLinkedinMethod] = useState<'connection' | 'message' | 'inmail' | 'other'>('connection');
   const [linkedinNote, setLinkedinNote] = useState('');
   const [linkedinFollowUp, setLinkedinFollowUp] = useState('');
@@ -875,6 +887,20 @@ export function GrowthPage(_props: GrowthPageProps) {
     }
   };
 
+  const verifyLeadMailbox = async () => {
+    if (!detail) return;
+    setMailboxVerifying(true);
+    try {
+      const res = await api.verifyOutreachLeadMailbox(detail.lead.id);
+      setDetail((prev) => (prev ? { ...prev, lead: res.lead } : prev));
+      toast({ body: res.verification.reason, type: res.verification.status === 'invalid' ? 'error' : 'info' });
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not check mailbox', type: 'error' });
+    } finally {
+      setMailboxVerifying(false);
+    }
+  };
+
   const logLinkedInTouch = async () => {
     if (!detail) return;
     if (!linkedinNote.trim() && !linkedinFollowUp) {
@@ -966,10 +992,11 @@ export function GrowthPage(_props: GrowthPageProps) {
     : '';
   const detailDecisionMakers = Array.isArray(detail?.lead.research?.decisionMakers) ? detail!.lead.research!.decisionMakers! : [];
   const emailStatus = detail?.lead.email_status ?? '';
-  const emailStatusLabel = emailStatus === 'valid' ? 'Verified business email'
-    : emailStatus === 'role_based' ? 'Role inbox, not a named decision maker'
+  const contactIsFreeInbox = isFreeInboxEmail(detail?.lead.contact_email ?? '');
+  const emailStatusLabel = emailStatus === 'valid' ? (contactIsFreeInbox ? 'Free inbox, mail server found' : 'Verified business email')
+    : emailStatus === 'role_based' ? (contactIsFreeInbox ? 'Free inbox, shared address' : 'Role inbox, not a named decision maker')
       : emailStatus === 'invalid' ? 'Invalid or undeliverable email'
-        : emailStatus === 'unknown' ? 'Mail server not confirmed yet'
+        : emailStatus === 'unknown' ? 'Mailbox not confirmed (risky)'
           : 'Not verified yet';
   const emailDirtyForVerify = Boolean(detail && editContact.email.trim().toLowerCase() !== String(detail.lead.contact_email ?? '').trim().toLowerCase());
   const registryQuery = detail ? encodeURIComponent(detail.lead.company_name) : '';
@@ -2333,7 +2360,7 @@ export function GrowthPage(_props: GrowthPageProps) {
                         <div>
                           <h3 className="ccx-growth__card-title">Paid contact provider (Hunter.io)</h3>
                           <p className="ccx-growth__card-desc">
-                            Optional paid enrichment. Connect your own Hunter.io API key so leads can find named contacts and decision makers on the company domain. Searches only run when you click Find more contacts, and Hunter charges your own plan credits.
+                            Optional paid enrichment. Connect your own Hunter.io API key so leads can find named contacts and decision makers on the company domain, or check whether a specific mailbox is deliverable. Searches and mailbox checks only run when you click the buttons, and Hunter charges your own plan credits.
                           </p>
                         </div>
                         <span className="ccx-growth__pill ccx-growth__pill--muted" data-testid="growth-hunter-status">
@@ -3371,11 +3398,24 @@ export function GrowthPage(_props: GrowthPageProps) {
                             onClick={() => void verifyLeadEmail()}
                             data-testid="growth-verify-email"
                           />
+                          <Button
+                            label={mailboxVerifying ? 'Checking mailbox…' : 'Check mailbox (Hunter.io)'}
+                            size="sm"
+                            variant="ghost"
+                            isDisabled={!detail.lead.contact_email || mailboxVerifying || emailDirtyForVerify || !hunterReady}
+                            onClick={() => void verifyLeadMailbox()}
+                            data-testid="growth-verify-mailbox"
+                          />
                           {emailDirtyForVerify && <small>Save lead details first to verify the new address.</small>}
+                          <small data-testid="growth-mailbox-hint">
+                            {hunterReady
+                              ? 'Free check tests format and mail server. Check mailbox asks Hunter.io (your paid credits) whether the specific inbox is deliverable; catch-all domains stay risky.'
+                              : 'Optional mailbox-level bounce check needs Hunter.io connected in Playbook. Free check does not probe the specific inbox.'}
+                          </small>
                         </div>
                         {detailResearchEmails.length > 0 && (
                           <div className="ccx-growth__found-emails" data-testid="growth-research-emails">
-                            <span>Emails found on the public website:</span>
+                            <span>Emails found on the public website (company domain and free inboxes):</span>
                             {detailResearchEmails.map((email) => (
                               <button
                                 key={email}
@@ -3383,10 +3423,10 @@ export function GrowthPage(_props: GrowthPageProps) {
                                 onClick={() => setEditContact((p) => ({ ...p, email }))}
                                 data-testid={`growth-use-email-${email}`}
                               >
-                                {email}
+                                {email}{isFreeInboxEmail(email) ? ' · free inbox' : ''}
                               </button>
                             ))}
-                            <small>Click one to fill the Email field, then save lead details.</small>
+                            <small>Click one to fill the Email field, then save lead details. Free inboxes are kept because many genuine small businesses and email-service prospects use Gmail or Yahoo.</small>
                           </div>
                         )}
                         <div className="ccx-growth__enrich" data-testid="growth-enrich">

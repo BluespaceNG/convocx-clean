@@ -20,6 +20,7 @@ const mockUpdateLead = vi.fn();
 const mockUpdateDraft = vi.fn();
 const mockSendLead = vi.fn();
 const mockVerifyLeadEmail = vi.fn();
+const mockVerifyMailbox = vi.fn();
 const mockLogLinkedInTouch = vi.fn();
 const mockGetProviders = vi.fn();
 const mockSaveProviders = vi.fn();
@@ -66,6 +67,7 @@ vi.mock('../../inbox/api', () => ({
     updateOutreachDraft: (...a: unknown[]) => mockUpdateDraft(...a),
     sendOutreachLead: (...a: unknown[]) => mockSendLead(...a),
     verifyOutreachLeadEmail: (...a: unknown[]) => mockVerifyLeadEmail(...a),
+    verifyOutreachLeadMailbox: (...a: unknown[]) => mockVerifyMailbox(...a),
     logOutreachLinkedInTouch: (...a: unknown[]) => mockLogLinkedInTouch(...a),
     getOutreachProviders: (...a: unknown[]) => mockGetProviders(...a),
     saveOutreachProviders: (...a: unknown[]) => mockSaveProviders(...a),
@@ -157,6 +159,7 @@ describe('GrowthPage', () => {
     mockResearchLead.mockResolvedValue({ lead, drafts });
     mockSendLead.mockResolvedValue({ lead: { ...lead, status: 'contacted' }, draft: { ...drafts[0], status: 'sent' }, conversationId: 'conv-1', providerMessageId: 'm1' });
     mockVerifyLeadEmail.mockResolvedValue({ lead: { ...lead, email_status: 'valid', email_status_note: 'Mail server found for this business email.' }, verification: { status: 'valid', roleBased: false, reason: 'Mail server found for this business email.', mxHosts: ['mx.example.com'], checkedAt: new Date().toISOString() } });
+    mockVerifyMailbox.mockResolvedValue({ lead: { ...lead, email_status: 'valid', email_status_note: 'Hunter.io mailbox check: mailbox appeared deliverable (score 95%).' }, verification: { status: 'valid', roleBased: false, freeEmail: false, reason: 'Hunter.io mailbox check: mailbox appeared deliverable (score 95%).', provider: 'hunter', mailboxResult: 'deliverable', score: 95, acceptAll: false, checkedAt: new Date().toISOString() } });
     mockLogLinkedInTouch.mockResolvedValue({ activity: { id: 'act-li-1', type: 'linkedin.touched' }, task: { id: 'task-li-1' } });
     mockGetProviders.mockResolvedValue({ providers: { hunter: { configured: false, enabled: false, keyHint: null } }, notes: [] });
     mockSaveProviders.mockImplementation(async (payload: { hunterApiKey?: string; hunterEnabled?: boolean; clearHunterKey?: boolean }) => ({
@@ -564,8 +567,10 @@ describe('GrowthPage', () => {
     expect(screen.getByTestId('growth-research-emails').textContent).not.toContain('you@yourcompany.com');
     expect(screen.getByTestId('growth-research-emails').textContent).not.toContain('yourdomain.tld');
     expect(screen.getByTestId('growth-research-emails').textContent).not.toContain('emailhello');
-    expect(screen.getByTestId('growth-research-emails').textContent).not.toContain('customer@gmail.com');
+    expect(screen.getByTestId('growth-research-emails').textContent).toContain('customer@gmail.com');
+    expect(screen.getByTestId('growth-research-emails').textContent).toContain('free inbox');
     expect(screen.getByTestId('growth-research-emails').textContent).not.toContain('buyer@customer-company.com');
+    expect(screen.getByTestId('growth-use-email-customer@gmail.com').textContent).toContain('free inbox');
     fireEvent.click(screen.getByTestId('growth-use-email-hello@harborphysio.com'));
     expect((screen.getByTestId('growth-edit-email') as HTMLInputElement).value).toBe('hello@harborphysio.com');
     expect(screen.getByTestId('growth-linkedin-company').getAttribute('href')).toBe('https://www.linkedin.com/company/harbor-physio');
@@ -611,6 +616,21 @@ describe('GrowthPage', () => {
     }), { timeout: 3000 });
   });
 
+  it('keeps a free-inbox business email and labels verification as a free inbox', async () => {
+    mockGetLead.mockResolvedValueOnce({
+      lead: { ...lead, contact_email: 'owner@gmail.com', email_status: 'valid', email_status_note: 'Mail server found, but this is a free email address rather than a company domain.' },
+      drafts,
+      activities: [],
+    });
+    render(<Harness><GrowthPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('growth-home-review-open-lead-1')).toBeTruthy(), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('growth-home-review-open-lead-1'));
+    await waitFor(() => expect(screen.getByTestId('growth-sending-email').textContent).toContain('owner@gmail.com'), { timeout: 3000 });
+    expect(screen.getByTestId('growth-email-status').textContent).toContain('Free inbox');
+    expect((screen.getByTestId('growth-approve-lead') as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByTestId('growth-mailbox-hint').textContent).toContain('Hunter.io');
+  });
+
   it('configures the paid Hunter.io provider in Playbook', async () => {
     render(<Harness><GrowthPage /></Harness>);
     await waitFor(() => expect(screen.getByTestId('growth-tab-playbook')).toBeTruthy());
@@ -649,6 +669,12 @@ describe('GrowthPage', () => {
     expect(mockEnrichLead).toHaveBeenCalledWith('lead-1');
     fireEvent.click(screen.getByTestId('growth-enrich-use-maya@harborphysio.com'));
     expect((screen.getByTestId('growth-edit-email') as HTMLInputElement).value).toBe('maya@harborphysio.com');
+    mockVerifyMailbox.mockResolvedValueOnce({ lead: { ...lead, email_status: 'unknown', email_status_note: 'Hunter.io could not confirm this specific mailbox because the domain is catch-all.' }, verification: { status: 'unknown', roleBased: false, freeEmail: false, reason: 'Hunter.io could not confirm this specific mailbox because the domain is catch-all.', provider: 'hunter', mailboxResult: 'risky', score: 40, acceptAll: true, checkedAt: new Date().toISOString() } });
+    await waitFor(() => expect((screen.getByTestId('growth-verify-mailbox') as HTMLButtonElement).disabled).toBe(false), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('growth-verify-mailbox'));
+    await waitFor(() => expect(mockVerifyMailbox).toHaveBeenCalledWith('lead-1'), { timeout: 3000 });
+    await waitFor(() => expect(screen.getByTestId('growth-email-status-note').textContent).toContain('catch-all'), { timeout: 3000 });
+    expect(screen.getByTestId('growth-email-status').textContent).toContain('Mailbox not confirmed');
     fireEvent.click(screen.getByTestId('growth-registry-deep'));
     await waitFor(() => expect(screen.getByTestId('growth-registry-results').textContent).toContain('HARBOR PHYSIO LTD'), { timeout: 3000 });
     expect(screen.getByTestId('growth-registry-match-12345678').textContent).toContain('OKAFOR, Ada');
