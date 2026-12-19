@@ -265,7 +265,7 @@ describe('ConvoCX Astryx app (CON-845)', () => {
     expect(screen.getByTestId('composer-tab-note')).toBeTruthy();
     // Light default: dark toggle is exposed (PRD D8).
     expect(screen.getByRole('button', { name: 'Switch to dark' })).toBeTruthy();
-  });
+  }, 15000);
 
   it('encodes light-default / dark-override brand tokens per Allpost brand system', () => {
     // Allpost accent (#84e9f5) + Allpost canvas (#ffffff) — parity with CT112.

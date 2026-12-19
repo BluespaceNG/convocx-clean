@@ -109,6 +109,17 @@ describe('outreach routes', () => {
     expect(params).toEqual(['acct-1', 'ws-1', 'qualified', '22222222-2222-4222-8222-222222222222', '%harbor%']);
   });
 
+  it('POST /leads/:id/approve requires a business email first', async () => {
+    const queryMock = vi.fn(async (sql: string) => {
+      if (sql.includes('SELECT * FROM outreach_leads WHERE id')) return { rows: [{ ...lead, contact_email: null }] };
+      return { rows: [] };
+    });
+    const app = await richApp(queryMock);
+    const res = await request(app).post(`/api/outreach/leads/${lead.id}/approve`);
+    expect(res.status).toBe(422);
+    expect(res.body.code).toBe('OUTREACH_EMAIL_REQUIRED');
+  });
+
   it('POST /leads/:id/approve approves the lead and its drafts', async () => {
     const queryMock = vi.fn(async (sql: string) => {
       if (sql.includes('SELECT * FROM outreach_leads WHERE id')) return { rows: [lead] };

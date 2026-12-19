@@ -110,6 +110,7 @@ export interface SiteExtract {
   text: string;
   emails: string[];
   links: string[];
+  linkedinUrl?: string;
 }
 
 export interface OutreachResearch {
@@ -120,6 +121,7 @@ export interface OutreachResearch {
   headings?: string[];
   textExcerpt?: string;
   emails?: string[];
+  linkedinUrl?: string;
   pages?: Array<{ url: string; title?: string; description?: string; headings?: string[] }>;
   fetchedAt?: string;
   error?: string;
@@ -294,6 +296,46 @@ function isUsefulVisibleText(text: string, minLetters = 20): boolean {
   return letters >= minLetters && letters / clean.length >= 0.4;
 }
 
+function decodeCloudflareEmail(hex: string): string | null {
+  if (!/^[0-9a-f]+$/i.test(hex) || hex.length < 4 || hex.length % 2 !== 0) return null;
+  const key = parseInt(hex.slice(0, 2), 16);
+  let out = '';
+  for (let i = 2; i < hex.length; i += 2) {
+    const charCode = parseInt(hex.slice(i, i + 2), 16) ^ key;
+    if (!Number.isFinite(charCode)) return null;
+    out += String.fromCharCode(charCode);
+  }
+  return /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(out) ? out : null;
+}
+
+function pickLinkedInUrl(links: string[]): string | undefined {
+  const matches = links.filter((link) => /(?:^|\/\/)(?:[a-z]{2,3}\.)?linkedin\.com\/(?:company|school|in)\/[^?#]+/i.test(link));
+  if (matches.length === 0) return undefined;
+  const company = matches.find((link) => /linkedin\.com\/company\//i.test(link));
+  return (company ?? matches[0]).slice(0, 500);
+}
+
+/** Collect public emails from mailto/plain text, Cloudflare data-cfemail and JSON-LD. */
+function collectEmailsFromHtml(raw: string): string[] {
+  const found: string[] = [];
+  const push = (value: string) => {
+    const email = value.trim().toLowerCase().replace(/^mailto:/, '').split(/[?&#]/)[0];
+    if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(email)) return;
+    if (BLOCKED_EMAIL_RE.test(email)) return;
+    if (/\.(png|jpe?g|gif|webp|svg)$/i.test(email)) return;
+    if (!found.includes(email) && found.length < 8) found.push(email);
+  };
+  const decodedRaw = decodeEntities(String(raw ?? ''));
+  for (const m of decodedRaw.matchAll(/(?:mailto:)?([a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,})/gi)) push(m[1]);
+  for (const m of String(raw ?? '').matchAll(/(?:data-cfemail=["']?|\/cdn-cgi\/l\/email-protection#)([0-9a-f]+)/gi)) {
+    const decoded = decodeCloudflareEmail(m[1]);
+    if (decoded) push(decoded);
+  }
+  const jsonish = decodedRaw.replace(/\\u0040/gi, '@').replace(/\s*\[at\]\s*/gi, '@').replace(/\s*\[dot\]\s*/gi, '.');
+  for (const m of jsonish.matchAll(/["']email["']\s*:\s*["']([^"']+)["']/gi)) push(m[1]);
+  return found;
+}
+
 /** Pure-ish HTML extraction for public pages. */
 export function extractSiteResearch(html: string, pageUrl: string): SiteExtract {
   const raw = String(html ?? '');
@@ -320,14 +362,7 @@ export function extractSiteResearch(html: string, pageUrl: string): SiteExtract 
   }
   const fallback = sanitizeVisibleText(cleanText(body.replace(/<[^>]+>/g, ' ')));
   const visible = (blocks.length >= 2 ? blocks.join(' ') : (isUsefulVisibleText(fallback) ? fallback : blocks.join(' '))).slice(0, 6000);
-  const emails: string[] = [];
-  for (const m of raw.matchAll(/(?:mailto:)?([a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,})/gi)) {
-    const email = m[1].toLowerCase();
-    if (BLOCKED_EMAIL_RE.test(email)) continue;
-    if (/\.(png|jpe?g|gif|webp|svg)$/i.test(email)) continue;
-    if (!emails.includes(email)) emails.push(email);
-    if (emails.length >= 8) break;
-  }
+  const emails = collectEmailsFromHtml(raw);
   const links: string[] = [];
   try {
     const base = new URL(pageUrl);
@@ -351,6 +386,7 @@ export function extractSiteResearch(html: string, pageUrl: string): SiteExtract 
     text: visible,
     emails,
     links,
+    linkedinUrl: pickLinkedInUrl(links),
   };
 }
 
@@ -389,17 +425,33 @@ async function fetchPublicPage(rawUrl: string, opts: FetchPageOptions = {}): Pro
   throw new Error('Too many redirects');
 }
 
-function pickFollowUpLink(links: string[], baseUrl: string): string | null {
+function pickFollowUpLinks(links: string[], baseUrl: string, max = 2): string[] {
   try {
     const base = new URL(baseUrl);
-    for (const link of links) {
-      const u = new URL(link);
-      if (u.hostname !== base.hostname) continue;
-      if (u.pathname === base.pathname) continue;
-      if (/\/(about|services|solutions|company|contact)/i.test(u.pathname)) return u.toString();
+    const candidates: Array<{ url: string; priority: number; index: number }> = [];
+    for (let i = 0; i < links.length; i += 1) {
+      try {
+        const u = new URL(links[i]);
+        if (u.hostname !== base.hostname) continue;
+        if (u.pathname === base.pathname || u.pathname === '/') continue;
+        const path = u.pathname.toLowerCase();
+        let priority = 99;
+        if (/contact|get-in-touch|reach-us/.test(path)) priority = 0;
+        else if (/about|who-we-are|our-story/.test(path)) priority = 1;
+        else if (/services|solutions|what-we-do|treatments/.test(path)) priority = 2;
+        else if (/company|team/.test(path)) priority = 3;
+        if (priority === 99) continue;
+        candidates.push({ url: u.toString(), priority, index: i });
+      } catch { /* skip malformed */ }
     }
-  } catch { /* ignore */ }
-  return null;
+    candidates.sort((a, b) => a.priority - b.priority || a.index - b.index);
+    const out: string[] = [];
+    for (const c of candidates) {
+      if (!out.includes(c.url)) out.push(c.url);
+      if (out.length >= max) break;
+    }
+    return out;
+  } catch { return []; }
 }
 
 /** Fetch homepage + one relevant internal page and extract research facts. */
@@ -441,8 +493,9 @@ export async function crawlWebsite(
   let combinedText = extract.text;
   let combinedHeadings = [...extract.headings];
   const emails = [...extract.emails];
-  const followUp = pickFollowUpLink(extract.links, first.url);
-  if (followUp) {
+  const allLinks = [...extract.links];
+  const followUps = pickFollowUpLinks(extract.links, first.url, 2);
+  for (const followUp of followUps) {
     try {
       const second = await fetchPublicPage(followUp, opts);
       const ex = extractSiteResearch(second.html, second.url);
@@ -454,9 +507,28 @@ export async function crawlWebsite(
       });
       combinedText = `${combinedText} ${ex.text}`.slice(0, 7000);
       combinedHeadings = [...new Set([...combinedHeadings, ...ex.headings])].slice(0, 12);
-      for (const e of ex.emails) if (!emails.includes(e)) emails.push(e);
+      allLinks.push(...ex.links);
+      for (const e of ex.emails) if (!emails.includes(e) && emails.length < 8) emails.push(e);
       if (!extract.description && ex.description) extract = { ...extract, description: ex.description };
+      if (emails.length > 0 && pages.length >= 2) break;
     } catch { /* secondary page is best-effort */ }
+  }
+  // If no public email was found in the linked pages, probe common contact
+  // paths once. This stays same-origin and bounded so research remains fast.
+  if (emails.length === 0 && /^https?:\/\//i.test(start)) {
+    try {
+      const origin = new URL(start).origin;
+      for (const path of ['/contact', '/contact-us']) {
+        try {
+          const page = await fetchPublicPage(`${origin}${path}`, opts);
+          const ex = extractSiteResearch(page.html, page.url);
+          pages.push({ url: page.url, ...(ex.title ? { title: ex.title } : {}), ...(ex.description ? { description: ex.description } : {}), ...(ex.headings.length ? { headings: ex.headings.slice(0, 5) } : {}) });
+          allLinks.push(...ex.links);
+          for (const e of ex.emails) if (!emails.includes(e) && emails.length < 8) emails.push(e);
+          if (emails.length > 0) break;
+        } catch { /* optional common contact path */ }
+      }
+    } catch { /* invalid origin */ }
   }
   const research: OutreachResearch = {
     url: start,
@@ -466,10 +538,11 @@ export async function crawlWebsite(
     headings: combinedHeadings.slice(0, 8),
     textExcerpt: sanitizeVisibleText(combinedText.replace(/\s+/g, ' ')).slice(0, 2400),
     emails: emails.slice(0, 8),
+    linkedinUrl: pickLinkedInUrl(allLinks),
     pages,
     fetchedAt: new Date().toISOString(),
   };
-  return { research, extract: { ...extract, headings: combinedHeadings, emails, text: combinedText } };
+  return { research, extract: { ...extract, headings: combinedHeadings, emails, text: combinedText, linkedinUrl: pickLinkedInUrl(allLinks) } };
 }
 
 function cleanReasons(list: unknown, fallback: string[]): string[] {

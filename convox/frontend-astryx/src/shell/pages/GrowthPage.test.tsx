@@ -516,6 +516,34 @@ describe('GrowthPage', () => {
     expect(screen.getByTestId('growth-research-facts').textContent).not.toContain('display:inline');
   });
 
+  it('shows the sending email, discovered emails and LinkedIn manual outreach links', async () => {
+    mockGetLead.mockResolvedValueOnce({
+      lead: {
+        ...lead,
+        contact_email: '',
+        research: {
+          url: 'https://harborphysio.com', title: 'Harbor Physio', description: 'Evening clinic in Westfield',
+          headings: ['Book an appointment'], textExcerpt: 'Evening appointments and sports therapy.',
+          emails: ['hello@harborphysio.com', 'maya@harborphysio.com'],
+          linkedinUrl: 'https://www.linkedin.com/company/harbor-physio',
+        },
+      },
+      drafts,
+      activities: [],
+    });
+    render(<Harness><GrowthPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('growth-home-review-open-lead-1')).toBeTruthy(), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('growth-home-review-open-lead-1'));
+    await waitFor(() => expect(screen.getByTestId('growth-sending-email')).toBeTruthy(), { timeout: 3000 });
+    expect(screen.getByTestId('growth-sending-email').textContent).toContain('No business email found yet');
+    expect((screen.getByTestId('growth-approve-lead') as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId('growth-research-emails').textContent).toContain('hello@harborphysio.com');
+    fireEvent.click(screen.getByTestId('growth-use-email-hello@harborphysio.com'));
+    expect((screen.getByTestId('growth-edit-email') as HTMLInputElement).value).toBe('hello@harborphysio.com');
+    expect(screen.getByTestId('growth-linkedin-company').getAttribute('href')).toBe('https://www.linkedin.com/company/harbor-physio');
+    expect(screen.getByTestId('growth-linkedin-search').getAttribute('href')).toContain('linkedin.com/search/results/all/?keywords=');
+  });
+
   it('shows website research facts and warns before regenerating legacy generic Email 1 drafts', async () => {
     const legacy = {
       ...drafts[0],

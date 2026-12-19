@@ -433,7 +433,10 @@ describe('agent booking calendar for the in-app meeting dialog', () => {
         }
         if (sql.includes('SELECT u.display_name AS user_name')) return { rows: [{ user_name: 'Ada Agent', account_name: 'Acme', workspace_name: 'Support' }] };
         if (sql.includes('FROM outreach_meetings') && sql.includes('lead_id, contact_id, conversation_id')) {
-          return { rows: [{ id: 'meet-1', title: 'Existing call', scheduled_at: busyStart, duration_minutes: 30, timezone: 'UTC', status: 'scheduled', lead_id: 'lead-1', contact_id: 'ct-1', conversation_id: 'conv-1' }] };
+          return { rows: [
+            { id: 'meet-1', title: 'Existing call', scheduled_at: busyStart, duration_minutes: 30, timezone: 'UTC', status: 'scheduled', lead_id: 'lead-1', contact_id: 'ct-1', conversation_id: 'conv-1' },
+            { id: 'meet-other', title: 'Other customer', scheduled_at: new Date(whenDate.getTime() + 4 * 3_600_000).toISOString(), duration_minutes: 30, timezone: 'UTC', status: 'scheduled', lead_id: 'lead-2', contact_id: 'ct-2', conversation_id: 'conv-2' },
+          ] };
         }
         if (sql.includes('FROM outreach_calendar_blocks')) {
           return { rows: [{ id: 'blk-1', account_id: 'acct-1', workspace_id: 'ws-1', user_id: 'agent-1', title: 'Training', kind: 'training', start_at: new Date(whenDate.getTime() + 2 * 3_600_000).toISOString(), end_at: new Date(whenDate.getTime() + 3 * 3_600_000).toISOString(), timezone: 'UTC', auto_reply_enabled: false }] };
@@ -441,22 +444,29 @@ describe('agent booking calendar for the in-app meeting dialog', () => {
         return { rows: [] };
       }),
     };
-    const res = await getAgentBookingAvailability(pg as never, { accountId: 'acct-1', workspaceId: 'ws-1', userId: 'agent-1' });
+    const res = await getAgentBookingAvailability(pg as never, {
+      accountId: 'acct-1', workspaceId: 'ws-1', userId: 'agent-1', contactId: 'ct-1',
+    });
     expect(res.agentName).toBe('Ada Agent');
     expect(res.timezone).toBe('UTC');
     expect(res.slotMinutes).toBe(30);
     expect(res.meetings).toHaveLength(1);
     expect(res.meetings[0].title).toBe('Existing call');
+    expect(res.meetings[0].id).toBe('meet-1');
     expect(res.blocks[0].title).toBe('Training');
     expect(res.days.length).toBeGreaterThan(0);
+    expect(res.calendarDays).toHaveLength(14);
+    expect(res.calendarDays.some((d) => d.status === 'non_working')).toBe(true);
+    expect(res.calendarDays.some((d) => (d.blocks as Array<{ title: string }>).some((b) => b.title === 'Training'))).toBe(true);
     const allSlots = res.days.flatMap((d) => d.slots.map((s) => s.start));
     expect(allSlots).not.toContain(busyStart);
+    expect(allSlots).not.toContain(new Date(whenDate.getTime() + 4 * 3_600_000).toISOString());
     const meetingQuery = calls.find((c) => c.sql.includes('lead_id, contact_id, conversation_id'));
     expect(meetingQuery?.sql).toContain('assigned_to = $1');
     expect(meetingQuery?.params).toEqual(['agent-1', 'acct-1', 'ws-1']);
   });
 
-  it('returns existingMeeting details with a manual booking conflict', async () => {
+  it('asks to reschedule when the same customer already has a meeting with the agent', async () => {
     const agentId = '11111111-1111-4111-8111-111111111111';
     const when = new Date(Date.now() + 3 * 86_400_000);
     when.setUTCHours(10, 0, 0, 0);
@@ -464,19 +474,46 @@ describe('agent booking calendar for the in-app meeting dialog', () => {
     const pg = {
       query: vi.fn(async (sql: string) => {
         if (sql.includes('FROM users u JOIN accounts a') || sql.includes('FROM workspace_members')) return { rows: [{ id: agentId }] };
+        if (sql.includes('FROM outreach_meetings') && sql.includes('$7::uuid')) {
+          return { rows: [{ id: 'meet-existing', title: 'Existing call', scheduled_at: new Date(when.getTime() + 3_600_000).toISOString(), duration_minutes: 30, timezone: 'UTC', status: 'scheduled' }] };
+        }
+        if (sql.includes('FROM contacts WHERE id = $1')) return { rows: [{ id: 'ct-1' }] };
+        return { rows: [] };
+      }),
+    };
+    await expect(createManualMeeting(pg as never, {
+      accountId: 'acct-1', workspaceId: 'ws-1', userId: agentId,
+      input: { scheduledAt: when.toISOString(), durationMinutes: 30, title: 'Duplicate', contactId: 'ct-1' },
+    })).rejects.toMatchObject({
+      status: 409,
+      code: 'MEETING_CUSTOMER_ALREADY_BOOKED',
+      details: { existingMeeting: { id: 'meet-existing', title: 'Existing call', duration_minutes: 30 } },
+    });
+  });
+
+  it('returns a generic time conflict for another customer meeting without exposing its details', async () => {
+    const agentId = '11111111-1111-4111-8111-111111111111';
+    const when = new Date(Date.now() + 3 * 86_400_000);
+    when.setUTCHours(10, 0, 0, 0);
+    while (when.getUTCDay() === 0 || when.getUTCDay() === 6) when.setUTCDate(when.getUTCDate() + 1);
+    const pg = {
+      query: vi.fn(async (sql: string) => {
+        if (sql.includes('FROM users u JOIN accounts a') || sql.includes('FROM workspace_members')) return { rows: [{ id: agentId }] };
+        if (sql.includes('FROM outreach_meetings') && sql.includes('$7::uuid')) return { rows: [] };
+        if (sql.includes('FROM contacts WHERE id = $1')) return { rows: [{ id: 'ct-1' }] };
         if (sql.includes('FROM outreach_meetings') && sql.includes('assigned_to = $3::uuid')) {
-          return { rows: [{ id: 'meet-existing', title: 'Existing call', scheduled_at: when.toISOString(), duration_minutes: 30, timezone: 'UTC' }] };
+          return { rows: [{ id: 'meet-other', title: 'Other customer', scheduled_at: when.toISOString(), duration_minutes: 30, timezone: 'UTC' }] };
         }
         return { rows: [] };
       }),
     };
     await expect(createManualMeeting(pg as never, {
       accountId: 'acct-1', workspaceId: 'ws-1', userId: agentId,
-      input: { scheduledAt: when.toISOString(), durationMinutes: 30, title: 'Duplicate' },
+      input: { scheduledAt: when.toISOString(), durationMinutes: 30, title: 'Duplicate', contactId: 'ct-1' },
     })).rejects.toMatchObject({
       status: 409,
       code: 'MEETING_TIME_CONFLICT',
-      details: { existingMeeting: { id: 'meet-existing', title: 'Existing call', duration_minutes: 30 } },
+      details: undefined,
     });
   });
 });
