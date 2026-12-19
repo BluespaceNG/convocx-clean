@@ -25,7 +25,7 @@ import { autoScheduleNextFollowUp } from './outreachSchedule';
 import { ensureBookingLink } from './meetings';
 import { domainFromEmail, isSuppressed } from './outreachSuppression';
 import { resolveUserDisplayName } from './senderIdentity';
-import { verifyEmailAddress } from './emailVerification';
+import { verifyEmailAddress, isPlaceholderEmailAddress, hasValidEmailTld, isFreeEmailDomain } from './emailVerification';
 import { recordAiUsage, usageFromOpenAi } from './aiUsageLedger';
 
 export class OutreachError extends Error {
@@ -376,24 +376,50 @@ function extractDecisionMakersFromHtml(rawHtml: string, pageUrl: string): Decisi
 }
 
 /** Collect public emails from mailto/plain text, Cloudflare data-cfemail and JSON-LD. */
-function collectEmailsFromHtml(raw: string): string[] {
+function stripReviewContexts(html: string): string {
+  let out = String(html ?? '').replace(/<blockquote\b[^>]*>[\s\S]*?<\/blockquote>/gi, ' ');
+  const reviewTagRe = /<(div|section|article|figure|li|aside)\b[^>]*(?:class|id|data-[a-z-]+)=["'][^"']*(?:testimonial|testimonials|customer-story|customer-review|review-card|case-study|quote-card|testimonial-card)[^"']*["'][^>]*>[\s\S]*?<\/\1>/gi;
+  for (let i = 0; i < 3; i += 1) out = out.replace(reviewTagRe, ' ');
+  return out;
+}
+
+function collectEmailsFromHtml(rawInput: string, pageUrl?: string): string[] {
+  const raw = stripReviewContexts(String(rawInput ?? ''));
   const found: string[] = [];
   const push = (value: string) => {
     const email = value.trim().toLowerCase().replace(/^mailto:/, '').split(/[?&#]/)[0];
     if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(email)) return;
+    if (/[{}<>]/.test(email) || email.length > 320) return;
     if (BLOCKED_EMAIL_RE.test(email)) return;
-    if (/\.(png|jpe?g|gif|webp|svg)$/i.test(email)) return;
-    if (!found.includes(email) && found.length < 8) found.push(email);
+    if (/\.(png|jpe?g|gif|webp|svg|js|css)$/i.test(email)) return;
+    if (isPlaceholderEmailAddress(email)) return;
+    const domain = email.split('@')[1] ?? '';
+    if (!hasValidEmailTld(domain)) return;
+    if (!found.includes(email) && found.length < 12) found.push(email);
   };
   const decodedRaw = decodeEntities(String(raw ?? ''));
-  for (const m of decodedRaw.matchAll(/(?:mailto:)?([a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,})/gi)) push(m[1]);
+  // Require token boundaries so text like "emailhello@..." or CSS fragments do
+  // not merge into a longer fake address before validation.
+  for (const m of decodedRaw.matchAll(/(?<![a-z0-9._%+-])(?:mailto:)?([a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,})(?![a-z0-9-])/gi)) push(m[1]);
   for (const m of String(raw ?? '').matchAll(/(?:data-cfemail=["']?|\/cdn-cgi\/l\/email-protection#)([0-9a-f]+)/gi)) {
     const decoded = decodeCloudflareEmail(m[1]);
     if (decoded) push(decoded);
   }
   const jsonish = decodedRaw.replace(/\\u0040/gi, '@').replace(/\s*\[at\]\s*/gi, '@').replace(/\s*\[dot\]\s*/gi, '.');
   for (const m of jsonish.matchAll(/["']email["']\s*:\s*["']([^"']+)["']/gi)) push(m[1]);
-  return found;
+  const siteDomain = pageUrl ? normalizeDomainValue(pageUrl) : null;
+  const matchesSite = (email: string) => {
+    if (!siteDomain) return false;
+    const d = email.split('@')[1] ?? '';
+    return d === siteDomain || d.endsWith(`.${siteDomain}`) || siteDomain.endsWith(`.${d}`);
+  };
+  const sameSite = found.filter(matchesSite);
+  if (sameSite.length > 0) return sameSite;
+  // Ignore consumer/free inboxes from public pages: they are often customer
+  // testimonials rather than a company contact. Users can still add one
+  // manually if it is genuinely the business address.
+  const nonFree = found.filter((email) => !isFreeEmailDomain(email.split('@')[1] ?? ''));
+  return nonFree.length > 0 ? nonFree : [];
 }
 
 /** Pure-ish HTML extraction for public pages. */
@@ -422,7 +448,7 @@ export function extractSiteResearch(html: string, pageUrl: string): SiteExtract 
   }
   const fallback = sanitizeVisibleText(cleanText(body.replace(/<[^>]+>/g, ' ')));
   const visible = (blocks.length >= 2 ? blocks.join(' ') : (isUsefulVisibleText(fallback) ? fallback : blocks.join(' '))).slice(0, 6000);
-  const emails = collectEmailsFromHtml(raw);
+  const emails = collectEmailsFromHtml(raw, pageUrl);
   const links: string[] = [];
   try {
     const base = new URL(pageUrl);

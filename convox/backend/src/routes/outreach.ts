@@ -71,6 +71,8 @@ import {
 } from '../services/outreachAgent';
 import { isActiveWorkspaceUser } from '../services/workspaceUsers';
 import { verifyEmailAddress } from '../services/emailVerification';
+import { deepRegistrySearch, RegistryLookupError } from '../services/registryLookup';
+import { EnrichmentError, enrichLeadFromHunter, getProviderStatus, saveProviderSettings } from '../services/contactEnrichment';
 
 export const outreachRouter: Router = Router();
 
@@ -847,6 +849,76 @@ outreachRouter.post('/leads/:id/verify-email', growthManagerOnly, async (req: Au
   } catch (err) {
     logger.error({ err }, 'Failed to verify outreach lead email');
     res.status(500).json({ error: 'Failed to verify email' });
+  }
+});
+
+// GET /registry-search?company=... — UK Companies House deep search when key
+// is configured, otherwise official registry links + fee notes.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+outreachRouter.get('/registry-search', async (req: AuthenticatedRequest, res: Response) => {
+  const company = typeof req.query.company === 'string' ? req.query.company : '';
+  try {
+    const result = await deepRegistrySearch(company);
+    res.json(result);
+  } catch (err) {
+    if (err instanceof RegistryLookupError) {
+      res.status(err.status).json({ error: err.message, code: err.code });
+      return;
+    }
+    logger.error({ err }, 'Failed to search company registry');
+    res.status(500).json({ error: 'Could not search company registry' });
+  }
+});
+
+// GET /providers — paid enrichment provider status for this workspace (no key returned).
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+outreachRouter.get('/providers', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const status = await getProviderStatus(pgOf(req), req.auth!.workspaceId ?? null);
+    res.json(status);
+  } catch (err) {
+    logger.error({ err }, 'Failed to load enrichment providers');
+    res.status(500).json({ error: 'Could not load enrichment providers' });
+  }
+});
+
+const providerSettingsSchema = z.object({
+  hunterApiKey: z.string().max(300).optional(),
+  hunterEnabled: z.boolean().optional(),
+  clearHunterKey: z.boolean().optional(),
+}).refine((v) => v.hunterApiKey !== undefined || v.hunterEnabled !== undefined || v.clearHunterKey === true, { message: 'No provider settings to update' });
+
+// PUT /providers — save encrypted Hunter.io API key / enabled toggle (admin only).
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+outreachRouter.put('/providers', growthManagerOnly, validate(providerSettingsSchema), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const status = await saveProviderSettings(pgOf(req), req.auth!.workspaceId ?? null, req.body as z.infer<typeof providerSettingsSchema>);
+    await pgOf(req).query(
+      `INSERT INTO outreach_activities (account_id, workspace_id, actor_user_id, type, detail, metadata)
+       VALUES ($1, $2, $3, 'providers.updated', 'Updated paid contact provider settings', $4::jsonb)`,
+      [req.auth!.accountId, req.auth!.workspaceId ?? null, req.auth!.userId, JSON.stringify({ provider: 'hunter', enabled: status.providers.hunter.enabled, configured: status.providers.hunter.configured })],
+    ).catch(() => undefined);
+    res.json(status);
+  } catch (err) {
+    if (err instanceof EnrichmentError) { res.status(err.status).json({ error: err.message, code: err.code }); return; }
+    logger.error({ err }, 'Failed to save enrichment providers');
+    res.status(500).json({ error: 'Could not save enrichment providers' });
+  }
+});
+
+// POST /leads/:id/enrich — paid Hunter.io domain search (only on explicit click).
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+outreachRouter.post('/leads/:id/enrich', growthManagerOnly, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const result = await enrichLeadFromHunter(pgOf(req), {
+      accountId: req.auth!.accountId, workspaceId: req.auth!.workspaceId ?? null,
+      userId: req.auth!.userId, leadId: req.params.id,
+    });
+    res.json(result);
+  } catch (err) {
+    if (err instanceof EnrichmentError) { res.status(err.status).json({ error: err.message, code: err.code }); return; }
+    logger.error({ err }, 'Failed to enrich outreach lead');
+    res.status(500).json({ error: 'Could not search contact provider' });
   }
 });
 

@@ -42,3 +42,15 @@ describe('business email verification', () => {
     expect(res.reason).toContain('Could not confirm');
   });
 });
+
+describe('placeholder and malformed public emails', () => {
+  it('rejects placeholder/example addresses and concatenated fake endings', async () => {
+    const resolver = vi.fn(async () => [{ exchange: 'mx.example.net', priority: 10 }]);
+    for (const email of ['you@yourcompany.com', 'support@yourdomain.tld', 'hello@yourdomain.tld', 'emailhello@allpost.cosupport', 'emailhello@allpost.co', 'name@example.com']) {
+      const res = await verifyEmailAddress(email, { resolveMx: resolver });
+      expect(res.status, email).toBe('invalid');
+    }
+    const tld = await verifyEmailAddress('hello@allpost.cosupport', { resolveMx: resolver });
+    expect(tld.reason).toMatch(/placeholder|invalid or incomplete ending/i);
+  });
+});
