@@ -7154,3 +7154,7 @@ button.ccx-growth__action-link { background: transparent; font-family: inherit; 
 .ccx-growth__discover-item { display: flex; align-items: flex-start; gap: 7px; padding: 6px 8px; border: 1px solid var(--color-border); border-radius: 7px; background: var(--color-background-card); font-size: 12px; }
 .ccx-growth__discover-item span { display: flex; flex-direction: column; gap: 1px; }
 .ccx-growth__discover-item small { color: var(--color-text-muted); font-size: 10.5px; }
+.ccx-growth__ab-results { display: flex; flex-direction: column; gap: 12px; }
+.ccx-growth__ab-campaign { display: flex; flex-direction: column; gap: 5px; padding-top: 8px; border-top: 1px solid var(--color-border); }
+.ccx-growth__ab-campaign:first-child { padding-top: 0; border-top: 0; }
+.ccx-growth__ab-campaign-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; justify-content: space-between; font-size: 12px; }

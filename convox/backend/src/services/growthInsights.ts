@@ -14,6 +14,7 @@
 import type { Db } from './conversations';
 import { currentAiMonth } from './aiCredits';
 import { loadGrowthPlaybook } from './growthPlaybook';
+import { AB_MIN_SAMPLE, pickWinner, type AbVariantStats } from './growthAbTests';
 
 export interface GrowthInsightsInputLimits {
   aiCredits: number;
@@ -42,15 +43,18 @@ export interface GrowthInsights {
     bounce_rate: number;
   };
   ab_test: {
-    variants: Array<{
-      variant: 'A' | 'B';
-      leads: number;
-      sent: number;
-      replied: number;
-      hot: number;
-      bounced: number;
-      reply_rate: number;
-      bounce_rate: number;
+    min_sample: number;
+    variants: AbVariantStats[];
+    campaigns: Array<{
+      campaign_id: string;
+      campaign_name: string;
+      enabled: boolean;
+      subject_b: string | null;
+      has_body_b: boolean;
+      winner: 'A' | 'B' | null;
+      suggested_winner: 'A' | 'B' | null;
+      can_apply_winner: boolean;
+      variants: AbVariantStats[];
     }>;
   };
   deliverability: {
@@ -59,6 +63,24 @@ export interface GrowthInsights {
     soft_bounced: number;
     bounce_rate: number;
     hard_bounce_rate: number;
+    windows: {
+      sent_7d: number;
+      sent_30d: number;
+      replied_30d: number;
+      bounced_30d: number;
+      bounce_rate_30d: number;
+      reply_rate_30d: number;
+    };
+    by_mailbox: Array<{
+      channel_id: string;
+      channel_name: string;
+      sent_7d: number;
+      sent_30d: number;
+      replied_30d: number;
+      bounced_30d: number;
+      reply_rate_30d: number;
+      bounce_rate_30d: number;
+    }>;
     by_campaign: Array<{
       campaign_id: string;
       campaign_name: string;
@@ -132,7 +154,7 @@ export async function getGrowthInsights(
   const { accountId, workspaceId } = opts;
   const playbook = await loadGrowthPlaybook(pg, workspaceId);
   const score = workspaceId ?? null;
-  const [pipelineRes, draftRes, stepsRes, repliesRes, aiRes, creditsRes, suppressedRes, sentWindowRes, campaignsRes, bouncesRes, abRes] = await Promise.all([
+  const [pipelineRes, draftRes, stepsRes, repliesRes, aiRes, creditsRes, suppressedRes, sentWindowRes, campaignsRes, bouncesRes, abRes, windowRes, mailboxRes] = await Promise.all([
     pg.query<Record<string, number>>(
       `SELECT
          COUNT(*)::int AS total_leads,
@@ -252,8 +274,13 @@ export async function getGrowthInsights(
        LIMIT 5`,
       [accountId, score],
     ),
-    pg.query<{ variant: string; leads: number; sent: number; replied: number; hot: number; bounced: number }>(
-      `SELECT l.ab_variant AS variant,
+    pg.query<{
+      campaign_id: string; campaign_name: string; ab_test_enabled: boolean; ab_subject_b: string | null;
+      ab_body_b: string | null; ab_winner: string | null; variant: string; leads: number;
+      sent: number; replied: number; hot: number; bounced: number;
+    }>(
+      `SELECT l.campaign_id, c.name AS campaign_name, c.ab_test_enabled, c.ab_subject_b, c.ab_body_b, c.ab_winner,
+              l.ab_variant AS variant,
               COUNT(*)::int AS leads,
               COUNT(*) FILTER (WHERE EXISTS (
                 SELECT 1 FROM outreach_drafts d WHERE d.lead_id = l.id AND d.status = 'sent'
@@ -261,11 +288,42 @@ export async function getGrowthInsights(
               COUNT(*) FILTER (WHERE l.status = 'replied')::int AS replied,
               COUNT(*) FILTER (WHERE l.is_hot = TRUE)::int AS hot,
               COUNT(*) FILTER (WHERE l.status = 'bounced')::int AS bounced
-       FROM outreach_leads l
+       FROM outreach_leads l JOIN outreach_campaigns c ON c.id = l.campaign_id
        WHERE l.account_id = $1 AND l.workspace_id IS NOT DISTINCT FROM $2::uuid
          AND l.ab_variant IN ('A', 'B')
-       GROUP BY l.ab_variant
-       ORDER BY l.ab_variant ASC`,
+       GROUP BY l.campaign_id, c.name, c.ab_test_enabled, c.ab_subject_b, c.ab_body_b, c.ab_winner, l.ab_variant
+       ORDER BY c.name ASC, l.ab_variant ASC`,
+      [accountId, score],
+    ),
+    pg.query<{ sent_7d: number; sent_30d: number; replied_30d: number; bounced_30d: number }>(
+      `SELECT
+         COUNT(DISTINCT d.lead_id) FILTER (WHERE d.status = 'sent' AND d.sent_at >= NOW() - INTERVAL '7 days')::int AS sent_7d,
+         COUNT(DISTINCT d.lead_id) FILTER (WHERE d.status = 'sent' AND d.sent_at >= NOW() - INTERVAL '30 days')::int AS sent_30d,
+         COUNT(DISTINCT l.id) FILTER (WHERE l.status = 'replied' AND l.last_reply_at >= NOW() - INTERVAL '30 days')::int AS replied_30d,
+         COUNT(DISTINCT l.id) FILTER (WHERE l.status = 'bounced' AND l.bounced_at >= NOW() - INTERVAL '30 days')::int AS bounced_30d
+       FROM outreach_leads l
+       LEFT JOIN outreach_drafts d ON d.lead_id = l.id
+       WHERE l.account_id = $1 AND l.workspace_id IS NOT DISTINCT FROM $2::uuid`,
+      [accountId, score],
+    ),
+    pg.query<{
+      channel_id: string; channel_name: string; sent_7d: number; sent_30d: number;
+      replied_30d: number; bounced_30d: number;
+    }>(
+      `SELECT d.channel_id, COALESCE(ch.name, 'Unknown mailbox') AS channel_name,
+              COUNT(DISTINCT d.lead_id) FILTER (WHERE d.status = 'sent' AND d.sent_at >= NOW() - INTERVAL '7 days')::int AS sent_7d,
+              COUNT(DISTINCT d.lead_id) FILTER (WHERE d.status = 'sent' AND d.sent_at >= NOW() - INTERVAL '30 days')::int AS sent_30d,
+              COUNT(DISTINCT d.lead_id) FILTER (WHERE d.status = 'sent' AND l.status = 'replied' AND d.sent_at >= NOW() - INTERVAL '30 days')::int AS replied_30d,
+              COUNT(DISTINCT d.lead_id) FILTER (WHERE d.status = 'sent' AND l.status = 'bounced' AND d.sent_at >= NOW() - INTERVAL '30 days')::int AS bounced_30d
+       FROM outreach_drafts d
+       JOIN outreach_leads l ON l.id = d.lead_id
+       LEFT JOIN channels ch ON ch.id = d.channel_id
+       WHERE l.account_id = $1 AND l.workspace_id IS NOT DISTINCT FROM $2::uuid
+         AND d.channel_id IS NOT NULL AND d.status = 'sent'
+         AND d.sent_at >= NOW() - INTERVAL '30 days'
+       GROUP BY d.channel_id, ch.name
+       ORDER BY sent_30d DESC
+       LIMIT 15`,
       [accountId, score],
     ),
   ]);
@@ -283,6 +341,47 @@ export async function getGrowthInsights(
   const draftsTotal = Number(d.total ?? 0);
   const ai = aiRes.rows[0] ?? {};
   const creditsLimit = Number.isFinite(opts.limits.aiCredits) ? opts.limits.aiCredits : null;
+  const mapVariant = (row: { variant: string; leads: number; sent: number; replied: number; hot: number; bounced: number }): AbVariantStats => {
+    const variant = row.variant === 'B' ? 'B' : 'A';
+    const sent = Number(row.sent ?? 0);
+    const replied = Number(row.replied ?? 0);
+    const bounced = Number(row.bounced ?? 0);
+    return {
+      variant, leads: Number(row.leads ?? 0), sent, replied, hot: Number(row.hot ?? 0), bounced,
+      reply_rate: ratio(replied, sent), bounce_rate: ratio(bounced, sent),
+    };
+  };
+  const abCampaignMap = new Map<string, {
+    campaign_id: string; campaign_name: string; enabled: boolean; subject_b: string | null;
+    has_body_b: boolean; winner: 'A' | 'B' | null; variants: AbVariantStats[];
+  }>();
+  for (const row of abRes.rows) {
+    let camp = abCampaignMap.get(row.campaign_id);
+    if (!camp) {
+      camp = {
+        campaign_id: row.campaign_id,
+        campaign_name: row.campaign_name,
+        enabled: row.ab_test_enabled === true,
+        subject_b: row.ab_subject_b ?? null,
+        has_body_b: Boolean(row.ab_body_b && row.ab_body_b.trim()),
+        winner: row.ab_winner === 'A' || row.ab_winner === 'B' ? row.ab_winner : null,
+        variants: [],
+      };
+      abCampaignMap.set(row.campaign_id, camp);
+    }
+    camp.variants.push(mapVariant(row));
+  }
+  const abAggregate = new Map<'A' | 'B', AbVariantStats>();
+  for (const row of abRes.rows) {
+    const v = mapVariant(row);
+    const existing = abAggregate.get(v.variant);
+    if (!existing) { abAggregate.set(v.variant, { ...v }); continue; }
+    existing.leads += v.leads; existing.sent += v.sent; existing.replied += v.replied;
+    existing.hot += v.hot; existing.bounced += v.bounced;
+    existing.reply_rate = ratio(existing.replied, existing.sent);
+    existing.bounce_rate = ratio(existing.bounced, existing.sent);
+  }
+  const windowsRow = windowRes.rows[0] ?? { sent_7d: 0, sent_30d: 0, replied_30d: 0, bounced_30d: 0 };
 
   return {
     pipeline: {
@@ -302,20 +401,15 @@ export async function getGrowthInsights(
       bounce_rate: ratio(totalBounced, contacted),
     },
     ab_test: {
-      variants: abRes.rows.map((row) => {
-        const variant = row.variant === 'B' ? 'B' : 'A';
-        const sent = Number(row.sent ?? 0);
-        const replied = Number(row.replied ?? 0);
-        const bounced = Number(row.bounced ?? 0);
+      min_sample: AB_MIN_SAMPLE,
+      variants: [...abAggregate.values()].sort((a, b) => a.variant.localeCompare(b.variant)),
+      campaigns: [...abCampaignMap.values()].map((camp) => {
+        const suggested = pickWinner(camp.variants, AB_MIN_SAMPLE);
         return {
-          variant,
-          leads: Number(row.leads ?? 0),
-          sent,
-          replied,
-          hot: Number(row.hot ?? 0),
-          bounced,
-          reply_rate: ratio(replied, sent),
-          bounce_rate: ratio(bounced, sent),
+          ...camp,
+          variants: camp.variants.sort((a, b) => a.variant.localeCompare(b.variant)),
+          suggested_winner: suggested,
+          can_apply_winner: Boolean(suggested && suggested !== camp.winner),
         };
       }),
     },
@@ -325,6 +419,29 @@ export async function getGrowthInsights(
       soft_bounced: softBounced,
       bounce_rate: ratio(totalBounced, contacted),
       hard_bounce_rate: ratio(hardBounced, contacted),
+      windows: {
+        sent_7d: Number(windowsRow.sent_7d ?? 0),
+        sent_30d: Number(windowsRow.sent_30d ?? 0),
+        replied_30d: Number(windowsRow.replied_30d ?? 0),
+        bounced_30d: Number(windowsRow.bounced_30d ?? 0),
+        bounce_rate_30d: ratio(Number(windowsRow.bounced_30d ?? 0), Number(windowsRow.sent_30d ?? 0)),
+        reply_rate_30d: ratio(Number(windowsRow.replied_30d ?? 0), Number(windowsRow.sent_30d ?? 0)),
+      },
+      by_mailbox: mailboxRes.rows.map((row) => {
+        const sent = Number(row.sent_30d ?? 0);
+        const replied = Number(row.replied_30d ?? 0);
+        const bounced = Number(row.bounced_30d ?? 0);
+        return {
+          channel_id: row.channel_id,
+          channel_name: row.channel_name,
+          sent_7d: Number(row.sent_7d ?? 0),
+          sent_30d: sent,
+          replied_30d: replied,
+          bounced_30d: bounced,
+          reply_rate_30d: ratio(replied, sent),
+          bounce_rate_30d: ratio(bounced, sent),
+        };
+      }),
       by_campaign: campaignsRes.rows.map((row) => {
         const reached = Number(row.reached ?? 0);
         const campaignReplies = Number(row.replied ?? 0);

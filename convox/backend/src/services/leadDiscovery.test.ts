@@ -26,6 +26,7 @@ describe('OpenStreetMap lead discovery', () => {
     expect(res.candidates[0].location).toContain('12 Awolowo Rd');
     expect(res.candidates[1]).toMatchObject({ companyName: 'Harbor Dental', contactEmail: 'hello@harborphysio.example', domain: 'harborphysio.example', phone: '+2348011111111' });
     expect(res.candidates.some((c) => c.companyName === 'Lagos Bank')).toBe(false);
+    expect(res.provider).toBe('osm');
     expect(res.attribution).toContain('OpenStreetMap');
     expect(String(fetchImpl.mock.calls[0][0])).toContain('nominatim.openstreetmap.org/search');
   });
@@ -49,5 +50,30 @@ describe('OpenStreetMap lead discovery', () => {
     const down = vi.fn(async () => { throw new Error('network down'); });
     await expect(discoverBusinesses({ query: 'dentists', location: 'Lagos' }, { fetchImpl: down as unknown as typeof fetch }))
       .rejects.toBeInstanceOf(LeadDiscoveryError);
+  });
+
+  it('uses Google Places when configured and maps website businesses', async () => {
+    const oldKey = process.env.GOOGLE_PLACES_API_KEY;
+    delete process.env.GOOGLE_PLACES_API_KEY;
+    const noKeyFetch = vi.fn();
+    await expect(discoverBusinesses({ query: 'dentists', location: 'Lagos', provider: 'google_places' }, { fetchImpl: noKeyFetch as unknown as typeof fetch }))
+      .rejects.toMatchObject({ status: 422, code: 'DISCOVERY_PROVIDER_NOT_CONFIGURED' });
+    process.env.GOOGLE_PLACES_API_KEY = 'test-places-key';
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ places: [
+      { id: 'p1', displayName: { text: 'BrightSmile Dental' }, websiteUri: 'https://brightsmile.example/', formattedAddress: '12 Awolowo Rd, Lagos', primaryTypeDisplayName: { text: 'Dentist' }, nationalPhoneNumber: '+2348011111111' },
+      { id: 'p2', displayName: { text: 'No Website Clinic' }, formattedAddress: 'Lagos' },
+      { id: 'p3', displayName: { text: 'Duplicate Dental' }, websiteUri: 'https://brightsmile.example/' },
+    ] }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    try {
+      const res = await discoverBusinesses({ query: 'dentists', location: 'Lagos', provider: 'google_places', limit: 5 }, { fetchImpl: fetchImpl as unknown as typeof fetch });
+      expect(res.provider).toBe('google_places');
+      expect(res.candidates).toHaveLength(1);
+      expect(res.candidates[0]).toMatchObject({ companyName: 'BrightSmile Dental', domain: 'brightsmile.example', source: 'google_places', industry: 'Dentist' });
+      const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+      expect(url).toBe('https://places.googleapis.com/v1/places:searchText');
+      expect((init.headers as Record<string, string>)['X-Goog-Api-Key']).toBe('test-places-key');
+    } finally {
+      if (oldKey === undefined) delete process.env.GOOGLE_PLACES_API_KEY; else process.env.GOOGLE_PLACES_API_KEY = oldKey;
+    }
   });
 });

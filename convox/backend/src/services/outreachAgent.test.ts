@@ -315,7 +315,7 @@ describe('processOutreachLead fallback', () => {
       approved_at: null, approved_by: null, replied_at: null, last_reply_at: null, last_activity_at: new Date().toISOString(),
       created_by: 'user-1', created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
       campaign_name: 'Harbor campaign', campaign_channel_id: null,
-      ab_test_enabled: true, ab_subject_b: 'Alt subject for {{company}}', ab_split_percent: 50, ab_variant: null,
+      ab_test_enabled: true, ab_subject_b: 'Alt subject for {{company}}', ab_body_b: 'Hi {{first_name}}, alt body for {{company}}. {{booking_link}}', ab_split_percent: 50, ab_winner: null, ab_variant: null,
     };
     const storedDrafts: Array<Record<string, unknown>> = [];
     const pg = {
@@ -345,6 +345,8 @@ describe('processOutreachLead fallback', () => {
     expect(lead.ab_variant).toBe('B');
     const step1 = storedDrafts.find((d) => d.step === 1);
     expect(step1?.subject).toBe('Alt subject for {{company}}');
+    expect(String(step1?.body)).toContain('Hi Maya, alt body for Harbor Physio.');
+    expect(String(step1?.body)).toContain('{{booking_link}}');
     expect(step1?.ab_subject_a).toBeTruthy();
     expect(step1?.ab_subject_a).not.toBe('Alt subject for {{company}}');
     expect(result?.lead.ab_variant).toBe('B');

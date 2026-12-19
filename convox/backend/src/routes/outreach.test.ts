@@ -314,6 +314,38 @@ describe('outreach routes', () => {
     expect(badWindow.body.code).toBe('OUTREACH_INVALID_WINDOW');
   });
 
+  it('POST /campaigns/:id/ab-winner applies the leading variant after enough sends', async () => {
+    const camp = { id: 'camp-1', name: 'Dental', timezone: 'UTC', send_window_start: '09:00', send_window_end: '17:00', send_days: [1, 2, 3, 4, 5], follow_up_delay_days: 3, auto_followups: false, ab_test_enabled: true, ab_subject_b: 'Alt subject', ab_body_b: null, ab_split_percent: 50, ab_winner: null };
+    const queryMock = vi.fn(async (sql: string, params: unknown[] = []) => {
+      if (sql.includes('SELECT * FROM outreach_campaigns')) return { rows: [camp] };
+      if (sql.includes('l.ab_variant AS variant') && sql.includes('COUNT(*) FILTER')) {
+        return { rows: [
+          { variant: 'A', leads: 12, sent: 12, replied: 4, hot: 1, bounced: 0 },
+          { variant: 'B', leads: 12, sent: 12, replied: 2, hot: 0, bounced: 1 },
+        ] };
+      }
+      if (sql.includes('UPDATE outreach_campaigns SET ab_winner')) return { rows: [{ ...camp, ab_winner: params[1] }] };
+      if (sql.includes('SELECT id, ab_variant FROM outreach_leads')) return { rows: [] };
+      return { rows: [] };
+    });
+    const app = await richApp(queryMock);
+    const res = await request(app).post('/api/outreach/campaigns/camp-1/ab-winner').send({});
+    expect(res.status).toBe(200);
+    expect(res.body.winner).toBe('A');
+    expect(res.body.campaign.ab_winner).toBe('A');
+    expect(queryMock.mock.calls.some((c) => String(c[0]).includes('campaign.ab_winner_applied'))).toBe(true);
+    // Insufficient sample -> 422
+    const noSample = vi.fn(async (sql: string) => {
+      if (sql.includes('SELECT * FROM outreach_campaigns')) return { rows: [camp] };
+      if (sql.includes('l.ab_variant AS variant')) return { rows: [{ variant: 'A', leads: 3, sent: 3, replied: 1, hot: 0, bounced: 0 }] };
+      return { rows: [] };
+    });
+    const app2 = await richApp(noSample);
+    const small = await request(app2).post('/api/outreach/campaigns/camp-1/ab-winner').send({});
+    expect(small.status).toBe(422);
+    expect(small.body.code).toBe('AB_WINNER_SAMPLE_TOO_SMALL');
+  });
+
   it('PATCH /campaigns/:id saves A/B subject test config and requires variant B subject', async () => {
     const camp = { id: 'camp-1', name: 'Dental', timezone: 'UTC', send_window_start: '09:00', send_window_end: '17:00', send_days: [1, 2, 3, 4, 5], follow_up_delay_days: 3, auto_followups: false, ab_test_enabled: false, ab_subject_b: null, ab_split_percent: 50 };
     const queryMock = vi.fn(async (sql: string) => {

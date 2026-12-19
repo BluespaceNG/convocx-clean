@@ -832,8 +832,16 @@ export const api = {
     return request('/api/outreach/inbox-contacts');
   },
 
-  discoverOutreach(payload: { query: string; location: string; radiusKm?: number; limit?: number }): Promise<import('./types').OutreachDiscoveryResult> {
+  discoverOutreach(payload: { query: string; location: string; provider?: 'osm' | 'google_places'; radiusKm?: number; limit?: number }): Promise<import('./types').OutreachDiscoveryResult> {
     return request<import('./types').OutreachDiscoveryResult>('/api/outreach/discover', { method: 'POST', body: JSON.stringify(payload) });
+  },
+
+  discoverProviders(): Promise<{ providers: import('./types').OutreachDiscoveryProvider[] }> {
+    return request('/api/outreach/discover/providers');
+  },
+
+  applyOutreachAbWinner(id: string): Promise<{ campaign: import('./types').OutreachCampaign; winner: 'A' | 'B' }> {
+    return request(`/api/outreach/campaigns/${encodeURIComponent(id)}/ab-winner`, { method: 'POST', body: JSON.stringify({}) });
   },
 
   importInboxContacts(payload?: { contactIds?: string[]; campaignId?: string }): Promise<{ campaign?: OutreachCampaign; imported: number; skipped: number; suppressed?: number; leads: OutreachLead[] }> {

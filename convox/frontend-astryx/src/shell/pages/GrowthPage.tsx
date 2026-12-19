@@ -42,6 +42,7 @@ import type {
   RegistrySearchResult,
   OutreachCampaignMailbox,
   OutreachDiscoveryCandidate,
+  OutreachDiscoveryProvider,
   OutreachImportRow,
 } from '../../inbox/types';
 import { PageHeader } from '../ui';
@@ -337,6 +338,11 @@ export function GrowthPage(_props: GrowthPageProps) {
   const [discovered, setDiscovered] = useState<OutreachDiscoveryCandidate[]>([]);
   const [discoveredSelected, setDiscoveredSelected] = useState<Record<string, boolean>>({});
   const [discoverAttribution, setDiscoverAttribution] = useState('');
+  const [discoverProvider, setDiscoverProvider] = useState<'osm' | 'google_places'>('osm');
+  const [discoverProviders, setDiscoverProviders] = useState<OutreachDiscoveryProvider[]>([
+    { key: 'osm', label: 'OpenStreetMap', configured: true, note: 'Free public map data (Nominatim + Overpass).' },
+    { key: 'google_places', label: 'Google Places', configured: false, note: 'Requires server GOOGLE_PLACES_API_KEY; Google billing applies.' },
+  ]);
   const [listcleanCleaning, setListcleanCleaning] = useState(false);
   const [importing, setImporting] = useState(false);
   const importFileRef = useRef<HTMLInputElement | null>(null);
@@ -368,7 +374,7 @@ export function GrowthPage(_props: GrowthPageProps) {
   const [scheduleForm, setScheduleForm] = useState({
     timezone: 'UTC', sendWindowStart: '09:00', sendWindowEnd: '17:00',
     sendDays: [1, 2, 3, 4, 5] as number[], followUpDelayDays: 3, autoFollowups: false,
-    abTestEnabled: false, abSubjectB: '', abSplitPercent: 50,
+    abTestEnabled: false, abSubjectB: '', abBodyB: '', abSplitPercent: 50,
   });
   const [savingCampaignSchedule, setSavingCampaignSchedule] = useState(false);
   const [scheduleMailboxes, setScheduleMailboxes] = useState<OutreachCampaignMailbox[]>([]);
@@ -739,6 +745,12 @@ export function GrowthPage(_props: GrowthPageProps) {
     setDiscoveredSelected({});
     setDiscoverError(null);
     setDiscoverAttribution('');
+    setDiscoverProvider('osm');
+    if (typeof api.discoverProviders === 'function') {
+      api.discoverProviders()
+        .then((res) => { if (res.providers?.length) setDiscoverProviders(res.providers); })
+        .catch(() => { /* defaults */ });
+    }
     setImportOpen(true);
   };
 
@@ -811,6 +823,7 @@ export function GrowthPage(_props: GrowthPageProps) {
       const res = await api.discoverOutreach({
         query: discoverQuery.trim(),
         location: discoverLocation.trim(),
+        provider: discoverProvider,
         radiusKm: Math.max(1, Math.min(50, Number(discoverRadius) || 10)),
         limit: 20,
       });
@@ -843,6 +856,16 @@ export function GrowthPage(_props: GrowthPageProps) {
       return;
     }
     await runImportRows(rows);
+  };
+
+  const applyAbWinner = async (campaignId: string) => {
+    try {
+      const res = await api.applyOutreachAbWinner(campaignId);
+      toast({ body: `Applied variant ${res.winner} to future leads in this campaign` });
+      setRefreshTick((t) => t + 1);
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not apply A/B winner', type: 'error' });
+    }
   };
 
   const cleanLeadsWithListclean = async () => {
@@ -1233,6 +1256,7 @@ export function GrowthPage(_props: GrowthPageProps) {
       autoFollowups: campaign.auto_followups === true,
       abTestEnabled: campaign.ab_test_enabled === true,
       abSubjectB: campaign.ab_subject_b ?? '',
+      abBodyB: campaign.ab_body_b ?? '',
       abSplitPercent: campaign.ab_split_percent ?? 50,
     });
     setScheduleMailboxes([]);
@@ -1277,6 +1301,7 @@ export function GrowthPage(_props: GrowthPageProps) {
       await api.updateOutreachCampaign(scheduleCampaign.id, {
         ...scheduleForm,
         abSubjectB: scheduleForm.abSubjectB.trim() || null,
+        abBodyB: scheduleForm.abBodyB.trim() || null,
         abSplitPercent: Math.max(5, Math.min(95, Number(scheduleForm.abSplitPercent) || 50)),
       });
       if (selectedMailboxes.length > 0 && typeof api.saveOutreachCampaignMailboxes === 'function') {
@@ -2788,6 +2813,33 @@ export function GrowthPage(_props: GrowthPageProps) {
                           ))}
                         </ul>
                       )}
+                      {insights.deliverability?.windows && (
+                        <div className="ccx-growth__insight-stats" data-testid="growth-insight-windows">
+                          <span><em>Sent 7d</em><strong>{insights.deliverability.windows.sent_7d}</strong></span>
+                          <span><em>Sent 30d</em><strong>{insights.deliverability.windows.sent_30d}</strong></span>
+                          <span><em>Replies 30d</em><strong>{insights.deliverability.windows.replied_30d}</strong></span>
+                          <span><em>Reply rate 30d</em><strong>{pct(insights.deliverability.windows.reply_rate_30d)}</strong></span>
+                          <span><em>Bounced 30d</em><strong>{insights.deliverability.windows.bounced_30d}</strong></span>
+                          <span><em>Bounce rate 30d</em><strong>{pct(insights.deliverability.windows.bounce_rate_30d)}</strong></span>
+                        </div>
+                      )}
+                      {insights.deliverability?.by_mailbox && insights.deliverability.by_mailbox.length > 0 && (
+                        <div className="ccx-growth__insight-table" data-testid="growth-insight-mailboxes">
+                          <div className="ccx-growth__insight-table-row ccx-growth__insight-table-row--steps ccx-growth__insight-table-row--head">
+                            <span>Mailbox</span><span>Sent 7d</span><span>Sent 30d</span><span>Replied 30d</span><span>Bounce rate</span><span>Reply rate</span>
+                          </div>
+                          {insights.deliverability.by_mailbox.map((m) => (
+                            <div className="ccx-growth__insight-table-row ccx-growth__insight-table-row--steps" key={m.channel_id} data-testid={`growth-insight-mailbox-${m.channel_id}`}>
+                              <span>{m.channel_name}</span>
+                              <span>{m.sent_7d}</span>
+                              <span>{m.sent_30d}</span>
+                              <span>{m.replied_30d}</span>
+                              <span>{pct(m.bounce_rate_30d)}</span>
+                              <span>{pct(m.reply_rate_30d)}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </section>
                   </div>
 
@@ -2795,24 +2847,46 @@ export function GrowthPage(_props: GrowthPageProps) {
                     <div className="ccx-growth__card-head">
                       <div>
                         <h3 className="ccx-growth__card-title">A/B test results</h3>
-                        <p className="ccx-growth__card-desc">Email 1 subject variants: leads, sent, replies and bounces by deterministic variant.</p>
+                        <p className="ccx-growth__card-desc">Email 1 subject/body variants by campaign. Applying a winner needs at least {insights.ab_test?.min_sample ?? 10} sent emails per variant.</p>
                       </div>
                     </div>
-                    {!insights.ab_test || insights.ab_test.variants.length === 0 ? (
+                    {!insights.ab_test || !(insights.ab_test.campaigns ?? []).length ? (
                       <div className="ccx-growth__empty">No A/B test leads yet. Enable A/B testing in a campaign schedule dialog and add a variant B subject.</div>
                     ) : (
-                      <div className="ccx-growth__insight-table" data-testid="growth-insight-ab-table">
-                        <div className="ccx-growth__insight-table-row ccx-growth__insight-table-row--steps ccx-growth__insight-table-row--head">
-                          <span>Variant</span><span>Leads</span><span>Sent</span><span>Replied</span><span>Bounce rate</span><span>Reply rate</span>
-                        </div>
-                        {insights.ab_test.variants.map((v) => (
-                          <div className="ccx-growth__insight-table-row ccx-growth__insight-table-row--steps" key={v.variant} data-testid={`growth-insight-ab-${v.variant}`}>
-                            <span>Variant {v.variant}</span>
-                            <span>{v.leads}</span>
-                            <span>{v.sent}</span>
-                            <span>{v.replied}</span>
-                            <span>{pct(v.bounce_rate)}</span>
-                            <span>{pct(v.reply_rate)}</span>
+                      <div className="ccx-growth__ab-results" data-testid="growth-insight-ab-table">
+                        {(insights.ab_test.campaigns ?? []).map((camp) => (
+                          <div key={camp.campaign_id} className="ccx-growth__ab-campaign" data-testid={`growth-insight-ab-campaign-${camp.campaign_id}`}>
+                            <div className="ccx-growth__ab-campaign-head">
+                              <strong>{camp.campaign_name}</strong>
+                              <span className="ccx-growth__muted">
+                                {camp.winner ? `Winner applied: variant ${camp.winner}` : camp.suggested_winner ? `Suggested winner: variant ${camp.suggested_winner}` : 'Collecting sends'}
+                                {camp.subject_b ? ` · B subject: “${camp.subject_b}”` : ''}{camp.has_body_b ? ' · B body set' : ''}
+                              </span>
+                              {camp.can_apply_winner && camp.suggested_winner && (
+                                <Button
+                                  label={`Apply variant ${camp.suggested_winner} winner`}
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() => void applyAbWinner(camp.campaign_id)}
+                                  data-testid={`growth-insight-ab-apply-${camp.campaign_id}`}
+                                />
+                              )}
+                            </div>
+                            <div className="ccx-growth__insight-table">
+                              <div className="ccx-growth__insight-table-row ccx-growth__insight-table-row--steps ccx-growth__insight-table-row--head">
+                                <span>Variant</span><span>Leads</span><span>Sent</span><span>Replied</span><span>Bounce rate</span><span>Reply rate</span>
+                              </div>
+                              {camp.variants.map((v) => (
+                                <div className="ccx-growth__insight-table-row ccx-growth__insight-table-row--steps" key={v.variant} data-testid={`growth-insight-ab-${camp.campaign_id}-${v.variant}`}>
+                                  <span>Variant {v.variant}</span>
+                                  <span>{v.leads}</span>
+                                  <span>{v.sent}</span>
+                                  <span>{v.replied}</span>
+                                  <span>{pct(v.bounce_rate)}</span>
+                                  <span>{pct(v.reply_rate)}</span>
+                                </div>
+                              ))}
+                            </div>
                           </div>
                         ))}
                       </div>
@@ -2918,7 +2992,24 @@ export function GrowthPage(_props: GrowthPageProps) {
                   </>
                 ) : (
                   <div className="ccx-growth__discover" data-testid="growth-discover-panel">
-                    <p className="ccx-growth__muted">Free local business discovery from public OpenStreetMap data (Nominatim + Overpass). Returns businesses with a public website or email, then imports and researches them like any other lead. No API key required.</p>
+                    <p className="ccx-growth__muted">Local business discovery returns businesses with a public website or email, then imports and researches them like any other lead. OpenStreetMap is free; Google Places needs a server API key and Google billing applies.</p>
+                    <div className="ccx-growth__form-field">
+                      <label className="ccx-templates__field-label" htmlFor="growth-discover-provider">Discovery source</label>
+                      <select
+                        id="growth-discover-provider"
+                        className="ccx-growth__select"
+                        value={discoverProvider}
+                        onChange={(e) => setDiscoverProvider(e.target.value === 'google_places' ? 'google_places' : 'osm')}
+                        data-testid="growth-discover-provider"
+                      >
+                        {discoverProviders.map((p) => (
+                          <option key={p.key} value={p.key} disabled={!p.configured}>
+                            {p.label}{p.configured ? '' : ' (not configured on server)'}
+                          </option>
+                        ))}
+                      </select>
+                      <small className="ccx-growth__muted">{discoverProviders.find((p) => p.key === discoverProvider)?.note}</small>
+                    </div>
                     <div className="ccx-growth__form-grid ccx-growth__form-grid--2">
                       <div className="ccx-growth__form-field">
                         <label className="ccx-templates__field-label">Business type / keyword</label>
@@ -3072,11 +3163,12 @@ export function GrowthPage(_props: GrowthPageProps) {
                       data-testid="growth-campaign-ab-enabled"
                     />
                     <span>
-                      <strong>A/B test Email 1 subject</strong>
+                      <strong>A/B test Email 1 subject &amp; body</strong>
                       <small>Variant A uses the generated Email 1 subject. Variant B uses the alternate subject below for a deterministic share of leads.</small>
                     </span>
                   </label>
                   {scheduleForm.abTestEnabled && (
+                    <>
                     <div className="ccx-growth__ab-fields">
                       <label className="ccx-growth__form-field">
                         <span className="ccx-templates__field-label">Variant B Email 1 subject</span>
@@ -3101,8 +3193,17 @@ export function GrowthPage(_props: GrowthPageProps) {
                         />
                       </label>
                     </div>
+                    <TextArea
+                      label="Variant B Email 1 body (optional — uses {{first_name}}, {{company}}, {{finding}}, {{offer}}, {{cta}}, {{sender}}, {{booking_link}})"
+                      value={scheduleForm.abBodyB}
+                      onChange={(v) => setScheduleForm((f) => ({ ...f, abBodyB: v }))}
+                      rows={4}
+                      placeholder="Optional alternate Email 1 body for variant B. Leave blank to test only the subject."
+                      data-testid="growth-campaign-ab-body"
+                    />
+                    </>
                   )}
-                  <small>Changing or disabling the test updates unedited Email 1 drafts; human-edited drafts are never overwritten. Results appear in Insights.</small>
+                  <small>Changing or disabling the test updates unedited Email 1 drafts; human-edited drafts are never overwritten. Variant B body applies to newly generated drafts. Results appear in Insights.</small>
                 </div>
                 <div className="ccx-growth__form-field" data-testid="growth-campaign-mailboxes">
                   <span className="ccx-templates__field-label">Sending mailboxes & warm-up</span>
