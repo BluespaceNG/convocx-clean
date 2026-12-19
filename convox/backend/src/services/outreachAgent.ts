@@ -345,7 +345,7 @@ function likelyPersonName(value: string): boolean {
 }
 
 function extractDecisionMakersFromHtml(rawHtml: string, pageUrl: string): DecisionMaker[] {
-  const content = stripNonContentBlocks(String(rawHtml ?? ''));
+  const content = stripNonContentBlocks(stripReviewContexts(String(rawHtml ?? '')));
   const blocks: string[] = [];
   for (const m of content.matchAll(/<(h[1-4]|p|li|strong|b|span|figcaption)\b[^>]*>([\s\S]*?)<\/\1>/gi)) {
     const text = sanitizeVisibleText(cleanText(m[2].replace(/<[^>]+>/g, ' '))).slice(0, 240);
