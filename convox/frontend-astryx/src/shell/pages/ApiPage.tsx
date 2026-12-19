@@ -16,6 +16,8 @@ interface ApiToken {
   prefix: string;
   createdAt: string;
   lastUsedAt: string | null;
+  expiresAt?: string | null;
+  expired?: boolean;
 }
 
 const ENDPOINTS: { method: string; path: string; desc: string }[] = [
@@ -39,6 +41,7 @@ export function ApiPage(_props: ApiPageProps) {
   const toast = useToast();
   const [tokens, setTokens] = useState<ApiToken[]>([]);
   const [newName, setNewName] = useState('');
+  const [expiresInDays, setExpiresInDays] = useState('90');
   const [revealed, setRevealed] = useState<string | null>(null);
   const [revealedId, setRevealedId] = useState<string | null>(null);
 
@@ -56,7 +59,7 @@ export function ApiPage(_props: ApiPageProps) {
   const create = useCallback(async () => {
     const name = newName.trim() || 'Default token';
     try {
-      const res = await api.createApiToken(name);
+      const res = await api.createApiToken(name, Number(expiresInDays) || 0);
       setRevealed(res.token);
       setRevealedId(res.apiToken.id);
       setNewName('');
@@ -65,7 +68,19 @@ export function ApiPage(_props: ApiPageProps) {
     } catch (err) {
       toast({ body: err instanceof Error ? err.message : 'Could not create token', type: 'error' });
     }
-  }, [load, newName, toast]);
+  }, [expiresInDays, load, newName, toast]);
+
+  const rotate = async (id: string) => {
+    try {
+      const res = await api.rotateApiToken(id);
+      setRevealed(res.token);
+      setRevealedId(res.apiToken.id);
+      toast({ body: 'Token rotated — copy the replacement now, it is only shown once' });
+      await load();
+    } catch (err) {
+      toast({ body: err instanceof Error ? err.message : 'Rotate failed', type: 'error' });
+    }
+  };
 
   const copy = async (t: ApiToken) => {
     // Only the just-created token exists in plaintext; older rows are hashed.
@@ -112,6 +127,18 @@ export function ApiPage(_props: ApiPageProps) {
             onChange={(e) => setNewName(e.target.value)}
             data-testid="api-token-name"
           />
+          <select
+            className="ccx-templates__wa-select"
+            value={expiresInDays}
+            onChange={(e) => setExpiresInDays(e.target.value)}
+            aria-label="Token expiry"
+            data-testid="api-token-expiry"
+          >
+            <option value="30">Expires in 30 days</option>
+            <option value="90">Expires in 90 days</option>
+            <option value="365">Expires in 365 days</option>
+            <option value="0">No expiry</option>
+          </select>
           <Button label="Generate token" variant="primary" onClick={() => void create()} data-testid="api-token-generate" />
         </div>
         {revealed && (
@@ -131,10 +158,17 @@ export function ApiPage(_props: ApiPageProps) {
                   <span className="ccx-templates__body-preview">
                     {t.prefix}…
                   </span>
-                  <span className="ccx-templates__wa-meta">Created {new Date(t.createdAt).toLocaleDateString()}</span>
+                  <span className="ccx-templates__wa-meta">
+                    Created {new Date(t.createdAt).toLocaleDateString()}
+                    {' · '}
+                    <span data-testid={`api-token-expiry-label-${t.id}`}>
+                      {t.expired ? 'Expired' : t.expiresAt ? `Expires ${new Date(t.expiresAt).toLocaleDateString()}` : 'No expiry'}
+                    </span>
+                  </span>
                 </div>
                 <span className="ccx-templates__row-actions">
                   <Button label={`Copy ${t.name}`} variant="ghost" size="sm" onClick={() => void copy(t)} data-testid={`api-token-copy-${t.id}`} />
+                  <Button label={`Rotate ${t.name}`} variant="ghost" size="sm" onClick={() => void rotate(t.id)} data-testid={`api-token-rotate-${t.id}`} />
                   <Button label={`Revoke ${t.name}`} variant="ghost" size="sm" onClick={() => void revoke(t.id)} data-testid={`api-token-revoke-${t.id}`} />
                 </span>
               </div>

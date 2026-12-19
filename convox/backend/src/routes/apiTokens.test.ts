@@ -28,11 +28,13 @@ describe('apiTokens routes', () => {
   beforeEach(() => { vi.clearAllMocks(); (globalThis as Record<string, unknown>).__testTier = 'business'; });
 
   it('lists tokens without hashes', async () => {
-    const q = vi.fn().mockResolvedValue({ rows: [{ id: 't1', name: 'CI', token_prefix: 'cx_ab12cd34', last_used_at: null, created_at: '2026-12-14T00:00:00Z' }] });
+    const q = vi.fn().mockResolvedValue({ rows: [{ id: 't1', name: 'CI', token_prefix: 'cx_ab12cd34', last_used_at: null, expires_at: '2027-03-14T00:00:00Z', created_at: '2026-12-14T00:00:00Z' }] });
     const res = await request(createApp(q)).get('/api/account/tokens');
     expect(res.status).toBe(200);
     expect(res.body.tokens).toHaveLength(1);
     expect(res.body.tokens[0].prefix).toBe('cx_ab12cd34');
+    expect(res.body.tokens[0].expiresAt).toBe('2027-03-14T00:00:00Z');
+    expect(res.body.tokens[0].expired).toBe(false);
     expect(JSON.stringify(res.body)).not.toContain('token_hash');
   });
 
@@ -56,6 +58,46 @@ describe('apiTokens routes', () => {
     const stored = String(insert![1][3]);
     expect(stored).toMatch(/^[0-9a-f]{64}$/);
     expect(stored).not.toContain(res.body.token);
+  });
+
+  it('creates tokens with optional expiry and rejects invalid expiry values', async () => {
+    const q = vi.fn().mockResolvedValue({ rows: [{ id: 't3', name: 'Scoped', token_prefix: 'cx_12345678', last_used_at: null, expires_at: '2026-12-30T00:00:00Z', created_at: '2026-12-14T00:00:00Z' }] });
+    const res = await request(createApp(q)).post('/api/account/tokens').send({ name: 'Scoped', expiresInDays: 30 });
+    expect(res.status).toBe(201);
+    const insert = q.mock.calls.find((c) => String(c[0]).includes('INSERT INTO api_tokens'));
+    expect(insert).toBeDefined();
+    expect((insert![1][6] as Date).getTime()).toBeGreaterThan(Date.now() + 29 * 86_400_000);
+    const bad = await request(createApp(q)).post('/api/account/tokens').send({ name: 'Bad', expiresInDays: -5 });
+    expect(bad.status).toBe(422);
+    expect(bad.body.code).toBe('TOKEN_EXPIRY_INVALID');
+  });
+
+  it('rotates a token: revokes the old row and issues a replacement once', async () => {
+    const q = vi.fn(async (sql: string, params: unknown[] = []) => {
+      if (sql.includes('SELECT id, name, expires_at, created_at FROM api_tokens')) {
+        return { rows: [{ id: 't1', name: 'CI', expires_at: '2027-03-14T00:00:00Z', created_at: '2026-12-14T00:00:00Z' }] };
+      }
+      if (sql.includes('UPDATE api_tokens SET revoked_at = NOW()')) return { rows: [{ id: 't1' }] };
+      if (sql.includes('INSERT INTO api_tokens')) {
+        return { rows: [{ id: 't-new', name: params[2], token_prefix: 'cx_newtoken12', last_used_at: null, expires_at: params[6], rotated_from: params[7], created_at: '2026-12-19T00:00:00Z' }] };
+      }
+      return { rows: [] };
+    });
+    const res = await request(createApp(q as unknown as ReturnType<typeof vi.fn>)).post('/api/account/tokens/t1/rotate').send({});
+    expect(res.status).toBe(201);
+    expect(res.body.token).toMatch(/^cx_[0-9a-f]{48}$/);
+    expect(res.body.apiToken.rotatedFrom).toBe('t1');
+    expect(q.mock.calls.some((c) => String(c[0]).includes('UPDATE api_tokens SET revoked_at = NOW()'))).toBe(true);
+    const insert = q.mock.calls.find((c) => String(c[0]).includes('INSERT INTO api_tokens'));
+    expect(insert![1][7]).toBe('t1');
+    // Preserved original 90-day lifetime from now, not the old absolute date.
+    expect((insert![1][6] as Date).getTime()).toBeGreaterThan(Date.now() + 89 * 86_400_000);
+  });
+
+  it('404s when rotating a missing token', async () => {
+    const q = vi.fn().mockResolvedValue({ rows: [] });
+    const res = await request(createApp(q)).post('/api/account/tokens/nope/rotate').send({});
+    expect(res.status).toBe(404);
   });
 
   it('revokes a token', async () => {

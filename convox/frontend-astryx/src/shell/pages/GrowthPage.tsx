@@ -145,6 +145,7 @@ const STATUS_LABELS: Record<string, string> = {
   contacted: 'Contacted',
   replied: 'Replied',
   unsubscribed: 'Unsubscribed',
+  bounced: 'Bounced',
 };
 
 function statusLabel(status: string): string {
@@ -156,7 +157,7 @@ function statusTone(status: string): string {
   if (status === 'approved') return 'primary';
   if (status === 'contacted') return 'info';
   if (status === 'replied') return 'good';
-  if (status === 'rejected' || status === 'unsubscribed') return 'muted';
+  if (status === 'rejected' || status === 'unsubscribed' || status === 'bounced') return 'muted';
   return 'neutral';
 }
 
@@ -266,6 +267,7 @@ const LEAD_FILTERS: Array<{ value: string; label: string }> = [
   { value: 'approved', label: 'Approved' },
   { value: 'contacted', label: 'Contacted' },
   { value: 'replied', label: 'Replied' },
+  { value: 'bounced', label: 'Bounced' },
   { value: 'rejected', label: 'Rejected' },
 ];
 
@@ -2493,6 +2495,7 @@ export function GrowthPage(_props: GrowthPageProps) {
                           <select className="ccx-growth__select ccx-growth__select--full" value={suppReason} onChange={(e) => setSuppReason(e.target.value)} data-testid="growth-suppression-reason">
                             <option value="requested">Requested</option>
                             <option value="reply_unsubscribed">Unsubscribed reply</option>
+                            <option value="hard_bounce">Hard bounce</option>
                             <option value="complaint">Complaint</option>
                             <option value="legal">Legal / compliance</option>
                             <option value="manual">Other</option>
@@ -2563,6 +2566,8 @@ export function GrowthPage(_props: GrowthPageProps) {
                         <span><em>Hot rate</em><strong>{pct(insights.pipeline.hot_rate)}</strong></span>
                         <span><em>Unsubscribed</em><strong>{insights.pipeline.unsubscribed}</strong></span>
                         <span><em>Unsub rate</em><strong>{pct(insights.pipeline.unsubscribe_rate)}</strong></span>
+                        <span><em>Bounced</em><strong>{insights.pipeline.bounced ?? 0}</strong></span>
+                        <span><em>Bounce rate</em><strong>{pct(insights.pipeline.bounce_rate ?? 0)}</strong></span>
                       </div>
                     </section>
 
@@ -2608,10 +2613,50 @@ export function GrowthPage(_props: GrowthPageProps) {
                         <span><em>Sent last 24h</em><strong>{insights.safety.sent_last_24h}</strong></span>
                         <span><em>Daily cap</em><strong>{insights.safety.daily_send_limit}</strong></span>
                         <span><em>Drafts sent</em><strong>{insights.drafts.sent}</strong></span>
+                        <span><em>Hard bounces</em><strong>{insights.deliverability?.hard_bounced ?? 0}</strong></span>
+                        <span><em>Soft bounces</em><strong>{insights.deliverability?.soft_bounced ?? 0}</strong></span>
+                        <span><em>Bounce rate</em><strong>{pct(insights.deliverability?.bounce_rate ?? 0)}</strong></span>
                       </div>
                       <p className="ccx-growth__muted">
-                        Every send requires human approval and an admin/granted role, is sent solely from your connected mailbox, passes banned/scam phrase checks, carries an opt-out footer + List-Unsubscribe header, and stops immediately on unsubscribe or reply.
+                        Every send requires human approval and an admin/granted role, is sent solely from your connected mailbox, passes banned/scam phrase checks, carries an opt-out footer + List-Unsubscribe header, and stops immediately on unsubscribe, reply or hard bounce. Hard bounces suppress the address automatically; soft bounces are logged for review.
                       </p>
+                    </section>
+
+                    <section className="ccx-growth__card" data-testid="growth-insight-deliverability">
+                      <div className="ccx-growth__card-head">
+                        <div>
+                          <h3 className="ccx-growth__card-title">Deliverability by campaign</h3>
+                          <p className="ccx-growth__card-desc">Reached, replied and bounced outcomes per campaign. Hard bounces come from inbound delivery failure notifications.</p>
+                        </div>
+                      </div>
+                      {!insights.deliverability || insights.deliverability.by_campaign.length === 0 ? (
+                        <div className="ccx-growth__empty">No delivered or bounced outreach yet.</div>
+                      ) : (
+                        <div className="ccx-growth__insight-table" data-testid="growth-insight-campaigns">
+                          <div className="ccx-growth__insight-table-row ccx-growth__insight-table-row--head">
+                            <span>Campaign</span><span>Reached</span><span>Replied</span><span>Bounced</span><span>Bounce rate</span>
+                          </div>
+                          {insights.deliverability.by_campaign.map((c) => (
+                            <div className="ccx-growth__insight-table-row" key={c.campaign_id} data-testid={`growth-insight-campaign-${c.campaign_id}`}>
+                              <span>{c.campaign_name}</span>
+                              <span>{c.reached}</span>
+                              <span>{c.replied} ({pct(c.reply_rate)})</span>
+                              <span>{c.hard_bounced + c.soft_bounced}</span>
+                              <span>{pct(c.bounce_rate)}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {insights.deliverability && insights.deliverability.recent_bounces.length > 0 && (
+                        <ul className="ccx-growth__reply-examples" data-testid="growth-insight-bounces">
+                          {insights.deliverability.recent_bounces.map((b) => (
+                            <li key={b.id}>
+                              <strong>{b.company_name}</strong>{' · '}{b.bounce_type === 'soft' ? 'Soft bounce' : 'Hard bounce'}
+                              <span className="ccx-growth__muted">{b.contact_email ? ` · ${b.contact_email}` : ''}{b.bounce_note ? ` · ${b.bounce_note}` : ''}{b.bounced_at ? ` · ${timeAgo(b.bounced_at)}` : ''}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
                     </section>
                   </div>
 
@@ -2626,16 +2671,17 @@ export function GrowthPage(_props: GrowthPageProps) {
                       <div className="ccx-growth__empty">No sent outreach yet.</div>
                     ) : (
                       <div className="ccx-growth__insight-table">
-                        <div className="ccx-growth__insight-table-row ccx-growth__insight-table-row--head">
-                          <span>Step</span><span>Contacted</span><span>Replied</span><span>Hot</span><span>Unsubscribed</span>
+                        <div className="ccx-growth__insight-table-row ccx-growth__insight-table-row--steps ccx-growth__insight-table-row--head">
+                          <span>Step</span><span>Contacted</span><span>Replied</span><span>Hot</span><span>Unsubscribed</span><span>Bounced</span>
                         </div>
                         {insights.steps.map((s) => (
-                          <div className="ccx-growth__insight-table-row" key={s.step} data-testid={`growth-insight-step-${s.step}`}>
+                          <div className="ccx-growth__insight-table-row ccx-growth__insight-table-row--steps" key={s.step} data-testid={`growth-insight-step-${s.step}`}>
                             <span>{s.step === 1 ? 'Email 1' : s.step === 2 ? 'Follow-up 1' : `Step ${s.step}`}</span>
                             <span>{s.leads_contacted}</span>
                             <span>{s.replied}</span>
                             <span>{s.hot}</span>
                             <span>{s.unsubscribed}</span>
+                            <span>{s.bounced ?? 0}</span>
                           </div>
                         ))}
                       </div>
@@ -3201,6 +3247,11 @@ export function GrowthPage(_props: GrowthPageProps) {
                   )}
                   {detail.lead.status === 'unsubscribed' && (
                     <div className="ccx-growth__notice ccx-growth__notice--warn">Unsubscribed — no further sequence emails will be sent.</div>
+                  )}
+                  {detail.lead.status === 'bounced' && (
+                    <div className="ccx-growth__notice ccx-growth__notice--warn" data-testid="growth-bounced-notice">
+                      Hard bounce{detail.lead.bounce_note ? ` · ${detail.lead.bounce_note}` : ''} — follow-ups stopped and the address was added to the do-not-contact list. Update the email and remove the suppression before contacting them again.
+                    </div>
                   )}
                   {detail.lead.status === 'rejected' && (
                     <div className="ccx-growth__notice ccx-growth__notice--warn">Not a fit / dismissed. You can adjust the contact details and re-run research if needed.</div>

@@ -1181,12 +1181,16 @@ export const api = {
   },
 
   // ── API tokens (real server-side cx_ tokens) ─────────────────────────
-  listApiTokens(): Promise<{ tokens: Array<{ id: string; name: string; prefix: string; lastUsedAt: string | null; createdAt: string }> }> {
+  listApiTokens(): Promise<{ tokens: Array<{ id: string; name: string; prefix: string; lastUsedAt: string | null; expiresAt?: string | null; expired?: boolean; rotatedFrom?: string | null; createdAt: string }> }> {
     return request('/api/account/tokens');
   },
 
-  createApiToken(name: string): Promise<{ token: string; apiToken: { id: string; name: string; prefix: string } }> {
-    return request('/api/account/tokens', { method: 'POST', body: JSON.stringify({ name }) });
+  createApiToken(name: string, expiresInDays?: number): Promise<{ token: string; apiToken: { id: string; name: string; prefix: string } }> {
+    return request('/api/account/tokens', { method: 'POST', body: JSON.stringify({ name, ...(expiresInDays !== undefined ? { expiresInDays } : {}) }) });
+  },
+
+  rotateApiToken(id: string): Promise<{ token: string; apiToken: { id: string; name: string; prefix: string } }> {
+    return request(`/api/account/tokens/${encodeURIComponent(id)}/rotate`, { method: 'POST', body: JSON.stringify({}) });
   },
 
   revokeApiToken(id: string): Promise<{ revoked: boolean }> {

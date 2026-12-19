@@ -246,9 +246,10 @@ describe('GrowthPage', () => {
     mockReassignMeeting.mockResolvedValue({ meeting: { id: 'meet-1', assigned_to: 'user-2' }, leadId: 'lead-1', contactId: 'ct-1' });
     mockReassignLead.mockResolvedValue({ lead: { ...lead, owner_id: 'user-2' }, meetingsMoved: 1 });
     mockGetInsights.mockResolvedValue({
-      pipeline: { total_leads: 8, qualified: 5, approved: 4, contacted: 4, replied: 2, hot: 1, unsubscribed: 1, rejected: 1, reply_rate: 0.5, hot_rate: 0.25, unsubscribe_rate: 0.25 },
+      pipeline: { total_leads: 8, qualified: 5, approved: 4, contacted: 4, replied: 2, hot: 1, unsubscribed: 1, rejected: 1, bounced: 1, soft_bounced: 1, reply_rate: 0.5, hot_rate: 0.25, unsubscribe_rate: 0.25, bounce_rate: 0.5 },
       drafts: { total: 9, sent: 4, approved: 2, edited: 2, total_edits: 3, edit_rate: 0.222 },
-      steps: [{ step: 1, leads_contacted: 4, replied: 2, hot: 1, unsubscribed: 1 }],
+      steps: [{ step: 1, leads_contacted: 4, replied: 2, hot: 1, unsubscribed: 1, bounced: 1 }],
+      deliverability: { sent: 4, hard_bounced: 1, soft_bounced: 1, bounce_rate: 0.5, hard_bounce_rate: 0.25, by_campaign: [{ campaign_id: 'camp-1', campaign_name: 'Dental groups', reached: 4, replied: 2, reply_rate: 0.5, hard_bounced: 1, soft_bounced: 0, bounce_rate: 0.25 }], recent_bounces: [{ id: 'lead-b1', company_name: 'Hostlag', contact_email: 'support@hostlag.com', bounce_type: 'hard', bounce_note: 'Hard bounce: 550 User unknown', bounced_at: new Date().toISOString() }] },
       recent_replies: [{ id: 'lead-r', company_name: 'Harbor Physio', contact_name: 'Maya Chen', is_hot: true, first_subject: 'Quick idea for Harbor Physio', last_reply_at: new Date().toISOString() }],
       ai: { calls: 3, token_calls: 1, fallback_calls: 2, error_calls: 0, prompt_tokens: 900, completion_tokens: 400, total_tokens: 1300, credits_used: 1, credits_limit: 300 },
       safety: { suppressed: 1, sent_last_24h: 2, daily_send_limit: 30 },
@@ -520,6 +521,10 @@ describe('GrowthPage', () => {
     expect(screen.getByTestId('growth-insight-learning').textContent).toContain('Harbor Physio');
     expect(screen.getByTestId('growth-insight-safety').textContent).toContain('30');
     expect(screen.getByTestId('growth-insight-step-1').textContent).toContain('Email 1');
+    expect(screen.getByTestId('growth-insight-deliverability').textContent).toContain('Dental groups');
+    expect(screen.getByTestId('growth-insight-campaign-camp-1').textContent).toContain('25%');
+    expect(screen.getByTestId('growth-insight-bounces').textContent).toContain('Hostlag');
+    expect(screen.getByTestId('growth-insight-bounces').textContent).toContain('550 User unknown');
   });
 
   it('shows the fit-score breakdown and hides CSS leftovers from old research excerpts', async () => {
@@ -623,6 +628,24 @@ describe('GrowthPage', () => {
       note: 'Sent connection request', method: 'connection',
       followUpAt: new Date('2026-12-30T10:00').toISOString(),
     }), { timeout: 3000 });
+  });
+
+  it('shows the hard bounce notice, bounced filter and skips sequence actions', async () => {
+    mockGetLead.mockResolvedValueOnce({
+      lead: { ...lead, status: 'bounced', bounce_type: 'hard', bounce_note: 'Hard bounce: 550 User unknown', bounced_at: new Date().toISOString() },
+      drafts,
+      activities: [],
+    });
+    render(<Harness><GrowthPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('growth-home-review-open-lead-1')).toBeTruthy(), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('growth-home-review-open-lead-1'));
+    await waitFor(() => expect(screen.getByTestId('growth-bounced-notice')).toBeTruthy(), { timeout: 3000 });
+    expect(screen.getByTestId('growth-bounced-notice').textContent).toContain('550 User unknown');
+    expect(screen.getByTestId('growth-bounced-notice').textContent).toContain('do-not-contact list');
+    expect(screen.queryByTestId('growth-approve-lead')).toBeNull();
+    fireEvent.click(screen.getByTestId('growth-tab-leads'));
+    await waitFor(() => expect(screen.getByTestId('growth-filter-bounced')).toBeTruthy(), { timeout: 3000 });
+    expect(screen.getByTestId('growth-filter-bounced').textContent).toContain('Bounced');
   });
 
   it('keeps a free-inbox business email and labels verification as a free inbox', async () => {

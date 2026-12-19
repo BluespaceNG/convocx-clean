@@ -703,9 +703,19 @@ function pageMockApi() {
     if (url === '/api/csat') return json({ total: 0, average: null, buckets: [0, 0, 0, 0, 0] });
     if (url === '/api/account/tokens' && method === 'GET') return json({ tokens: toks });
     if (url === '/api/account/tokens' && method === 'POST') {
-      const row = { id: `tok-${Date.now()}`, name: (JSON.parse(String(init?.body ?? '{}')) as { name?: string }).name ?? 'Token', prefix: 'cx_testtoken', lastUsedAt: null, createdAt: '2026-12-14T00:00:00Z' };
+      const body = JSON.parse(String(init?.body ?? '{}')) as { name?: string; expiresInDays?: number };
+      const row = { id: `tok-${Date.now()}`, name: body.name ?? 'Token', prefix: 'cx_testtoken', lastUsedAt: null, expiresAt: body.expiresInDays ? new Date(Date.now() + body.expiresInDays * 86400000).toISOString() : null, expired: false, createdAt: '2026-12-14T00:00:00Z' };
       toks.unshift(row);
       return json({ token: 'cx_testtoken1234567890abcdef', apiToken: row }, 201);
+    }
+    if (url.startsWith('/api/account/tokens/') && url.endsWith('/rotate') && method === 'POST') {
+      const id = url.split('/').slice(-2)[0];
+      const old = toks.find((x) => x.id === id);
+      if (!old) return json({ error: 'Token not found' }, 404);
+      old.expiresAt = old.expiresAt ?? '2027-03-14T00:00:00Z';
+      const row = { id: `tok-new-${Date.now()}`, name: old.name, prefix: 'cx_rotated', lastUsedAt: null, expiresAt: new Date(Date.now() + 90 * 86400000).toISOString(), expired: false, createdAt: '2026-12-19T00:00:00Z' };
+      toks.unshift(row);
+      return json({ token: 'cx_rotatedtoken1234567890abcdef', apiToken: row }, 201);
     }
     if (url.startsWith('/api/account/tokens/') && method === 'DELETE') {
       const id = url.split('/').pop();
@@ -1013,15 +1023,23 @@ describe('Notifications / Knowledge / CSAT / Help / API pages', () => {
     expect(screen.getByTestId('help-contact')).toBeTruthy();
   });
 
-  it('ApiPage generates and revokes tokens', async () => {
+  it('ApiPage generates, rotates and revokes tokens with expiry', async () => {
     render(<Harness><ApiPage /></Harness>);
     await waitFor(() => expect(screen.getByTestId('api-token-name')).toBeTruthy());
     fireEvent.change(screen.getByTestId('api-token-name'), { target: { value: 'Reporting' } });
+    fireEvent.change(screen.getByTestId('api-token-expiry'), { target: { value: '30' } });
     fireEvent.click(screen.getByTestId('api-token-generate'));
     expect(await screen.findByTestId('api-token-reveal')).toBeTruthy();
     expect(screen.getAllByTestId('api-token-row').length).toBe(1);
-    fireEvent.click(screen.getByTestId(/api-token-revoke-tok-/));
-    await waitFor(() => expect(screen.queryByTestId('api-token-row')).toBeNull());
+    const firstRow = screen.getAllByTestId('api-token-row')[0];
+    expect(firstRow.textContent).toContain('Expires');
+    const createCall = fetchMock.mock.calls.find(([u, i]) => String(u) === '/api/account/tokens' && i?.method === 'POST');
+    expect(JSON.parse(String(createCall?.[1]?.body))).toMatchObject({ name: 'Reporting', expiresInDays: 30 });
+    fireEvent.click(screen.getByTestId(/api-token-rotate-tok-/));
+    await waitFor(() => expect(screen.getAllByTestId('api-token-row').length).toBe(2));
+    expect(screen.getByTestId('api-token-reveal').textContent).toContain('cx_rotatedtoken');
+    fireEvent.click(screen.getAllByTestId(/api-token-revoke-tok-/)[0]);
+    await waitFor(() => expect(screen.getAllByTestId('api-token-row').length).toBe(1));
   });
 });
 
