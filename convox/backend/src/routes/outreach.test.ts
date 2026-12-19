@@ -37,7 +37,7 @@ const lead = {
   company_name: 'Harbor Physio', domain: 'harborphysio.com', website_url: 'https://harborphysio.com',
   contact_name: 'Maya Chen', contact_title: 'Owner', contact_email: 'maya@harborphysio.com', location: 'Westfield',
   industry: 'Physio', source: 'import', source_ref: null, status: 'qualified', score: 80, fit_reasons: ['site live'],
-  research: { title: 'Harbor Physio' }, research_error: null, is_hot: false, approved_at: null, approved_by: null,
+  research: { title: 'Harbor Physio' }, research_error: null, is_hot: false, email_status: 'valid', approved_at: null, approved_by: null,
   replied_at: null, last_reply_at: null, last_activity_at: new Date().toISOString(), created_by: 'user-1',
   created_at: new Date().toISOString(), updated_at: new Date().toISOString(), campaign_name: 'Harbor campaign', campaign_channel_id: null,
 };
@@ -107,6 +107,44 @@ describe('outreach routes', () => {
     const leadCall = queryMock.mock.calls.find((c) => String(c[0]).includes('FROM outreach_leads l JOIN outreach_campaigns c'));
     const params = leadCall?.[1] as unknown[];
     expect(params).toEqual(['acct-1', 'ws-1', 'qualified', '22222222-2222-4222-8222-222222222222', '%harbor%']);
+  });
+
+  it('POST /leads/:id/linkedin-touch logs the touch and creates an optional follow-up task', async () => {
+    const queryMock = vi.fn(async (sql: string, params: unknown[] = []) => {
+      if (sql.includes('SELECT id, campaign_id, contact_id, owner_id')) {
+        return { rows: [{ id: lead.id, campaign_id: lead.campaign_id, contact_id: lead.contact_id, owner_id: 'user-1', company_name: lead.company_name, contact_name: 'Maya Chen' }] };
+      }
+      if (sql.includes('INSERT INTO crm_tasks')) return { rows: [{ id: 'task-li-1', due_at: params[5], title: params[3] }] };
+      if (sql.includes('INSERT INTO outreach_activities')) return { rows: [{ id: 'act-li-1', type: 'linkedin.touched', detail: params[5], metadata: JSON.parse(String(params[6])) }] };
+      return { rows: [] };
+    });
+    const app = await richApp(queryMock);
+    const future = new Date(Date.now() + 2 * 86_400_000).toISOString();
+    const res = await request(app).post(`/api/outreach/leads/${lead.id}/linkedin-touch`).send({
+      note: 'Sent connection request with a short note', method: 'connection', followUpAt: future,
+    });
+    expect(res.status).toBe(201);
+    expect(res.body.activity.type).toBe('linkedin.touched');
+    expect(res.body.activity.metadata.followUpAt).toBe(future);
+    expect(res.body.task.id).toBe('task-li-1');
+    expect(String(queryMock.mock.calls.find((c) => String(c[0]).includes('INSERT INTO outreach_activities'))?.[1]?.[5])).toContain('LinkedIn connection logged');
+    const invalid = await request(app).post(`/api/outreach/leads/${lead.id}/linkedin-touch`).send({ followUpAt: 'not-a-date' });
+    expect(invalid.status).toBe(422);
+    const empty = await request(app).post(`/api/outreach/leads/${lead.id}/linkedin-touch`).send({});
+    expect(empty.status).toBe(422);
+  });
+
+  it('POST /leads/:id/verify-email stores a verification status', async () => {
+    const queryMock = vi.fn(async (sql: string, params: unknown[] = []) => {
+      if (sql.includes('SELECT id, contact_email FROM outreach_leads')) return { rows: [{ id: lead.id, contact_email: 'not-an-email' }] };
+      if (sql.includes('UPDATE outreach_leads')) return { rows: [{ ...lead, contact_email: 'not-an-email', email_status: params[1], email_status_note: params[2] }] };
+      return { rows: [] };
+    });
+    const app = await richApp(queryMock);
+    const res = await request(app).post(`/api/outreach/leads/${lead.id}/verify-email`).send({});
+    expect(res.status).toBe(200);
+    expect(res.body.verification.status).toBe('invalid');
+    expect(res.body.lead.email_status).toBe('invalid');
   });
 
   it('POST /leads/:id/approve requires a business email first', async () => {

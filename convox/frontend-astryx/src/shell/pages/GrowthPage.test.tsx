@@ -19,6 +19,8 @@ const mockUnsubLead = vi.fn();
 const mockUpdateLead = vi.fn();
 const mockUpdateDraft = vi.fn();
 const mockSendLead = vi.fn();
+const mockVerifyLeadEmail = vi.fn();
+const mockLogLinkedInTouch = vi.fn();
 const mockGetPlaybook = vi.fn();
 const mockSavePlaybook = vi.fn();
 const mockGetInsights = vi.fn();
@@ -59,6 +61,8 @@ vi.mock('../../inbox/api', () => ({
     updateOutreachLead: (...a: unknown[]) => mockUpdateLead(...a),
     updateOutreachDraft: (...a: unknown[]) => mockUpdateDraft(...a),
     sendOutreachLead: (...a: unknown[]) => mockSendLead(...a),
+    verifyOutreachLeadEmail: (...a: unknown[]) => mockVerifyLeadEmail(...a),
+    logOutreachLinkedInTouch: (...a: unknown[]) => mockLogLinkedInTouch(...a),
     getGrowthPlaybook: (...a: unknown[]) => mockGetPlaybook(...a),
     saveGrowthPlaybook: (...a: unknown[]) => mockSavePlaybook(...a),
     getOutreachInsights: (...a: unknown[]) => mockGetInsights(...a),
@@ -144,6 +148,8 @@ describe('GrowthPage', () => {
     mockRunCampaign.mockResolvedValue({ processed: 2, qualified: 2, rejected: 0, failed: 0, remaining: 0 });
     mockResearchLead.mockResolvedValue({ lead, drafts });
     mockSendLead.mockResolvedValue({ lead: { ...lead, status: 'contacted' }, draft: { ...drafts[0], status: 'sent' }, conversationId: 'conv-1', providerMessageId: 'm1' });
+    mockVerifyLeadEmail.mockResolvedValue({ lead: { ...lead, email_status: 'valid', email_status_note: 'Mail server found for this business email.' }, verification: { status: 'valid', roleBased: false, reason: 'Mail server found for this business email.', mxHosts: ['mx.example.com'], checkedAt: new Date().toISOString() } });
+    mockLogLinkedInTouch.mockResolvedValue({ activity: { id: 'act-li-1', type: 'linkedin.touched' }, task: { id: 'task-li-1' } });
     mockGetPlaybook.mockResolvedValue({
       playbook: {
         idealCustomer: 'Dental groups', offer: 'Front-desk automation', proofPoints: 'Replies in 30s', tone: 'Direct',
@@ -542,6 +548,45 @@ describe('GrowthPage', () => {
     expect((screen.getByTestId('growth-edit-email') as HTMLInputElement).value).toBe('hello@harborphysio.com');
     expect(screen.getByTestId('growth-linkedin-company').getAttribute('href')).toBe('https://www.linkedin.com/company/harbor-physio');
     expect(screen.getByTestId('growth-linkedin-search').getAttribute('href')).toContain('linkedin.com/search/results/all/?keywords=');
+  });
+
+  it('shows decision makers, verifies email, logs LinkedIn touches and shows registry links', async () => {
+    mockGetLead.mockResolvedValueOnce({
+      lead: {
+        ...lead,
+        contact_email: 'maya@harborphysio.com',
+        email_status: null,
+        research: {
+          url: 'https://harborphysio.com', title: 'Harbor Physio', description: 'Evening clinic in Westfield',
+          headings: ['Book an appointment'], textExcerpt: 'Evening appointments and sports therapy.',
+          decisionMakers: [{ name: 'Ada Okafor', title: 'Managing Director', sourceUrl: 'https://harborphysio.com/team' }],
+        },
+      },
+      drafts,
+      activities: [],
+    });
+    render(<Harness><GrowthPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('growth-home-review-open-lead-1')).toBeTruthy(), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('growth-home-review-open-lead-1'));
+    await waitFor(() => expect(screen.getByTestId('growth-decision-makers').textContent).toContain('Ada Okafor'), { timeout: 3000 });
+    expect(screen.getByTestId('growth-decision-maker-0').textContent).toContain('Managing Director');
+    expect(screen.getByTestId('growth-decision-maker-0').querySelector('a')?.getAttribute('href')).toContain('linkedin.com/search');
+    expect(screen.getByTestId('growth-email-status').textContent).toContain('Not verified');
+    fireEvent.click(screen.getByTestId('growth-verify-email'));
+    await waitFor(() => expect(screen.getByTestId('growth-email-status').textContent).toContain('Verified business email'), { timeout: 3000 });
+    expect(mockVerifyLeadEmail).toHaveBeenCalledWith('lead-1');
+    expect(screen.getByTestId('growth-email-status-note').textContent).toContain('Mail server found');
+    expect(screen.getByTestId('growth-registry-links').textContent).toContain('CAC Nigeria');
+    expect(screen.getByTestId('growth-registry-uk').getAttribute('href')).toContain('company-information.service.gov.uk');
+    expect(screen.getByTestId('growth-registry-open').getAttribute('href')).toContain('opencorporates.com');
+    fireEvent.change(screen.getByTestId('growth-linkedin-method'), { target: { value: 'connection' } });
+    fireEvent.change(screen.getByTestId('growth-linkedin-note'), { target: { value: 'Sent connection request' } });
+    fireEvent.change(screen.getByTestId('growth-linkedin-followup'), { target: { value: '2026-12-30T10:00' } });
+    fireEvent.click(screen.getByTestId('growth-linkedin-touch-save'));
+    await waitFor(() => expect(mockLogLinkedInTouch).toHaveBeenCalledWith('lead-1', {
+      note: 'Sent connection request', method: 'connection',
+      followUpAt: new Date('2026-12-30T10:00').toISOString(),
+    }), { timeout: 3000 });
   });
 
   it('shows website research facts and warns before regenerating legacy generic Email 1 drafts', async () => {
