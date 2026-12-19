@@ -37,6 +37,9 @@ import type {
   OutreachOverview,
   OutreachSuppression,
   TeamMember,
+  GrowthProviderStatus,
+  EnrichmentCandidate,
+  RegistrySearchResult,
 } from '../../inbox/types';
 import { PageHeader } from '../ui';
 import './pages.css';
@@ -65,6 +68,41 @@ function cleanResearchText(value: unknown): string {
   text = text.replace(/\s+/g, ' ').trim();
   if (!text || /[{}]|(?:webkit-|var\(--|font-variation-settings)/i.test(text)) return '';
   return text;
+}
+
+const COMMON_TLDS = new Set([
+  'com', 'org', 'net', 'edu', 'gov', 'mil', 'int', 'info', 'biz', 'io', 'co', 'ai', 'app', 'dev', 'me', 'tv',
+  'xyz', 'online', 'site', 'store', 'shop', 'tech', 'cloud', 'agency', 'studio', 'clinic', 'dental', 'health',
+  'care', 'solutions', 'services', 'digital', 'media', 'marketing', 'consulting', 'group', 'global', 'company',
+  'business', 'network', 'systems', 'software', 'live', 'life', 'world', 'today', 'news', 'blog', 'foundation',
+  'partners', 'ventures', 'works', 'team', 'support', 'example', 'test',
+]);
+
+function cleanLegacyResearchEmails(emails: unknown, lead: { domain?: string | null; website_url?: string | null }): string[] {
+  if (!Array.isArray(emails)) return [];
+  let host = String(lead.domain ?? '').trim().toLowerCase().replace(/^www\./, '');
+  if (!host && lead.website_url) {
+    try { host = new URL(lead.website_url).hostname.replace(/^www\./, '').toLowerCase(); } catch { /* ignore */ }
+  }
+  const valid = emails.map((e) => String(e ?? '').trim().toLowerCase()).filter((email) => {
+    if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/.test(email)) return false;
+    const [local, domain] = email.split('@');
+    if (!local || !domain) return false;
+    if (/^(you|your|yourname|name|email|username|user|example|test|sample)$/.test(local) || /^email(?:hello|info|support|sales|contact)$/.test(local)) return false;
+    if (/(?:^|\.)(?:example\.(?:com|org|net)|yourdomain\.[a-z.]+|yourcompany\.[a-z.]+|yourbusiness\.[a-z.]+|domain\.(?:com|tld)|test\.(?:com|org|net))$/.test(domain)) return false;
+    if (/(?:^|\.)example\.(?:com|org|net)$/.test(domain)) return false;
+    const tld = domain.split('.').pop() ?? '';
+    if (!(tld.length === 2 || COMMON_TLDS.has(tld))) return false;
+    if (/(?:^|\.)(?:mailinator|guerrillamail|10minutemail|yopmail|temp-mail)\./.test(domain)) return false;
+    return true;
+  });
+  const nonFree = valid.filter((email) => !/^(?:gmail|googlemail|yahoo|ymail|hotmail|outlook|live|aol|icloud|proton|protonmail)\./.test(email.split('@')[1] ?? ''));
+  if (!host) return nonFree;
+  const site = nonFree.filter((email) => {
+    const d = email.split('@')[1] ?? '';
+    return d === host || d.endsWith(`.${host}`) || host.endsWith(`.${d}`);
+  });
+  return site.length > 0 ? site : nonFree;
 }
 
 function normalizePlaybookUi(p: GrowthPlaybook): GrowthPlaybook {
@@ -253,6 +291,16 @@ export function GrowthPage(_props: GrowthPageProps) {
   const [linkedinNote, setLinkedinNote] = useState('');
   const [linkedinFollowUp, setLinkedinFollowUp] = useState('');
   const [linkedinBusy, setLinkedinBusy] = useState(false);
+  const [providerStatus, setProviderStatus] = useState<GrowthProviderStatus | null>(null);
+  const [hunterKey, setHunterKey] = useState('');
+  const [hunterEnabled, setHunterEnabled] = useState(false);
+  const [providerSaving, setProviderSaving] = useState(false);
+  const [enrichBusy, setEnrichBusy] = useState(false);
+  const [enrichCandidates, setEnrichCandidates] = useState<EnrichmentCandidate[]>([]);
+  const [enrichError, setEnrichError] = useState<string | null>(null);
+  const [registrySearching, setRegistrySearching] = useState(false);
+  const [registryResult, setRegistryResult] = useState<RegistrySearchResult | null>(null);
+  const [registryError, setRegistryError] = useState<string | null>(null);
   const [mailboxId, setMailboxId] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
 
@@ -419,6 +467,20 @@ export function GrowthPage(_props: GrowthPageProps) {
     return () => { cancelled = true; };
   }, [tab]);
 
+  // Load paid contact provider status once (Hunter key is never returned).
+  useEffect(() => {
+    let cancelled = false;
+    if (typeof api.getOutreachProviders !== 'function') return;
+    api.getOutreachProviders()
+      .then((status) => {
+        if (cancelled) return;
+        setProviderStatus(status);
+        setHunterEnabled(Boolean(status.providers?.hunter?.enabled));
+      })
+      .catch(() => { /* provider settings optional */ });
+    return () => { cancelled = true; };
+  }, []);
+
   // Load learning / AI usage / safety insights when Results opens.
   useEffect(() => {
     if (tab !== 'insights') return;
@@ -583,6 +645,10 @@ export function GrowthPage(_props: GrowthPageProps) {
       setLinkedinNote('');
       setLinkedinFollowUp('');
       setLinkedinMethod('connection');
+      setEnrichCandidates([]);
+      setEnrichError(null);
+      setRegistryResult(null);
+      setRegistryError(null);
       setMeetingWhen('');
       setMeetingDuration(30);
       setMeetingLocation('');
@@ -834,6 +900,53 @@ export function GrowthPage(_props: GrowthPageProps) {
     }
   };
 
+  const saveProviderSettings = async (clear = false) => {
+    setProviderSaving(true);
+    try {
+      const res = await api.saveOutreachProviders({
+        ...(clear ? { clearHunterKey: true } : (hunterKey.trim() ? { hunterApiKey: hunterKey.trim() } : {})),
+        hunterEnabled: clear ? false : hunterEnabled,
+      });
+      setProviderStatus(res);
+      setHunterEnabled(Boolean(res.providers?.hunter?.enabled));
+      setHunterKey('');
+      toast({ body: clear ? 'Hunter.io key removed' : 'Contact provider settings saved' });
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not save provider settings', type: 'error' });
+    } finally {
+      setProviderSaving(false);
+    }
+  };
+
+  const enrichContacts = async () => {
+    if (!detail) return;
+    setEnrichBusy(true);
+    setEnrichError(null);
+    try {
+      const res = await api.enrichOutreachLead(detail.lead.id);
+      setEnrichCandidates(res.candidates ?? []);
+      if (!res.candidates?.length) setEnrichError('Hunter.io returned no usable business emails for this domain.');
+    } catch (err: unknown) {
+      setEnrichError(err instanceof Error ? err.message : 'Could not search contact provider');
+    } finally {
+      setEnrichBusy(false);
+    }
+  };
+
+  const runRegistrySearch = async () => {
+    if (!detail) return;
+    setRegistrySearching(true);
+    setRegistryError(null);
+    try {
+      const res = await api.registrySearch(detail.lead.company_name);
+      setRegistryResult(res);
+    } catch (err: unknown) {
+      setRegistryError(err instanceof Error ? err.message : 'Could not search business registry');
+    } finally {
+      setRegistrySearching(false);
+    }
+  };
+
   const activeDraft = detail?.drafts.find((d) => d.step === activeStep) ?? detail?.drafts[0] ?? null;
   const detailResearchDescription = cleanResearchText(detail?.lead.research?.description);
   const detailResearchExcerpt = cleanResearchText(detail?.lead.research?.textExcerpt);
@@ -844,8 +957,9 @@ export function GrowthPage(_props: GrowthPageProps) {
   const detailQualifyThreshold = Number.isFinite(Number(detail?.lead.research?.qualifyThreshold))
     ? Number(detail?.lead.research?.qualifyThreshold)
     : 35;
-  const detailResearchEmails = (detail?.lead.research?.emails ?? [])
-    .filter((e) => typeof e === 'string' && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e));
+  const detailResearchEmails = cleanLegacyResearchEmails(detail?.lead.research?.emails, {
+    domain: detail?.lead.domain, website_url: detail?.lead.website_url,
+  });
   const detailLinkedInUrl = typeof detail?.lead.research?.linkedinUrl === 'string' ? detail.lead.research.linkedinUrl : '';
   const detailLinkedInSearch = detail
     ? `https://www.linkedin.com/search/results/all/?keywords=${encodeURIComponent([detail.lead.contact_name, detail.lead.company_name].filter(Boolean).join(' '))}`
@@ -859,6 +973,7 @@ export function GrowthPage(_props: GrowthPageProps) {
           : 'Not verified yet';
   const emailDirtyForVerify = Boolean(detail && editContact.email.trim().toLowerCase() !== String(detail.lead.contact_email ?? '').trim().toLowerCase());
   const registryQuery = detail ? encodeURIComponent(detail.lead.company_name) : '';
+  const hunterReady = Boolean(providerStatus?.providers?.hunter?.configured && providerStatus?.providers?.hunter?.enabled);
   const activeEdit = activeDraft ? (draftEdits[activeDraft.id] ?? { subject: activeDraft.subject, body: activeDraft.body }) : { subject: '', body: '' };
 
   const saveDraft = async (draft: OutreachDraft) => {
@@ -2213,6 +2328,55 @@ export function GrowthPage(_props: GrowthPageProps) {
                       </div>
                     </section>
 
+                    <section className="ccx-growth__card ccx-growth__provider-card" data-testid="growth-provider-card">
+                      <div className="ccx-growth__card-head">
+                        <div>
+                          <h3 className="ccx-growth__card-title">Paid contact provider (Hunter.io)</h3>
+                          <p className="ccx-growth__card-desc">
+                            Optional paid enrichment. Connect your own Hunter.io API key so leads can find named contacts and decision makers on the company domain. Searches only run when you click Find more contacts, and Hunter charges your own plan credits.
+                          </p>
+                        </div>
+                        <span className="ccx-growth__pill ccx-growth__pill--muted" data-testid="growth-hunter-status">
+                          {providerStatus?.providers?.hunter?.configured
+                            ? providerStatus.providers.hunter.enabled ? `Enabled · key ending ${providerStatus.providers.hunter.keyHint}` : 'Key saved, disabled'
+                            : 'Not configured'}
+                        </span>
+                      </div>
+                      <div className="ccx-growth__form-grid ccx-growth__form-grid--2">
+                        <label className="ccx-growth__form-field">
+                          <span className="ccx-templates__field-label">Hunter.io API key</span>
+                          <input
+                            type="password"
+                            autoComplete="off"
+                            className="ccx-growth__text-input"
+                            value={hunterKey}
+                            onChange={(e) => setHunterKey(e.target.value)}
+                            placeholder={providerStatus?.providers?.hunter?.configured ? `Saved key ending ${providerStatus.providers.hunter.keyHint}` : 'Paste Hunter.io API key'}
+                            data-testid="growth-hunter-key"
+                          />
+                        </label>
+                        <label className="ccx-growth__notifications__pref ccx-growth__provider-check">
+                          <input type="checkbox" checked={hunterEnabled} onChange={(e) => setHunterEnabled(e.target.checked)} data-testid="growth-hunter-enabled" />
+                          <span><strong>Enable Hunter.io contact search</strong><span>Off by default. Enable after adding a valid key.</span></span>
+                        </label>
+                      </div>
+                      <div className="ccx-growth__booking-actions">
+                        <Button
+                          label={providerSaving ? 'Saving…' : 'Save provider settings'}
+                          size="sm"
+                          variant="primary"
+                          isDisabled={providerSaving}
+                          onClick={() => void saveProviderSettings(false)}
+                          data-testid="growth-provider-save"
+                        />
+                        {providerStatus?.providers?.hunter?.configured && (
+                          <Button label="Remove key" size="sm" variant="ghost" isDisabled={providerSaving} onClick={() => void saveProviderSettings(true)} data-testid="growth-provider-clear" />
+                        )}
+                        <a href="https://hunter.io/pricing" target="_blank" rel="noreferrer">Hunter.io pricing</a>
+                      </div>
+                      <p className="ccx-growth__muted">Keys are encrypted at rest and never shown again. Hunter.io is a separate paid subscription; ConvoCX does not add a markup or call it automatically.</p>
+                    </section>
+
                     <section className="ccx-growth__card" data-testid="growth-suppressions-card">
                       <div className="ccx-growth__card-head">
                         <div>
@@ -3225,6 +3389,51 @@ export function GrowthPage(_props: GrowthPageProps) {
                             <small>Click one to fill the Email field, then save lead details.</small>
                           </div>
                         )}
+                        <div className="ccx-growth__enrich" data-testid="growth-enrich">
+                          <Button
+                            label={enrichBusy ? 'Searching Hunter.io…' : 'Find more contacts (Hunter.io)'}
+                            size="sm"
+                            variant="ghost"
+                            isDisabled={enrichBusy || !hunterReady}
+                            onClick={() => void enrichContacts()}
+                            data-testid="growth-enrich-contacts"
+                          />
+                          {!hunterReady && (
+                            <small data-testid="growth-enrich-not-configured">Connect and enable Hunter.io in Growth → Playbook to run paid contact search.</small>
+                          )}
+                          {hunterReady && <small>Uses your Hunter.io API key and your own Hunter plan credits.</small>}
+                          {enrichError && <p className="ccx-growth__warn-text" role="alert" data-testid="growth-enrich-error">{enrichError}</p>}
+                          {enrichCandidates.length > 0 && (
+                            <div className="ccx-growth__enrich-candidates" data-testid="growth-enrich-candidates">
+                              {enrichCandidates.map((c) => (
+                                <div key={c.email} data-testid={`growth-enrich-candidate-${c.email}`}>
+                                  <span>
+                                    <strong>{c.name}</strong>
+                                    {c.position ? ` · ${c.position}` : ''}
+                                    {' · '}{c.email}
+                                    {c.confidence != null ? ` · ${c.confidence}% confidence` : ''}
+                                    {c.decisionMaker ? ' · Decision maker' : ''}
+                                  </span>
+                                  <Button
+                                    label="Use"
+                                    size="sm"
+                                    variant="ghost"
+                                    onClick={() => {
+                                      setEditContact((p) => ({
+                                        ...p,
+                                        email: c.email,
+                                        ...(c.firstName || c.lastName ? { name: [c.firstName, c.lastName].filter(Boolean).join(' ') } : {}),
+                                        ...(c.position ? { title: c.position } : {}),
+                                      }));
+                                      toast({ body: 'Candidate filled below. Save lead details, then verify email.' });
+                                    }}
+                                    data-testid={`growth-enrich-use-${c.email}`}
+                                  />
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
                         <div className="ccx-growth__edit-grid">
                           <TextInput autoComplete="off" label="Name" value={editContact.name} onChange={(v) => setEditContact((p) => ({ ...p, name: v }))} data-testid="growth-edit-name" />
                           <TextInput autoComplete="off" label="Title" value={editContact.title} onChange={(v) => setEditContact((p) => ({ ...p, title: v }))} data-testid="growth-edit-title" />
@@ -3281,7 +3490,40 @@ export function GrowthPage(_props: GrowthPageProps) {
                             <a href={`https://opencorporates.com/companies?q=${registryQuery}`} target="_blank" rel="noreferrer" data-testid="growth-registry-open">OpenCorporates</a>
                             <a href={`https://www.sec.gov/cgi-bin/browse-edgar?company=${registryQuery}&type=10-K&action=getcompany`} target="_blank" rel="noreferrer" data-testid="growth-registry-sec">SEC EDGAR (US public)</a>
                           </div>
-                          <small>Free public search. Certified extracts or premium registry documents may carry small official or provider fees. Confirm director names and roles before outreach.</small>
+                          <div>
+                            <Button
+                              label={registrySearching ? 'Searching registry…' : 'Deep search UK registry'}
+                              size="sm"
+                              variant="ghost"
+                              isDisabled={registrySearching}
+                              onClick={() => void runRegistrySearch()}
+                              data-testid="growth-registry-deep"
+                            />
+                          </div>
+                          {registryError && <p className="ccx-growth__warn-text" role="alert" data-testid="growth-registry-error">{registryError}</p>}
+                          {registryResult && (
+                            <div className="ccx-growth__registry-results" data-testid="growth-registry-results">
+                              {!registryResult.configured ? (
+                                <p>{registryResult.notes?.[0] || 'Deep registry search needs a free Companies House API key.'}</p>
+                              ) : registryResult.matches.length === 0 ? (
+                                <p>No Companies House matches found. Try the official links above.</p>
+                              ) : registryResult.matches.map((m) => (
+                                <div key={`${m.number}-${m.name}`} className="ccx-growth__registry-match" data-testid={`growth-registry-match-${m.number}`}>
+                                  <strong>{m.name}</strong>
+                                  <span>{m.number}{m.status ? ` · ${m.status}` : ''}{m.incorporated ? ` · incorporated ${m.incorporated}` : ''}</span>
+                                  {m.address && <span>{m.address}</span>}
+                                  {(m.officers ?? []).length > 0 && (
+                                    <ul>
+                                      {m.officers.slice(0, 6).map((o, idx) => (
+                                        <li key={`${o.name}-${idx}`}>{o.name}{o.role ? ` · ${o.role.replace(/_/g, ' ')}` : ''}{o.resigned_on ? ' · resigned' : ''}</li>
+                                      ))}
+                                    </ul>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                          <small>Free public search. Certified extracts or premium registry documents may carry small official or provider fees. UK deep search uses COMPANIES_HOUSE_API_KEY (free developer key). Confirm director names and roles before outreach.</small>
                         </div>
                       </div>
 

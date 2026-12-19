@@ -21,6 +21,10 @@ const mockUpdateDraft = vi.fn();
 const mockSendLead = vi.fn();
 const mockVerifyLeadEmail = vi.fn();
 const mockLogLinkedInTouch = vi.fn();
+const mockGetProviders = vi.fn();
+const mockSaveProviders = vi.fn();
+const mockEnrichLead = vi.fn();
+const mockRegistrySearch = vi.fn();
 const mockGetPlaybook = vi.fn();
 const mockSavePlaybook = vi.fn();
 const mockGetInsights = vi.fn();
@@ -63,6 +67,10 @@ vi.mock('../../inbox/api', () => ({
     sendOutreachLead: (...a: unknown[]) => mockSendLead(...a),
     verifyOutreachLeadEmail: (...a: unknown[]) => mockVerifyLeadEmail(...a),
     logOutreachLinkedInTouch: (...a: unknown[]) => mockLogLinkedInTouch(...a),
+    getOutreachProviders: (...a: unknown[]) => mockGetProviders(...a),
+    saveOutreachProviders: (...a: unknown[]) => mockSaveProviders(...a),
+    enrichOutreachLead: (...a: unknown[]) => mockEnrichLead(...a),
+    registrySearch: (...a: unknown[]) => mockRegistrySearch(...a),
     getGrowthPlaybook: (...a: unknown[]) => mockGetPlaybook(...a),
     saveGrowthPlaybook: (...a: unknown[]) => mockSavePlaybook(...a),
     getOutreachInsights: (...a: unknown[]) => mockGetInsights(...a),
@@ -150,6 +158,15 @@ describe('GrowthPage', () => {
     mockSendLead.mockResolvedValue({ lead: { ...lead, status: 'contacted' }, draft: { ...drafts[0], status: 'sent' }, conversationId: 'conv-1', providerMessageId: 'm1' });
     mockVerifyLeadEmail.mockResolvedValue({ lead: { ...lead, email_status: 'valid', email_status_note: 'Mail server found for this business email.' }, verification: { status: 'valid', roleBased: false, reason: 'Mail server found for this business email.', mxHosts: ['mx.example.com'], checkedAt: new Date().toISOString() } });
     mockLogLinkedInTouch.mockResolvedValue({ activity: { id: 'act-li-1', type: 'linkedin.touched' }, task: { id: 'task-li-1' } });
+    mockGetProviders.mockResolvedValue({ providers: { hunter: { configured: false, enabled: false, keyHint: null } }, notes: [] });
+    mockSaveProviders.mockImplementation(async (payload: { hunterApiKey?: string; hunterEnabled?: boolean; clearHunterKey?: boolean }) => ({
+      providers: { hunter: payload.clearHunterKey
+        ? { configured: false, enabled: false, keyHint: null }
+        : { configured: Boolean(payload.hunterApiKey) || true, enabled: Boolean(payload.hunterEnabled), keyHint: '3456' } },
+      notes: [],
+    }));
+    mockEnrichLead.mockResolvedValue({ provider: 'hunter', domain: 'harborphysio.com', candidates: [] });
+    mockRegistrySearch.mockResolvedValue({ configured: true, provider: 'companies_house', jurisdiction: 'uk', query: 'Harbor Physio', matches: [], links: [], notes: [] });
     mockGetPlaybook.mockResolvedValue({
       playbook: {
         idealCustomer: 'Dental groups', offer: 'Front-desk automation', proofPoints: 'Replies in 30s', tone: 'Direct',
@@ -530,7 +547,7 @@ describe('GrowthPage', () => {
         research: {
           url: 'https://harborphysio.com', title: 'Harbor Physio', description: 'Evening clinic in Westfield',
           headings: ['Book an appointment'], textExcerpt: 'Evening appointments and sports therapy.',
-          emails: ['hello@harborphysio.com', 'maya@harborphysio.com'],
+          emails: ['hello@harborphysio.com', 'maya@harborphysio.com', 'you@yourcompany.com', 'support@yourdomain.tld', 'emailhello@allpost.cosupport', 'customer@gmail.com', 'buyer@customer-company.com'],
           linkedinUrl: 'https://www.linkedin.com/company/harbor-physio',
         },
       },
@@ -544,6 +561,11 @@ describe('GrowthPage', () => {
     expect(screen.getByTestId('growth-sending-email').textContent).toContain('No business email found yet');
     expect((screen.getByTestId('growth-approve-lead') as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByTestId('growth-research-emails').textContent).toContain('hello@harborphysio.com');
+    expect(screen.getByTestId('growth-research-emails').textContent).not.toContain('you@yourcompany.com');
+    expect(screen.getByTestId('growth-research-emails').textContent).not.toContain('yourdomain.tld');
+    expect(screen.getByTestId('growth-research-emails').textContent).not.toContain('emailhello');
+    expect(screen.getByTestId('growth-research-emails').textContent).not.toContain('customer@gmail.com');
+    expect(screen.getByTestId('growth-research-emails').textContent).not.toContain('buyer@customer-company.com');
     fireEvent.click(screen.getByTestId('growth-use-email-hello@harborphysio.com'));
     expect((screen.getByTestId('growth-edit-email') as HTMLInputElement).value).toBe('hello@harborphysio.com');
     expect(screen.getByTestId('growth-linkedin-company').getAttribute('href')).toBe('https://www.linkedin.com/company/harbor-physio');
@@ -587,6 +609,51 @@ describe('GrowthPage', () => {
       note: 'Sent connection request', method: 'connection',
       followUpAt: new Date('2026-12-30T10:00').toISOString(),
     }), { timeout: 3000 });
+  });
+
+  it('configures the paid Hunter.io provider in Playbook', async () => {
+    render(<Harness><GrowthPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('growth-tab-playbook')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('growth-tab-playbook'));
+    await waitFor(() => expect(screen.getByTestId('growth-provider-card')).toBeTruthy());
+    expect(screen.getByTestId('growth-hunter-status').textContent).toContain('Not configured');
+    fireEvent.change(screen.getByTestId('growth-hunter-key'), { target: { value: 'hunter-key-123456' } });
+    fireEvent.click(screen.getByTestId('growth-hunter-enabled'));
+    fireEvent.click(screen.getByTestId('growth-provider-save'));
+    await waitFor(() => expect(mockSaveProviders).toHaveBeenCalledWith({ hunterApiKey: 'hunter-key-123456', hunterEnabled: true }));
+    await waitFor(() => expect(screen.getByTestId('growth-hunter-status').textContent).toContain('Enabled'));
+    expect((screen.getByTestId('growth-hunter-key') as HTMLInputElement).value).toBe('');
+    expect(screen.getByTestId('growth-provider-card').textContent).toContain('Hunter.io is a separate paid subscription');
+  });
+
+  it('runs Hunter enrichment on explicit click and deep registry search', async () => {
+    mockGetProviders.mockResolvedValueOnce({ providers: { hunter: { configured: true, enabled: true, keyHint: '3456' } }, notes: [] });
+    mockEnrichLead.mockResolvedValueOnce({ provider: 'hunter', domain: 'harborphysio.com', candidates: [{
+      email: 'maya@harborphysio.com', name: 'Maya Chen', firstName: 'Maya', lastName: 'Chen', position: 'Clinic Owner',
+      confidence: 92, seniority: 'owner', department: 'management', linkedin: null, decisionMaker: true, verificationStatus: 'valid',
+    }] });
+    mockRegistrySearch.mockResolvedValueOnce({
+      configured: true, provider: 'companies_house', jurisdiction: 'uk', query: 'Harbor Physio',
+      matches: [{ name: 'HARBOR PHYSIO LTD', number: '12345678', status: 'active', address: '1 High St, London', incorporated: '2020-01-02',
+        officers: [{ name: 'OKAFOR, Ada', role: 'director', occupation: 'Physiotherapist' }], officersUrl: 'https://example.test/company/12345678/officers' }],
+      links: [], notes: [],
+    });
+    render(<Harness><GrowthPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('growth-home-review-open-lead-1')).toBeTruthy(), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('growth-home-review-open-lead-1'));
+    await waitFor(() => expect(screen.getByTestId('growth-enrich-contacts')).toBeTruthy(), { timeout: 3000 });
+    await waitFor(() => expect((screen.getByTestId('growth-enrich-contacts') as HTMLButtonElement).disabled).toBe(false), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('growth-enrich-contacts'));
+    await waitFor(() => expect(screen.getByTestId('growth-enrich-candidates').textContent).toContain('Maya Chen'), { timeout: 3000 });
+    expect(screen.getByTestId('growth-enrich-candidate-maya@harborphysio.com').textContent).toContain('Decision maker');
+    expect(mockEnrichLead).toHaveBeenCalledWith('lead-1');
+    fireEvent.click(screen.getByTestId('growth-enrich-use-maya@harborphysio.com'));
+    expect((screen.getByTestId('growth-edit-email') as HTMLInputElement).value).toBe('maya@harborphysio.com');
+    fireEvent.click(screen.getByTestId('growth-registry-deep'));
+    await waitFor(() => expect(screen.getByTestId('growth-registry-results').textContent).toContain('HARBOR PHYSIO LTD'), { timeout: 3000 });
+    expect(screen.getByTestId('growth-registry-match-12345678').textContent).toContain('OKAFOR, Ada');
+    expect(screen.getByTestId('growth-registry-match-12345678').textContent).toContain('director');
+    expect(mockRegistrySearch).toHaveBeenCalledWith('Harbor Physio');
   });
 
   it('shows website research facts and warns before regenerating legacy generic Email 1 drafts', async () => {

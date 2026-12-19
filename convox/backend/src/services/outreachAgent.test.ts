@@ -58,6 +58,10 @@ describe('outreach website helpers', () => {
         <div class="member"><strong>Chidi Nwosu</strong><span>Founder & CEO</span></div>
         <div class="member"><h4>Tola Adeyemi - Practice Manager</h4></div>
       </section>
+      <div class="testimonial-card"><h3>Kemi R.</h3><p>Operations Manager, Crest Consulting</p></div>
+      <blockquote><p>Tunde A. - CEO, Apex Digital Solutions</p></blockquote>
+      <blockquote>Great hosting uptime and support.</blockquote>
+      <div><p>Jane Customer</p><p>Operations Manager, Crest Consulting</p></div>
     </body></html>`;
     const ex = extractSiteResearch(html, 'https://harborphysio.example/team');
     const names = (ex.decisionMakers ?? []).map((d) => d.name);
@@ -66,8 +70,35 @@ describe('outreach website helpers', () => {
     expect(names).toContain('Tola Adeyemi');
     const ada = (ex.decisionMakers ?? []).find((d) => d.name === 'Ada Okafor');
     expect(ada?.title).toContain('Managing Director');
+    expect(names).not.toContain('Kemi R.');
+    expect(names).not.toContain('Tunde A.');
+    expect(names).not.toContain('Jane Customer');
     const noisy = extractSiteResearch('<html><body><p>We are a certified VMware Partner and Solution Provider that offers infrastructure products for businesses globally.</p></body></html>', 'https://cloudflex.ng/');
     expect(noisy.decisionMakers ?? []).toEqual([]);
+  });
+
+  it('excludes testimonial/customer emails, placeholders and concatenated fake addresses from research emails', () => {
+    const html = `<html><body>
+      <div class="testimonial-card"><p>Jane Customer</p><p>jane@customer-company.com</p></div>
+      <blockquote>Great service, contact me at buyer@another-customer.com</blockquote>
+      <p>Need help? support@yourdomain.tld or hello@yourdomain.tld or you@yourcompany.com</p>
+      <a href="mailto:emailhello@allpost.cosupport">Email</a>
+      <a href="mailto:hello@allpost.co">Email us</a>
+      <p>Alternatively support@allpost.co</p>
+    </body></html>`;
+    const ex = extractSiteResearch(html, 'https://allpost.co/');
+    expect(ex.emails).toContain('hello@allpost.co');
+    expect(ex.emails).toContain('support@allpost.co');
+    expect(ex.emails).not.toContain('jane@customer-company.com');
+    expect(ex.emails).not.toContain('buyer@another-customer.com');
+    expect(ex.emails).not.toContain('support@yourdomain.tld');
+    expect(ex.emails).not.toContain('you@yourcompany.com');
+    expect(ex.emails).not.toContain('emailhello@allpost.cosupport');
+  });
+
+  it('drops free consumer inboxes from website research when no company-domain email exists', () => {
+    const ex = extractSiteResearch('<html><body><p>Testimonial: reach me at customer@gmail.com</p></body></html>', 'https://clinic.example/');
+    expect(ex.emails).toEqual([]);
   });
 
   it('probes a common contact path when no email is linked from the homepage', async () => {

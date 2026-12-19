@@ -880,6 +880,22 @@ export const api = {
     return request(`/api/outreach/leads/${encodeURIComponent(id)}/linkedin-touch`, { method: 'POST', body: JSON.stringify(payload) });
   },
 
+  getOutreachProviders(): Promise<import('./types').GrowthProviderStatus> {
+    return request<import('./types').GrowthProviderStatus>('/api/outreach/providers');
+  },
+
+  saveOutreachProviders(payload: { hunterApiKey?: string; hunterEnabled?: boolean; clearHunterKey?: boolean }): Promise<import('./types').GrowthProviderStatus> {
+    return request<import('./types').GrowthProviderStatus>('/api/outreach/providers', { method: 'PUT', body: JSON.stringify(payload) });
+  },
+
+  enrichOutreachLead(id: string): Promise<{ provider: string; domain: string; candidates: import('./types').EnrichmentCandidate[] }> {
+    return request(`/api/outreach/leads/${encodeURIComponent(id)}/enrich`, { method: 'POST', body: JSON.stringify({}) });
+  },
+
+  registrySearch(company: string): Promise<import('./types').RegistrySearchResult> {
+    return request<import('./types').RegistrySearchResult>(`/api/outreach/registry-search?company=${encodeURIComponent(company)}`);
+  },
+
   // Growth Phase 2 — playbook (skills), insights/learning, suppression list
   getGrowthPlaybook(): Promise<{ playbook: import('./types').GrowthPlaybook }> {
     return request('/api/outreach/playbook');

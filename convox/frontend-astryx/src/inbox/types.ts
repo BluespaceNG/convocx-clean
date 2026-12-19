@@ -515,6 +515,48 @@ export interface OutreachInsights {
   generated_at: string;
 }
 
+export interface GrowthProviderStatus {
+  providers: {
+    hunter: { configured: boolean; enabled: boolean; keyHint: string | null };
+  };
+  notes: string[];
+}
+
+export interface EnrichmentCandidate {
+  email: string;
+  name: string;
+  firstName: string | null;
+  lastName: string | null;
+  position: string | null;
+  confidence: number | null;
+  seniority: string | null;
+  department: string | null;
+  linkedin: string | null;
+  decisionMaker: boolean;
+  verificationStatus: string | null;
+}
+
+export interface RegistrySearchMatch {
+  name: string;
+  number: string;
+  status: string | null;
+  type?: string | null;
+  address?: string | null;
+  incorporated?: string | null;
+  officers: Array<{ name: string; role: string | null; appointed_on?: string | null; resigned_on?: string | null; occupation?: string | null }>;
+  officersUrl?: string | null;
+}
+
+export interface RegistrySearchResult {
+  configured: boolean;
+  provider: string;
+  jurisdiction: string;
+  query: string;
+  matches: RegistrySearchMatch[];
+  links: Array<{ key: string; label: string; url: string; cost: string }>;
+  notes: string[];
+}
+
 export interface OutreachMeeting {
   id: string;
   account_id?: string;
