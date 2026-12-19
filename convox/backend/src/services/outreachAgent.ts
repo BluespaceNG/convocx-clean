@@ -25,6 +25,7 @@ import { autoScheduleNextFollowUp } from './outreachSchedule';
 import { ensureBookingLink } from './meetings';
 import { domainFromEmail, isSuppressed } from './outreachSuppression';
 import { resolveUserDisplayName } from './senderIdentity';
+import { verifyEmailAddress } from './emailVerification';
 import { recordAiUsage, usageFromOpenAi } from './aiUsageLedger';
 
 export class OutreachError extends Error {
@@ -111,6 +112,13 @@ export interface SiteExtract {
   emails: string[];
   links: string[];
   linkedinUrl?: string;
+  decisionMakers?: DecisionMaker[];
+}
+
+export interface DecisionMaker {
+  name: string;
+  title: string;
+  sourceUrl?: string;
 }
 
 export interface OutreachResearch {
@@ -122,6 +130,7 @@ export interface OutreachResearch {
   textExcerpt?: string;
   emails?: string[];
   linkedinUrl?: string;
+  decisionMakers?: DecisionMaker[];
   pages?: Array<{ url: string; title?: string; description?: string; headings?: string[] }>;
   fetchedAt?: string;
   error?: string;
@@ -315,6 +324,57 @@ function pickLinkedInUrl(links: string[]): string | undefined {
   return (company ?? matches[0]).slice(0, 500);
 }
 
+const ROLE_TITLE_RE = /\b(founder|co[- ]?founder|chief executive(?: officer)?|ceo|chief operating officer|coo|chief marketing officer|cmo|managing director|director|owner|partner|principal|president|general manager|practice manager|operations manager|marketing manager|sales manager|business development manager|head of [a-z][a-z &-]{2,45})\b/i;
+
+const NAME_PARTICLES = new Set(['de', 'del', 'dela', 'van', 'von', 'der', 'den', 'da', 'di', 'du', 'la', 'le', 'bin', 'ibn', 'al', 'el']);
+
+function likelyPersonName(value: string): boolean {
+  const name = String(value ?? '').replace(/[|,•·]+$/g, '').trim();
+  if (name.length < 3 || name.length > 80) return false;
+  if (/[0-9@/:{}]/.test(name)) return false;
+  if (/\b(founder|director|manager|team|about|contact|email|phone|read more|learn more|our |the |meet |leadership|management|company|services?|provider|solution|platform|product|certified|partner and)\b/i.test(name)) return false;
+  const words = name.split(/\s+/).filter(Boolean);
+  if (words.length < 2 || words.length > 5) return false;
+  const allUpper = name === name.toUpperCase();
+  return words.every((w) => {
+    if (!/^[A-Za-zÀ-ÖØ-öø-ÿ][A-Za-zÀ-ÖØ-öø-ÿ'’.-]*$/.test(w)) return false;
+    if (NAME_PARTICLES.has(w.toLowerCase())) return true;
+    if (allUpper) return true;
+    return /^[A-ZÀ-ÖØ-Þ]/.test(w);
+  });
+}
+
+function extractDecisionMakersFromHtml(rawHtml: string, pageUrl: string): DecisionMaker[] {
+  const content = stripNonContentBlocks(String(rawHtml ?? ''));
+  const blocks: string[] = [];
+  for (const m of content.matchAll(/<(h[1-4]|p|li|strong|b|span|figcaption)\b[^>]*>([\s\S]*?)<\/\1>/gi)) {
+    const text = sanitizeVisibleText(cleanText(m[2].replace(/<[^>]+>/g, ' '))).slice(0, 240);
+    if (!text || blocks[blocks.length - 1] === text) continue;
+    if (text.length >= 2) blocks.push(text);
+    if (blocks.length >= 500) break;
+  }
+  const out: DecisionMaker[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < blocks.length; i += 1) {
+    const block = blocks[i];
+    const match = ROLE_TITLE_RE.exec(block);
+    if (!match) continue;
+    const before = block.slice(0, match.index).replace(/[\s,|•·:–—-]+$/g, '').trim();
+    const titleRaw = block.slice(match.index).replace(/^[\s,|•·:–—-]+/g, '').trim();
+    const title = titleRaw.split(/\s{2,}|\||•|·|[.;](?:\s|$)/)[0].trim().slice(0, 100);
+    let name = likelyPersonName(before) ? before : '';
+    if (!name && i > 0 && likelyPersonName(blocks[i - 1])) name = blocks[i - 1];
+    if (!name && i > 0 && likelyPersonName(blocks[i - 2])) name = blocks[i - 2];
+    if (!name) continue;
+    const key = name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ name, title: title || match[0], sourceUrl: pageUrl });
+    if (out.length >= 10) break;
+  }
+  return out;
+}
+
 /** Collect public emails from mailto/plain text, Cloudflare data-cfemail and JSON-LD. */
 function collectEmailsFromHtml(raw: string): string[] {
   const found: string[] = [];
@@ -387,6 +447,7 @@ export function extractSiteResearch(html: string, pageUrl: string): SiteExtract 
     emails,
     links,
     linkedinUrl: pickLinkedInUrl(links),
+    decisionMakers: extractDecisionMakersFromHtml(raw, pageUrl),
   };
 }
 
@@ -437,9 +498,10 @@ function pickFollowUpLinks(links: string[], baseUrl: string, max = 2): string[] 
         const path = u.pathname.toLowerCase();
         let priority = 99;
         if (/contact|get-in-touch|reach-us/.test(path)) priority = 0;
-        else if (/about|who-we-are|our-story/.test(path)) priority = 1;
-        else if (/services|solutions|what-we-do|treatments/.test(path)) priority = 2;
-        else if (/company|team/.test(path)) priority = 3;
+        else if (/leadership|our-team|team|management|people|directors|partners|practitioners|doctors/.test(path)) priority = 1;
+        else if (/about|who-we-are|our-story/.test(path)) priority = 2;
+        else if (/services|solutions|what-we-do|treatments/.test(path)) priority = 3;
+        else if (/company/.test(path)) priority = 4;
         if (priority === 99) continue;
         candidates.push({ url: u.toString(), priority, index: i });
       } catch { /* skip malformed */ }
@@ -494,7 +556,14 @@ export async function crawlWebsite(
   let combinedHeadings = [...extract.headings];
   const emails = [...extract.emails];
   const allLinks = [...extract.links];
-  const followUps = pickFollowUpLinks(extract.links, first.url, 2);
+  const decisionMakers: DecisionMaker[] = [...(extract.decisionMakers ?? [])];
+  const addDecisionMakers = (list: DecisionMaker[] | undefined) => {
+    for (const person of list ?? []) {
+      if (decisionMakers.length >= 12) break;
+      if (!decisionMakers.some((p) => p.name.toLowerCase() === person.name.toLowerCase())) decisionMakers.push(person);
+    }
+  };
+  const followUps = pickFollowUpLinks(extract.links, first.url, 3);
   for (const followUp of followUps) {
     try {
       const second = await fetchPublicPage(followUp, opts);
@@ -508,9 +577,10 @@ export async function crawlWebsite(
       combinedText = `${combinedText} ${ex.text}`.slice(0, 7000);
       combinedHeadings = [...new Set([...combinedHeadings, ...ex.headings])].slice(0, 12);
       allLinks.push(...ex.links);
+      addDecisionMakers(ex.decisionMakers);
       for (const e of ex.emails) if (!emails.includes(e) && emails.length < 8) emails.push(e);
       if (!extract.description && ex.description) extract = { ...extract, description: ex.description };
-      if (emails.length > 0 && pages.length >= 2) break;
+      if (emails.length > 0 && decisionMakers.length > 0 && pages.length >= 2) break;
     } catch { /* secondary page is best-effort */ }
   }
   // If no public email was found in the linked pages, probe common contact
@@ -524,6 +594,7 @@ export async function crawlWebsite(
           const ex = extractSiteResearch(page.html, page.url);
           pages.push({ url: page.url, ...(ex.title ? { title: ex.title } : {}), ...(ex.description ? { description: ex.description } : {}), ...(ex.headings.length ? { headings: ex.headings.slice(0, 5) } : {}) });
           allLinks.push(...ex.links);
+          addDecisionMakers(ex.decisionMakers);
           for (const e of ex.emails) if (!emails.includes(e) && emails.length < 8) emails.push(e);
           if (emails.length > 0) break;
         } catch { /* optional common contact path */ }
@@ -539,10 +610,11 @@ export async function crawlWebsite(
     textExcerpt: sanitizeVisibleText(combinedText.replace(/\s+/g, ' ')).slice(0, 2400),
     emails: emails.slice(0, 8),
     linkedinUrl: pickLinkedInUrl(allLinks),
+    decisionMakers: decisionMakers.slice(0, 10),
     pages,
     fetchedAt: new Date().toISOString(),
   };
-  return { research, extract: { ...extract, headings: combinedHeadings, emails, text: combinedText, linkedinUrl: pickLinkedInUrl(allLinks) } };
+  return { research, extract: { ...extract, headings: combinedHeadings, emails, text: combinedText, linkedinUrl: pickLinkedInUrl(allLinks), decisionMakers } };
 }
 
 function cleanReasons(list: unknown, fallback: string[]): string[] {
@@ -824,8 +896,8 @@ async function aiQualifyAndDraft(
     company: lead.company_name,
     domain: lead.domain,
     website: lead.website_url,
-    contactName: lead.contact_name,
-    contactTitle: lead.contact_title,
+    contactName: lead.contact_name || research?.decisionMakers?.[0]?.name || null,
+    contactTitle: lead.contact_title || research?.decisionMakers?.[0]?.title || null,
     contactEmail: lead.contact_email,
     location: lead.location,
     industry: lead.industry,
@@ -1026,12 +1098,13 @@ export async function processOutreachLead(
     research = { domain: lead.domain, fetchedAt: new Date().toISOString(), error: researchError };
   }
 
+  const leadDecisionMaker = research?.decisionMakers?.[0] ?? null;
   const input: LeadResearchInput = {
     company_name: lead.company_name,
     domain: lead.domain,
     website_url: lead.website_url,
-    contact_name: lead.contact_name,
-    contact_title: lead.contact_title,
+    contact_name: lead.contact_name || leadDecisionMaker?.name || null,
+    contact_title: lead.contact_title || leadDecisionMaker?.title || null,
     contact_email: lead.contact_email,
     location: lead.location,
     industry: lead.industry,
@@ -1066,6 +1139,7 @@ export async function processOutreachLead(
        fit_reasons = $7::jsonb,
        research = $8::jsonb,
        research_error = $9,
+       email_status = NULL, email_verified_at = NULL, email_status_note = NULL,
        owner_id = COALESCE(owner_id, $12::uuid),
        last_activity_at = NOW(),
        updated_at = NOW()
@@ -1243,6 +1317,23 @@ export async function sendOutreachDraft(
   const email = lead.contact_email?.trim().toLowerCase();
   if (!email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
     throw new OutreachError(422, 'OUTREACH_EMAIL_MISSING', 'Add a valid contact email before sending.');
+  }
+  const leadWithStatus = lead as OutreachLeadRow & { email_status?: string | null; email_verified_at?: string | null; email_status_note?: string | null };
+  if (leadWithStatus.email_status === 'invalid') {
+    throw new OutreachError(422, 'OUTREACH_EMAIL_INVALID', leadWithStatus.email_status_note || 'This email failed verification. Update it or verify again before sending.');
+  }
+  if (leadWithStatus.email_status !== 'valid' && leadWithStatus.email_status !== 'role_based') {
+    const verification = await verifyEmailAddress(email);
+    await pg.query(
+      `UPDATE outreach_leads SET email_status = $2, email_verified_at = NOW(), email_status_note = $3
+       WHERE id = $1::uuid AND account_id = $4`,
+      [lead.id, verification.status, verification.reason],
+    ).catch(() => undefined);
+    if (verification.status === 'invalid') {
+      throw new OutreachError(422, 'OUTREACH_EMAIL_INVALID', verification.reason);
+    }
+    leadWithStatus.email_status = verification.status;
+    leadWithStatus.email_status_note = verification.reason;
   }
   const domain = lead.domain || domainFromEmail(email);
   if (await isSuppressed(pg, { accountId: opts.accountId, workspaceId: opts.workspaceId, email, domain })) {

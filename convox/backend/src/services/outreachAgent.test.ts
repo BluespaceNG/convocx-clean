@@ -51,6 +51,25 @@ describe('outreach website helpers', () => {
     expect(ex.linkedinUrl).toContain('linkedin.com/company/harbor-physio');
   });
 
+  it('extracts decision makers with names and roles from team/leadership page HTML', () => {
+    const html = `<html><body>
+      <section class="team">
+        <div class="member"><h3>Ada Okafor</h3><p>Managing Director</p></div>
+        <div class="member"><strong>Chidi Nwosu</strong><span>Founder & CEO</span></div>
+        <div class="member"><h4>Tola Adeyemi - Practice Manager</h4></div>
+      </section>
+    </body></html>`;
+    const ex = extractSiteResearch(html, 'https://harborphysio.example/team');
+    const names = (ex.decisionMakers ?? []).map((d) => d.name);
+    expect(names).toContain('Ada Okafor');
+    expect(names).toContain('Chidi Nwosu');
+    expect(names).toContain('Tola Adeyemi');
+    const ada = (ex.decisionMakers ?? []).find((d) => d.name === 'Ada Okafor');
+    expect(ada?.title).toContain('Managing Director');
+    const noisy = extractSiteResearch('<html><body><p>We are a certified VMware Partner and Solution Provider that offers infrastructure products for businesses globally.</p></body></html>', 'https://cloudflex.ng/');
+    expect(noisy.decisionMakers ?? []).toEqual([]);
+  });
+
   it('probes a common contact path when no email is linked from the homepage', async () => {
     const fetched: string[] = [];
     const fetchImpl = vi.fn(async (input: string | URL) => {

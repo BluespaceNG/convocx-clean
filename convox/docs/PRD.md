@@ -202,3 +202,10 @@ Status tags: **[Shipped]** live in prod · **[Phase 3]** to build for bundle lau
 - Book meeting availability is scoped to the current agent and, for listed reschedule actions, only the same customer's existing meeting. Full calendar days show non-working days and leave/calendar blocks. Existing same-agent meetings for the same customer force reschedule flow; other agents' meetings never appear in the agent's calendar.
 - Business email discovery checks text/mailto, Cloudflare-obfuscated emails and JSON-LD, prioritised contact/about pages and common contact paths. Leads show sending address and discovered emails; single-lead approval requires a valid email.
 - Website research captures company LinkedIn URLs and the lead dialog provides manual LinkedIn company/search links. Automated LinkedIn DMs are not supported.
+
+## Decision-maker discovery, verification, LinkedIn touches and registry links (2026-12-19)
+
+- Public research crawls contact and leadership/team pages, extracts named decision makers with roles, and surfaces per-person LinkedIn search links.
+- Email verification checks syntax, disposables, role inboxes and DNS MX; leads show verified/role/invalid/not verified status. Approval and send gate invalid addresses.
+- Manual LinkedIn touch logging records activities and optional CRM follow-up tasks. No automated LinkedIn sending.
+- Registry helper links open public CAC, Companies House, OpenCorporates and SEC EDGAR searches; certified documents may carry fees.

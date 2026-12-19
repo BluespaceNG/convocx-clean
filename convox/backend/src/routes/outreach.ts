@@ -70,6 +70,7 @@ import {
   websiteUrlFromInput,
 } from '../services/outreachAgent';
 import { isActiveWorkspaceUser } from '../services/workspaceUsers';
+import { verifyEmailAddress } from '../services/emailVerification';
 
 export const outreachRouter: Router = Router();
 
@@ -819,6 +820,102 @@ outreachRouter.post('/leads/:id/research', growthManagerOnly, async (req: Authen
   }
 });
 
+// POST /leads/:id/verify-email — verify deliverability/role of the saved email.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+outreachRouter.post('/leads/:id/verify-email', growthManagerOnly, async (req: AuthenticatedRequest, res: Response) => {
+  const pg = pgOf(req);
+  const [accountId, workspaceId] = scopeParams(req);
+  try {
+    const leadRes = await pg.query<{ id: string; contact_email: string | null }>(
+      `SELECT id, contact_email FROM outreach_leads
+       WHERE id = $1::uuid AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $3::uuid LIMIT 1`,
+      [req.params.id, accountId, workspaceId],
+    );
+    const lead = leadRes.rows[0];
+    if (!lead) { res.status(404).json({ error: 'Lead not found' }); return; }
+    const email = (lead.contact_email ?? '').trim().toLowerCase();
+    if (!email) { res.status(422).json({ error: 'Add a business email before verifying it.', code: 'OUTREACH_EMAIL_MISSING' }); return; }
+    const verification = await verifyEmailAddress(email);
+    const updated = await pg.query<Record<string, unknown>>(
+      `UPDATE outreach_leads
+       SET email_status = $2, email_verified_at = NOW(), email_status_note = $3, updated_at = NOW()
+       WHERE id = $1::uuid AND account_id = $4
+       RETURNING *`,
+      [lead.id, verification.status, verification.reason, accountId],
+    );
+    res.json({ lead: updated.rows[0] ?? { ...lead, email_status: verification.status, email_status_note: verification.reason }, verification });
+  } catch (err) {
+    logger.error({ err }, 'Failed to verify outreach lead email');
+    res.status(500).json({ error: 'Failed to verify email' });
+  }
+});
+
+const linkedinTouchSchema = z.object({
+  note: z.string().max(1200).optional(),
+  method: z.enum(['connection', 'message', 'inmail', 'other']).optional(),
+  followUpAt: z.string().max(64).nullable().optional(),
+}).refine((v) => Boolean(v.note?.trim() || v.followUpAt), { message: 'Add a note or a follow-up reminder.' });
+
+// POST /leads/:id/linkedin-touch — log manual LinkedIn outreach and optional CRM reminder.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+outreachRouter.post('/leads/:id/linkedin-touch', growthManagerOnly, validate(linkedinTouchSchema), async (req: AuthenticatedRequest, res: Response) => {
+  const pg = pgOf(req);
+  const [accountId, workspaceId] = scopeParams(req);
+  const body = req.body as z.infer<typeof linkedinTouchSchema>;
+  try {
+    const leadRes = await pg.query<{
+      id: string; campaign_id: string; contact_id: string | null; owner_id: string | null;
+      company_name: string; contact_name: string | null;
+    }>(
+      `SELECT id, campaign_id, contact_id, owner_id, company_name, contact_name
+       FROM outreach_leads
+       WHERE id = $1::uuid AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $3::uuid LIMIT 1`,
+      [req.params.id, accountId, workspaceId],
+    );
+    const lead = leadRes.rows[0];
+    if (!lead) { res.status(404).json({ error: 'Lead not found' }); return; }
+    let followUpWhen: Date | null = null;
+    if (body.followUpAt) {
+      followUpWhen = new Date(body.followUpAt);
+      if (Number.isNaN(followUpWhen.getTime())) { res.status(422).json({ error: 'Choose a valid follow-up date/time.' }); return; }
+      if (followUpWhen.getTime() <= Date.now()) { res.status(422).json({ error: 'Follow-up reminder must be in the future.' }); return; }
+    }
+    const method = body.method ?? 'message';
+    const note = body.note?.trim().slice(0, 1200) || '';
+    let task: Record<string, unknown> | null = null;
+    if (followUpWhen) {
+      const taskRes = await pg.query<Record<string, unknown>>(
+        `INSERT INTO crm_tasks (
+           account_id, workspace_id, contact_id, title, notes, due_at, status, priority, assigned_to, created_by
+         ) VALUES ($1, $2, $3::uuid, $4, $5, $6, 'open', 'normal', $7::uuid, $8::uuid)
+         RETURNING *`,
+        [
+          accountId, workspaceId, lead.contact_id ?? null,
+          `LinkedIn follow-up: ${lead.company_name}`.slice(0, 255),
+          [lead.contact_name ? `Contact: ${lead.contact_name}` : '', note ? `Last note: ${note}` : ''].filter(Boolean).join('\n').slice(0, 2000) || null,
+          followUpWhen, lead.owner_id || req.auth!.userId, req.auth!.userId,
+        ],
+      );
+      task = taskRes.rows[0] ?? null;
+    }
+    const activityRes = await pg.query<Record<string, unknown>>(
+      `INSERT INTO outreach_activities (account_id, workspace_id, campaign_id, lead_id, actor_user_id, type, detail, metadata)
+       VALUES ($1, $2, $3, $4, $5, 'linkedin.touched', $6, $7::jsonb)
+       RETURNING *`,
+      [
+        accountId, workspaceId, lead.campaign_id, lead.id, req.auth!.userId,
+        `LinkedIn ${method} logged for ${lead.company_name}${note ? `: ${note}` : ''}`.slice(0, 500),
+        JSON.stringify({ method, note: note || null, followUpAt: followUpWhen?.toISOString() ?? null, taskId: (task?.id as string | undefined) ?? null }),
+      ],
+    );
+    await pg.query(`UPDATE outreach_leads SET last_activity_at = NOW(), updated_at = NOW() WHERE id = $1::uuid AND account_id = $2`, [lead.id, accountId]).catch(() => undefined);
+    res.status(201).json({ activity: activityRes.rows[0] ?? null, task });
+  } catch (err) {
+    logger.error({ err }, 'Failed to log LinkedIn touch');
+    res.status(500).json({ error: 'Failed to log LinkedIn touch' });
+  }
+});
+
 // ── Lead updates / approval / status actions ───────────────────────────
 const leadPatchSchema = z.object({
   companyName: z.string().min(1).max(255).optional(),
@@ -848,6 +945,7 @@ outreachRouter.patch('/leads/:id', growthManagerOnly, validate(leadPatchSchema),
       return;
     }
     push('contact_email', email);
+    sets.push('email_status = NULL', 'email_verified_at = NULL', 'email_status_note = NULL');
   }
   if (body.location !== undefined) push('location', body.location ? body.location.trim() : null);
   if (body.industry !== undefined) push('industry', body.industry ? body.industry.trim() : null);
@@ -883,8 +981,19 @@ async function approveLead(pg: Db, req: AuthenticatedRequest, leadId: string): P
       ? 'This lead was rejected — re-run research or import/update it before approving.'
       : 'Only qualified leads waiting for review can be approved.');
   }
-  if (!lead.contact_email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(lead.contact_email).trim())) {
+  const email = String(lead.contact_email ?? '').trim().toLowerCase();
+  if (!email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
     throw new OutreachError(422, 'OUTREACH_EMAIL_REQUIRED', 'Add a business email for this lead before approving it.');
+  }
+  if (lead.email_status !== 'valid' && lead.email_status !== 'role_based') {
+    const verification = await verifyEmailAddress(email);
+    await pg.query(
+      `UPDATE outreach_leads SET email_status = $2, email_verified_at = NOW(), email_status_note = $3 WHERE id = $1::uuid`,
+      [lead.id, verification.status, verification.reason],
+    ).catch(() => undefined);
+    if (verification.status === 'invalid') {
+      throw new OutreachError(422, 'OUTREACH_EMAIL_INVALID', `${verification.reason} Update the email or choose a verified business address before approving.`);
+    }
   }
   const draftCount = await pg.query<{ count: number }>('SELECT COUNT(*)::int AS count FROM outreach_drafts WHERE lead_id = $1', [lead.id]);
   if ((draftCount.rows[0]?.count ?? 0) === 0) {

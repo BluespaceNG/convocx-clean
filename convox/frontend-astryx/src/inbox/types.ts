@@ -286,6 +286,7 @@ export interface OutreachResearch {
   textExcerpt?: string;
   emails?: string[];
   linkedinUrl?: string;
+  decisionMakers?: Array<{ name: string; title: string; sourceUrl?: string }>;
   pages?: Array<{ url: string; title?: string; description?: string; headings?: string[] }>;
   fetchedAt?: string;
   error?: string;
@@ -310,6 +311,9 @@ export interface OutreachLead {
   contact_name?: string | null;
   contact_title?: string | null;
   contact_email?: string | null;
+  email_status?: 'valid' | 'role_based' | 'unknown' | 'invalid' | string | null;
+  email_verified_at?: string | null;
+  email_status_note?: string | null;
   location?: string | null;
   industry?: string | null;
   source: string;

@@ -13,7 +13,7 @@ const lead = {
   id: 'lead-1', campaign_id: 'camp-1', account_id: 'acct-1', workspace_id: 'ws-1', contact_id: 'ct-1',
   conversation_id: null, company_name: 'Harbor Physio', domain: 'harborphysio.com', website_url: 'https://harborphysio.com',
   contact_name: 'Maya Chen', contact_title: 'Owner', contact_email: 'maya@harborphysio.com', location: 'Westfield', industry: 'Physio',
-  source: 'import', source_ref: null, status: 'approved', score: 80, fit_reasons: [], research: {}, research_error: null,
+  source: 'import', source_ref: null, status: 'approved', score: 80, fit_reasons: [], research: {}, research_error: null, email_status: 'valid',
   is_hot: false, approved_at: null, approved_by: null, replied_at: null, last_reply_at: null,
   last_activity_at: new Date().toISOString(), created_by: 'user-1', created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
   campaign_channel_id: null, campaign_name: 'Harbor campaign',
