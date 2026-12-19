@@ -8,7 +8,7 @@
  */
 import type { Db } from './conversations';
 import { encrypt, decrypt } from '../utils/crypto';
-import { isPlaceholderEmailAddress, hasValidEmailTld, isFreeEmailDomain } from './emailVerification';
+import { isPlaceholderEmailAddress, hasValidEmailTld, isFreeEmailDomain, verifyEmailAddress, type EmailStatus } from './emailVerification';
 
 export const GROWTH_PROVIDERS_SETTING_KEY = 'growth_providers';
 const DECISION_TITLE_RE = /\b(founder|co[- ]?founder|ceo|chief executive|owner|managing director|director|partner|principal|president|head of [a-z ]+|manager|vp|vice president)\b/i;
@@ -223,4 +223,139 @@ export async function enrichLeadFromHunter(
     ],
   ).catch(() => undefined);
   return { provider: 'hunter', domain, candidates, lead };
+}
+
+export interface HunterMailboxVerification {
+  email: string;
+  status: EmailStatus;
+  reason: string;
+  roleBased: boolean;
+  freeEmail: boolean;
+  provider: 'hunter';
+  mailboxStatus: string | null;
+  mailboxResult: string | null;
+  score: number | null;
+  acceptAll: boolean;
+  smtpCheck: boolean | null;
+  checkedAt: string;
+}
+
+interface HunterVerifierData {
+  status?: string;
+  result?: string;
+  score?: number;
+  email?: string;
+  disposable?: boolean | null;
+  webmail?: boolean | null;
+  accept_all?: boolean | null;
+  block?: boolean | null;
+  smtp_check?: boolean | null;
+}
+
+/**
+ * Optional mailbox-level check through Hunter.io's Email Verifier API.
+ * Only runs on explicit user click with the workspace's own Hunter key and
+ * credits. The free verification checks syntax + MX only; this asks the paid
+ * provider to probe the specific mailbox and flag bounces/catch-all domains.
+ */
+export async function verifyLeadMailboxWithHunter(
+  pg: Db,
+  opts: {
+    accountId: string; workspaceId: string | null; userId: string; leadId: string;
+    fetchImpl?: typeof fetch; timeoutMs?: number;
+    verifyImpl?: typeof verifyEmailAddress;
+  },
+): Promise<{ lead: Record<string, unknown>; verification: HunterMailboxVerification }> {
+  const leadRes = await pg.query<{ id: string; campaign_id: string; contact_email: string | null }>(
+    `SELECT id, campaign_id, contact_email FROM outreach_leads
+     WHERE id = $1::uuid AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $3::uuid LIMIT 1`,
+    [opts.leadId, opts.accountId, opts.workspaceId],
+  );
+  const lead = leadRes.rows[0];
+  if (!lead) throw new EnrichmentError(404, 'OUTREACH_LEAD_NOT_FOUND', 'Lead not found');
+  const email = String(lead.contact_email ?? '').trim().toLowerCase();
+  if (!email) throw new EnrichmentError(422, 'OUTREACH_EMAIL_MISSING', 'Add a business email before checking the mailbox.');
+  const stored = await loadStored(pg, opts.workspaceId);
+  const key = decodeKey(stored);
+  if (!key || stored.hunter?.enabled !== true) {
+    throw new EnrichmentError(422, 'ENRICHMENT_NOT_CONFIGURED', 'Connect and enable Hunter.io in Growth → Playbook before running a paid mailbox check.');
+  }
+  const local = await (opts.verifyImpl ?? verifyEmailAddress)(email);
+  if (local.status === 'invalid') {
+    throw new EnrichmentError(422, 'OUTREACH_EMAIL_INVALID', local.reason);
+  }
+
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const timeoutMs = opts.timeoutMs ?? 15_000;
+  const url = `https://api.hunter.io/v2/email-verifier?email=${encodeURIComponent(email)}&api_key=${encodeURIComponent(key)}`;
+  let res: Response;
+  try {
+    res = await fetchImpl(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(timeoutMs) });
+  } catch (err: unknown) {
+    throw new EnrichmentError(502, 'ENRICHMENT_UNAVAILABLE', `Could not reach Hunter.io: ${err instanceof Error ? err.message : 'network error'}`);
+  }
+  if (res.status === 401 || res.status === 403) {
+    throw new EnrichmentError(502, 'ENRICHMENT_AUTH_FAILED', 'Hunter.io rejected the API key. Update it in Growth → Playbook.');
+  }
+  if (res.status === 429) {
+    throw new EnrichmentError(502, 'ENRICHMENT_RATE_LIMITED', 'Hunter.io rate limit or credit limit reached. Check your Hunter plan.');
+  }
+  if (!res.ok) {
+    throw new EnrichmentError(502, 'ENRICHMENT_SEARCH_FAILED', `Hunter.io returned HTTP ${res.status}.`);
+  }
+  let body: { data?: HunterVerifierData };
+  try {
+    body = await res.json() as { data?: HunterVerifierData };
+  } catch {
+    throw new EnrichmentError(502, 'ENRICHMENT_INVALID_RESPONSE', 'Hunter.io returned an invalid response.');
+  }
+  const data = body.data ?? {};
+  const mailboxStatus = data.status ? String(data.status).trim().toLowerCase() : null;
+  const mailboxResult = data.result ? String(data.result).trim().toLowerCase() : null;
+  const score = Number.isFinite(Number(data.score)) ? Math.round(Number(data.score)) : null;
+  const acceptAll = data.accept_all === true;
+  const smtpCheck = typeof data.smtp_check === 'boolean' ? data.smtp_check : null;
+  const scoreNote = score != null ? ` (score ${score}%)` : '';
+
+  let status: EmailStatus;
+  let reason: string;
+  if (mailboxResult === 'undeliverable' || mailboxStatus === 'invalid' || data.disposable === true || data.block === true) {
+    status = 'invalid';
+    reason = `Hunter.io mailbox check: this specific mailbox is undeliverable and would likely bounce${scoreNote}.`;
+  } else if (mailboxResult === 'deliverable' || mailboxStatus === 'valid') {
+    status = local.roleBased ? 'role_based' : 'valid';
+    reason = local.roleBased
+      ? `Hunter.io mailbox check: shared role inbox appeared deliverable${scoreNote}.`
+      : `Hunter.io mailbox check: mailbox appeared deliverable${scoreNote}${local.freeEmail ? ' (free inbox, valid for a small business)' : ''}.`;
+  } else if (mailboxStatus === 'accept_all' || mailboxResult === 'risky' || acceptAll) {
+    status = 'unknown';
+    reason = `Hunter.io could not confirm this specific mailbox${acceptAll ? ' because the domain is catch-all' : ''}${scoreNote}. Treat as risky: sending may bounce.`;
+  } else {
+    status = 'unknown';
+    reason = `Hunter.io mailbox check was inconclusive${scoreNote}. Treat as risky and verify through another channel if possible.`;
+  }
+
+  const checkedAt = new Date().toISOString();
+  const updated = await pg.query<Record<string, unknown>>(
+    `UPDATE outreach_leads
+     SET email_status = $2, email_verified_at = NOW(), email_status_note = $3, updated_at = NOW()
+     WHERE id = $1::uuid AND account_id = $4
+     RETURNING *`,
+    [lead.id, status, reason.slice(0, 500), opts.accountId],
+  );
+  await pg.query(
+    `INSERT INTO outreach_activities (account_id, workspace_id, campaign_id, lead_id, actor_user_id, type, detail, metadata)
+     VALUES ($1, $2, $3, $4, $5, 'email.mailbox_verified', $6, $7::jsonb)`,
+    [
+      opts.accountId, opts.workspaceId, lead.campaign_id, lead.id, opts.userId,
+      `Hunter.io mailbox check for ${email}: ${status}`.slice(0, 500),
+      JSON.stringify({ provider: 'hunter', email, status, mailboxStatus, mailboxResult, score, acceptAll }),
+    ],
+  ).catch(() => undefined);
+
+  const verification: HunterMailboxVerification = {
+    email, status, reason, roleBased: local.roleBased, freeEmail: local.freeEmail,
+    provider: 'hunter', mailboxStatus, mailboxResult, score, acceptAll, smtpCheck, checkedAt,
+  };
+  return { lead: updated.rows[0] ?? { ...lead, contact_email: email, email_status: status, email_verified_at: checkedAt, email_status_note: reason }, verification };
 }

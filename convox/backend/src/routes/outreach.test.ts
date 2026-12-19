@@ -147,6 +147,18 @@ describe('outreach routes', () => {
     expect(res.body.lead.email_status).toBe('invalid');
   });
 
+  it('POST /leads/:id/verify-mailbox requires a configured Hunter.io provider', async () => {
+    const queryMock = vi.fn(async (sql: string) => {
+      if (sql.includes('SELECT id, campaign_id, contact_email FROM outreach_leads')) return { rows: [{ id: lead.id, campaign_id: lead.campaign_id, contact_email: 'maya@harborphysio.com' }] };
+      if (sql.includes('FROM workspace_settings WHERE workspace_id')) return { rows: [] };
+      return { rows: [] };
+    });
+    const app = await richApp(queryMock);
+    const res = await request(app).post(`/api/outreach/leads/${lead.id}/verify-mailbox`).send({});
+    expect(res.status).toBe(422);
+    expect(res.body.code).toBe('ENRICHMENT_NOT_CONFIGURED');
+  });
+
   it('POST /leads/:id/approve requires a business email first', async () => {
     const queryMock = vi.fn(async (sql: string) => {
       if (sql.includes('SELECT * FROM outreach_leads WHERE id')) return { rows: [{ ...lead, contact_email: null }] };
