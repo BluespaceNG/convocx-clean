@@ -255,3 +255,8 @@ Status tags: **[Shipped]** live in prod · **[Phase 3]** to build for bundle lau
 - Migration `068_campaign_ab_body_winner.sql`: optional variant B Email 1 body template and campaign `ab_winner`. New drafts render variant B body with personalization placeholders; Insights shows per-campaign A/B results, suggests a winner after 10 sends/variant, and can apply it to future leads without changing historical labels. POST `/api/outreach/campaigns/:id/ab-winner`.
 - Deliverability analytics adds 7d/30d windows and per-mailbox 30d sent/reply/bounce table.
 - Optional Google Places discovery provider via server `GOOGLE_PLACES_API_KEY`, alongside free OpenStreetMap default.
+
+## A/B follow-up variants, automatic winners & async Listclean batches (2026-12-19)
+
+- Migration `069_ab_auto_followup_listclean_jobs.sql`: campaign variant B Follow-up 1/2 subject/body overrides and `ab_auto_winner`; `outreach_provider_jobs` for background provider jobs. New drafts apply follow-up overrides; a 5-minute worker applies leading variant winners for future leads when auto-winner is enabled.
+- Async Listclean batch clean: up to 3,000 unsent leads via batch endpoint, status polling/download results through `/providers/listclean/jobs/:id`, background worker and UI status polling; single-click 10-lead cleaning remains.

@@ -44,6 +44,7 @@ import type {
   OutreachDiscoveryCandidate,
   OutreachDiscoveryProvider,
   OutreachImportRow,
+  OutreachBatchCleanJob,
 } from '../../inbox/types';
 import { PageHeader } from '../ui';
 import './pages.css';
@@ -344,6 +345,8 @@ export function GrowthPage(_props: GrowthPageProps) {
     { key: 'google_places', label: 'Google Places', configured: false, note: 'Requires server GOOGLE_PLACES_API_KEY; Google billing applies.' },
   ]);
   const [listcleanCleaning, setListcleanCleaning] = useState(false);
+  const [listcleanBatchStarting, setListcleanBatchStarting] = useState(false);
+  const [listcleanBatchJob, setListcleanBatchJob] = useState<OutreachBatchCleanJob | null>(null);
   const [importing, setImporting] = useState(false);
   const importFileRef = useRef<HTMLInputElement | null>(null);
 
@@ -374,7 +377,7 @@ export function GrowthPage(_props: GrowthPageProps) {
   const [scheduleForm, setScheduleForm] = useState({
     timezone: 'UTC', sendWindowStart: '09:00', sendWindowEnd: '17:00',
     sendDays: [1, 2, 3, 4, 5] as number[], followUpDelayDays: 3, autoFollowups: false,
-    abTestEnabled: false, abSubjectB: '', abBodyB: '', abSplitPercent: 50,
+    abTestEnabled: false, abSubjectB: '', abBodyB: '', abFollowupSubjectB: '', abFollowupBodyB: '', abFollowup2SubjectB: '', abFollowup2BodyB: '', abAutoWinner: true, abSplitPercent: 50,
   });
   const [savingCampaignSchedule, setSavingCampaignSchedule] = useState(false);
   const [scheduleMailboxes, setScheduleMailboxes] = useState<OutreachCampaignMailbox[]>([]);
@@ -520,6 +523,28 @@ export function GrowthPage(_props: GrowthPageProps) {
       .catch(() => { /* provider settings optional */ });
     return () => { cancelled = true; };
   }, []);
+
+  // Poll a running Listclean background batch job until it completes or fails.
+  useEffect(() => {
+    const job = listcleanBatchJob;
+    if (!job || job.status === 'completed' || job.status === 'failed') return;
+    if (typeof api.getListcleanBatchCleanJob !== 'function') return;
+    const timer = window.setInterval(() => {
+      api.getListcleanBatchCleanJob(job.id)
+        .then((res) => {
+          setListcleanBatchJob(res.job);
+          if (res.job.status === 'completed') {
+            const s = res.job.summary ?? {};
+            toast({ body: `Listclean batch completed for ${res.job.emailCount} emails: ${s.valid ?? 0} valid, ${s.unknown ?? 0} unknown, ${s.invalid ?? 0} invalid` });
+            setRefreshTick((t) => t + 1);
+          } else if (res.job.status === 'failed') {
+            toast({ body: `Listclean batch failed: ${res.job.error || 'unknown error'}`, type: 'error' });
+          }
+        })
+        .catch(() => { /* keep polling */ });
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [listcleanBatchJob, toast]);
 
   // Load learning / AI usage / safety insights when Results opens.
   useEffect(() => {
@@ -865,6 +890,21 @@ export function GrowthPage(_props: GrowthPageProps) {
       setRefreshTick((t) => t + 1);
     } catch (err: unknown) {
       toast({ body: err instanceof Error ? err.message : 'Could not apply A/B winner', type: 'error' });
+    }
+  };
+
+  const startBatchClean = async () => {
+    setListcleanBatchStarting(true);
+    try {
+      const res = await api.startListcleanBatchClean({ limit: 3000 });
+      setListcleanBatchJob(res.job);
+      toast({ body: res.job.emailCount === 0
+        ? 'No unsent unverified leads to batch clean'
+        : `Listclean batch started for ${res.job.emailCount} email${res.job.emailCount === 1 ? '' : 's'}` });
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not start Listclean batch clean', type: 'error' });
+    } finally {
+      setListcleanBatchStarting(false);
     }
   };
 
@@ -1257,6 +1297,11 @@ export function GrowthPage(_props: GrowthPageProps) {
       abTestEnabled: campaign.ab_test_enabled === true,
       abSubjectB: campaign.ab_subject_b ?? '',
       abBodyB: campaign.ab_body_b ?? '',
+      abFollowupSubjectB: campaign.ab_followup_subject_b ?? '',
+      abFollowupBodyB: campaign.ab_followup_body_b ?? '',
+      abFollowup2SubjectB: campaign.ab_followup2_subject_b ?? '',
+      abFollowup2BodyB: campaign.ab_followup2_body_b ?? '',
+      abAutoWinner: campaign.ab_auto_winner !== false,
       abSplitPercent: campaign.ab_split_percent ?? 50,
     });
     setScheduleMailboxes([]);
@@ -1302,6 +1347,11 @@ export function GrowthPage(_props: GrowthPageProps) {
         ...scheduleForm,
         abSubjectB: scheduleForm.abSubjectB.trim() || null,
         abBodyB: scheduleForm.abBodyB.trim() || null,
+        abFollowupSubjectB: scheduleForm.abFollowupSubjectB.trim() || null,
+        abFollowupBodyB: scheduleForm.abFollowupBodyB.trim() || null,
+        abFollowup2SubjectB: scheduleForm.abFollowup2SubjectB.trim() || null,
+        abFollowup2BodyB: scheduleForm.abFollowup2BodyB.trim() || null,
+        abAutoWinner: scheduleForm.abAutoWinner,
         abSplitPercent: Math.max(5, Math.min(95, Number(scheduleForm.abSplitPercent) || 50)),
       });
       if (selectedMailboxes.length > 0 && typeof api.saveOutreachCampaignMailboxes === 'function') {
@@ -2630,9 +2680,27 @@ export function GrowthPage(_props: GrowthPageProps) {
                           onClick={() => void cleanLeadsWithListclean()}
                           data-testid="growth-listclean-clean-leads"
                         />
+                        <Button
+                          label={listcleanBatchStarting ? 'Starting batch…' : 'Background batch clean (up to 3000)'}
+                          size="sm"
+                          variant="ghost"
+                          isDisabled={providerSaving || listcleanBatchStarting || !listcleanReady || Boolean(listcleanBatchJob && !['completed', 'failed'].includes(listcleanBatchJob.status))}
+                          onClick={() => void startBatchClean()}
+                          data-testid="growth-listclean-batch-start"
+                        />
                         <a href="https://listclean.xyz/pricing" target="_blank" rel="noreferrer">Listclean pricing</a>
                       </div>
-                      <p className="ccx-growth__muted">Pay as you go credits, no subscription from ConvoCX. Listclean is a separate account; ConvoCX adds no markup and never calls it automatically.</p>
+                      {listcleanBatchJob && (
+                        <p className="ccx-growth__muted" data-testid="growth-listclean-batch-status">
+                          Batch job {listcleanBatchJob.status}
+                          {listcleanBatchJob.emailCount ? ` · ${listcleanBatchJob.emailCount} email${listcleanBatchJob.emailCount === 1 ? '' : 's'}` : ''}
+                          {listcleanBatchJob.status === 'completed' && listcleanBatchJob.summary
+                            ? ` · ${listcleanBatchJob.summary.valid ?? 0} valid, ${listcleanBatchJob.summary.unknown ?? 0} unknown, ${listcleanBatchJob.summary.invalid ?? 0} invalid`
+                            : ''}
+                          {listcleanBatchJob.error ? ` · ${listcleanBatchJob.error}` : ''}
+                        </p>
+                      )}
+                      <p className="ccx-growth__muted">Pay as you go credits, no subscription from ConvoCX. Listclean is a separate account; ConvoCX adds no markup and never calls it automatically. Batch jobs use Listclean's async batch API and poll in the background.</p>
                     </section>
 
                     <section className="ccx-growth__card" data-testid="growth-suppressions-card">
@@ -3201,6 +3269,50 @@ export function GrowthPage(_props: GrowthPageProps) {
                       placeholder="Optional alternate Email 1 body for variant B. Leave blank to test only the subject."
                       data-testid="growth-campaign-ab-body"
                     />
+                    <TextInput
+                      autoComplete="off"
+                      label="Variant B Follow-up 1 subject (optional)"
+                      value={scheduleForm.abFollowupSubjectB}
+                      onChange={(v) => setScheduleForm((f) => ({ ...f, abFollowupSubjectB: v }))}
+                      placeholder="Alternate Follow-up 1 subject for variant B"
+                      data-testid="growth-campaign-ab-followup-subject"
+                    />
+                    <TextArea
+                      label="Variant B Follow-up 1 body (optional — same placeholders)"
+                      value={scheduleForm.abFollowupBodyB}
+                      onChange={(v) => setScheduleForm((f) => ({ ...f, abFollowupBodyB: v }))}
+                      rows={3}
+                      placeholder="Optional alternate Follow-up 1 body for variant B."
+                      data-testid="growth-campaign-ab-followup-body"
+                    />
+                    <TextInput
+                      autoComplete="off"
+                      label="Variant B Follow-up 2 subject (optional)"
+                      value={scheduleForm.abFollowup2SubjectB}
+                      onChange={(v) => setScheduleForm((f) => ({ ...f, abFollowup2SubjectB: v }))}
+                      placeholder="Alternate Follow-up 2 subject for variant B"
+                      data-testid="growth-campaign-ab-followup2-subject"
+                    />
+                    <TextArea
+                      label="Variant B Follow-up 2 body (optional — same placeholders)"
+                      value={scheduleForm.abFollowup2BodyB}
+                      onChange={(v) => setScheduleForm((f) => ({ ...f, abFollowup2BodyB: v }))}
+                      rows={3}
+                      placeholder="Optional alternate Follow-up 2 body for variant B."
+                      data-testid="growth-campaign-ab-followup2-body"
+                    />
+                    <label className="ccx-growth__toggle-row">
+                      <input
+                        type="checkbox"
+                        checked={scheduleForm.abAutoWinner}
+                        onChange={(e) => setScheduleForm((f) => ({ ...f, abAutoWinner: e.target.checked }))}
+                        data-testid="growth-campaign-ab-auto-winner"
+                      />
+                      <span>
+                        <strong>Apply winner automatically</strong>
+                        <small>When each variant has at least 10 sends, automatically use the higher reply-rate variant for future leads. Historical A/B labels stay intact.</small>
+                      </span>
+                    </label>
                     </>
                   )}
                   <small>Changing or disabling the test updates unedited Email 1 drafts; human-edited drafts are never overwritten. Variant B body applies to newly generated drafts. Results appear in Insights.</small>

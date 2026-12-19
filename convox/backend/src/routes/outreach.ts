@@ -72,7 +72,7 @@ import {
 import { isActiveWorkspaceUser } from '../services/workspaceUsers';
 import { verifyEmailAddress } from '../services/emailVerification';
 import { deepRegistrySearch, RegistryLookupError } from '../services/registryLookup';
-import { EnrichmentError, cleanUnsentLeadsWithListclean, enrichLeadFromHunter, getProviderStatus, saveProviderSettings, verifyLeadMailbox } from '../services/contactEnrichment';
+import { EnrichmentError, cleanUnsentLeadsWithListclean, enrichLeadFromHunter, getProviderStatus, pollListcleanBatchJob, saveProviderSettings, startListcleanBatchClean, verifyLeadMailbox } from '../services/contactEnrichment';
 import { listCampaignMailboxes, saveCampaignMailboxes, OutreachMailboxError } from '../services/outreachMailboxes';
 import { AB_MIN_SAMPLE, normalizeAbSplit, normalizeCampaignAb, pickWinner, syncCampaignAbTest, type AbVariantStats } from '../services/growthAbTests';
 import { discoverBusinesses, googlePlacesConfigured, LeadDiscoveryError } from '../services/leadDiscovery';
@@ -909,6 +909,44 @@ outreachRouter.post('/providers/listclean/clean-leads', growthManagerOnly, valid
   }
 });
 
+const batchCleanSchema = z.object({
+  campaignId: z.string().uuid().nullable().optional(),
+  limit: z.number().int().min(1).max(3000).optional(),
+});
+
+// POST /providers/listclean/batch-clean — create an async Listclean batch job
+// for up to 3,000 unsent leads; poll GET /providers/listclean/jobs/:id.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+outreachRouter.post('/providers/listclean/batch-clean', growthManagerOnly, validate(batchCleanSchema), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const body = (req.body ?? {}) as z.infer<typeof batchCleanSchema>;
+    const job = await startListcleanBatchClean(pgOf(req), {
+      accountId: req.auth!.accountId, workspaceId: req.auth!.workspaceId ?? null,
+      userId: req.auth!.userId, campaignId: body.campaignId ?? null, limit: body.limit,
+    });
+    res.status(201).json({ job });
+  } catch (err) {
+    if (err instanceof EnrichmentError) { res.status(err.status).json({ error: err.message, code: err.code }); return; }
+    logger.error({ err }, 'Failed to start Listclean batch clean');
+    res.status(500).json({ error: 'Could not start Listclean batch clean' });
+  }
+});
+
+// GET /providers/listclean/jobs/:id — poll/refresh one batch-clean job.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+outreachRouter.get('/providers/listclean/jobs/:id', growthManagerOnly, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const job = await pollListcleanBatchJob(pgOf(req), {
+      accountId: req.auth!.accountId, workspaceId: req.auth!.workspaceId ?? null, jobId: req.params.id,
+    });
+    res.json({ job });
+  } catch (err) {
+    if (err instanceof EnrichmentError) { res.status(err.status).json({ error: err.message, code: err.code }); return; }
+    logger.error({ err }, 'Failed to poll Listclean batch clean job');
+    res.status(500).json({ error: 'Could not check Listclean batch clean job' });
+  }
+});
+
 // GET /registry-search?company=... — UK Companies House deep search when key
 // is configured, otherwise official registry links + fee notes.
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
@@ -1532,6 +1570,11 @@ const campaignScheduleSchema = z.object({
   abTestEnabled: z.boolean().optional(),
   abSubjectB: z.string().max(250).nullable().optional(),
   abBodyB: z.string().max(12000).nullable().optional(),
+  abFollowupSubjectB: z.string().max(250).nullable().optional(),
+  abFollowupBodyB: z.string().max(12000).nullable().optional(),
+  abFollowup2SubjectB: z.string().max(250).nullable().optional(),
+  abFollowup2BodyB: z.string().max(12000).nullable().optional(),
+  abAutoWinner: z.boolean().optional(),
   abSplitPercent: z.number().int().min(5).max(95).optional(),
 }).refine((v) => Object.keys(v).length > 0, { message: 'No schedule fields to update' });
 
@@ -1740,7 +1783,7 @@ outreachRouter.patch('/campaigns/:id', growthManagerOnly, validate(campaignSched
       autoFollowups: body.autoFollowups !== undefined ? body.autoFollowups : current.autoFollowups,
     });
     const currentAb = normalizeCampaignAb(camp);
-    const abTouched = body.abTestEnabled !== undefined || body.abSubjectB !== undefined || body.abBodyB !== undefined || body.abSplitPercent !== undefined;
+    const abTouched = body.abTestEnabled !== undefined || body.abSubjectB !== undefined || body.abBodyB !== undefined || body.abFollowupSubjectB !== undefined || body.abFollowupBodyB !== undefined || body.abFollowup2SubjectB !== undefined || body.abFollowup2BodyB !== undefined || body.abSplitPercent !== undefined;
     const nextAb = {
       enabled: body.abTestEnabled !== undefined ? body.abTestEnabled : currentAb.enabled,
       subjectB: body.abSubjectB !== undefined
@@ -1749,8 +1792,21 @@ outreachRouter.patch('/campaigns/:id', growthManagerOnly, validate(campaignSched
       bodyB: body.abBodyB !== undefined
         ? (body.abBodyB ? body.abBodyB.trim().slice(0, 12000) || null : null)
         : currentAb.bodyB,
+      followupSubjectB: body.abFollowupSubjectB !== undefined
+        ? (body.abFollowupSubjectB ? body.abFollowupSubjectB.trim().slice(0, 250) || null : null)
+        : currentAb.followupSubjectB,
+      followupBodyB: body.abFollowupBodyB !== undefined
+        ? (body.abFollowupBodyB ? body.abFollowupBodyB.trim().slice(0, 12000) || null : null)
+        : currentAb.followupBodyB,
+      followup2SubjectB: body.abFollowup2SubjectB !== undefined
+        ? (body.abFollowup2SubjectB ? body.abFollowup2SubjectB.trim().slice(0, 250) || null : null)
+        : currentAb.followup2SubjectB,
+      followup2BodyB: body.abFollowup2BodyB !== undefined
+        ? (body.abFollowup2BodyB ? body.abFollowup2BodyB.trim().slice(0, 12000) || null : null)
+        : currentAb.followup2BodyB,
       splitPercent: body.abSplitPercent !== undefined ? normalizeAbSplit(body.abSplitPercent) : currentAb.splitPercent,
       winner: abTouched ? null : currentAb.winner,
+      autoWinner: body.abAutoWinner !== undefined ? body.abAutoWinner : currentAb.autoWinner,
     };
     if (!nextAb.enabled) nextAb.winner = null;
     if (nextAb.enabled && !nextAb.subjectB) {
@@ -1763,9 +1819,11 @@ outreachRouter.patch('/campaigns/:id', growthManagerOnly, validate(campaignSched
          send_days = $5::int[], follow_up_delay_days = $6, auto_followups = $7,
          ab_test_enabled = $8, ab_subject_b = $9, ab_split_percent = $10,
          ab_body_b = $11, ab_winner = $12,
+         ab_followup_subject_b = $13, ab_followup_body_b = $14, ab_auto_winner = $15,
+         ab_followup2_subject_b = $16, ab_followup2_body_b = $17,
          updated_at = NOW()
        WHERE id = $1 RETURNING *`,
-      [camp.id, schedule.timezone, schedule.sendWindowStart, schedule.sendWindowEnd, schedule.sendDays, schedule.followUpDelayDays, schedule.autoFollowups, nextAb.enabled, nextAb.subjectB, nextAb.splitPercent, nextAb.bodyB, nextAb.winner],
+      [camp.id, schedule.timezone, schedule.sendWindowStart, schedule.sendWindowEnd, schedule.sendDays, schedule.followUpDelayDays, schedule.autoFollowups, nextAb.enabled, nextAb.subjectB, nextAb.splitPercent, nextAb.bodyB, nextAb.winner, nextAb.followupSubjectB, nextAb.followupBodyB, nextAb.autoWinner, nextAb.followup2SubjectB, nextAb.followup2BodyB],
     );
     const abSync = await syncCampaignAbTest(pg, { accountId, campaignId: camp.id, config: nextAb }).catch(() => ({ assigned: 0, draftsUpdated: 0 }));
     await pg.query(

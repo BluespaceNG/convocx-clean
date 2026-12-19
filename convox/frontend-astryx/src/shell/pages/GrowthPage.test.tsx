@@ -30,6 +30,8 @@ const mockDiscoverOutreach = vi.fn();
 const mockDiscoverProviders = vi.fn();
 const mockApplyAbWinner = vi.fn();
 const mockCleanListclean = vi.fn();
+const mockStartListcleanBatch = vi.fn();
+const mockGetListcleanBatchJob = vi.fn();
 const mockGetPlaybook = vi.fn();
 const mockSavePlaybook = vi.fn();
 const mockGetInsights = vi.fn();
@@ -83,6 +85,8 @@ vi.mock('../../inbox/api', () => ({
     discoverProviders: (...a: unknown[]) => mockDiscoverProviders(...a),
     applyOutreachAbWinner: (...a: unknown[]) => mockApplyAbWinner(...a),
     cleanOutreachLeadsWithListclean: (...a: unknown[]) => mockCleanListclean(...a),
+    startListcleanBatchClean: (...a: unknown[]) => mockStartListcleanBatch(...a),
+    getListcleanBatchCleanJob: (...a: unknown[]) => mockGetListcleanBatchJob(...a),
     getGrowthPlaybook: (...a: unknown[]) => mockGetPlaybook(...a),
     saveGrowthPlaybook: (...a: unknown[]) => mockSavePlaybook(...a),
     getOutreachInsights: (...a: unknown[]) => mockGetInsights(...a),
@@ -198,6 +202,8 @@ describe('GrowthPage', () => {
     mockDiscoverOutreach.mockResolvedValue({ query: 'dentists', location: 'Lagos', radiusKm: 10, candidates: [], attribution: '' });
     mockApplyAbWinner.mockResolvedValue({ campaign: { ...lead, ab_winner: 'A' }, winner: 'A' });
     mockCleanListclean.mockResolvedValue({ processed: 2, valid: 1, role_based: 0, unknown: 0, invalid: 1, results: [] });
+    mockStartListcleanBatch.mockResolvedValue({ job: { id: 'job-1', provider: 'listclean', kind: 'bulk_clean', status: 'completed', externalId: '123', emailCount: 25, summary: { total: 25, valid: 20, role_based: 0, unknown: 3, invalid: 2 }, error: null } });
+    mockGetListcleanBatchJob.mockResolvedValue({ job: { id: 'job-1', provider: 'listclean', kind: 'bulk_clean', status: 'completed', externalId: '123', emailCount: 25, summary: { total: 25, valid: 20, role_based: 0, unknown: 3, invalid: 2 }, error: null } });
     mockGetPlaybook.mockResolvedValue({
       playbook: {
         idealCustomer: 'Dental groups', offer: 'Front-desk automation', proofPoints: 'Replies in 30s', tone: 'Direct',
@@ -426,10 +432,15 @@ describe('GrowthPage', () => {
     fireEvent.click(screen.getByTestId('growth-campaign-ab-enabled'));
     fireEvent.change(screen.getByTestId('growth-campaign-ab-subject'), { target: { value: 'Alt Email 1 subject' } });
     fireEvent.change(screen.getByTestId('growth-campaign-ab-body'), { target: { value: 'Hi {{first_name}}, alt body' } });
+    fireEvent.change(screen.getByTestId('growth-campaign-ab-followup-subject'), { target: { value: 'Alt follow-up subject' } });
+    fireEvent.change(screen.getByTestId('growth-campaign-ab-followup-body'), { target: { value: 'Follow-up alt body' } });
+    fireEvent.change(screen.getByTestId('growth-campaign-ab-followup2-subject'), { target: { value: 'Alt follow-up 2 subject' } });
+    fireEvent.change(screen.getByTestId('growth-campaign-ab-followup2-body'), { target: { value: 'Follow-up 2 alt body' } });
+    fireEvent.click(screen.getByTestId('growth-campaign-ab-auto-winner'));
     fireEvent.change(screen.getByTestId('growth-campaign-ab-split'), { target: { value: '40' } });
     fireEvent.click(screen.getByTestId('growth-campaign-schedule-save'));
     await waitFor(() => expect(mockUpdateCampaign).toHaveBeenCalledWith('camp-1', expect.objectContaining({
-      abTestEnabled: true, abSubjectB: 'Alt Email 1 subject', abBodyB: 'Hi {{first_name}}, alt body', abSplitPercent: 40,
+      abTestEnabled: true, abSubjectB: 'Alt Email 1 subject', abBodyB: 'Hi {{first_name}}, alt body', abFollowupSubjectB: 'Alt follow-up subject', abFollowupBodyB: 'Follow-up alt body', abFollowup2SubjectB: 'Alt follow-up 2 subject', abFollowup2BodyB: 'Follow-up 2 alt body', abAutoWinner: false, abSplitPercent: 40,
     })));
   });
 
@@ -788,6 +799,10 @@ describe('GrowthPage', () => {
     await waitFor(() => expect((screen.getByTestId('growth-listclean-clean-leads') as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByTestId('growth-listclean-clean-leads'));
     await waitFor(() => expect(mockCleanListclean).toHaveBeenCalledWith({ limit: 10 }));
+    fireEvent.click(screen.getByTestId('growth-listclean-batch-start'));
+    await waitFor(() => expect(mockStartListcleanBatch).toHaveBeenCalledWith({ limit: 3000 }));
+    await waitFor(() => expect(screen.getByTestId('growth-listclean-batch-status').textContent).toContain('completed'));
+    expect(screen.getByTestId('growth-listclean-batch-status').textContent).toContain('20 valid, 3 unknown, 2 invalid');
   });
 
   it('lets admins choose between enabled mailbox providers and calls Listclean explicitly', async () => {

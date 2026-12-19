@@ -256,6 +256,11 @@ export interface OutreachCampaignSchedule {
   abTestEnabled?: boolean;
   abSubjectB?: string | null;
   abBodyB?: string | null;
+  abFollowupSubjectB?: string | null;
+  abFollowupBodyB?: string | null;
+  abFollowup2SubjectB?: string | null;
+  abFollowup2BodyB?: string | null;
+  abAutoWinner?: boolean;
   abSplitPercent?: number;
 }
 
@@ -395,6 +400,20 @@ export interface OutreachBulkCleanResult {
   results: Array<{ leadId: string; email: string; status: string; reason: string }>;
 }
 
+export interface OutreachBatchCleanJob {
+  id: string;
+  provider: string;
+  kind: string;
+  status: 'submitted' | 'processing' | 'completed' | 'failed' | string;
+  externalId?: string | null;
+  emailCount: number;
+  summary?: Record<string, number>;
+  error?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+  completedAt?: string | null;
+}
+
 export interface OutreachInboxContact {
   id: string;
   contact_name?: string | null;
@@ -433,6 +452,11 @@ export interface OutreachCampaign {
   ab_test_enabled?: boolean | null;
   ab_subject_b?: string | null;
   ab_body_b?: string | null;
+  ab_followup_subject_b?: string | null;
+  ab_followup_body_b?: string | null;
+  ab_followup2_subject_b?: string | null;
+  ab_followup2_body_b?: string | null;
+  ab_auto_winner?: boolean | null;
   ab_split_percent?: number | null;
   ab_winner?: 'A' | 'B' | null;
   created_at: string;
