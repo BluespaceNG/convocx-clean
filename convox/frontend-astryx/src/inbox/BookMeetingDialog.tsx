@@ -1,9 +1,9 @@
 /**
  * Quick meeting booking / rescheduling dialog used from the inbox conversation
- * and from a live call on Phone & QA. Shows the agent's real available slots
- * (same availability maths as the public booking page), lists existing
- * meetings and blocks, and offers rescheduling the existing meeting when a
- * slot is already taken instead of creating a duplicate.
+ * and from a live call on Phone & QA. Shows the current agent's real calendar:
+ * open slots, non-working days, leave/blocks, and only existing meetings for
+ * the customer being handled. If that customer already has a meeting with this
+ * agent, the dialog opens in reschedule mode instead of creating a duplicate.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, useToast } from '@astryxdesign/core';
@@ -53,6 +53,10 @@ interface CalendarDay {
   slots: PublicBookingSlot[];
   meetings: AgentBookingMeeting[];
   blocks: AgentBookingBlock[];
+  isWorkingDay: boolean;
+  status: string;
+  windowStart?: string;
+  windowEnd?: string;
 }
 
 export interface BookMeetingDialogProps {
@@ -87,12 +91,31 @@ export function BookMeetingDialog({
     setLoading(true);
     setLoadError(null);
     try {
-      const res = await api.getBookingAvailability(user?.id);
+      const res = await api.getBookingAvailability({
+        userId: user?.id,
+        leadId: leadId || undefined,
+        contactId: contactId || undefined,
+        conversationId: conversationId || undefined,
+      });
       setAvailability(res.availability);
-      const preferredDuration = res.availability.slotMinutes || 30;
-      setDuration(preferredDuration);
-      const first = res.availability.days.find((d) => d.slots.length > 0)?.slots[0] ?? null;
-      setSelectedSlot(first ? { start: first.start, label: first.label, dayLabel: res.availability.days.find((d) => d.slots.some((s) => s.start === first.start))?.label ?? '' } : null);
+      const existing = res.availability.meetings ?? [];
+      if (existing.length > 0) {
+        // Same customer already has a meeting with this agent: reschedule that
+        // meeting instead of showing a new-booking form.
+        const target = existing[0];
+        setRescheduleTarget(target);
+        setDuration(Math.max(5, Math.min(240, Number(target.duration_minutes) || 30)));
+        setSelectedSlot(null);
+      } else {
+        setRescheduleTarget(null);
+        const preferredDuration = res.availability.slotMinutes || 30;
+        setDuration(preferredDuration);
+        const day = res.availability.calendarDays
+          ? [...res.availability.calendarDays].sort((a, b) => a.date.localeCompare(b.date)).find((d) => d.slots.length > 0)
+          : res.availability.days.find((d) => d.slots.length > 0);
+        const first = day?.slots[0] ?? null;
+        setSelectedSlot(first ? { start: first.start, label: first.label, dayLabel: day?.label ?? '' } : null);
+      }
     } catch (err: unknown) {
       setLoadError(err instanceof Error ? err.message : 'Could not load the agent calendar');
       setAvailability(null);
@@ -100,7 +123,7 @@ export function BookMeetingDialog({
     } finally {
       setLoading(false);
     }
-  }, [user?.id]);
+  }, [user?.id, leadId, contactId, conversationId]);
 
   useEffect(() => {
     if (!open) return;
@@ -118,20 +141,40 @@ export function BookMeetingDialog({
     if (!availability) return [];
     const tz = availability.timezone || 'UTC';
     const byDate = new Map<string, CalendarDay>();
-    for (const d of availability.days) {
-      byDate.set(d.date, { date: d.date, label: d.label, slots: [...d.slots], meetings: [], blocks: [] });
+    if (availability.calendarDays?.length) {
+      for (const d of availability.calendarDays) {
+        byDate.set(d.date, {
+          date: d.date, label: d.label, slots: [...d.slots], meetings: [], blocks: [...(d.blocks ?? [])],
+          isWorkingDay: d.isWorkingDay !== false, status: d.status || (d.slots.length ? 'open' : 'full'),
+          windowStart: d.windowStart || availability.windowStart, windowEnd: d.windowEnd || availability.windowEnd,
+        });
+      }
+    } else {
+      for (const d of availability.days) {
+        byDate.set(d.date, {
+          date: d.date, label: d.label, slots: [...d.slots], meetings: [], blocks: [],
+          isWorkingDay: true, status: d.slots.length ? 'open' : 'full',
+          windowStart: availability.windowStart, windowEnd: availability.windowEnd,
+        });
+      }
     }
     const ensureDay = (iso: string): CalendarDay => {
       const date = dayKeyInZone(iso, tz);
       let day = byDate.get(date);
       if (!day) {
-        day = { date, label: dayLabelInZone(iso, tz), slots: [], meetings: [], blocks: [] };
+        day = {
+          date, label: dayLabelInZone(iso, tz), slots: [], meetings: [], blocks: [],
+          isWorkingDay: false, status: 'non_working',
+          windowStart: availability.windowStart, windowEnd: availability.windowEnd,
+        };
         byDate.set(date, day);
       }
       return day;
     };
     for (const m of availability.meetings ?? []) ensureDay(m.scheduled_at).meetings.push(m);
-    for (const b of availability.blocks ?? []) ensureDay(b.start_at).blocks.push(b);
+    if (!availability.calendarDays?.length) {
+      for (const b of availability.blocks ?? []) ensureDay(b.start_at).blocks.push(b);
+    }
     for (const day of byDate.values()) {
       day.meetings.sort((a, b) => new Date(a.scheduled_at).getTime() - new Date(b.scheduled_at).getTime());
       day.slots.sort((a, b) => new Date(a.start).getTime() - new Date(b.start).getTime());
@@ -147,15 +190,6 @@ export function BookMeetingDialog({
     setDuration(Math.max(5, Math.min(240, Number(meeting.duration_minutes) || 30)));
     setError(null);
     setSuccess(null);
-  };
-
-  const cancelReschedule = () => {
-    setRescheduleTarget(null);
-    setError(null);
-    setSuccess(null);
-    setDuration(availability?.slotMinutes || 30);
-    const first = availability?.days.find((d) => d.slots.length > 0)?.slots[0] ?? null;
-    setSelectedSlot(first ? { start: first.start, label: first.label, dayLabel: availability?.days.find((d) => d.slots.some((s) => s.start === first.start))?.label ?? '' } : null);
   };
 
   const submit = async () => {
@@ -179,7 +213,6 @@ export function BookMeetingDialog({
         const label = fullWhen(selectedSlot.start, availability.timezone);
         setSuccess(`Meeting rescheduled to ${label}`);
         toast({ body: `Meeting rescheduled to ${label}` });
-        setRescheduleTarget(null);
         onBooked?.(meeting);
         await loadAvailability();
         return;
@@ -203,15 +236,20 @@ export function BookMeetingDialog({
       await loadAvailability();
     } catch (err: unknown) {
       const body = err instanceof ApiError && err.body && typeof err.body === 'object' ? err.body as Record<string, unknown> : null;
-      if (err instanceof ApiError && err.status === 409 && body?.existingMeeting) {
+      if (err instanceof ApiError && err.status === 409 && body?.code === 'MEETING_CUSTOMER_ALREADY_BOOKED' && body?.existingMeeting) {
         const existing = body.existingMeeting as AgentBookingMeeting;
         setRescheduleTarget(existing);
+        setDuration(Math.max(5, Math.min(240, Number(existing.duration_minutes) || 30)));
         setSelectedSlot(null);
         setError(`${err.message} Pick a new time above to reschedule it.`);
       } else {
         const msg = err instanceof Error ? err.message : 'Could not book meeting';
         setError(msg);
         toast({ body: msg, type: 'error' });
+        if (err instanceof ApiError && err.status === 409) {
+          await loadAvailability();
+          setError(msg);
+        }
       }
     } finally {
       setBusy(false);
@@ -223,10 +261,10 @@ export function BookMeetingDialog({
       <div className="ccx-bookmeeting__panel">
         <div className="ccx-bookmeeting__head">
           <div>
-            <strong>{rescheduleTarget ? 'Reschedule existing meeting' : 'Book a meeting'}</strong>
+            <strong>{rescheduleTarget ? 'Reschedule this customer’s meeting' : 'Book a meeting'}</strong>
             <span>
               {availability
-                ? `${availability.agentName}'s calendar · ${availability.timezone} · slots shown are open, booked times are listed separately.`
+                ? `${availability.agentName}'s calendar · ${availability.timezone}. Open slots are selectable; non-working days and leave blocks are marked unavailable.`
                 : 'Loading the agent calendar and open times.'}
             </span>
           </div>
@@ -245,18 +283,28 @@ export function BookMeetingDialog({
             <section className="ccx-bookmeeting__calendar" aria-label="Agent calendar availability" data-testid="book-meeting-calendar">
               {calendarDays.length === 0 ? (
                 <div className="ccx-bookmeeting__state" data-testid="book-meeting-no-slots">
-                  No open times in the next 14 days. Update the agent’s availability in Growth → Calendar.
+                  No calendar days available. Update the agent’s availability in Growth → Calendar.
                 </div>
               ) : calendarDays.map((day) => (
-                <div key={day.date} className="ccx-bookmeeting__day" data-testid={`book-meeting-day-${day.date}`}>
-                  <h4>{day.label}</h4>
+                <div
+                  key={day.date}
+                  className={`ccx-bookmeeting__day${!day.isWorkingDay || day.status === 'blocked' ? ' is-blocked' : ''}`}
+                  data-testid={`book-meeting-day-${day.date}`}
+                  data-day-status={day.status}
+                >
+                  <div className="ccx-bookmeeting__day-head">
+                    <h4>{day.label}</h4>
+                    {day.windowStart && day.windowEnd && (
+                      <span>{day.windowStart}-{day.windowEnd} {availability.timezone}</span>
+                    )}
+                  </div>
                   {day.slots.length > 0 && (
                     <div className="ccx-bookmeeting__slots">
                       {day.slots.map((slot) => (
                         <button
                           key={slot.start}
                           type="button"
-                          className={`ccx-bookmeeting__slot${selectedSlot?.start === slot.start ? ' is-active' : ''}${rescheduleTarget ? '' : ''}`}
+                          className={`ccx-bookmeeting__slot${selectedSlot?.start === slot.start ? ' is-active' : ''}`}
                           aria-pressed={selectedSlot?.start === slot.start}
                           onClick={() => { setSelectedSlot({ start: slot.start, label: slot.label, dayLabel: day.label }); setError(null); setSuccess(null); }}
                           data-testid={`book-meeting-slot-${slot.start}`}
@@ -288,11 +336,17 @@ export function BookMeetingDialog({
                   ))}
                   {day.blocks.map((b) => (
                     <div key={b.id} className="ccx-bookmeeting__blocked" data-testid={`book-meeting-blocked-${b.id}`}>
-                      Unavailable · {b.title}
+                      Blocked · {b.title} · {timeInZone(b.start_at, availability.timezone)}-{timeInZone(b.end_at, availability.timezone)}
                     </div>
                   ))}
-                  {day.slots.length === 0 && day.meetings.length === 0 && day.blocks.length === 0 && (
-                    <div className="ccx-bookmeeting__day-empty">No open times</div>
+                  {day.status === 'non_working' && (
+                    <div className="ccx-bookmeeting__day-empty" data-testid={`book-meeting-day-closed-${day.date}`}>Not a working day</div>
+                  )}
+                  {day.isWorkingDay && day.slots.length === 0 && day.blocks.length === 0 && (
+                    <div className="ccx-bookmeeting__day-empty" data-testid={`book-meeting-day-full-${day.date}`}>No open times (booked or outside working hours)</div>
+                  )}
+                  {day.isWorkingDay && day.slots.length === 0 && day.blocks.length > 0 && (
+                    <div className="ccx-bookmeeting__day-empty" data-testid={`book-meeting-day-blocked-${day.date}`}>Unavailable due to calendar block</div>
                   )}
                 </div>
               ))}
@@ -301,19 +355,18 @@ export function BookMeetingDialog({
             <section className="ccx-bookmeeting__form">
               {rescheduleTarget && (
                 <div className="ccx-bookmeeting__banner" data-testid="book-meeting-reschedule-banner">
-                  <strong>Existing meeting selected: {rescheduleTarget.title}</strong>
+                  <strong>This customer already has a meeting with this agent: {rescheduleTarget.title}</strong>
                   <span>
                     Currently {fullWhen(rescheduleTarget.scheduled_at, rescheduleTarget.timezone || availability.timezone)}.
-                    Pick a new open slot on the left to reschedule this same meeting instead of creating a second one.
+                    Pick a new open slot on the left to reschedule this same meeting. A second meeting cannot be booked for this customer with the same agent.
                   </span>
-                  <Button label="Book a new meeting instead" variant="ghost" size="sm" onClick={cancelReschedule} data-testid="book-meeting-reschedule-cancel" />
                 </div>
               )}
               <div className="ccx-bookmeeting__selected" data-testid="book-meeting-selected">
                 {selectedSlot ? (
                   <><strong>{selectedSlot.dayLabel}</strong><span>{fullWhen(selectedSlot.start, availability.timezone)}</span></>
                 ) : (
-                  <span>{rescheduleTarget ? 'Pick a new open time slot for the existing meeting.' : 'Pick an open time slot from the calendar.'}</span>
+                  <span>{rescheduleTarget ? 'Pick a new open time slot to reschedule the existing meeting.' : 'Pick an open time slot from the calendar.'}</span>
                 )}
               </div>
               {!rescheduleTarget && (
@@ -349,7 +402,7 @@ export function BookMeetingDialog({
                 />
               </div>
               <p className="ccx-bookmeeting__hint">
-                Booked times, calendar blocks and working hours are unavailable. The same agent cannot have two meetings at once.
+                Only this customer’s meeting with the selected agent appears here. Other bookings, leave blocks and non-working days simply make slots unavailable.
               </p>
             </section>
           </div>

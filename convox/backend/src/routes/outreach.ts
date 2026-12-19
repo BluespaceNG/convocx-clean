@@ -883,6 +883,9 @@ async function approveLead(pg: Db, req: AuthenticatedRequest, leadId: string): P
       ? 'This lead was rejected — re-run research or import/update it before approving.'
       : 'Only qualified leads waiting for review can be approved.');
   }
+  if (!lead.contact_email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(lead.contact_email).trim())) {
+    throw new OutreachError(422, 'OUTREACH_EMAIL_REQUIRED', 'Add a business email for this lead before approving it.');
+  }
   const draftCount = await pg.query<{ count: number }>('SELECT COUNT(*)::int AS count FROM outreach_drafts WHERE lead_id = $1', [lead.id]);
   if ((draftCount.rows[0]?.count ?? 0) === 0) {
     throw new OutreachError(409, 'OUTREACH_NO_DRAFTS', 'Run the agent on this lead before approving.');
@@ -1590,8 +1593,17 @@ outreachRouter.get('/booking-availability', async (req: AuthenticatedRequest, re
       }
       targetUserId = requested;
     }
+    const uuidParam = (raw: unknown): string | null => {
+      if (typeof raw !== 'string' || !raw.trim()) return null;
+      const value = raw.trim();
+      if (!/^[0-9a-f-]{36}$/i.test(value)) return null;
+      return value;
+    };
     const availability = await getAgentBookingAvailability(pg, {
       accountId: req.auth!.accountId, workspaceId, userId: targetUserId,
+      leadId: uuidParam(req.query.leadId),
+      contactId: uuidParam(req.query.contactId),
+      conversationId: uuidParam(req.query.conversationId),
     });
     res.json({ availability });
   } catch (err) {

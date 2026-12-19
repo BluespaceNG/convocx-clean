@@ -196,3 +196,9 @@ Status tags: **[Shipped]** live in prod · **[Phase 3]** to build for bundle lau
 
 - **Unread** counts are per inbound customer message that has not been read (`messages.read_at IS NULL` and newer than the conversation's `last_read_at`). Opening a conversation calls `POST /api/conversations/:id/read`, marks its inbound messages read and clears the row badge. The Inbox sidebar badge now shows the account-wide total unread inbound message count from `GET /api/conversations/unread-count`, updated live when conversations are read or new inbound messages arrive. Outbound messages and private notes never count as unread.
 - **Book meeting / reschedule** uses `GET /api/outreach/booking-availability` to show the agent's open slots, scheduled meetings and blocks. Manual booking and rescheduling enforce the same block/overlap/working-hours checks; a conflict returns the existing meeting so the UI offers to reschedule it instead of creating a duplicate.
+
+## Booking dialog scope, business email discovery and LinkedIn assist
+
+- Book meeting availability is scoped to the current agent and, for listed reschedule actions, only the same customer's existing meeting. Full calendar days show non-working days and leave/calendar blocks. Existing same-agent meetings for the same customer force reschedule flow; other agents' meetings never appear in the agent's calendar.
+- Business email discovery checks text/mailto, Cloudflare-obfuscated emails and JSON-LD, prioritised contact/about pages and common contact paths. Leads show sending address and discovered emails; single-lead approval requires a valid email.
+- Website research captures company LinkedIn URLs and the lead dialog provides manual LinkedIn company/search links. Automated LinkedIn DMs are not supported.

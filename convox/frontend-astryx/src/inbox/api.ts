@@ -919,8 +919,16 @@ export const api = {
     return request(`/api/outreach/booking-link${userId ? `?userId=${encodeURIComponent(userId)}` : ''}`);
   },
 
-  getBookingAvailability(userId?: string): Promise<{ availability: import('./types').AgentBookingAvailability }> {
-    return request(`/api/outreach/booking-availability${userId ? `?userId=${encodeURIComponent(userId)}` : ''}`);
+  getBookingAvailability(params?: {
+    userId?: string; leadId?: string; contactId?: string; conversationId?: string;
+  }): Promise<{ availability: import('./types').AgentBookingAvailability }> {
+    const qs = new URLSearchParams();
+    if (params?.userId) qs.set('userId', params.userId);
+    if (params?.leadId) qs.set('leadId', params.leadId);
+    if (params?.contactId) qs.set('contactId', params.contactId);
+    if (params?.conversationId) qs.set('conversationId', params.conversationId);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request(`/api/outreach/booking-availability${suffix}`);
   },
   updateBookingLink(patch: Partial<Pick<import('./types').BookingLink, 'timezone' | 'avail_days' | 'window_start' | 'window_end' | 'slot_minutes' | 'active'>> & {
     availDays?: number[]; windowStart?: string; windowEnd?: string; slotMinutes?: number; userId?: string;

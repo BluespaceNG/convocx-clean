@@ -797,6 +797,12 @@ export function GrowthPage(_props: GrowthPageProps) {
   const detailQualifyThreshold = Number.isFinite(Number(detail?.lead.research?.qualifyThreshold))
     ? Number(detail?.lead.research?.qualifyThreshold)
     : 35;
+  const detailResearchEmails = (detail?.lead.research?.emails ?? [])
+    .filter((e) => typeof e === 'string' && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e));
+  const detailLinkedInUrl = typeof detail?.lead.research?.linkedinUrl === 'string' ? detail.lead.research.linkedinUrl : '';
+  const detailLinkedInSearch = detail
+    ? `https://www.linkedin.com/search/results/all/?keywords=${encodeURIComponent([detail.lead.contact_name, detail.lead.company_name].filter(Boolean).join(' '))}`
+    : '';
   const activeEdit = activeDraft ? (draftEdits[activeDraft.id] ?? { subject: activeDraft.subject, body: activeDraft.body }) : { subject: '', body: '' };
 
   const saveDraft = async (draft: OutreachDraft) => {
@@ -2833,7 +2839,7 @@ export function GrowthPage(_props: GrowthPageProps) {
                             label={busy === `approve-${detail.lead.id}` ? 'Approving…' : 'Approve & prepare sequence'}
                             variant="primary"
                             size="sm"
-                            isDisabled={busy === `approve-${detail.lead.id}`}
+                            isDisabled={busy === `approve-${detail.lead.id}` || !detail.lead.contact_email}
                             onClick={() => void approveLead(detail.lead.id)}
                             data-testid="growth-approve-lead"
                           />
@@ -3114,6 +3120,27 @@ export function GrowthPage(_props: GrowthPageProps) {
                     <aside className="ccx-growth__detail-side">
                       <div className="ccx-growth__section">
                         <h4>Contact</h4>
+                        <p className={`ccx-growth__sending-email${detail.lead.contact_email ? '' : ' is-missing'}`} data-testid="growth-sending-email">
+                          {detail.lead.contact_email
+                            ? <>Emails send to: <strong>{detail.lead.contact_email}</strong></>
+                            : 'No business email found yet. Add the email below (or pick one found on the website) before approving and sending.'}
+                        </p>
+                        {detailResearchEmails.length > 0 && (
+                          <div className="ccx-growth__found-emails" data-testid="growth-research-emails">
+                            <span>Emails found on the public website:</span>
+                            {detailResearchEmails.map((email) => (
+                              <button
+                                key={email}
+                                type="button"
+                                onClick={() => setEditContact((p) => ({ ...p, email }))}
+                                data-testid={`growth-use-email-${email}`}
+                              >
+                                {email}
+                              </button>
+                            ))}
+                            <small>Click one to fill the Email field, then save lead details.</small>
+                          </div>
+                        )}
                         <div className="ccx-growth__edit-grid">
                           <TextInput autoComplete="off" label="Name" value={editContact.name} onChange={(v) => setEditContact((p) => ({ ...p, name: v }))} data-testid="growth-edit-name" />
                           <TextInput autoComplete="off" label="Title" value={editContact.title} onChange={(v) => setEditContact((p) => ({ ...p, title: v }))} data-testid="growth-edit-title" />
@@ -3121,6 +3148,18 @@ export function GrowthPage(_props: GrowthPageProps) {
                           <TextInput autoComplete="off" label="Company" value={editContact.company} onChange={(v) => setEditContact((p) => ({ ...p, company: v }))} data-testid="growth-edit-company" />
                         </div>
                         <Button label={busy === 'save-contact' ? 'Saving…' : 'Save lead details'} size="sm" variant="ghost" isDisabled={busy === 'save-contact'} onClick={() => void saveContact()} data-testid="growth-contact-save" />
+                        <div className="ccx-growth__linkedin-assist" data-testid="growth-linkedin-assist">
+                          <strong>LinkedIn (manual outreach)</strong>
+                          <div>
+                            {detailLinkedInUrl && (
+                              <a href={detailLinkedInUrl} target="_blank" rel="noreferrer" data-testid="growth-linkedin-company">Open company LinkedIn</a>
+                            )}
+                            {detailLinkedInSearch && (
+                              <a href={detailLinkedInSearch} target="_blank" rel="noreferrer" data-testid="growth-linkedin-search">Find contact on LinkedIn</a>
+                            )}
+                          </div>
+                          <small>LinkedIn does not allow automated cold DMs through its standard API. Use these links for manual outreach; email sequences stay in ConvoCX.</small>
+                        </div>
                       </div>
 
                       <div className="ccx-growth__section" data-testid="growth-lead-owner-section">

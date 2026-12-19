@@ -285,6 +285,7 @@ export interface OutreachResearch {
   headings?: string[];
   textExcerpt?: string;
   emails?: string[];
+  linkedinUrl?: string;
   pages?: Array<{ url: string; title?: string; description?: string; headings?: string[] }>;
   fetchedAt?: string;
   error?: string;
@@ -594,6 +595,15 @@ export interface AgentBookingBlock {
   end_at: string;
 }
 
+export interface AgentBookingCalendarDay extends PublicBookingDay {
+  isoWeekday: number;
+  isWorkingDay: boolean;
+  windowStart: string;
+  windowEnd: string;
+  blocks: AgentBookingBlock[];
+  status: 'open' | 'partial' | 'non_working' | 'blocked' | 'full' | string;
+}
+
 export interface AgentBookingAvailability {
   userId: string;
   agentName: string;
@@ -604,8 +614,10 @@ export interface AgentBookingAvailability {
   windowStart: string;
   windowEnd: string;
   days: PublicBookingDay[];
+  calendarDays?: AgentBookingCalendarDay[];
   meetings: AgentBookingMeeting[];
   blocks: AgentBookingBlock[];
+  customerScope?: { leadId?: string | null; contactId?: string | null; conversationId?: string | null };
 }
 
 export interface PublicBookingInfo {
