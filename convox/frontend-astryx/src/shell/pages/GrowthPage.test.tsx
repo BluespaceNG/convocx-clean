@@ -161,11 +161,20 @@ describe('GrowthPage', () => {
     mockVerifyLeadEmail.mockResolvedValue({ lead: { ...lead, email_status: 'valid', email_status_note: 'Mail server found for this business email.' }, verification: { status: 'valid', roleBased: false, reason: 'Mail server found for this business email.', mxHosts: ['mx.example.com'], checkedAt: new Date().toISOString() } });
     mockVerifyMailbox.mockResolvedValue({ lead: { ...lead, email_status: 'valid', email_status_note: 'Hunter.io mailbox check: mailbox appeared deliverable (score 95%).' }, verification: { status: 'valid', roleBased: false, freeEmail: false, reason: 'Hunter.io mailbox check: mailbox appeared deliverable (score 95%).', provider: 'hunter', mailboxResult: 'deliverable', score: 95, acceptAll: false, checkedAt: new Date().toISOString() } });
     mockLogLinkedInTouch.mockResolvedValue({ activity: { id: 'act-li-1', type: 'linkedin.touched' }, task: { id: 'task-li-1' } });
-    mockGetProviders.mockResolvedValue({ providers: { hunter: { configured: false, enabled: false, keyHint: null } }, notes: [] });
-    mockSaveProviders.mockImplementation(async (payload: { hunterApiKey?: string; hunterEnabled?: boolean; clearHunterKey?: boolean }) => ({
-      providers: { hunter: payload.clearHunterKey
-        ? { configured: false, enabled: false, keyHint: null }
-        : { configured: Boolean(payload.hunterApiKey) || true, enabled: Boolean(payload.hunterEnabled), keyHint: '3456' } },
+    mockGetProviders.mockResolvedValue({ providers: { hunter: { configured: false, enabled: false, keyHint: null }, listclean: { configured: false, enabled: false, keyHint: null } }, notes: [] });
+    mockSaveProviders.mockImplementation(async (payload: { hunterApiKey?: string; hunterEnabled?: boolean; clearHunterKey?: boolean; listcleanApiKey?: string; listcleanEnabled?: boolean; clearListcleanKey?: boolean }) => ({
+      providers: {
+        hunter: payload.clearHunterKey
+          ? { configured: false, enabled: false, keyHint: null }
+          : payload.hunterApiKey
+            ? { configured: true, enabled: Boolean(payload.hunterEnabled), keyHint: '3456' }
+            : { configured: false, enabled: false, keyHint: null },
+        listclean: payload.clearListcleanKey
+          ? { configured: false, enabled: false, keyHint: null }
+          : payload.listcleanApiKey
+            ? { configured: true, enabled: Boolean(payload.listcleanEnabled), keyHint: '7890' }
+            : { configured: false, enabled: false, keyHint: null },
+      },
       notes: [],
     }));
     mockEnrichLead.mockResolvedValue({ provider: 'hunter', domain: 'harborphysio.com', candidates: [] });
@@ -646,8 +655,46 @@ describe('GrowthPage', () => {
     expect(screen.getByTestId('growth-provider-card').textContent).toContain('Hunter.io is a separate paid subscription');
   });
 
+  it('configures the paid Listclean mailbox verification provider in Playbook', async () => {
+    render(<Harness><GrowthPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('growth-tab-playbook')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('growth-tab-playbook'));
+    await waitFor(() => expect(screen.getByTestId('growth-listclean-card')).toBeTruthy());
+    expect(screen.getByTestId('growth-listclean-status').textContent).toContain('Not configured');
+    fireEvent.change(screen.getByTestId('growth-listclean-key'), { target: { value: 'listclean-key-7890' } });
+    fireEvent.click(screen.getByTestId('growth-listclean-enabled'));
+    fireEvent.click(screen.getByTestId('growth-listclean-save'));
+    await waitFor(() => expect(mockSaveProviders).toHaveBeenCalledWith({ listcleanApiKey: 'listclean-key-7890', listcleanEnabled: true }));
+    await waitFor(() => expect(screen.getByTestId('growth-listclean-status').textContent).toContain('Enabled'));
+    expect((screen.getByTestId('growth-listclean-key') as HTMLInputElement).value).toBe('');
+    expect(screen.getByTestId('growth-listclean-card').textContent).toContain('Listclean is a separate account');
+  });
+
+  it('lets admins choose between enabled mailbox providers and calls Listclean explicitly', async () => {
+    mockGetProviders.mockResolvedValueOnce({ providers: {
+      hunter: { configured: true, enabled: true, keyHint: '3456' },
+      listclean: { configured: true, enabled: true, keyHint: '7890' },
+    }, notes: [] });
+    render(<Harness><GrowthPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('growth-home-review-open-lead-1')).toBeTruthy(), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('growth-home-review-open-lead-1'));
+    await waitFor(() => expect(screen.getByTestId('growth-verify-mailbox')).toBeTruthy(), { timeout: 3000 });
+    const providerSelect = screen.getByTestId('growth-mailbox-provider') as HTMLSelectElement;
+    expect(providerSelect.value).toBe('listclean');
+    expect(screen.getByTestId('growth-verify-mailbox').textContent).toContain('Listclean');
+    expect(screen.getByTestId('growth-mailbox-hint').textContent).toContain('Listclean');
+    mockVerifyMailbox.mockResolvedValueOnce({ lead: { ...lead, email_status: 'invalid', email_status_note: 'Listclean mailbox check: this specific mailbox is undeliverable and would likely bounce.' }, verification: { status: 'invalid', roleBased: false, freeEmail: false, reason: 'Listclean mailbox check: this specific mailbox is undeliverable and would likely bounce.', provider: 'listclean', mailboxResult: null, score: null, acceptAll: false, checkedAt: new Date().toISOString() } });
+    fireEvent.click(screen.getByTestId('growth-verify-mailbox'));
+    await waitFor(() => expect(mockVerifyMailbox).toHaveBeenCalledWith('lead-1', 'listclean'), { timeout: 3000 });
+    await waitFor(() => expect(screen.getByTestId('growth-email-status-note').textContent).toContain('would likely bounce'), { timeout: 3000 });
+    fireEvent.change(screen.getByTestId('growth-mailbox-provider'), { target: { value: 'hunter' } });
+    expect(screen.getByTestId('growth-verify-mailbox').textContent).toContain('Hunter.io');
+    fireEvent.click(screen.getByTestId('growth-verify-mailbox'));
+    await waitFor(() => expect(mockVerifyMailbox).toHaveBeenCalledWith('lead-1', 'hunter'), { timeout: 3000 });
+  });
+
   it('runs Hunter enrichment on explicit click and deep registry search', async () => {
-    mockGetProviders.mockResolvedValueOnce({ providers: { hunter: { configured: true, enabled: true, keyHint: '3456' } }, notes: [] });
+    mockGetProviders.mockResolvedValueOnce({ providers: { hunter: { configured: true, enabled: true, keyHint: '3456' }, listclean: { configured: false, enabled: false, keyHint: null } }, notes: [] });
     mockEnrichLead.mockResolvedValueOnce({ provider: 'hunter', domain: 'harborphysio.com', candidates: [{
       email: 'maya@harborphysio.com', name: 'Maya Chen', firstName: 'Maya', lastName: 'Chen', position: 'Clinic Owner',
       confidence: 92, seniority: 'owner', department: 'management', linkedin: null, decisionMaker: true, verificationStatus: 'valid',
@@ -672,7 +719,7 @@ describe('GrowthPage', () => {
     mockVerifyMailbox.mockResolvedValueOnce({ lead: { ...lead, email_status: 'unknown', email_status_note: 'Hunter.io could not confirm this specific mailbox because the domain is catch-all.' }, verification: { status: 'unknown', roleBased: false, freeEmail: false, reason: 'Hunter.io could not confirm this specific mailbox because the domain is catch-all.', provider: 'hunter', mailboxResult: 'risky', score: 40, acceptAll: true, checkedAt: new Date().toISOString() } });
     await waitFor(() => expect((screen.getByTestId('growth-verify-mailbox') as HTMLButtonElement).disabled).toBe(false), { timeout: 3000 });
     fireEvent.click(screen.getByTestId('growth-verify-mailbox'));
-    await waitFor(() => expect(mockVerifyMailbox).toHaveBeenCalledWith('lead-1'), { timeout: 3000 });
+    await waitFor(() => expect(mockVerifyMailbox).toHaveBeenCalledWith('lead-1', 'hunter'), { timeout: 3000 });
     await waitFor(() => expect(screen.getByTestId('growth-email-status-note').textContent).toContain('catch-all'), { timeout: 3000 });
     expect(screen.getByTestId('growth-email-status').textContent).toContain('Mailbox not confirmed');
     fireEvent.click(screen.getByTestId('growth-registry-deep'));

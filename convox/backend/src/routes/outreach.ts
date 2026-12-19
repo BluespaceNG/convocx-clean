@@ -72,7 +72,7 @@ import {
 import { isActiveWorkspaceUser } from '../services/workspaceUsers';
 import { verifyEmailAddress } from '../services/emailVerification';
 import { deepRegistrySearch, RegistryLookupError } from '../services/registryLookup';
-import { EnrichmentError, enrichLeadFromHunter, getProviderStatus, saveProviderSettings, verifyLeadMailboxWithHunter } from '../services/contactEnrichment';
+import { EnrichmentError, enrichLeadFromHunter, getProviderStatus, saveProviderSettings, verifyLeadMailbox } from '../services/contactEnrichment';
 
 export const outreachRouter: Router = Router();
 
@@ -852,20 +852,25 @@ outreachRouter.post('/leads/:id/verify-email', growthManagerOnly, async (req: Au
   }
 });
 
+const verifyMailboxSchema = z.object({
+  provider: z.enum(['hunter', 'listclean']).optional(),
+});
+
 // POST /leads/:id/verify-mailbox — paid mailbox-level check through Hunter.io
-// (only runs on explicit click with the workspace's own key/credits).
+// or Listclean (only runs on explicit click with the workspace's own credits).
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
-outreachRouter.post('/leads/:id/verify-mailbox', growthManagerOnly, async (req: AuthenticatedRequest, res: Response) => {
+outreachRouter.post('/leads/:id/verify-mailbox', growthManagerOnly, validate(verifyMailboxSchema), async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const result = await verifyLeadMailboxWithHunter(pgOf(req), {
+    const body = (req.body ?? {}) as z.infer<typeof verifyMailboxSchema>;
+    const result = await verifyLeadMailbox(pgOf(req), {
       accountId: req.auth!.accountId, workspaceId: req.auth!.workspaceId ?? null,
-      userId: req.auth!.userId, leadId: req.params.id,
+      userId: req.auth!.userId, leadId: req.params.id, provider: body.provider,
     });
     res.json(result);
   } catch (err) {
     if (err instanceof EnrichmentError) { res.status(err.status).json({ error: err.message, code: err.code }); return; }
     logger.error({ err }, 'Failed to check lead mailbox');
-    res.status(500).json({ error: 'Could not check mailbox with Hunter.io' });
+    res.status(500).json({ error: 'Could not check mailbox with the paid provider' });
   }
 });
 
@@ -903,9 +908,15 @@ const providerSettingsSchema = z.object({
   hunterApiKey: z.string().max(300).optional(),
   hunterEnabled: z.boolean().optional(),
   clearHunterKey: z.boolean().optional(),
-}).refine((v) => v.hunterApiKey !== undefined || v.hunterEnabled !== undefined || v.clearHunterKey === true, { message: 'No provider settings to update' });
+  listcleanApiKey: z.string().max(300).optional(),
+  listcleanEnabled: z.boolean().optional(),
+  clearListcleanKey: z.boolean().optional(),
+}).refine((v) => (
+  v.hunterApiKey !== undefined || v.hunterEnabled !== undefined || v.clearHunterKey !== undefined
+  || v.listcleanApiKey !== undefined || v.listcleanEnabled !== undefined || v.clearListcleanKey !== undefined
+), { message: 'No provider settings to update' });
 
-// PUT /providers — save encrypted Hunter.io API key / enabled toggle (admin only).
+// PUT /providers — save encrypted Hunter.io / Listclean keys + toggles (admin only).
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 outreachRouter.put('/providers', growthManagerOnly, validate(providerSettingsSchema), async (req: AuthenticatedRequest, res: Response) => {
   try {
@@ -913,7 +924,10 @@ outreachRouter.put('/providers', growthManagerOnly, validate(providerSettingsSch
     await pgOf(req).query(
       `INSERT INTO outreach_activities (account_id, workspace_id, actor_user_id, type, detail, metadata)
        VALUES ($1, $2, $3, 'providers.updated', 'Updated paid contact provider settings', $4::jsonb)`,
-      [req.auth!.accountId, req.auth!.workspaceId ?? null, req.auth!.userId, JSON.stringify({ provider: 'hunter', enabled: status.providers.hunter.enabled, configured: status.providers.hunter.configured })],
+      [req.auth!.accountId, req.auth!.workspaceId ?? null, req.auth!.userId, JSON.stringify({
+        hunter: { enabled: status.providers.hunter.enabled, configured: status.providers.hunter.configured },
+        listclean: { enabled: status.providers.listclean.enabled, configured: status.providers.listclean.configured },
+      })],
     ).catch(() => undefined);
     res.json(status);
   } catch (err) {

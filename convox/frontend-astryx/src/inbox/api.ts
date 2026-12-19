@@ -876,8 +876,8 @@ export const api = {
     return request(`/api/outreach/leads/${encodeURIComponent(id)}/verify-email`, { method: 'POST', body: JSON.stringify({}) });
   },
 
-  verifyOutreachLeadMailbox(id: string): Promise<{ lead: OutreachLead; verification: { status: string; roleBased: boolean; freeEmail: boolean; reason: string; provider: string; mailboxResult: string | null; score: number | null; acceptAll: boolean; checkedAt: string } }> {
-    return request(`/api/outreach/leads/${encodeURIComponent(id)}/verify-mailbox`, { method: 'POST', body: JSON.stringify({}) });
+  verifyOutreachLeadMailbox(id: string, provider?: 'hunter' | 'listclean'): Promise<{ lead: OutreachLead; verification: { status: string; roleBased: boolean; freeEmail: boolean; reason: string; provider: string; mailboxResult: string | null; score: number | null; acceptAll: boolean; checkedAt: string } }> {
+    return request(`/api/outreach/leads/${encodeURIComponent(id)}/verify-mailbox`, { method: 'POST', body: JSON.stringify(provider ? { provider } : {}) });
   },
 
   logOutreachLinkedInTouch(id: string, payload: { note?: string; method?: 'connection' | 'message' | 'inmail' | 'other'; followUpAt?: string | null }): Promise<{ activity: Record<string, unknown>; task: Record<string, unknown> | null }> {
@@ -888,7 +888,7 @@ export const api = {
     return request<import('./types').GrowthProviderStatus>('/api/outreach/providers');
   },
 
-  saveOutreachProviders(payload: { hunterApiKey?: string; hunterEnabled?: boolean; clearHunterKey?: boolean }): Promise<import('./types').GrowthProviderStatus> {
+  saveOutreachProviders(payload: { hunterApiKey?: string; hunterEnabled?: boolean; clearHunterKey?: boolean; listcleanApiKey?: string; listcleanEnabled?: boolean; clearListcleanKey?: boolean }): Promise<import('./types').GrowthProviderStatus> {
     return request<import('./types').GrowthProviderStatus>('/api/outreach/providers', { method: 'PUT', body: JSON.stringify(payload) });
   },
 

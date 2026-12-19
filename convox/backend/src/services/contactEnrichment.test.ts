@@ -5,7 +5,7 @@ vi.mock('../utils/crypto', () => ({
   decrypt: (s: string) => Buffer.from(String(s).slice(4), 'base64').toString('utf8'),
 }));
 
-import { getProviderStatus, saveProviderSettings, enrichLeadFromHunter, verifyLeadMailboxWithHunter, EnrichmentError } from './contactEnrichment';
+import { getProviderStatus, saveProviderSettings, enrichLeadFromHunter, verifyLeadMailbox, verifyLeadMailboxWithHunter, verifyLeadMailboxWithListclean, EnrichmentError } from './contactEnrichment';
 
 function makePg() {
   const settings = new Map<string, unknown>();
@@ -36,6 +36,11 @@ function makePg() {
   };
   return { pg, queries, setLead: (l: Record<string, unknown>) => { savedLead = { ...savedLead, ...l }; } };
 }
+
+const localValid = vi.fn(async () => ({
+  status: 'valid' as const, roleBased: false, freeEmail: false, reason: 'Mail server found',
+  mxHosts: ['mx.harborphysio.example'], checkedAt: new Date().toISOString(),
+}));
 
 describe('contact enrichment providers', () => {
   beforeEach(() => vi.clearAllMocks());
@@ -150,6 +155,101 @@ describe('contact enrichment providers', () => {
       fetchImpl: fetchImpl as unknown as typeof fetch, verifyImpl: invalidLocal as never,
     })).rejects.toMatchObject({ status: 422, code: 'OUTREACH_EMAIL_MISSING' });
     expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('stores Listclean keys independently and keeps Hunter settings intact', async () => {
+    const { pg } = makePg();
+    await saveProviderSettings(pg as never, 'ws-1', { hunterApiKey: 'hunter-secret-key-1234', hunterEnabled: true });
+    const saved = await saveProviderSettings(pg as never, 'ws-1', { listcleanApiKey: 'listclean-secret-key-5678', listcleanEnabled: true });
+    expect(saved.providers.hunter).toEqual({ configured: true, enabled: true, keyHint: '1234' });
+    expect(saved.providers.listclean).toEqual({ configured: true, enabled: true, keyHint: '5678' });
+    const stored = (pg.query as ReturnType<typeof vi.fn>).mock.calls.filter((c) => String(c[0]).includes('INSERT INTO workspace_settings')).pop()?.[1]?.[2];
+    expect(String(stored)).toContain('apiKeyEnc');
+    expect(String(stored)).not.toContain('listclean-secret-key-5678');
+    expect(String(stored)).not.toContain('hunter-secret-key-1234');
+    const cleared = await saveProviderSettings(pg as never, 'ws-1', { clearListcleanKey: true });
+    expect(cleared.providers.listclean).toEqual({ configured: false, enabled: false, keyHint: null });
+    expect(cleared.providers.hunter).toEqual({ configured: true, enabled: true, keyHint: '1234' });
+    await expect(saveProviderSettings(pg as never, 'ws-1', { listcleanApiKey: 'short' }))
+      .rejects.toMatchObject({ status: 422, code: 'ENRICHMENT_KEY_INVALID' });
+  });
+
+  it('checks a specific mailbox via Listclean and maps clean, dirty, unknown and errors', async () => {
+    const { pg, setLead } = makePool();
+    setLead({ contact_email: 'maya@harborphysio.com' });
+    await expect(verifyLeadMailboxWithListclean(pg as never, {
+      accountId: 'acct-1', workspaceId: 'ws-1', userId: 'u1', leadId: 'lead-1', verifyImpl: localValid as never,
+    })).rejects.toMatchObject({ status: 422, code: 'ENRICHMENT_NOT_CONFIGURED' });
+    await saveProviderSettings(pg as never, 'ws-1', { listcleanApiKey: 'listclean-secret-key-5678', listcleanEnabled: true });
+
+    const dirtyFetch = vi.fn(async () => new Response(JSON.stringify({ success: 1, data: { status: 'dirty', remarks: 'Email does not exists', disposable: false, role_based: false, mx_found: true, free_email: false } }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    const dirty = await verifyLeadMailboxWithListclean(pg as never, {
+      accountId: 'acct-1', workspaceId: 'ws-1', userId: 'u1', leadId: 'lead-1',
+      fetchImpl: dirtyFetch as unknown as typeof fetch, verifyImpl: localValid as never,
+    });
+    expect(dirty.verification).toMatchObject({ provider: 'listclean', status: 'invalid', mailboxStatus: 'dirty', remarks: 'Email does not exists' });
+    expect(dirty.verification.reason).toContain('would likely bounce');
+    expect(dirty.verification.reason).toContain('Email does not exists');
+    const [calledUrl, calledInit] = dirtyFetch.mock.calls[0] as unknown as [string, RequestInit];
+    expect(calledUrl).toBe('https://api.listclean.xyz/v1/verify/email/maya%40harborphysio.com');
+    expect((calledInit.headers as Record<string, string>)['X-Auth-Token']).toBe('listclean-secret-key-5678');
+
+    const cleanFetch = vi.fn(async () => new Response(JSON.stringify({ success: 1, data: { status: 'clean', remarks: 'Email exists', disposable: false, role_based: false, mx_found: true, free_email: true } }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    const clean = await verifyLeadMailboxWithListclean(pg as never, {
+      accountId: 'acct-1', workspaceId: 'ws-1', userId: 'u1', leadId: 'lead-1',
+      fetchImpl: cleanFetch as unknown as typeof fetch, verifyImpl: localValid as never,
+    });
+    expect(clean.verification).toMatchObject({ status: 'valid', freeEmail: true, mailboxStatus: 'clean' });
+    expect(clean.verification.reason).toContain('appeared deliverable');
+    expect(clean.verification.reason).toContain('free inbox');
+
+    const unknownFetch = vi.fn(async () => new Response(JSON.stringify({ success: 1, data: { status: 'unknown', remarks: 'Catch all domain', mx_found: true } }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    const unknown = await verifyLeadMailboxWithListclean(pg as never, {
+      accountId: 'acct-1', workspaceId: 'ws-1', userId: 'u1', leadId: 'lead-1',
+      fetchImpl: unknownFetch as unknown as typeof fetch, verifyImpl: localValid as never,
+    });
+    expect(unknown.verification).toMatchObject({ status: 'unknown', mailboxStatus: 'unknown' });
+    expect(unknown.verification.reason).toContain('Treat as risky');
+    expect(unknown.verification.reason).toContain('Catch all domain');
+
+    const authFail = vi.fn(async () => new Response('no', { status: 401 }));
+    await expect(verifyLeadMailboxWithListclean(pg as never, {
+      accountId: 'acct-1', workspaceId: 'ws-1', userId: 'u1', leadId: 'lead-1',
+      fetchImpl: authFail as unknown as typeof fetch, verifyImpl: localValid as never,
+    })).rejects.toMatchObject({ status: 502, code: 'ENRICHMENT_AUTH_FAILED' });
+    const rate = vi.fn(async () => new Response('no', { status: 429 }));
+    await expect(verifyLeadMailboxWithListclean(pg as never, {
+      accountId: 'acct-1', workspaceId: 'ws-1', userId: 'u1', leadId: 'lead-1',
+      fetchImpl: rate as unknown as typeof fetch, verifyImpl: localValid as never,
+    })).rejects.toMatchObject({ status: 502, code: 'ENRICHMENT_RATE_LIMITED' });
+  });
+
+  it('dispatches mailbox checks to the requested or only enabled provider', async () => {
+    const { pg, setLead } = makePool();
+    setLead({ contact_email: 'maya@harborphysio.com' });
+    await expect(verifyLeadMailbox(pg as never, { accountId: 'acct-1', workspaceId: 'ws-1', userId: 'u1', leadId: 'lead-1', verifyImpl: localValid as never }))
+      .rejects.toMatchObject({ status: 422, code: 'ENRICHMENT_NOT_CONFIGURED' });
+    await expect(verifyLeadMailbox(pg as never, { accountId: 'acct-1', workspaceId: 'ws-1', userId: 'u1', leadId: 'lead-1', provider: 'other' }))
+      .rejects.toMatchObject({ status: 422, code: 'MAILBOX_PROVIDER_INVALID' });
+    await saveProviderSettings(pg as never, 'ws-1', { listcleanApiKey: 'listclean-secret-key-5678', listcleanEnabled: true });
+    const cleanFetch = vi.fn(async () => new Response(JSON.stringify({ success: 1, data: { status: 'clean', mx_found: true } }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    const auto = await verifyLeadMailbox(pg as never, {
+      accountId: 'acct-1', workspaceId: 'ws-1', userId: 'u1', leadId: 'lead-1',
+      fetchImpl: cleanFetch as unknown as typeof fetch, verifyImpl: localValid as never,
+    });
+    expect(auto.verification.provider).toBe('listclean');
+    await saveProviderSettings(pg as never, 'ws-1', { hunterApiKey: 'hunter-secret-key-1234', hunterEnabled: true });
+    const hunterFetch = vi.fn(async () => new Response(JSON.stringify({ data: { status: 'valid', result: 'deliverable', score: 90 } }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    const hunterDefault = await verifyLeadMailbox(pg as never, {
+      accountId: 'acct-1', workspaceId: 'ws-1', userId: 'u1', leadId: 'lead-1',
+      fetchImpl: hunterFetch as unknown as typeof fetch, verifyImpl: localValid as never,
+    });
+    expect(hunterDefault.verification.provider).toBe('hunter');
+    const explicitListclean = await verifyLeadMailbox(pg as never, {
+      accountId: 'acct-1', workspaceId: 'ws-1', userId: 'u1', leadId: 'lead-1', provider: 'listclean',
+      fetchImpl: cleanFetch as unknown as typeof fetch, verifyImpl: localValid as never,
+    });
+    expect(explicitListclean.verification.provider).toBe('listclean');
   });
 
   it('maps Hunter errors clearly', async () => {

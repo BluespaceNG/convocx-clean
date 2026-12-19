@@ -306,6 +306,9 @@ export function GrowthPage(_props: GrowthPageProps) {
   const [providerStatus, setProviderStatus] = useState<GrowthProviderStatus | null>(null);
   const [hunterKey, setHunterKey] = useState('');
   const [hunterEnabled, setHunterEnabled] = useState(false);
+  const [listcleanKey, setListcleanKey] = useState('');
+  const [listcleanEnabled, setListcleanEnabled] = useState(false);
+  const [mailboxProviderChoice, setMailboxProviderChoice] = useState<'hunter' | 'listclean' | ''>('');
   const [providerSaving, setProviderSaving] = useState(false);
   const [enrichBusy, setEnrichBusy] = useState(false);
   const [enrichCandidates, setEnrichCandidates] = useState<EnrichmentCandidate[]>([]);
@@ -488,6 +491,7 @@ export function GrowthPage(_props: GrowthPageProps) {
         if (cancelled) return;
         setProviderStatus(status);
         setHunterEnabled(Boolean(status.providers?.hunter?.enabled));
+        setListcleanEnabled(Boolean(status.providers?.listclean?.enabled));
       })
       .catch(() => { /* provider settings optional */ });
     return () => { cancelled = true; };
@@ -891,7 +895,7 @@ export function GrowthPage(_props: GrowthPageProps) {
     if (!detail) return;
     setMailboxVerifying(true);
     try {
-      const res = await api.verifyOutreachLeadMailbox(detail.lead.id);
+      const res = await api.verifyOutreachLeadMailbox(detail.lead.id, mailboxProvider || undefined);
       setDetail((prev) => (prev ? { ...prev, lead: res.lead } : prev));
       toast({ body: res.verification.reason, type: res.verification.status === 'invalid' ? 'error' : 'info' });
     } catch (err: unknown) {
@@ -926,17 +930,28 @@ export function GrowthPage(_props: GrowthPageProps) {
     }
   };
 
-  const saveProviderSettings = async (clear = false) => {
+  const saveProviderSettings = async (provider: 'hunter' | 'listclean', clear = false) => {
     setProviderSaving(true);
     try {
-      const res = await api.saveOutreachProviders({
-        ...(clear ? { clearHunterKey: true } : (hunterKey.trim() ? { hunterApiKey: hunterKey.trim() } : {})),
-        hunterEnabled: clear ? false : hunterEnabled,
-      });
+      const isHunter = provider === 'hunter';
+      const key = isHunter ? hunterKey : listcleanKey;
+      const enabled = isHunter ? hunterEnabled : listcleanEnabled;
+      const payload = isHunter
+        ? {
+          ...(clear ? { clearHunterKey: true } : (key.trim() ? { hunterApiKey: key.trim() } : {})),
+          hunterEnabled: clear ? false : enabled,
+        }
+        : {
+          ...(clear ? { clearListcleanKey: true } : (key.trim() ? { listcleanApiKey: key.trim() } : {})),
+          listcleanEnabled: clear ? false : enabled,
+        };
+      const res = await api.saveOutreachProviders(payload);
       setProviderStatus(res);
       setHunterEnabled(Boolean(res.providers?.hunter?.enabled));
-      setHunterKey('');
-      toast({ body: clear ? 'Hunter.io key removed' : 'Contact provider settings saved' });
+      setListcleanEnabled(Boolean(res.providers?.listclean?.enabled));
+      if (isHunter) setHunterKey(''); else setListcleanKey('');
+      const label = isHunter ? 'Hunter.io' : 'Listclean';
+      toast({ body: clear ? `${label} key removed` : `${label} provider settings saved` });
     } catch (err: unknown) {
       toast({ body: err instanceof Error ? err.message : 'Could not save provider settings', type: 'error' });
     } finally {
@@ -1001,6 +1016,15 @@ export function GrowthPage(_props: GrowthPageProps) {
   const emailDirtyForVerify = Boolean(detail && editContact.email.trim().toLowerCase() !== String(detail.lead.contact_email ?? '').trim().toLowerCase());
   const registryQuery = detail ? encodeURIComponent(detail.lead.company_name) : '';
   const hunterReady = Boolean(providerStatus?.providers?.hunter?.configured && providerStatus?.providers?.hunter?.enabled);
+  const listcleanReady = Boolean(providerStatus?.providers?.listclean?.configured && providerStatus?.providers?.listclean?.enabled);
+  const mailboxProviders: Array<'hunter' | 'listclean'> = [
+    ...(listcleanReady ? ['listclean' as const] : []),
+    ...(hunterReady ? ['hunter' as const] : []),
+  ];
+  const mailboxProvider: 'hunter' | 'listclean' | '' = mailboxProviderChoice && mailboxProviders.includes(mailboxProviderChoice)
+    ? mailboxProviderChoice
+    : (mailboxProviders[0] ?? '');
+  const mailboxProviderLabel = mailboxProvider === 'listclean' ? 'Listclean' : mailboxProvider === 'hunter' ? 'Hunter.io' : '';
   const activeEdit = activeDraft ? (draftEdits[activeDraft.id] ?? { subject: activeDraft.subject, body: activeDraft.body }) : { subject: '', body: '' };
 
   const saveDraft = async (draft: OutreachDraft) => {
@@ -2393,15 +2417,64 @@ export function GrowthPage(_props: GrowthPageProps) {
                           size="sm"
                           variant="primary"
                           isDisabled={providerSaving}
-                          onClick={() => void saveProviderSettings(false)}
+                          onClick={() => void saveProviderSettings('hunter', false)}
                           data-testid="growth-provider-save"
                         />
                         {providerStatus?.providers?.hunter?.configured && (
-                          <Button label="Remove key" size="sm" variant="ghost" isDisabled={providerSaving} onClick={() => void saveProviderSettings(true)} data-testid="growth-provider-clear" />
+                          <Button label="Remove key" size="sm" variant="ghost" isDisabled={providerSaving} onClick={() => void saveProviderSettings('hunter', true)} data-testid="growth-provider-clear" />
                         )}
                         <a href="https://hunter.io/pricing" target="_blank" rel="noreferrer">Hunter.io pricing</a>
                       </div>
                       <p className="ccx-growth__muted">Keys are encrypted at rest and never shown again. Hunter.io is a separate paid subscription; ConvoCX does not add a markup or call it automatically.</p>
+                    </section>
+
+                    <section className="ccx-growth__card ccx-growth__provider-card" data-testid="growth-listclean-card">
+                      <div className="ccx-growth__card-head">
+                        <div>
+                          <h3 className="ccx-growth__card-title">Paid mailbox verification (Listclean)</h3>
+                          <p className="ccx-growth__card-desc">
+                            Optional pay-as-you-go mailbox check. Connect your own Listclean API key so leads can ask Listclean whether a specific email mailbox is deliverable before sending. Only runs when you click Check mailbox, and Listclean charges your own account credits.
+                          </p>
+                        </div>
+                        <span className="ccx-growth__pill ccx-growth__pill--muted" data-testid="growth-listclean-status">
+                          {providerStatus?.providers?.listclean?.configured
+                            ? providerStatus.providers.listclean.enabled ? `Enabled · key ending ${providerStatus.providers.listclean.keyHint}` : 'Key saved, disabled'
+                            : 'Not configured'}
+                        </span>
+                      </div>
+                      <div className="ccx-growth__form-grid ccx-growth__form-grid--2">
+                        <label className="ccx-growth__form-field">
+                          <span className="ccx-templates__field-label">Listclean API key</span>
+                          <input
+                            type="password"
+                            autoComplete="off"
+                            className="ccx-growth__text-input"
+                            value={listcleanKey}
+                            onChange={(e) => setListcleanKey(e.target.value)}
+                            placeholder={providerStatus?.providers?.listclean?.configured ? `Saved key ending ${providerStatus.providers.listclean.keyHint}` : 'Paste Listclean API key'}
+                            data-testid="growth-listclean-key"
+                          />
+                        </label>
+                        <label className="ccx-growth__notifications__pref ccx-growth__provider-check">
+                          <input type="checkbox" checked={listcleanEnabled} onChange={(e) => setListcleanEnabled(e.target.checked)} data-testid="growth-listclean-enabled" />
+                          <span><strong>Enable Listclean mailbox checks</strong><span>Off by default. Enable after adding a valid key.</span></span>
+                        </label>
+                      </div>
+                      <div className="ccx-growth__booking-actions">
+                        <Button
+                          label={providerSaving ? 'Saving…' : 'Save Listclean settings'}
+                          size="sm"
+                          variant="primary"
+                          isDisabled={providerSaving}
+                          onClick={() => void saveProviderSettings('listclean', false)}
+                          data-testid="growth-listclean-save"
+                        />
+                        {providerStatus?.providers?.listclean?.configured && (
+                          <Button label="Remove key" size="sm" variant="ghost" isDisabled={providerSaving} onClick={() => void saveProviderSettings('listclean', true)} data-testid="growth-listclean-clear" />
+                        )}
+                        <a href="https://listclean.xyz/pricing" target="_blank" rel="noreferrer">Listclean pricing</a>
+                      </div>
+                      <p className="ccx-growth__muted">Pay as you go credits, no subscription from ConvoCX. Listclean is a separate account; ConvoCX adds no markup and never calls it automatically.</p>
                     </section>
 
                     <section className="ccx-growth__card" data-testid="growth-suppressions-card">
@@ -3399,18 +3472,30 @@ export function GrowthPage(_props: GrowthPageProps) {
                             data-testid="growth-verify-email"
                           />
                           <Button
-                            label={mailboxVerifying ? 'Checking mailbox…' : 'Check mailbox (Hunter.io)'}
+                            label={mailboxVerifying ? 'Checking mailbox…' : mailboxProviderLabel ? `Check mailbox (${mailboxProviderLabel})` : 'Check mailbox'}
                             size="sm"
                             variant="ghost"
-                            isDisabled={!detail.lead.contact_email || mailboxVerifying || emailDirtyForVerify || !hunterReady}
+                            isDisabled={!detail.lead.contact_email || mailboxVerifying || emailDirtyForVerify || !mailboxProvider}
                             onClick={() => void verifyLeadMailbox()}
                             data-testid="growth-verify-mailbox"
                           />
+                          {mailboxProviders.length > 1 && (
+                            <select
+                              className="ccx-growth__select"
+                              value={mailboxProvider}
+                              onChange={(e) => setMailboxProviderChoice(e.target.value === 'hunter' ? 'hunter' : 'listclean')}
+                              aria-label="Mailbox verification provider"
+                              data-testid="growth-mailbox-provider"
+                            >
+                              <option value="listclean">Listclean</option>
+                              <option value="hunter">Hunter.io</option>
+                            </select>
+                          )}
                           {emailDirtyForVerify && <small>Save lead details first to verify the new address.</small>}
                           <small data-testid="growth-mailbox-hint">
-                            {hunterReady
-                              ? 'Free check tests format and mail server. Check mailbox asks Hunter.io (your paid credits) whether the specific inbox is deliverable; catch-all domains stay risky.'
-                              : 'Optional mailbox-level bounce check needs Hunter.io connected in Playbook. Free check does not probe the specific inbox.'}
+                            {mailboxProvider
+                              ? `Free check tests format and mail server. Check mailbox asks ${mailboxProviderLabel} (your paid credits) whether the specific inbox is deliverable; catch-all domains stay risky.`
+                              : 'Optional mailbox-level bounce check needs Hunter.io or Listclean connected in Playbook. Free check does not probe the specific inbox.'}
                           </small>
                         </div>
                         {detailResearchEmails.length > 0 && (
