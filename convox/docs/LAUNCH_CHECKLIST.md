@@ -14,7 +14,7 @@ Use this checklist for a ConvoCX public/enterprise launch. Items marked
 - [ ] Rollback plan verified (previous SHA + `scripts/rollback-convocx.sh` or
       Actions → Build & Deploy → rollback).
 - [ ] No open critical/high PRs pending; feature branches merged and deleted.
-- [ ] Migrations applied in order on staging and production (including 055).
+- [ ] Migrations applied in order on staging and production (through 065).
 - [ ] **Deployment cadence documented** and team aware (staging on `develop`;
       production only via approved `main` release; weekly hygiene; monthly
       backup-restore drill).
@@ -23,6 +23,7 @@ Use this checklist for a ConvoCX public/enterprise launch. Items marked
 
 - [ ] `.env` rendered from vault; no plaintext secrets in repo (`scripts/scan-secrets.sh`).
 - [ ] `JWT_SECRET`, `ENCRYPTION_KEY`, Postgres/Redis passwords rotated and stored.
+- [ ] Paid provider compliance checklist completed (`docs/PROVIDER_COMPLIANCE.md`); provider keys encrypted and smoke tests cleared.
 - [ ] `DEPLOY_WEBHOOK_SECRET`, `GHCR_PAT`/read:packages configured.
 - [ ] `TWILIO_ACCOUNT_SID` + `TWILIO_AUTH_TOKEN` set (outbound/transfer/signature validation).
 - [ ] OpenAI key/credits configured (platform Services or workspace Integrations

@@ -54,7 +54,7 @@ export function authMiddleware(required: boolean = true) {
       try {
         const tokenHash = createHash('sha256').update(token).digest('hex');
         const found = await pgEarly.query<{ id: string; created_by: string; account_id: string }>(
-          'SELECT id, created_by, account_id FROM api_tokens WHERE token_hash = $1 AND revoked_at IS NULL LIMIT 1',
+          'SELECT id, created_by, account_id FROM api_tokens WHERE token_hash = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > NOW()) LIMIT 1',
           [tokenHash],
         );
         const row = found.rows[0];
