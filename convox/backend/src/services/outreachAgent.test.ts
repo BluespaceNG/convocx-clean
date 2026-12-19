@@ -66,6 +66,8 @@ describe('outreach website helpers', () => {
     expect(names).toContain('Tola Adeyemi');
     const ada = (ex.decisionMakers ?? []).find((d) => d.name === 'Ada Okafor');
     expect(ada?.title).toContain('Managing Director');
+    const noisy = extractSiteResearch('<html><body><p>We are a certified VMware Partner and Solution Provider that offers infrastructure products for businesses globally.</p></body></html>', 'https://cloudflex.ng/');
+    expect(noisy.decisionMakers ?? []).toEqual([]);
   });
 
   it('probes a common contact path when no email is linked from the homepage', async () => {

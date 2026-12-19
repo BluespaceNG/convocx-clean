@@ -326,14 +326,22 @@ function pickLinkedInUrl(links: string[]): string | undefined {
 
 const ROLE_TITLE_RE = /\b(founder|co[- ]?founder|chief executive(?: officer)?|ceo|chief operating officer|coo|chief marketing officer|cmo|managing director|director|owner|partner|principal|president|general manager|practice manager|operations manager|marketing manager|sales manager|business development manager|head of [a-z][a-z &-]{2,45})\b/i;
 
+const NAME_PARTICLES = new Set(['de', 'del', 'dela', 'van', 'von', 'der', 'den', 'da', 'di', 'du', 'la', 'le', 'bin', 'ibn', 'al', 'el']);
+
 function likelyPersonName(value: string): boolean {
   const name = String(value ?? '').replace(/[|,•·]+$/g, '').trim();
   if (name.length < 3 || name.length > 80) return false;
   if (/[0-9@/:{}]/.test(name)) return false;
-  if (/\b(founder|director|manager|team|about|contact|email|phone|read more|learn more|our |the |meet |leadership|management|company|services?)\b/i.test(name)) return false;
+  if (/\b(founder|director|manager|team|about|contact|email|phone|read more|learn more|our |the |meet |leadership|management|company|services?|provider|solution|platform|product|certified|partner and)\b/i.test(name)) return false;
   const words = name.split(/\s+/).filter(Boolean);
   if (words.length < 2 || words.length > 5) return false;
-  return words.every((w) => /^[A-Za-zÀ-ÖØ-öø-ÿ][A-Za-zÀ-ÖØ-öø-ÿ'’.-]*$/.test(w));
+  const allUpper = name === name.toUpperCase();
+  return words.every((w) => {
+    if (!/^[A-Za-zÀ-ÖØ-öø-ÿ][A-Za-zÀ-ÖØ-öø-ÿ'’.-]*$/.test(w)) return false;
+    if (NAME_PARTICLES.has(w.toLowerCase())) return true;
+    if (allUpper) return true;
+    return /^[A-ZÀ-ÖØ-Þ]/.test(w);
+  });
 }
 
 function extractDecisionMakersFromHtml(rawHtml: string, pageUrl: string): DecisionMaker[] {
@@ -353,7 +361,7 @@ function extractDecisionMakersFromHtml(rawHtml: string, pageUrl: string): Decisi
     if (!match) continue;
     const before = block.slice(0, match.index).replace(/[\s,|•·:–—-]+$/g, '').trim();
     const titleRaw = block.slice(match.index).replace(/^[\s,|•·:–—-]+/g, '').trim();
-    const title = titleRaw.split(/\s{2,}|\||•|·/)[0].trim().slice(0, 120);
+    const title = titleRaw.split(/\s{2,}|\||•|·|[.;](?:\s|$)/)[0].trim().slice(0, 100);
     let name = likelyPersonName(before) ? before : '';
     if (!name && i > 0 && likelyPersonName(blocks[i - 1])) name = blocks[i - 1];
     if (!name && i > 0 && likelyPersonName(blocks[i - 2])) name = blocks[i - 2];
