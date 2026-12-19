@@ -209,3 +209,9 @@ Status tags: **[Shipped]** live in prod · **[Phase 3]** to build for bundle lau
 - Email verification checks syntax, disposables, role inboxes and DNS MX; leads show verified/role/invalid/not verified status. Approval and send gate invalid addresses.
 - Manual LinkedIn touch logging records activities and optional CRM follow-up tasks. No automated LinkedIn sending.
 - Registry helper links open public CAC, Companies House, OpenCorporates and SEC EDGAR searches; certified documents may carry fees.
+
+## Email cleanup, registry deep search and paid provider settings (2026-12-19)
+
+- Research email extraction excludes testimonial sections, placeholders, malformed/concatenated addresses and free consumer inboxes; lead UI sanitizes legacy stored research emails.
+- Registry deep search uses optional free Companies House API (`COMPANIES_HOUSE_API_KEY`) for company/officer results, with official CAC/OpenCorporates/SEC links as fallback.
+- Paid enrichment provider settings (Hunter.io) live in Growth Playbook, keys encrypted at rest and only searched on explicit user click with per-workspace plan credits.
