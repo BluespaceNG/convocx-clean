@@ -12,7 +12,8 @@ describe('OpenStreetMap lead discovery', () => {
         expect(String(init?.body)).toContain('around');
         return new Response(JSON.stringify({ elements: [
           { type: 'node', id: 1, tags: { name: 'BrightSmile Dental', shop: 'dentist', website: 'https://brightsmile.example/', 'addr:street': '12 Awolowo Rd', 'addr:city': 'Lagos' } },
-          { type: 'way', id: 2, tags: { name: 'Harbor Physio', office: 'physiotherapist', email: 'hello@harborphysio.example', phone: '+2348011111111', 'addr:city': 'Lagos' } },
+          { type: 'way', id: 2, tags: { name: 'Harbor Dental', shop: 'dentist', email: 'hello@harborphysio.example', phone: '+2348011111111', 'addr:city': 'Lagos' } },
+          { type: 'node', id: 5, tags: { name: 'Lagos Bank', shop: 'bank', website: 'https://bank.example/' } },
           { type: 'node', id: 3, tags: { name: 'No Contact Shop', shop: 'clothing' } },
           { type: 'node', id: 4, tags: { name: 'BrightSmile Dental', shop: 'dentist', website: 'https://brightsmile.example/' } },
         ] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
@@ -23,7 +24,8 @@ describe('OpenStreetMap lead discovery', () => {
     expect(res.candidates).toHaveLength(2);
     expect(res.candidates[0]).toMatchObject({ companyName: 'BrightSmile Dental', domain: 'brightsmile.example', industry: 'Dentist', source: 'osm' });
     expect(res.candidates[0].location).toContain('12 Awolowo Rd');
-    expect(res.candidates[1]).toMatchObject({ companyName: 'Harbor Physio', contactEmail: 'hello@harborphysio.example', domain: 'harborphysio.example', phone: '+2348011111111' });
+    expect(res.candidates[1]).toMatchObject({ companyName: 'Harbor Dental', contactEmail: 'hello@harborphysio.example', domain: 'harborphysio.example', phone: '+2348011111111' });
+    expect(res.candidates.some((c) => c.companyName === 'Lagos Bank')).toBe(false);
     expect(res.attribution).toContain('OpenStreetMap');
     expect(String(fetchImpl.mock.calls[0][0])).toContain('nominatim.openstreetmap.org/search');
   });

@@ -151,7 +151,8 @@ out tags center ${Math.min(300, Math.max(limit * 4, 40))};`;
     throw new LeadDiscoveryError(502, 'DISCOVERY_INVALID_RESPONSE', 'OpenStreetMap returned an invalid response.');
   }
 
-  const qWords = safeQuery.toLowerCase().split(/\s+/).filter(Boolean);
+  const qWords = safeQuery.toLowerCase().split(/\s+/).filter((w) => w.length > 2);
+  const queryStems = qWords.map((w) => w.replace(/s$/i, ''));
   const seen = new Set<string>();
   const candidates: DiscoveredBusiness[] = [];
   for (const el of elements) {
@@ -163,9 +164,13 @@ out tags center ${Math.min(300, Math.max(limit * 4, 40))};`;
     const contactEmail = rawEmail && EMAIL_RE.test(rawEmail) ? rawEmail : null;
     if (!website.websiteUrl && !contactEmail) continue;
     const category = tags.shop || tags.office || tags.amenity || tags.healthcare || tags.craft || tags.tourism || '';
-    // Keep results relevant when the user typed a category, but tolerate OSM
-    // category naming differences. If the category matches the query, include
-    // otherwise still include nearby businesses with a website/email.
+    if (queryStems.length > 0) {
+      const hay = `${name} ${category} ${tags.shop ?? ''} ${tags.office ?? ''} ${tags.amenity ?? ''} ${tags.healthcare ?? ''} ${tags.craft ?? ''} ${tags.tourism ?? ''}`
+        .toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).map((t) => t.replace(/s$/i, ''));
+      const haySet = new Set(hay);
+      const relevant = queryStems.some((q) => haySet.has(q) || [...haySet].some((h) => h.includes(q)));
+      if (!relevant) continue;
+    }
     const domain = website.domain ?? emailDomain(contactEmail);
     const key = contactEmail ?? domain ?? `${name.toLowerCase()}|${tags['addr:street'] ?? ''}`;
     if (seen.has(key)) continue;
