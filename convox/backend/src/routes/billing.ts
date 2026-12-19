@@ -11,6 +11,7 @@ import { logger } from '../config/logger';
 import { config } from '../config';
 import { validate } from '../validation';
 import { authMiddleware } from '../middleware/auth';
+import { denyIfMissingPermissionOrAdmin } from '../middleware/permissions';
 import type { AuthenticatedRequest } from '../middleware/types';
 import { checkoutSchema, cancelSchema } from '../validation/billing';
 
@@ -22,6 +23,7 @@ export const billingRouter: Router = Router();
  */
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 billingRouter.post('/checkout', authMiddleware(true), validate(checkoutSchema), async (req: AuthenticatedRequest, res: Response) => {
+  if (denyIfMissingPermissionOrAdmin(req, res, 'billing.manage')) return;
   try {
     const auth = req.auth!;
     const { plan, interval, cycle } = req.body as { plan: string; interval?: string; cycle?: string };
@@ -76,6 +78,7 @@ billingRouter.post('/checkout', authMiddleware(true), validate(checkoutSchema), 
  */
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 billingRouter.post('/cancel', authMiddleware(true), validate(cancelSchema), async (req: AuthenticatedRequest, res: Response) => {
+  if (denyIfMissingPermissionOrAdmin(req, res, 'billing.manage')) return;
   try {
     // Account identity comes from the session — a body accountId can only
     // narrow to the caller's own account (never cancel someone else's).

@@ -73,6 +73,7 @@ import { isActiveWorkspaceUser } from '../services/workspaceUsers';
 import { verifyEmailAddress } from '../services/emailVerification';
 import { deepRegistrySearch, RegistryLookupError } from '../services/registryLookup';
 import { EnrichmentError, enrichLeadFromHunter, getProviderStatus, saveProviderSettings, verifyLeadMailbox } from '../services/contactEnrichment';
+import { listCampaignMailboxes, saveCampaignMailboxes, OutreachMailboxError } from '../services/outreachMailboxes';
 
 export const outreachRouter: Router = Router();
 
@@ -499,6 +500,14 @@ outreachRouter.post('/import', growthManagerOnly, validate(importSchema), async 
       [accountId, workspaceId, campaignName.slice(0, 160), channelId, req.auth!.userId],
     );
     const campaign = campRes.rows[0] as { id: string; name: string };
+    if (channelId) {
+      await pg.query(
+        `INSERT INTO outreach_campaign_mailboxes (campaign_id, account_id, workspace_id, channel_id)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (campaign_id, channel_id) DO NOTHING`,
+        [campaign.id, accountId, workspaceId, channelId],
+      ).catch(() => undefined);
+    }
     const leads: Array<Record<string, unknown>> = [];
     for (const row of fresh) {
       const ins = await pg.query<Record<string, unknown>>(
@@ -1496,6 +1505,67 @@ const campaignScheduleSchema = z.object({
   followUpDelayDays: z.number().int().min(0).max(60).optional(),
   autoFollowups: z.boolean().optional(),
 }).refine((v) => Object.keys(v).length > 0, { message: 'No schedule fields to update' });
+
+// GET /campaigns/:id/mailboxes — connected mailboxes + rotation/warm-up state.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+outreachRouter.get('/campaigns/:id/mailboxes', growthManagerOnly, async (req: AuthenticatedRequest, res: Response) => {
+  const pg = pgOf(req);
+  const [accountId, workspaceId] = scopeParams(req);
+  try {
+    const camp = await pg.query<{ id: string }>(
+      `SELECT id FROM outreach_campaigns
+       WHERE id = $1 AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $3::uuid LIMIT 1`,
+      [req.params.id, accountId, workspaceId],
+    );
+    if (camp.rows.length === 0) {
+      res.status(404).json({ error: 'Campaign not found' });
+      return;
+    }
+    const mailboxes = await listCampaignMailboxes(pg, { accountId, workspaceId, campaignId: req.params.id });
+    res.json({ mailboxes });
+  } catch (err) {
+    logger.error({ err }, 'Failed to load campaign mailboxes');
+    res.status(500).json({ error: 'Failed to load campaign mailboxes' });
+  }
+});
+
+const campaignMailboxSchema = z.object({
+  mailboxes: z.array(z.object({
+    channelId: z.string().uuid(),
+    enabled: z.boolean().optional(),
+    warmupEnabled: z.boolean().optional(),
+    warmupStartLimit: z.number().int().min(1).max(500).optional(),
+    warmupStep: z.number().int().min(0).max(200).optional(),
+    warmupMax: z.number().int().min(1).max(2000).optional(),
+  })).max(10),
+});
+
+// PUT /campaigns/:id/mailboxes — attach/rotate mailboxes and warm-up ramps.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+outreachRouter.put('/campaigns/:id/mailboxes', growthManagerOnly, validate(campaignMailboxSchema), async (req: AuthenticatedRequest, res: Response) => {
+  const pg = pgOf(req);
+  const [accountId, workspaceId] = scopeParams(req);
+  try {
+    const body = req.body as z.infer<typeof campaignMailboxSchema>;
+    const mailboxes = await saveCampaignMailboxes(pg, {
+      accountId, workspaceId, campaignId: req.params.id,
+    }, body.mailboxes);
+    await pg.query(
+      `INSERT INTO outreach_activities (account_id, workspace_id, campaign_id, actor_user_id, type, detail, metadata)
+       VALUES ($1, $2, $3, $4, 'campaign.mailboxes_updated', $5, $6::jsonb)`,
+      [
+        accountId, workspaceId, req.params.id, req.auth!.userId,
+        `Updated campaign mailboxes: ${mailboxes.filter((m) => m.selected).map((m) => `${m.name}${m.warmupEnabled ? ` (warm-up ${m.warmupStartLimit}+${m.warmupStep}/d max ${m.warmupMax})` : ''}`).join(', ')}`.slice(0, 500),
+        JSON.stringify({ mailboxCount: mailboxes.filter((m) => m.selected).length }),
+      ],
+    ).catch(() => undefined);
+    res.json({ mailboxes });
+  } catch (err) {
+    if (err instanceof OutreachMailboxError) { res.status(err.status).json({ error: err.message, code: err.code }); return; }
+    logger.error({ err }, 'Failed to update campaign mailboxes');
+    res.status(500).json({ error: 'Failed to update campaign mailboxes' });
+  }
+});
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 outreachRouter.patch('/campaigns/:id', growthManagerOnly, validate(campaignScheduleSchema), async (req: AuthenticatedRequest, res: Response) => {

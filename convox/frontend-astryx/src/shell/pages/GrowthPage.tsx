@@ -40,6 +40,7 @@ import type {
   GrowthProviderStatus,
   EnrichmentCandidate,
   RegistrySearchResult,
+  OutreachCampaignMailbox,
 } from '../../inbox/types';
 import { PageHeader } from '../ui';
 import './pages.css';
@@ -357,6 +358,8 @@ export function GrowthPage(_props: GrowthPageProps) {
     sendDays: [1, 2, 3, 4, 5] as number[], followUpDelayDays: 3, autoFollowups: false,
   });
   const [savingCampaignSchedule, setSavingCampaignSchedule] = useState(false);
+  const [scheduleMailboxes, setScheduleMailboxes] = useState<OutreachCampaignMailbox[]>([]);
+  const [scheduleMailboxesLoading, setScheduleMailboxesLoading] = useState(false);
   const [scheduleWhen, setScheduleWhen] = useState('');
 
   // Phase 3B: meetings, booking link, prep & reassignment.
@@ -1147,6 +1150,18 @@ export function GrowthPage(_props: GrowthPageProps) {
       followUpDelayDays: campaign.follow_up_delay_days ?? 3,
       autoFollowups: campaign.auto_followups === true,
     });
+    setScheduleMailboxes([]);
+    if (typeof api.getOutreachCampaignMailboxes === 'function') {
+      setScheduleMailboxesLoading(true);
+      api.getOutreachCampaignMailboxes(campaign.id)
+        .then((res) => setScheduleMailboxes(res.mailboxes ?? []))
+        .catch((err: unknown) => toast({ body: err instanceof Error ? err.message : 'Could not load mailboxes', type: 'error' }))
+        .finally(() => setScheduleMailboxesLoading(false));
+    }
+  };
+
+  const updateScheduleMailbox = (channelId: string, patch: Partial<OutreachCampaignMailbox>) => {
+    setScheduleMailboxes((rows) => rows.map((row) => (row.channelId === channelId ? { ...row, ...patch } : row)));
   };
 
   const toggleScheduleDay = (day: number) => {
@@ -1163,10 +1178,25 @@ export function GrowthPage(_props: GrowthPageProps) {
       toast({ body: 'Choose at least one send day', type: 'error' });
       return;
     }
+    const selectedMailboxes = scheduleMailboxes.filter((m) => m.selected);
+    if (scheduleMailboxes.length > 0 && selectedMailboxes.length === 0) {
+      toast({ body: 'Select at least one sending mailbox for this campaign', type: 'error' });
+      return;
+    }
     setSavingCampaignSchedule(true);
     try {
-      await api.updateOutreachCampaign(scheduleCampaign.id, scheduleForm);
-      toast({ body: 'Campaign schedule saved' });
+      await api.updateOutreachCampaign(scheduleCampaign.id, { ...scheduleForm, timezone: scheduleForm.timezone, sendWindowStart: scheduleForm.sendWindowStart, sendWindowEnd: scheduleForm.sendWindowEnd, sendDays: scheduleForm.sendDays, followUpDelayDays: scheduleForm.followUpDelayDays, autoFollowups: scheduleForm.autoFollowups });
+      if (selectedMailboxes.length > 0 && typeof api.saveOutreachCampaignMailboxes === 'function') {
+        await api.saveOutreachCampaignMailboxes(scheduleCampaign.id, selectedMailboxes.map((m) => ({
+          channelId: m.channelId,
+          enabled: true,
+          warmupEnabled: m.warmupEnabled,
+          warmupStartLimit: m.warmupStartLimit,
+          warmupStep: m.warmupStep,
+          warmupMax: m.warmupMax,
+        })));
+      }
+      toast({ body: 'Campaign schedule and mailboxes saved' });
       setScheduleCampaign(null);
       await refreshAfterAction();
     } catch (err: unknown) {
@@ -2847,6 +2877,54 @@ export function GrowthPage(_props: GrowthPageProps) {
                     <small>After Email 1/Follow-up 1 sends, schedule the next approved draft at the delay + next allowed window.</small>
                   </span>
                 </label>
+                <div className="ccx-growth__form-field" data-testid="growth-campaign-mailboxes">
+                  <span className="ccx-templates__field-label">Sending mailboxes & warm-up</span>
+                  {scheduleMailboxesLoading ? (
+                    <small>Loading connected mailboxes…</small>
+                  ) : scheduleMailboxes.length === 0 ? (
+                    <small>No connected email mailboxes yet. Connect one in Channels first.</small>
+                  ) : (
+                    <div className="ccx-growth__mailbox-list">
+                      {scheduleMailboxes.map((m) => (
+                        <div className="ccx-growth__mailbox-row" key={m.channelId} data-testid={`growth-campaign-mailbox-${m.channelId}`}>
+                          <label className="ccx-growth__mailbox-check">
+                            <input
+                              type="checkbox"
+                              checked={m.selected}
+                              onChange={(e) => updateScheduleMailbox(m.channelId, { selected: e.target.checked })}
+                              data-testid={`growth-campaign-mailbox-toggle-${m.channelId}`}
+                            />
+                            <span>
+                              <strong>{m.name}</strong>
+                              <small>{m.sentLast24h} sent / 24h{m.selected && m.warmupEnabled && m.effectiveDailyCap != null ? ` · warm-up cap ${m.effectiveDailyCap} (day ${m.warmupDay})` : ''}</small>
+                            </span>
+                          </label>
+                          {m.selected && (
+                            <div className="ccx-growth__warmup-row">
+                              <label className="ccx-growth__warmup-toggle">
+                                <input
+                                  type="checkbox"
+                                  checked={m.warmupEnabled}
+                                  onChange={(e) => updateScheduleMailbox(m.channelId, { warmupEnabled: e.target.checked })}
+                                  data-testid={`growth-campaign-warmup-toggle-${m.channelId}`}
+                                />
+                                Warm-up
+                              </label>
+                              {m.warmupEnabled && (
+                                <>
+                                  <label>Start <input type="number" min={1} max={500} value={m.warmupStartLimit} onChange={(e) => updateScheduleMailbox(m.channelId, { warmupStartLimit: Math.max(1, Math.min(500, Number(e.target.value) || 1)) })} data-testid={`growth-campaign-warmup-start-${m.channelId}`} /></label>
+                                  <label>Step/day <input type="number" min={0} max={200} value={m.warmupStep} onChange={(e) => updateScheduleMailbox(m.channelId, { warmupStep: Math.max(0, Math.min(200, Number(e.target.value) || 0)) })} data-testid={`growth-campaign-warmup-step-${m.channelId}`} /></label>
+                                  <label>Max <input type="number" min={1} max={2000} value={m.warmupMax} onChange={(e) => updateScheduleMailbox(m.channelId, { warmupMax: Math.max(1, Math.min(2000, Number(e.target.value) || 1)) })} data-testid={`growth-campaign-warmup-max-${m.channelId}`} /></label>
+                                </>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <small>New first-touch emails rotate across selected mailboxes by fewest sends in the last 24h. Follow-ups stay on the thread mailbox. Warm-up daily cap grows from Start + day × Step up to Max; capped mailboxes wait.</small>
+                </div>
                 <div className="ccx-channels__cred-actions">
                   <Button label="Cancel" variant="ghost" onClick={() => setScheduleCampaign(null)} />
                   <Button

@@ -42,6 +42,7 @@ export function ApiPage(_props: ApiPageProps) {
   const [tokens, setTokens] = useState<ApiToken[]>([]);
   const [newName, setNewName] = useState('');
   const [expiresInDays, setExpiresInDays] = useState('90');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [revealed, setRevealed] = useState<string | null>(null);
   const [revealedId, setRevealedId] = useState<string | null>(null);
 
@@ -58,8 +59,12 @@ export function ApiPage(_props: ApiPageProps) {
 
   const create = useCallback(async () => {
     const name = newName.trim() || 'Default token';
+    if (!confirmPassword) {
+      toast({ body: 'Enter your account password to confirm token changes', type: 'error' });
+      return;
+    }
     try {
-      const res = await api.createApiToken(name, Number(expiresInDays) || 0);
+      const res = await api.createApiToken(name, Number(expiresInDays) || 0, confirmPassword);
       setRevealed(res.token);
       setRevealedId(res.apiToken.id);
       setNewName('');
@@ -68,11 +73,15 @@ export function ApiPage(_props: ApiPageProps) {
     } catch (err) {
       toast({ body: err instanceof Error ? err.message : 'Could not create token', type: 'error' });
     }
-  }, [expiresInDays, load, newName, toast]);
+  }, [confirmPassword, expiresInDays, load, newName, toast]);
 
   const rotate = async (id: string) => {
+    if (!confirmPassword) {
+      toast({ body: 'Enter your account password to confirm token changes', type: 'error' });
+      return;
+    }
     try {
-      const res = await api.rotateApiToken(id);
+      const res = await api.rotateApiToken(id, confirmPassword);
       setRevealed(res.token);
       setRevealedId(res.apiToken.id);
       toast({ body: 'Token rotated — copy the replacement now, it is only shown once' });
@@ -97,8 +106,12 @@ export function ApiPage(_props: ApiPageProps) {
   };
 
   const revoke = async (id: string) => {
+    if (!confirmPassword) {
+      toast({ body: 'Enter your account password to confirm token changes', type: 'error' });
+      return;
+    }
     try {
-      await api.revokeApiToken(id);
+      await api.revokeApiToken(id, confirmPassword);
       if (revealedId === id) { setRevealed(null); setRevealedId(null); }
       toast({ body: 'Token revoked' });
       await load();
@@ -139,8 +152,19 @@ export function ApiPage(_props: ApiPageProps) {
             <option value="365">Expires in 365 days</option>
             <option value="0">No expiry</option>
           </select>
+          <input
+            type="password"
+            autoComplete="current-password"
+            className="ccx-channels__search-input-inline ccx-api__name-input"
+            placeholder="Confirm your password"
+            value={confirmPassword}
+            onChange={(e) => setConfirmPassword(e.target.value)}
+            aria-label="Confirm your password"
+            data-testid="api-token-password"
+          />
           <Button label="Generate token" variant="primary" onClick={() => void create()} data-testid="api-token-generate" />
         </div>
+        <p className="ccx-channels__cred-desc">Password confirmation is required for creating, rotating or revoking tokens. It is not stored in the browser.</p>
         {revealed && (
           <div className="ccx-api__reveal" data-testid="api-token-reveal">
             <code>{revealed}</code>

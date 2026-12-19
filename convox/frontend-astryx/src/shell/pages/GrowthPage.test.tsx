@@ -35,6 +35,8 @@ const mockDeleteSuppression = vi.fn();
 const mockGetCalendar = vi.fn();
 const mockScheduleDraft = vi.fn();
 const mockUpdateCampaign = vi.fn();
+const mockGetCampaignMailboxes = vi.fn();
+const mockSaveCampaignMailboxes = vi.fn();
 const mockGetBookingLink = vi.fn();
 const mockUpdateBookingLink = vi.fn();
 const mockListMeetings = vi.fn();
@@ -82,6 +84,8 @@ vi.mock('../../inbox/api', () => ({
     getOutreachCalendar: (...a: unknown[]) => mockGetCalendar(...a),
     scheduleOutreachDraft: (...a: unknown[]) => mockScheduleDraft(...a),
     updateOutreachCampaign: (...a: unknown[]) => mockUpdateCampaign(...a),
+    getOutreachCampaignMailboxes: (...a: unknown[]) => mockGetCampaignMailboxes(...a),
+    saveOutreachCampaignMailboxes: (...a: unknown[]) => mockSaveCampaignMailboxes(...a),
     getBookingLink: (...a: unknown[]) => mockGetBookingLink(...a),
     updateBookingLink: (...a: unknown[]) => mockUpdateBookingLink(...a),
     listMeetings: (...a: unknown[]) => mockListMeetings(...a),
@@ -212,6 +216,11 @@ describe('GrowthPage', () => {
       draft: { ...drafts[1], status: 'approved', scheduled_at: new Date(Date.now() + 2 * 86_400_000).toISOString() },
     });
     mockUpdateCampaign.mockResolvedValue({ campaign: overview.campaigns[0] });
+    mockGetCampaignMailboxes.mockResolvedValue({ mailboxes: [
+      { channelId: 'ch-1', name: 'hello@acme.com', selected: true, enabled: true, warmupEnabled: false, warmupStartedAt: null, warmupStartLimit: 5, warmupStep: 5, warmupMax: 30, warmupDay: 1, sentLast24h: 1, effectiveDailyCap: null },
+      { channelId: 'ch-2', name: 'sales@acme.com', selected: false, enabled: false, warmupEnabled: false, warmupStartedAt: null, warmupStartLimit: 5, warmupStep: 5, warmupMax: 30, warmupDay: 1, sentLast24h: 0, effectiveDailyCap: null },
+    ] });
+    mockSaveCampaignMailboxes.mockImplementation(async (_id: string, mailboxes: unknown[]) => ({ mailboxes }));
     mockGetBookingLink.mockResolvedValue({
       bookingLink: { id: 'bl-1', token: 'booktok_abcdefghijklmnop', timezone: 'Africa/Lagos', avail_days: [1, 2, 3, 4, 5], window_start: '09:00', window_end: '17:00', slot_minutes: 30, active: true },
       urlPath: '/book/booktok_abcdefghijklmnop',
@@ -364,6 +373,26 @@ describe('GrowthPage', () => {
     await waitFor(() => expect(mockUpdateCampaign).toHaveBeenCalledWith('camp-1', expect.objectContaining({
       timezone: 'Europe/London', autoFollowups: true, followUpDelayDays: 4,
     })));
+  });
+
+  it('configures campaign mailboxes, rotation and warm-up', async () => {
+    render(<Harness><GrowthPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('growth-tab-campaigns')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('growth-tab-campaigns'));
+    await waitFor(() => expect(screen.getByTestId('growth-campaign-schedule-camp-1')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('growth-campaign-schedule-camp-1'));
+    await waitFor(() => expect(screen.getByTestId('growth-campaign-mailbox-ch-2')).toBeTruthy());
+    expect(screen.getByTestId('growth-campaign-mailbox-ch-1').textContent).toContain('1 sent / 24h');
+    fireEvent.click(screen.getByTestId('growth-campaign-mailbox-toggle-ch-2'));
+    fireEvent.click(screen.getByTestId('growth-campaign-warmup-toggle-ch-1'));
+    fireEvent.change(screen.getByTestId('growth-campaign-warmup-start-ch-1'), { target: { value: '10' } });
+    fireEvent.change(screen.getByTestId('growth-campaign-warmup-step-ch-1'), { target: { value: '4' } });
+    fireEvent.change(screen.getByTestId('growth-campaign-warmup-max-ch-1'), { target: { value: '50' } });
+    fireEvent.click(screen.getByTestId('growth-campaign-schedule-save'));
+    await waitFor(() => expect(mockSaveCampaignMailboxes).toHaveBeenCalledWith('camp-1', [
+      { channelId: 'ch-1', enabled: true, warmupEnabled: true, warmupStartLimit: 10, warmupStep: 4, warmupMax: 50 },
+      { channelId: 'ch-2', enabled: true, warmupEnabled: false, warmupStartLimit: 5, warmupStep: 5, warmupMax: 30 },
+    ]));
   });
 
   it('shows booking link availability settings and saves them', async () => {

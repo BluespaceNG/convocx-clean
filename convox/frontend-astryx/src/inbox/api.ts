@@ -926,6 +926,14 @@ export const api = {
   },
 
   // Growth Phase 3A — campaign schedule, calendar, draft scheduling
+  getOutreachCampaignMailboxes(id: string): Promise<{ mailboxes: import('./types').OutreachCampaignMailbox[] }> {
+    return request<{ mailboxes: import('./types').OutreachCampaignMailbox[] }>(`/api/outreach/campaigns/${encodeURIComponent(id)}/mailboxes`);
+  },
+
+  saveOutreachCampaignMailboxes(id: string, mailboxes: Array<{ channelId: string; enabled?: boolean; warmupEnabled?: boolean; warmupStartLimit?: number; warmupStep?: number; warmupMax?: number }>): Promise<{ mailboxes: import('./types').OutreachCampaignMailbox[] }> {
+    return request<{ mailboxes: import('./types').OutreachCampaignMailbox[] }>(`/api/outreach/campaigns/${encodeURIComponent(id)}/mailboxes`, { method: 'PUT', body: JSON.stringify({ mailboxes }) });
+  },
+
   updateOutreachCampaign(id: string, patch: Partial<import('./types').OutreachCampaignSchedule>): Promise<{ campaign: import('./types').OutreachCampaign }> {
     return request(`/api/outreach/campaigns/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) });
   },
@@ -1185,16 +1193,16 @@ export const api = {
     return request('/api/account/tokens');
   },
 
-  createApiToken(name: string, expiresInDays?: number): Promise<{ token: string; apiToken: { id: string; name: string; prefix: string } }> {
-    return request('/api/account/tokens', { method: 'POST', body: JSON.stringify({ name, ...(expiresInDays !== undefined ? { expiresInDays } : {}) }) });
+  createApiToken(name: string, expiresInDays?: number, password?: string): Promise<{ token: string; apiToken: { id: string; name: string; prefix: string } }> {
+    return request('/api/account/tokens', { method: 'POST', body: JSON.stringify({ name, ...(expiresInDays !== undefined ? { expiresInDays } : {}), password }) });
   },
 
-  rotateApiToken(id: string): Promise<{ token: string; apiToken: { id: string; name: string; prefix: string } }> {
-    return request(`/api/account/tokens/${encodeURIComponent(id)}/rotate`, { method: 'POST', body: JSON.stringify({}) });
+  rotateApiToken(id: string, password?: string): Promise<{ token: string; apiToken: { id: string; name: string; prefix: string } }> {
+    return request(`/api/account/tokens/${encodeURIComponent(id)}/rotate`, { method: 'POST', body: JSON.stringify({ password }) });
   },
 
-  revokeApiToken(id: string): Promise<{ revoked: boolean }> {
-    return request(`/api/account/tokens/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  revokeApiToken(id: string, password?: string): Promise<{ revoked: boolean }> {
+    return request(`/api/account/tokens/${encodeURIComponent(id)}`, { method: 'DELETE', body: JSON.stringify({ password }) });
   },
 
   // ── Knowledge base ────────────────────────────────────────────────────
@@ -1756,7 +1764,7 @@ export const api = {
 
   // ── Outgoing webhooks (AllPost parity) ─────────────────────────────────
   listOutgoingWebhooks(): Promise<{
-    webhooks: { id: string; name: string; url: string; method: string; contentType: string; maxAttempts: number; active: boolean; hasSecret: boolean; events: string[]; createdAt?: string | null }[];
+    webhooks: { id: string; name: string; url: string; method: string; contentType: string; maxAttempts: number; active: boolean; hasSecret: boolean; events: string[]; createdAt?: string | null; lastDelivery?: { status: string; responseCode: number | null; createdAt: string | null } | null }[];
   }> {
     return request('/api/webhooks-out');
   },
@@ -1808,6 +1816,10 @@ export const api = {
 
   resendWebhookDelivery(webhookId: string, deliveryId: string): Promise<{ delivery: { id: string; status: string; response_code: number | null; created_at: string } }> {
     return request(`/api/webhooks-out/${encodeURIComponent(webhookId)}/deliveries/${encodeURIComponent(deliveryId)}/resend`, { method: 'POST', body: '{}' });
+  },
+
+  testOutgoingWebhook(webhookId: string): Promise<{ delivery: { id: string; status: string; response_code: number | null; error?: string | null; created_at: string } }> {
+    return request(`/api/webhooks-out/${encodeURIComponent(webhookId)}/test`, { method: 'POST', body: '{}' });
   },
 
   // ── Server-side global search ─────────────────────────────────────────

@@ -1027,6 +1027,7 @@ describe('Notifications / Knowledge / CSAT / Help / API pages', () => {
     render(<Harness><ApiPage /></Harness>);
     await waitFor(() => expect(screen.getByTestId('api-token-name')).toBeTruthy());
     fireEvent.change(screen.getByTestId('api-token-name'), { target: { value: 'Reporting' } });
+    fireEvent.change(screen.getByTestId('api-token-password'), { target: { value: 'my-password' } });
     fireEvent.change(screen.getByTestId('api-token-expiry'), { target: { value: '30' } });
     fireEvent.click(screen.getByTestId('api-token-generate'));
     expect(await screen.findByTestId('api-token-reveal')).toBeTruthy();
@@ -1034,7 +1035,7 @@ describe('Notifications / Knowledge / CSAT / Help / API pages', () => {
     const firstRow = screen.getAllByTestId('api-token-row')[0];
     expect(firstRow.textContent).toContain('Expires');
     const createCall = fetchMock.mock.calls.find(([u, i]) => String(u) === '/api/account/tokens' && i?.method === 'POST');
-    expect(JSON.parse(String(createCall?.[1]?.body))).toMatchObject({ name: 'Reporting', expiresInDays: 30 });
+    expect(JSON.parse(String(createCall?.[1]?.body))).toMatchObject({ name: 'Reporting', expiresInDays: 30, password: 'my-password' });
     fireEvent.click(screen.getByTestId(/api-token-rotate-tok-/));
     await waitFor(() => expect(screen.getAllByTestId('api-token-row').length).toBe(2));
     expect(screen.getByTestId('api-token-reveal').textContent).toContain('cx_rotatedtoken');

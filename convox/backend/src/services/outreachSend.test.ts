@@ -32,6 +32,8 @@ function makeDb(overrides: {
   sentCount?: number;
   suppressed?: boolean;
   senderName?: string;
+  rotation?: Array<Record<string, unknown>>;
+  convo?: Record<string, unknown> | null;
 } = {}) {
   const leadRow = { ...lead, ...(overrides.lead ?? {}) };
   const draftRow = overrides.draft === null ? null : { ...draft, ...(overrides.draft ?? {}) };
@@ -44,12 +46,14 @@ function makeDb(overrides: {
       if (sql.includes('SELECT display_name, email FROM users')) return { rows: overrides.senderName ? [{ display_name: overrides.senderName, email: 'agent@example.com' }] : [] };
       if (sql.includes('FROM workspace_settings')) return { rows: overrides.playbook ? [{ value: overrides.playbook }] : [] };
       if (sql.includes('FROM outreach_suppressions')) return { rows: overrides.suppressed ? [{ found: 1 }] : [] };
+      if (sql.includes('FROM outreach_campaign_mailboxes m')) return { rows: overrides.rotation ?? [] };
       if (sql.includes("INTERVAL '24 hours'")) return { rows: [{ count: overrides.sentCount ?? 0 }] };
       if (sql.includes('FROM outreach_drafts WHERE') && sql.includes("status = 'approved'")) return { rows: draftRow ? [draftRow] : [] };
       if (sql.includes('COUNT(*) FILTER (WHERE status = \'approved\')')) {
         return { rows: [{ approved: 0, drafts: draftRow ? 1 : 0 }] };
       }
       if (sql.includes('SELECT * FROM outreach_drafts WHERE id')) return { rows: draftRow ? [draftRow] : [] };
+      if (sql.includes('FROM conversations WHERE id') && overrides.convo) return { rows: [overrides.convo] };
       if (sql.includes('FROM channels')) {
         return overrides.channel === false ? { rows: [] } : { rows: [{
           id: 'ch-1', name: 'hello@harborphysio.com', platform: 'email',
@@ -99,6 +103,32 @@ describe('sendOutreachDraft', () => {
     );
     const channelSelect = calls.find((c) => c.sql.includes('FROM channels'));
     expect(channelSelect?.sql).not.toContain('created_by');
+  });
+
+  it('rotates across campaign mailboxes, respecting warm-up caps and thread mailbox', async () => {
+    const mailboxes = [
+      { channel_id: 'ch-a', id: 'ch-a', name: 'a@acme.com', platform: 'email', credentials: { refreshToken: 'rt', email: 'a@acme.com' }, account_id: 'acct-1', workspace_id: 'ws-1', is_active: true, connection_status: 'connected', warmup_enabled: true, warmup_started_at: '2026-12-19T00:00:00Z', warmup_start_limit: 5, warmup_step: 5, warmup_max: 30, sent_last_24h: 3, last_sent_at: '2026-12-19T09:00:00Z' },
+      { channel_id: 'ch-b', id: 'ch-b', name: 'b@acme.com', platform: 'email', credentials: { refreshToken: 'rt', email: 'b@acme.com' }, account_id: 'acct-1', workspace_id: 'ws-1', is_active: true, connection_status: 'connected', warmup_enabled: true, warmup_started_at: '2026-12-19T00:00:00Z', warmup_start_limit: 5, warmup_step: 5, warmup_max: 30, sent_last_24h: 1, last_sent_at: '2026-12-19T10:00:00Z' },
+    ];
+    const { pg, calls } = makeDb({ rotation: mailboxes });
+    await sendOutreachDraft(pg as never, { accountId: 'acct-1', workspaceId: 'ws-1', userId: 'user-1', leadId: 'lead-1' });
+    expect(mockSendEmailReply.mock.calls[0][1]).toMatchObject({ id: 'ch-b' });
+    const draftUpdate = calls.find((c) => c.sql.includes("UPDATE outreach_drafts SET status = 'sent'"));
+    expect(draftUpdate?.params[3]).toBe('ch-b');
+
+    // All warm-up caps hit -> 429 instead of sending over the ramp.
+    const capped = makeDb({ rotation: mailboxes.map((m) => ({ ...m, sent_last_24h: 5 })) });
+    await expect(sendOutreachDraft(capped.pg as never, { accountId: 'acct-1', workspaceId: 'ws-1', userId: 'user-1', leadId: 'lead-1' }))
+      .rejects.toMatchObject({ status: 429, code: 'OUTREACH_MAILBOX_WARMUP_CAP' });
+
+    // Follow-up in an existing conversation stays on the thread's mailbox.
+    const threaded = makeDb({
+      lead: { conversation_id: 'conv-existing' },
+      convo: { id: 'conv-existing', external_id: 'thread-1', subject: 'Quick idea', channel_id: 'ch-a' },
+      rotation: mailboxes,
+    });
+    await sendOutreachDraft(threaded.pg as never, { accountId: 'acct-1', workspaceId: 'ws-1', userId: 'user-1', leadId: 'lead-1' });
+    expect(mockSendEmailReply.mock.calls.at(-1)?.[1]).toMatchObject({ id: 'ch-a' });
   });
 
   it('blocks sending before approval', async () => {

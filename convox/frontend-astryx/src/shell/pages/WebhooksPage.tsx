@@ -39,6 +39,7 @@ interface Webhook {
   active: boolean;
   hasSecret: boolean;
   events: string[];
+  lastDelivery?: { status: string; responseCode: number | null; createdAt: string | null } | null;
 }
 
 export interface WebhooksPageProps {
@@ -68,6 +69,7 @@ export function WebhooksPage(_props: WebhooksPageProps) {
   const [deliveryTab, setDeliveryTab] = useState<'all' | 'delivered' | 'failed'>('all');
   const [selectedDelivery, setSelectedDelivery] = useState<string | null>(null);
   const [resending, setResending] = useState(false);
+  const [testingId, setTestingId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<Webhook | null>(null);
 
   const load = useCallback(async () => {
@@ -126,6 +128,20 @@ export function WebhooksPage(_props: WebhooksPageProps) {
       void load();
     } catch (err: unknown) {
       toast({ body: err instanceof Error ? err.message : 'Update failed', type: 'error' });
+    }
+  };
+
+  const sendTest = async (w: Webhook) => {
+    setTestingId(w.id);
+    try {
+      const res = await api.testOutgoingWebhook(w.id);
+      const ok = res.delivery?.status === 'delivered';
+      toast({ body: ok ? `Test delivered to ${w.name} (HTTP ${res.delivery.response_code ?? 200})` : `Test failed: ${res.delivery?.error || `HTTP ${res.delivery?.response_code ?? 'error'}`}`, type: ok ? 'info' : 'error' });
+      await load();
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Test delivery failed', type: 'error' });
+    } finally {
+      setTestingId(null);
     }
   };
 
@@ -210,7 +226,14 @@ export function WebhooksPage(_props: WebhooksPageProps) {
         <tbody>
           {webhooks.map((w) => (
             <tr key={w.id} data-testid="webhooks-row">
-              <td className="ccx-webhooks__name">{w.name}</td>
+              <td className="ccx-webhooks__name">
+                <span
+                  className={`ccx-webhooks__dot${w.lastDelivery ? (w.lastDelivery.status === 'delivered' ? ' is-ok' : ' is-fail') : ''}`}
+                  title={w.lastDelivery ? `Last delivery: ${w.lastDelivery.status}${w.lastDelivery.responseCode ? ` (HTTP ${w.lastDelivery.responseCode})` : ''}${w.lastDelivery.createdAt ? ` · ${new Date(w.lastDelivery.createdAt).toLocaleString()}` : ''}` : 'No deliveries yet'}
+                  data-testid={`webhooks-last-status-${w.id}`}
+                />
+                {w.name}
+              </td>
               <td className="ccx-webhooks__url">{w.url}</td>
               <td>
                 <button
@@ -223,6 +246,7 @@ export function WebhooksPage(_props: WebhooksPageProps) {
                 </button>
               </td>
               <td className="ccx-webhooks__actions">
+                <Button label={testingId === w.id ? 'Sending…' : `Send test for ${w.name}`} variant="ghost" size="sm" isDisabled={testingId === w.id} onClick={() => void sendTest(w)} data-testid={`webhooks-test-${w.id}`} />
                 <Button label={`Deliveries for ${w.name}`} variant="ghost" size="sm" onClick={() => void openDeliveries(w)} data-testid={`webhooks-deliveries-${w.id}`} />
                 <Button label={`Delete ${w.name}`} variant="ghost" size="sm" onClick={() => setDeleting(w)} data-testid={`webhooks-delete-${w.id}`} />
               </td>
