@@ -11,6 +11,7 @@ import type { AuthenticatedRequest } from '../middleware/types';
 import type { Db } from '../services/conversations';
 import { logger } from '../config/logger';
 import { authMiddleware } from '../middleware/auth';
+import { denyIfMissingPermissionOrAdmin, hasPermissionOrAdminRole } from '../middleware/permissions';
 import { getPlanLimits, hasPlanFeature } from '../services/planLimits';
 
 export const workspaceSettingsRouter: Router = Router();
@@ -58,10 +59,7 @@ workspaceSettingsRouter.patch('/', async (req: AuthenticatedRequest, res: Respon
   // Runtime per-workspace module switches (workspace admin/super admin only).
   if (updates.disabledModules !== undefined) {
     const auth = req.auth!;
-    const roleKey = String(auth.role ?? '');
-    const canManageModules = ['workspace_admin', 'super_admin_s1', 'super_admin_s2', 'admin'].includes(roleKey)
-      || (auth.permissions ?? []).includes('settings.manage');
-    if (!canManageModules) {
+    if (!hasPermissionOrAdminRole(auth, 'settings.manage')) {
       res.status(403).json({ error: 'Workspace admin access required to change workspace features.', code: 'MODULE_SETTINGS_FORBIDDEN' });
       return;
     }
@@ -72,6 +70,7 @@ workspaceSettingsRouter.patch('/', async (req: AuthenticatedRequest, res: Respon
     const { normalizeDisabledModules } = await import('../services/workspaceModules');
     updates.disabledModules = normalizeDisabledModules(updates.disabledModules);
   }
+  if (denyIfMissingPermissionOrAdmin(req, res, 'settings.manage')) return;
   // Runtime per-workspace appearance: validate/sanitize before storing.
   if (updates.appearance !== undefined) {
     const raw = updates.appearance;

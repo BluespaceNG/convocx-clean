@@ -235,3 +235,10 @@ Status tags: **[Shipped]** live in prod · **[Phase 3]** to build for bundle lau
 - Growth Insights extended with bounce rates, hard/soft bounce counts, per-campaign deliverability table, step-level bounces and recent bounces.
 - Migration `065_api_tokens_rotation_expiry.sql`: API tokens support optional expiry (expired tokens rejected by auth middleware), token rotation endpoint that revokes the old token and returns the replacement once, and API page rotate/expiry controls.
 - Current remaining work is tracked in `docs/REMAINING_WORK.md`; provider compliance checklist is `docs/PROVIDER_COMPLIANCE.md`.
+
+## Mailbox rotation/warm-up, RBAC hardening, webhook test + password confirmation (2026-12-19)
+
+- Migration `066_outreach_mailbox_rotation_warmup.sql`: `outreach_campaign_mailboxes` stores selected mailboxes plus warm-up start/step/max; drafts record sending `channel_id`. Campaign schedule dialog manages mailboxes/warm-up; sends rotate by fewest/oldest usage and skip capped mailboxes; follow-ups stay on the thread mailbox.
+- RBAC permission checks added for team, billing, workspace settings and outgoing webhook mutations; API token create/rotate/revoke require current account password confirmation.
+- Outgoing webhooks: list shows last-delivery status, `POST /:id/test` sends a signed test payload and records the delivery.
+- Current remaining work: `docs/REMAINING_WORK.md`; provider compliance: `docs/PROVIDER_COMPLIANCE.md`.
