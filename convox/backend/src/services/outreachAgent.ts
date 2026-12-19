@@ -345,27 +345,35 @@ function likelyPersonName(value: string): boolean {
 }
 
 function extractDecisionMakersFromHtml(rawHtml: string, pageUrl: string): DecisionMaker[] {
-  const content = stripNonContentBlocks(stripReviewContexts(String(rawHtml ?? '')));
-  const blocks: string[] = [];
+  const reviewedContent = stripReviewContexts(String(rawHtml ?? ''));
+  const content = stripNonContentBlocks(reviewedContent);
+  const blocks: Array<{ text: string; reviewContext: boolean }> = [];
   for (const m of content.matchAll(/<(h[1-4]|p|li|strong|b|span|figcaption)\b[^>]*>([\s\S]*?)<\/\1>/gi)) {
     const text = sanitizeVisibleText(cleanText(m[2].replace(/<[^>]+>/g, ' '))).slice(0, 240);
-    if (!text || blocks[blocks.length - 1] === text) continue;
-    if (text.length >= 2) blocks.push(text);
+    if (!text || blocks[blocks.length - 1]?.text === text) continue;
+    const index = m.index ?? 0;
+    // Testimonial authors often sit immediately after a removed blockquote or
+    // review card (e.g. Tailwind marketing pages). Skip nearby blocks.
+    const context = reviewedContent.slice(Math.max(0, index - 1600), index);
+    const reviewContext = context.includes(REVIEW_SECTION_MARKER);
+    if (text.length >= 2) blocks.push({ text, reviewContext });
     if (blocks.length >= 500) break;
   }
   const out: DecisionMaker[] = [];
   const seen = new Set<string>();
   for (let i = 0; i < blocks.length; i += 1) {
-    const block = blocks[i];
+    const { text: block, reviewContext } = blocks[i];
+    if (reviewContext) continue;
     const match = ROLE_TITLE_RE.exec(block);
     if (!match) continue;
     const before = block.slice(0, match.index).replace(/[\s,|•·:–—-]+$/g, '').trim();
     const titleRaw = block.slice(match.index).replace(/^[\s,|•·:–—-]+/g, '').trim();
     const title = titleRaw.split(/\s{2,}|\||•|·|[.;](?:\s|$)/)[0].trim().slice(0, 100);
     let name = likelyPersonName(before) ? before : '';
-    if (!name && i > 0 && likelyPersonName(blocks[i - 1])) name = blocks[i - 1];
-    if (!name && i > 0 && likelyPersonName(blocks[i - 2])) name = blocks[i - 2];
+    if (!name && i > 0 && !blocks[i - 1].reviewContext && likelyPersonName(blocks[i - 1].text)) name = blocks[i - 1].text;
+    if (!name && i > 1 && !blocks[i - 2].reviewContext && likelyPersonName(blocks[i - 2].text)) name = blocks[i - 2].text;
     if (!name) continue;
+    if (/\b[A-Za-z]\.?$/.test(name.split(/\s+/).pop() ?? '')) continue;
     const key = name.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
@@ -376,10 +384,12 @@ function extractDecisionMakersFromHtml(rawHtml: string, pageUrl: string): Decisi
 }
 
 /** Collect public emails from mailto/plain text, Cloudflare data-cfemail and JSON-LD. */
+const REVIEW_SECTION_MARKER = '__CCX_REVIEW_SECTION_REMOVED__';
+
 function stripReviewContexts(html: string): string {
-  let out = String(html ?? '').replace(/<blockquote\b[^>]*>[\s\S]*?<\/blockquote>/gi, ' ');
+  let out = String(html ?? '').replace(/<blockquote\b[^>]*>[\s\S]*?<\/blockquote>/gi, ` ${REVIEW_SECTION_MARKER} `);
   const reviewTagRe = /<(div|section|article|figure|li|aside)\b[^>]*(?:class|id|data-[a-z-]+)=["'][^"']*(?:testimonial|testimonials|customer-story|customer-review|review-card|case-study|quote-card|testimonial-card)[^"']*["'][^>]*>[\s\S]*?<\/\1>/gi;
-  for (let i = 0; i < 3; i += 1) out = out.replace(reviewTagRe, ' ');
+  for (let i = 0; i < 3; i += 1) out = out.replace(reviewTagRe, ` ${REVIEW_SECTION_MARKER} `);
   return out;
 }
 

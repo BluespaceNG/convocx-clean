@@ -60,6 +60,8 @@ describe('outreach website helpers', () => {
       </section>
       <div class="testimonial-card"><h3>Kemi R.</h3><p>Operations Manager, Crest Consulting</p></div>
       <blockquote><p>Tunde A. - CEO, Apex Digital Solutions</p></blockquote>
+      <blockquote>Great hosting uptime and support.</blockquote>
+      <div><p>Jane Customer</p><p>Operations Manager, Crest Consulting</p></div>
     </body></html>`;
     const ex = extractSiteResearch(html, 'https://harborphysio.example/team');
     const names = (ex.decisionMakers ?? []).map((d) => d.name);
@@ -70,6 +72,7 @@ describe('outreach website helpers', () => {
     expect(ada?.title).toContain('Managing Director');
     expect(names).not.toContain('Kemi R.');
     expect(names).not.toContain('Tunde A.');
+    expect(names).not.toContain('Jane Customer');
     const noisy = extractSiteResearch('<html><body><p>We are a certified VMware Partner and Solution Provider that offers infrastructure products for businesses globally.</p></body></html>', 'https://cloudflex.ng/');
     expect(noisy.decisionMakers ?? []).toEqual([]);
   });
