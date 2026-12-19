@@ -424,12 +424,14 @@ function collectEmailsFromHtml(rawInput: string, pageUrl?: string): string[] {
     return d === siteDomain || d.endsWith(`.${siteDomain}`) || siteDomain.endsWith(`.${d}`);
   };
   const sameSite = found.filter(matchesSite);
-  if (sameSite.length > 0) return sameSite;
-  // Ignore consumer/free inboxes from public pages: they are often customer
-  // testimonials rather than a company contact. Users can still add one
-  // manually if it is genuinely the business address.
-  const nonFree = found.filter((email) => !isFreeEmailDomain(email.split('@')[1] ?? ''));
-  return nonFree.length > 0 ? nonFree : [];
+  const freeInboxes = found.filter((email) => isFreeEmailDomain(email.split('@')[1] ?? ''));
+  // Keep free consumer inboxes: many genuine small businesses (and prospects
+  // buying custom email services) publish a Gmail/Yahoo address as their
+  // contact. Prefer company-domain emails first, then free inboxes.
+  const preferred = [...sameSite, ...freeInboxes.filter((email) => !sameSite.includes(email))];
+  if (preferred.length > 0) return preferred;
+  const other = found.filter((email) => !isFreeEmailDomain(email.split('@')[1] ?? ''));
+  return other.length > 0 ? other : [];
 }
 
 /** Pure-ish HTML extraction for public pages. */

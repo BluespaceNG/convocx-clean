@@ -72,7 +72,7 @@ import {
 import { isActiveWorkspaceUser } from '../services/workspaceUsers';
 import { verifyEmailAddress } from '../services/emailVerification';
 import { deepRegistrySearch, RegistryLookupError } from '../services/registryLookup';
-import { EnrichmentError, enrichLeadFromHunter, getProviderStatus, saveProviderSettings } from '../services/contactEnrichment';
+import { EnrichmentError, enrichLeadFromHunter, getProviderStatus, saveProviderSettings, verifyLeadMailboxWithHunter } from '../services/contactEnrichment';
 
 export const outreachRouter: Router = Router();
 
@@ -849,6 +849,23 @@ outreachRouter.post('/leads/:id/verify-email', growthManagerOnly, async (req: Au
   } catch (err) {
     logger.error({ err }, 'Failed to verify outreach lead email');
     res.status(500).json({ error: 'Failed to verify email' });
+  }
+});
+
+// POST /leads/:id/verify-mailbox — paid mailbox-level check through Hunter.io
+// (only runs on explicit click with the workspace's own key/credits).
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+outreachRouter.post('/leads/:id/verify-mailbox', growthManagerOnly, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const result = await verifyLeadMailboxWithHunter(pgOf(req), {
+      accountId: req.auth!.accountId, workspaceId: req.auth!.workspaceId ?? null,
+      userId: req.auth!.userId, leadId: req.params.id,
+    });
+    res.json(result);
+  } catch (err) {
+    if (err instanceof EnrichmentError) { res.status(err.status).json({ error: err.message, code: err.code }); return; }
+    logger.error({ err }, 'Failed to check lead mailbox');
+    res.status(500).json({ error: 'Could not check mailbox with Hunter.io' });
   }
 });
 

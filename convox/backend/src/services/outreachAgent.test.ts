@@ -96,9 +96,13 @@ describe('outreach website helpers', () => {
     expect(ex.emails).not.toContain('emailhello@allpost.cosupport');
   });
 
-  it('drops free consumer inboxes from website research when no company-domain email exists', () => {
-    const ex = extractSiteResearch('<html><body><p>Testimonial: reach me at customer@gmail.com</p></body></html>', 'https://clinic.example/');
-    expect(ex.emails).toEqual([]);
+  it('keeps free consumer inboxes as legitimate business contacts and prefers company-domain emails first', () => {
+    const onlyFree = extractSiteResearch('<html><body><p>Email us at hello@gmail.com</p></body></html>', 'https://clinic.example/');
+    expect(onlyFree.emails).toEqual(['hello@gmail.com']);
+    const mixed = extractSiteResearch('<html><body><p>hello@allpost.co</p><p>Backup: allpost@gmail.com</p><blockquote>Reviewer: fan@yahoo.com</blockquote></body></html>', 'https://allpost.co/');
+    expect(mixed.emails[0]).toBe('hello@allpost.co');
+    expect(mixed.emails).toContain('allpost@gmail.com');
+    expect(mixed.emails).not.toContain('fan@yahoo.com');
   });
 
   it('probes a common contact path when no email is linked from the homepage', async () => {
