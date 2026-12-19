@@ -26,6 +26,8 @@ const mockGetProviders = vi.fn();
 const mockSaveProviders = vi.fn();
 const mockEnrichLead = vi.fn();
 const mockRegistrySearch = vi.fn();
+const mockDiscoverOutreach = vi.fn();
+const mockCleanListclean = vi.fn();
 const mockGetPlaybook = vi.fn();
 const mockSavePlaybook = vi.fn();
 const mockGetInsights = vi.fn();
@@ -75,6 +77,8 @@ vi.mock('../../inbox/api', () => ({
     saveOutreachProviders: (...a: unknown[]) => mockSaveProviders(...a),
     enrichOutreachLead: (...a: unknown[]) => mockEnrichLead(...a),
     registrySearch: (...a: unknown[]) => mockRegistrySearch(...a),
+    discoverOutreach: (...a: unknown[]) => mockDiscoverOutreach(...a),
+    cleanOutreachLeadsWithListclean: (...a: unknown[]) => mockCleanListclean(...a),
     getGrowthPlaybook: (...a: unknown[]) => mockGetPlaybook(...a),
     saveGrowthPlaybook: (...a: unknown[]) => mockSavePlaybook(...a),
     getOutreachInsights: (...a: unknown[]) => mockGetInsights(...a),
@@ -183,6 +187,8 @@ describe('GrowthPage', () => {
     }));
     mockEnrichLead.mockResolvedValue({ provider: 'hunter', domain: 'harborphysio.com', candidates: [] });
     mockRegistrySearch.mockResolvedValue({ configured: true, provider: 'companies_house', jurisdiction: 'uk', query: 'Harbor Physio', matches: [], links: [], notes: [] });
+    mockDiscoverOutreach.mockResolvedValue({ query: 'dentists', location: 'Lagos', radiusKm: 10, candidates: [], attribution: '' });
+    mockCleanListclean.mockResolvedValue({ processed: 2, valid: 1, role_based: 0, unknown: 0, invalid: 1, results: [] });
     mockGetPlaybook.mockResolvedValue({
       playbook: {
         idealCustomer: 'Dental groups', offer: 'Front-desk automation', proofPoints: 'Replies in 30s', tone: 'Direct',
@@ -258,6 +264,7 @@ describe('GrowthPage', () => {
       pipeline: { total_leads: 8, qualified: 5, approved: 4, contacted: 4, replied: 2, hot: 1, unsubscribed: 1, rejected: 1, bounced: 1, soft_bounced: 1, reply_rate: 0.5, hot_rate: 0.25, unsubscribe_rate: 0.25, bounce_rate: 0.5 },
       drafts: { total: 9, sent: 4, approved: 2, edited: 2, total_edits: 3, edit_rate: 0.222 },
       steps: [{ step: 1, leads_contacted: 4, replied: 2, hot: 1, unsubscribed: 1, bounced: 1 }],
+      ab_test: { variants: [{ variant: 'A', leads: 5, sent: 4, replied: 2, hot: 1, bounced: 0, reply_rate: 0.5, bounce_rate: 0 }, { variant: 'B', leads: 5, sent: 4, replied: 1, hot: 0, bounced: 1, reply_rate: 0.25, bounce_rate: 0.25 }] },
       deliverability: { sent: 4, hard_bounced: 1, soft_bounced: 1, bounce_rate: 0.5, hard_bounce_rate: 0.25, by_campaign: [{ campaign_id: 'camp-1', campaign_name: 'Dental groups', reached: 4, replied: 2, reply_rate: 0.5, hard_bounced: 1, soft_bounced: 0, bounce_rate: 0.25 }], recent_bounces: [{ id: 'lead-b1', company_name: 'Hostlag', contact_email: 'support@hostlag.com', bounce_type: 'hard', bounce_note: 'Hard bounce: 550 User unknown', bounced_at: new Date().toISOString() }] },
       recent_replies: [{ id: 'lead-r', company_name: 'Harbor Physio', contact_name: 'Maya Chen', is_hot: true, first_subject: 'Quick idea for Harbor Physio', last_reply_at: new Date().toISOString() }],
       ai: { calls: 3, token_calls: 1, fallback_calls: 2, error_calls: 0, prompt_tokens: 900, completion_tokens: 400, total_tokens: 1300, credits_used: 1, credits_limit: 300 },
@@ -290,6 +297,31 @@ describe('GrowthPage', () => {
     expect(payload.rows[0].website).toBe('harborphysio.com');
     await waitFor(() => expect(mockRunCampaign).toHaveBeenCalledWith('camp-new'));
     await waitFor(() => expect(screen.getByTestId('growth-leads')).toBeTruthy());
+  });
+
+  it('discovers local businesses from OpenStreetMap and imports the selected leads', async () => {
+    mockDiscoverOutreach.mockResolvedValueOnce({
+      query: 'dentists', location: 'Lagos', radiusKm: 10,
+      candidates: [
+        { companyName: 'BrightSmile Dental', websiteUrl: 'https://brightsmile.example', domain: 'brightsmile.example', contactEmail: null, location: '12 Awolowo Rd, Lagos', industry: 'Dentist', source: 'osm', sourceRef: 'node/1', phone: null },
+        { companyName: 'Harbor Physio', websiteUrl: null, domain: 'harborphysio.example', contactEmail: 'hello@harborphysio.example', location: 'Lagos', industry: 'Physiotherapist', source: 'osm', sourceRef: 'way/2', phone: null },
+      ],
+      attribution: '© OpenStreetMap contributors',
+    });
+    render(<Harness><GrowthPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('growth-import-open')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('growth-import-open'));
+    fireEvent.click(screen.getByTestId('growth-import-mode-discover'));
+    fireEvent.change(screen.getByTestId('growth-discover-query'), { target: { value: 'dentists' } });
+    fireEvent.change(screen.getByTestId('growth-discover-location'), { target: { value: 'Lagos' } });
+    fireEvent.click(screen.getByTestId('growth-discover-search'));
+    await waitFor(() => expect(screen.getByTestId('growth-discover-results').textContent).toContain('BrightSmile Dental'), { timeout: 3000 });
+    expect(screen.getByTestId('growth-discover-results').textContent).toContain('hello@harborphysio.example');
+    expect(screen.getByTestId('growth-discover-attribution').textContent).toContain('© OpenStreetMap');
+    fireEvent.click(screen.getByTestId('growth-discover-import'));
+    await waitFor(() => expect(mockImport).toHaveBeenCalledWith(expect.objectContaining({
+      rows: expect.arrayContaining([expect.objectContaining({ companyName: 'BrightSmile Dental', websiteUrl: 'https://brightsmile.example', domain: 'brightsmile.example' })]),
+    })), { timeout: 3000 });
   });
 
   it('opens a lead, approves it, and can edit + send the first email', async () => {
@@ -372,6 +404,22 @@ describe('GrowthPage', () => {
     fireEvent.click(screen.getByTestId('growth-campaign-schedule-save'));
     await waitFor(() => expect(mockUpdateCampaign).toHaveBeenCalledWith('camp-1', expect.objectContaining({
       timezone: 'Europe/London', autoFollowups: true, followUpDelayDays: 4,
+    })));
+  });
+
+  it('configures campaign A/B subject test', async () => {
+    render(<Harness><GrowthPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('growth-tab-campaigns')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('growth-tab-campaigns'));
+    await waitFor(() => expect(screen.getByTestId('growth-campaign-schedule-camp-1')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('growth-campaign-schedule-camp-1'));
+    await waitFor(() => expect(screen.getByTestId('growth-campaign-ab-enabled')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('growth-campaign-ab-enabled'));
+    fireEvent.change(screen.getByTestId('growth-campaign-ab-subject'), { target: { value: 'Alt Email 1 subject' } });
+    fireEvent.change(screen.getByTestId('growth-campaign-ab-split'), { target: { value: '40' } });
+    fireEvent.click(screen.getByTestId('growth-campaign-schedule-save'));
+    await waitFor(() => expect(mockUpdateCampaign).toHaveBeenCalledWith('camp-1', expect.objectContaining({
+      abTestEnabled: true, abSubjectB: 'Alt Email 1 subject', abSplitPercent: 40,
     })));
   });
 
@@ -554,6 +602,8 @@ describe('GrowthPage', () => {
     expect(screen.getByTestId('growth-insight-campaign-camp-1').textContent).toContain('25%');
     expect(screen.getByTestId('growth-insight-bounces').textContent).toContain('Hostlag');
     expect(screen.getByTestId('growth-insight-bounces').textContent).toContain('550 User unknown');
+    expect(screen.getByTestId('growth-insight-ab-A').textContent).toContain('50%');
+    expect(screen.getByTestId('growth-insight-ab-B').textContent).toContain('25%');
   });
 
   it('shows the fit-score breakdown and hides CSS leftovers from old research excerpts', async () => {
@@ -720,6 +770,9 @@ describe('GrowthPage', () => {
     await waitFor(() => expect(screen.getByTestId('growth-listclean-status').textContent).toContain('Enabled'));
     expect((screen.getByTestId('growth-listclean-key') as HTMLInputElement).value).toBe('');
     expect(screen.getByTestId('growth-listclean-card').textContent).toContain('Listclean is a separate account');
+    await waitFor(() => expect((screen.getByTestId('growth-listclean-clean-leads') as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByTestId('growth-listclean-clean-leads'));
+    await waitFor(() => expect(mockCleanListclean).toHaveBeenCalledWith({ limit: 10 }));
   });
 
   it('lets admins choose between enabled mailbox providers and calls Listclean explicitly', async () => {

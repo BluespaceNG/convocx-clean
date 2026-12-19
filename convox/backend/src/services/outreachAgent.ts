@@ -28,6 +28,7 @@ import { effectiveWarmupCap, selectRotationCandidate, type MailboxRotationRow } 
 import { resolveUserDisplayName } from './senderIdentity';
 import { verifyEmailAddress, isPlaceholderEmailAddress, hasValidEmailTld, isFreeEmailDomain } from './emailVerification';
 import { recordAiUsage, usageFromOpenAi } from './aiUsageLedger';
+import { assignAbVariant, normalizeCampaignAb } from './growthAbTests';
 
 export class OutreachError extends Error {
   status: number;
@@ -74,6 +75,10 @@ export interface OutreachLeadRow {
   updated_at: string;
   campaign_name?: string | null;
   campaign_channel_id?: string | null;
+  ab_test_enabled?: boolean | null;
+  ab_subject_b?: string | null;
+  ab_split_percent?: number | null;
+  ab_variant?: string | null;
 }
 
 export interface OutreachDraftRow {
@@ -1103,7 +1108,8 @@ export async function processOutreachLead(
   ctx: ProcessLeadContext,
 ): Promise<{ lead: OutreachLeadRow; drafts: OutreachDraftRow[]; research: OutreachResearch | null; qualification: QualificationDraft } | null> {
   const res = await pg.query<OutreachLeadRow>(
-    `SELECT l.*, c.name AS campaign_name, c.channel_id AS campaign_channel_id
+    `SELECT l.*, c.name AS campaign_name, c.channel_id AS campaign_channel_id,
+            c.ab_test_enabled, c.ab_subject_b, c.ab_split_percent
      FROM outreach_leads l JOIN outreach_campaigns c ON c.id = l.campaign_id
      WHERE l.id = $1 AND l.account_id = $2 AND l.workspace_id IS NOT DISTINCT FROM $3::uuid LIMIT 1`,
     [leadId, ctx.accountId, ctx.workspaceId],
@@ -1113,6 +1119,11 @@ export async function processOutreachLead(
   if (['approved', 'contacted', 'replied', 'unsubscribed', 'bounced'].includes(lead.status)) {
     throw new OutreachError(409, 'OUTREACH_LEAD_LOCKED', 'This lead is already approved, contacted, replied, unsubscribed or bounced — review it instead of re-running research.');
   }
+  const ab = normalizeCampaignAb(lead as unknown as Record<string, unknown>);
+  const abEnabled = ab.enabled && Boolean(ab.subjectB);
+  const abVariant: 'A' | 'B' | null = abEnabled
+    ? (lead.ab_variant === 'A' || lead.ab_variant === 'B' ? lead.ab_variant : assignAbVariant(lead.id, ab.splitPercent))
+    : null;
 
   const targetUrl = lead.website_url || (lead.domain ? websiteUrlFromInput(lead.domain) : null);
   let research: OutreachResearch | null = null;
@@ -1201,6 +1212,10 @@ export async function processOutreachLead(
   );
   const updatedLead = updated.rows[0] ?? { ...lead, status, score: Math.round(qualification.score), contact_email: finalEmail, research: research ?? {}, fit_reasons: qualification.reasons };
 
+  if (abVariant && updatedLead.ab_variant !== abVariant) {
+    await pg.query('UPDATE outreach_leads SET ab_variant = $2 WHERE id = $1 AND account_id = $3', [updatedLead.id, abVariant, ctx.accountId]).catch(() => undefined);
+    updatedLead.ab_variant = abVariant;
+  }
   const contactId = await linkLeadToContact(pg, updatedLead, ctx, `Growth agent · ${updatedLead.campaign_name ?? 'Outreach'}`);
   if (contactId && contactId !== updatedLead.contact_id) {
     await pg.query('UPDATE outreach_leads SET contact_id = $2::uuid WHERE id = $1', [updatedLead.id, contactId]).catch(() => undefined);
@@ -1209,14 +1224,19 @@ export async function processOutreachLead(
 
   const drafts: OutreachDraftRow[] = [];
   for (const d of qualification.drafts.slice(0, 3)) {
+    const baseSubject = d.subject.slice(0, 250);
+    const subject = d.step === 1 && abEnabled && abVariant === 'B' && ab.subjectB
+      ? ab.subjectB.slice(0, 250)
+      : baseSubject;
     const up = await pg.query<OutreachDraftRow>(
-      `INSERT INTO outreach_drafts (lead_id, step, kind, subject, body, status)
-       VALUES ($1, $2, $3, $4, $5, 'draft')
+      `INSERT INTO outreach_drafts (lead_id, step, kind, subject, body, status, ab_subject_a)
+       VALUES ($1, $2, $3, $4, $5, 'draft', $6)
        ON CONFLICT (lead_id, step) DO UPDATE SET
          kind = EXCLUDED.kind, subject = EXCLUDED.subject, body = EXCLUDED.body,
+         ab_subject_a = CASE WHEN EXCLUDED.step = 1 THEN EXCLUDED.ab_subject_a ELSE outreach_drafts.ab_subject_a END,
          status = 'draft', approved_at = NULL, updated_at = NOW()
        RETURNING *`,
-      [updatedLead.id, d.step, d.kind, d.subject.slice(0, 250), d.body.slice(0, 12000)],
+      [updatedLead.id, d.step, d.kind, subject, d.body.slice(0, 12000), d.step === 1 ? baseSubject : null],
     );
     if (up.rows[0]) drafts.push(up.rows[0]);
   }

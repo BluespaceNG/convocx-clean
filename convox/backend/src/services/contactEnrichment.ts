@@ -412,6 +412,73 @@ export async function verifyLeadMailboxWithHunter(
   return { lead: updated.rows[0] ?? { ...lead, contact_email: email, email_status: status, email_verified_at: checkedAt, email_status_note: reason }, verification };
 }
 
+async function fetchListcleanVerification(
+  email: string,
+  key: string,
+  fetchImpl: typeof fetch = fetch,
+  timeoutMs = 20_000,
+): Promise<ListcleanVerifyData> {
+  const url = `https://api.listclean.xyz/v1/verify/email/${encodeURIComponent(email)}`;
+  let res: Response;
+  try {
+    res = await fetchImpl(url, {
+      headers: { Accept: 'application/json', 'X-Auth-Token': key },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (err: unknown) {
+    throw new EnrichmentError(502, 'ENRICHMENT_UNAVAILABLE', `Could not reach Listclean: ${err instanceof Error ? err.message : 'network error'}`);
+  }
+  if (res.status === 401 || res.status === 403) {
+    throw new EnrichmentError(502, 'ENRICHMENT_AUTH_FAILED', 'Listclean rejected the API key. Update it in Growth → Playbook.');
+  }
+  if (res.status === 429) {
+    throw new EnrichmentError(502, 'ENRICHMENT_RATE_LIMITED', 'Listclean rate limit or credit limit reached. Check your Listclean account credits.');
+  }
+  if (!res.ok) {
+    throw new EnrichmentError(502, 'ENRICHMENT_SEARCH_FAILED', `Listclean returned HTTP ${res.status}.`);
+  }
+  let body: { success?: number; message?: string; data?: ListcleanVerifyData };
+  try {
+    body = await res.json() as { success?: number; message?: string; data?: ListcleanVerifyData };
+  } catch {
+    throw new EnrichmentError(502, 'ENRICHMENT_INVALID_RESPONSE', 'Listclean returned an invalid response.');
+  }
+  if (body.success === 0) {
+    throw new EnrichmentError(502, 'ENRICHMENT_SEARCH_FAILED', `Listclean returned an error: ${String(body.message || 'verification failed').slice(0, 160)}`);
+  }
+  return body.data ?? {};
+}
+
+function mapListcleanVerification(
+  local: { roleBased: boolean; freeEmail: boolean },
+  data: ListcleanVerifyData,
+): { status: EmailStatus; reason: string; mailboxStatus: string | null; remarks: string; roleBased: boolean; freeEmail: boolean; mxFound: boolean | null } {
+  const mailboxStatus = data.status ? String(data.status).trim().toLowerCase() : null;
+  const remarks = data.remarks ? String(data.remarks).trim().slice(0, 180) : '';
+  const roleBased = local.roleBased || data.role_based === true;
+  const freeEmail = local.freeEmail || data.free_email === true;
+  const mxFound = typeof data.mx_found === 'boolean' ? data.mx_found : null;
+  const note = remarks ? ` (${remarks})` : '';
+  let status: EmailStatus;
+  let reason: string;
+  if (mailboxStatus === 'dirty' || data.disposable === true || mxFound === false) {
+    status = 'invalid';
+    reason = `Listclean mailbox check: this specific mailbox is undeliverable and would likely bounce${note}.`;
+  } else if (mailboxStatus === 'clean') {
+    status = roleBased ? 'role_based' : 'valid';
+    reason = roleBased
+      ? `Listclean mailbox check: shared role inbox appeared deliverable${freeEmail ? ' (free inbox)' : ''}.`
+      : `Listclean mailbox check: mailbox appeared deliverable${freeEmail ? ' (free inbox, valid for a small business)' : ''}.`;
+  } else if (mailboxStatus === 'error') {
+    status = 'unknown';
+    reason = `Listclean mailbox check failed${remarks ? `: ${remarks}` : ''}. Treat as risky and try again later.`;
+  } else {
+    status = 'unknown';
+    reason = `Listclean could not confirm this specific mailbox${note}. Treat as risky: sending may bounce.`;
+  }
+  return { status, reason, mailboxStatus, remarks, roleBased, freeEmail, mxFound };
+}
+
 /**
  * Optional mailbox-level check through Listclean's Email Verification API.
  * Uses the workspace's own Listclean key and pay-as-you-go credits only on
@@ -445,63 +512,9 @@ export async function verifyLeadMailboxWithListclean(
     throw new EnrichmentError(422, 'OUTREACH_EMAIL_INVALID', local.reason);
   }
 
-  const fetchImpl = opts.fetchImpl ?? fetch;
-  const timeoutMs = opts.timeoutMs ?? 20_000;
-  const url = `https://api.listclean.xyz/v1/verify/email/${encodeURIComponent(email)}`;
-  let res: Response;
-  try {
-    res = await fetchImpl(url, {
-      headers: { Accept: 'application/json', 'X-Auth-Token': key },
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-  } catch (err: unknown) {
-    throw new EnrichmentError(502, 'ENRICHMENT_UNAVAILABLE', `Could not reach Listclean: ${err instanceof Error ? err.message : 'network error'}`);
-  }
-  if (res.status === 401 || res.status === 403) {
-    throw new EnrichmentError(502, 'ENRICHMENT_AUTH_FAILED', 'Listclean rejected the API key. Update it in Growth → Playbook.');
-  }
-  if (res.status === 429) {
-    throw new EnrichmentError(502, 'ENRICHMENT_RATE_LIMITED', 'Listclean rate limit or credit limit reached. Check your Listclean account credits.');
-  }
-  if (!res.ok) {
-    throw new EnrichmentError(502, 'ENRICHMENT_SEARCH_FAILED', `Listclean returned HTTP ${res.status}.`);
-  }
-  let body: { success?: number; message?: string; data?: ListcleanVerifyData };
-  try {
-    body = await res.json() as { success?: number; message?: string; data?: ListcleanVerifyData };
-  } catch {
-    throw new EnrichmentError(502, 'ENRICHMENT_INVALID_RESPONSE', 'Listclean returned an invalid response.');
-  }
-  if (body.success === 0) {
-    throw new EnrichmentError(502, 'ENRICHMENT_SEARCH_FAILED', `Listclean returned an error: ${String(body.message || 'verification failed').slice(0, 160)}`);
-  }
-  const data = body.data ?? {};
-  const mailboxStatus = data.status ? String(data.status).trim().toLowerCase() : null;
-  const remarks = data.remarks ? String(data.remarks).trim().slice(0, 180) : '';
-  const roleBased = local.roleBased || data.role_based === true;
-  const freeEmail = local.freeEmail || data.free_email === true;
-  const mxFound = typeof data.mx_found === 'boolean' ? data.mx_found : null;
-  const note = remarks ? ` (${remarks})` : '';
-
-  let status: EmailStatus;
-  let reason: string;
-  if (mailboxStatus === 'dirty' || data.disposable === true || mxFound === false) {
-    status = 'invalid';
-    reason = `Listclean mailbox check: this specific mailbox is undeliverable and would likely bounce${note}.`;
-  } else if (mailboxStatus === 'clean') {
-    status = roleBased ? 'role_based' : 'valid';
-    reason = roleBased
-      ? `Listclean mailbox check: shared role inbox appeared deliverable${freeEmail ? ' (free inbox)' : ''}.`
-      : `Listclean mailbox check: mailbox appeared deliverable${freeEmail ? ' (free inbox, valid for a small business)' : ''}.`;
-  } else if (mailboxStatus === 'error') {
-    status = 'unknown';
-    reason = `Listclean mailbox check failed${remarks ? `: ${remarks}` : ''}. Treat as risky and try again later.`;
-  } else {
-    status = 'unknown';
-    reason = `Listclean could not confirm this specific mailbox${note}. Treat as risky: sending may bounce.`;
-  }
-
   const checkedAt = new Date().toISOString();
+  const mapped = mapListcleanVerification(local, await fetchListcleanVerification(email, key, opts.fetchImpl, opts.timeoutMs));
+  const { status, reason, mailboxStatus, remarks, roleBased, freeEmail, mxFound } = mapped;
   const updated = await pg.query<Record<string, unknown>>(
     `UPDATE outreach_leads
      SET email_status = $2, email_verified_at = NOW(), email_status_note = $3, updated_at = NOW()
@@ -554,4 +567,90 @@ export async function verifyLeadMailbox(
   if (hunterEnabled) return verifyLeadMailboxWithHunter(pg, opts);
   if (listcleanEnabled) return verifyLeadMailboxWithListclean(pg, opts);
   throw new EnrichmentError(422, 'ENRICHMENT_NOT_CONFIGURED', 'Connect and enable Hunter.io or Listclean in Growth → Playbook before running a paid mailbox check.');
+}
+
+export interface BulkCleanResult {
+  processed: number;
+  valid: number;
+  role_based: number;
+  unknown: number;
+  invalid: number;
+  results: Array<{ leadId: string; email: string; status: EmailStatus; reason: string }>;
+}
+
+/**
+ * Bulk-clean up to 10 unsent leads using the workspace's Listclean credits.
+ * Skips leads that are already verified valid/role-based or invalid; runs on
+ * explicit admin click only. Local-invalid emails do not spend provider credits.
+ */
+export async function cleanUnsentLeadsWithListclean(
+  pg: Db,
+  opts: {
+    accountId: string; workspaceId: string | null; userId: string;
+    campaignId?: string | null; limit?: number;
+    fetchImpl?: typeof fetch; timeoutMs?: number;
+    verifyImpl?: typeof verifyEmailAddress;
+  },
+): Promise<BulkCleanResult> {
+  const stored = await loadStored(pg, opts.workspaceId);
+  const key = decodeKey(stored, 'listclean');
+  if (!key || stored.listclean?.enabled !== true) {
+    throw new EnrichmentError(422, 'ENRICHMENT_NOT_CONFIGURED', 'Connect and enable Listclean in Growth → Playbook before cleaning leads.');
+  }
+  const limit = Math.max(1, Math.min(10, Math.floor(Number(opts.limit) || 10)));
+  const campaignId = opts.campaignId || null;
+  const leadRes = await pg.query<{ id: string; campaign_id: string; contact_email: string }>(
+    `SELECT id, campaign_id, contact_email FROM outreach_leads
+     WHERE account_id = $1 AND workspace_id IS NOT DISTINCT FROM $2::uuid
+       AND contact_email IS NOT NULL AND btrim(contact_email) <> ''
+       AND status IN ('new', 'researching', 'qualified', 'approved')
+       AND (email_status IS NULL OR email_status = 'unknown')
+       AND ($3::uuid IS NULL OR campaign_id = $3::uuid)
+     ORDER BY updated_at DESC
+     LIMIT $4`,
+    [opts.accountId, opts.workspaceId, campaignId, limit],
+  );
+  const leads = leadRes.rows;
+  if (leads.length === 0) {
+    return { processed: 0, valid: 0, role_based: 0, unknown: 0, invalid: 0, results: [] };
+  }
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const timeoutMs = opts.timeoutMs ?? 20_000;
+  const verifyImpl = opts.verifyImpl ?? verifyEmailAddress;
+  const results: BulkCleanResult['results'] = [];
+  for (let i = 0; i < leads.length; i += 4) {
+    const batch = leads.slice(i, i + 4);
+    const mapped = await Promise.all(batch.map(async (lead) => {
+      const email = lead.contact_email.trim().toLowerCase();
+      const local = await verifyImpl(email);
+      if (local.status === 'invalid') {
+        await pg.query(
+          `UPDATE outreach_leads SET email_status = 'invalid', email_verified_at = NOW(), email_status_note = $2, updated_at = NOW()
+           WHERE id = $1 AND account_id = $3`,
+          [lead.id, local.reason.slice(0, 500), opts.accountId],
+        );
+        return { leadId: lead.id, email, status: 'invalid' as EmailStatus, reason: local.reason };
+      }
+      const listclean = mapListcleanVerification(local, await fetchListcleanVerification(email, key, fetchImpl, timeoutMs));
+      await pg.query(
+        `UPDATE outreach_leads SET email_status = $2, email_verified_at = NOW(), email_status_note = $3, updated_at = NOW()
+         WHERE id = $1 AND account_id = $4`,
+        [lead.id, listclean.status, listclean.reason.slice(0, 500), opts.accountId],
+      );
+      return { leadId: lead.id, email, status: listclean.status, reason: listclean.reason };
+    }));
+    results.push(...mapped);
+  }
+  const counts = { valid: 0, role_based: 0, unknown: 0, invalid: 0 };
+  for (const r of results) counts[r.status] += 1;
+  await pg.query(
+    `INSERT INTO outreach_activities (account_id, workspace_id, campaign_id, actor_user_id, type, detail, metadata)
+     VALUES ($1, $2, $3, $4, 'provider.listclean_cleaned', $5, $6::jsonb)`,
+    [
+      opts.accountId, opts.workspaceId, leads[0]?.campaign_id ?? campaignId, opts.userId,
+      `Listclean bulk-cleaned ${results.length} lead${results.length === 1 ? '' : 's'} (${counts.valid} valid, ${counts.role_based} role, ${counts.unknown} unknown, ${counts.invalid} invalid)`.slice(0, 500),
+      JSON.stringify({ provider: 'listclean', processed: results.length, ...counts }),
+    ],
+  ).catch(() => undefined);
+  return { processed: results.length, ...counts, results };
 }
