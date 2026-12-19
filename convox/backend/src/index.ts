@@ -55,6 +55,8 @@ import { createRedisClient } from './db/redis';
 import { pollAllEmailChannels } from './services/emailIngest';
 import { recordOutreachReply } from './services/outreachReplies';
 import { processDueOutreachSchedules } from './services/outreachScheduler';
+import { processAutoAbWinners } from './services/growthAbTests';
+import { processPendingListcleanJobs } from './services/contactEnrichment';
 import { processMeetingReminders } from './services/meetings';
 import { handleOutOfOfficeAutoReply, routeInboundEmailConversation } from './services/inboxRouting';
 import { syncBorrowedInbox } from './services/allpostInbox';
@@ -276,6 +278,38 @@ async function start(): Promise<void> {
     };
     const outreachScheduleTimer = setInterval(runOutreachScheduler, 60_000);
     outreachScheduleTimer.unref?.();
+
+    // ── Growth A/B auto-winner worker ────────────────────────────────────
+    // Campaigns opted into automatic winner selection get the leading variant
+    // applied for future leads once each variant meets the minimum sample.
+    let abWinnerBusy = false;
+    const runAbWinnerWorker = () => {
+      if (abWinnerBusy) return;
+      abWinnerBusy = true;
+      void processAutoAbWinners(pgPool, { limit: 25 })
+        .then((summary) => {
+          if (summary.applied > 0) logger.info(summary, 'Growth A/B auto-winner applied');
+        })
+        .catch((err: unknown) => logger.error({ err }, 'Growth A/B auto-winner tick failed'))
+        .finally(() => { abWinnerBusy = false; });
+    };
+    const abWinnerTimer = setInterval(runAbWinnerWorker, 5 * 60_000);
+    abWinnerTimer.unref?.();
+
+    // ── Provider batch-clean job worker (Listclean async batches) ────────
+    let providerJobBusy = false;
+    const runProviderJobs = () => {
+      if (providerJobBusy) return;
+      providerJobBusy = true;
+      void processPendingListcleanJobs(pgPool, { limit: 5 })
+        .then((summary) => {
+          if (summary.completed > 0) logger.info(summary, 'Provider batch-clean jobs completed');
+        })
+        .catch((err: unknown) => logger.error({ err }, 'Provider batch-clean poll failed'))
+        .finally(() => { providerJobBusy = false; });
+    };
+    const providerJobTimer = setInterval(runProviderJobs, 30_000);
+    providerJobTimer.unref?.();
 
     // ── Growth meeting reminder worker (Phase 3B) ───────────────────────
     // Notifies assigned agents ~10 min before a booked meeting and logs a

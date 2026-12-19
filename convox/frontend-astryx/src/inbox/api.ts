@@ -908,6 +908,14 @@ export const api = {
     return request<import('./types').OutreachBulkCleanResult>('/api/outreach/providers/listclean/clean-leads', { method: 'POST', body: JSON.stringify(payload ?? {}) });
   },
 
+  startListcleanBatchClean(payload?: { campaignId?: string | null; limit?: number }): Promise<{ job: import('./types').OutreachBatchCleanJob }> {
+    return request<{ job: import('./types').OutreachBatchCleanJob }>('/api/outreach/providers/listclean/batch-clean', { method: 'POST', body: JSON.stringify(payload ?? {}) });
+  },
+
+  getListcleanBatchCleanJob(id: string): Promise<{ job: import('./types').OutreachBatchCleanJob }> {
+    return request<{ job: import('./types').OutreachBatchCleanJob }>(`/api/outreach/providers/listclean/jobs/${encodeURIComponent(id)}`);
+  },
+
   enrichOutreachLead(id: string): Promise<{ provider: string; domain: string; candidates: import('./types').EnrichmentCandidate[] }> {
     return request(`/api/outreach/leads/${encodeURIComponent(id)}/enrich`, { method: 'POST', body: JSON.stringify({}) });
   },

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { AB_MIN_SAMPLE, assignAbVariant, normalizeAbSplit, normalizeCampaignAb, pickWinner, syncCampaignAbTest } from './growthAbTests';
+import { AB_MIN_SAMPLE, applyCampaignAbWinner, assignAbVariant, normalizeAbSplit, normalizeCampaignAb, pickWinner, processAutoAbWinners, syncCampaignAbTest } from './growthAbTests';
 
 describe('Growth A/B subject tests', () => {
   it('assigns stable A/B variants from lead id and clamps split percentages', () => {
@@ -17,11 +17,13 @@ describe('Growth A/B subject tests', () => {
 
   it('normalizes campaign A/B config from DB fields', () => {
     expect(normalizeCampaignAb({ ab_test_enabled: true, ab_subject_b: '  Quick question  ', ab_split_percent: 40 }))
-      .toEqual({ enabled: true, subjectB: 'Quick question', bodyB: null, splitPercent: 40, winner: null });
+      .toEqual({ enabled: true, subjectB: 'Quick question', bodyB: null, followupSubjectB: null, followupBodyB: null, followup2SubjectB: null, followup2BodyB: null, splitPercent: 40, winner: null, autoWinner: true });
     expect(normalizeCampaignAb({ ab_test_enabled: true, ab_subject_b: 'B', ab_body_b: 'Hi {{first_name}}', ab_winner: 'B' }))
       .toMatchObject({ bodyB: 'Hi {{first_name}}', winner: 'B' });
+    expect(normalizeCampaignAb({ ab_test_enabled: true, ab_followup_subject_b: 'Re: alt', ab_followup_body_b: 'Body', ab_auto_winner: false }))
+      .toMatchObject({ followupSubjectB: 'Re: alt', followupBodyB: 'Body', autoWinner: false });
     expect(normalizeCampaignAb({ ab_test_enabled: false, ab_subject_b: '' }))
-      .toEqual({ enabled: false, subjectB: null, bodyB: null, splitPercent: 50, winner: null });
+      .toEqual({ enabled: false, subjectB: null, bodyB: null, followupSubjectB: null, followupBodyB: null, followup2SubjectB: null, followup2BodyB: null, splitPercent: 50, winner: null, autoWinner: true });
   });
 
   it('picks a winner only when both variants meet the minimum sample', () => {
@@ -90,5 +92,44 @@ describe('Growth A/B subject tests', () => {
     });
     expect(res.assigned).toBe(1);
     expect(updated).toEqual([['new-lead', 'B']]);
+  });
+
+  it('applies winner automatically only for opted-in campaigns and reports applied state', async () => {
+    const camp = { id: 'camp-1', name: 'Dental', account_id: 'acct-1', ab_test_enabled: true, ab_subject_b: 'Alt', ab_auto_winner: true, ab_winner: null };
+    const queries: Array<{ sql: string; params: unknown[] }> = [];
+    const pg = {
+      query: vi.fn(async (sql: string, params: unknown[] = []) => {
+        queries.push({ sql, params });
+        if (sql.includes('SELECT * FROM outreach_campaigns')) return { rows: [camp] };
+        if (sql.includes('l.ab_variant AS variant')) return { rows: [
+          { variant: 'A', leads: 12, sent: 12, replied: 1, hot: 0, bounced: 1 },
+          { variant: 'B', leads: 12, sent: 12, replied: 4, hot: 2, bounced: 0 },
+        ] };
+        if (sql.includes('UPDATE outreach_campaigns SET ab_winner')) return { rows: [{ ...camp, ab_winner: 'B' }] };
+        if (sql.includes('SELECT id, ab_variant FROM outreach_leads')) return { rows: [] };
+        return { rows: [] };
+      }),
+    };
+    const res = await applyCampaignAbWinner(pg as never, { accountId: 'acct-1', workspaceId: 'ws-1', campaignId: 'camp-1' });
+    expect(res).toMatchObject({ winner: 'B', applied: true });
+    expect(queries.some((q) => q.sql.includes('campaign.ab_winner_applied'))).toBe(true);
+
+    // Already decided or auto disabled => no evaluation/mutation.
+    const skipped = { query: vi.fn(async () => ({ rows: [{ ...camp, ab_winner: 'A' }] })) };
+    const again = await applyCampaignAbWinner(skipped as never, { accountId: 'acct-1', workspaceId: 'ws-1', campaignId: 'camp-1' });
+    expect(again.applied).toBe(false);
+
+    const auto = {
+      query: vi.fn(async (sql: string) => {
+        if (sql.includes('SELECT id, account_id, workspace_id FROM outreach_campaigns')) return { rows: [{ id: 'camp-1', account_id: 'acct-1', workspace_id: 'ws-1' }] };
+        if (sql.includes('SELECT * FROM outreach_campaigns')) return { rows: [camp] };
+        if (sql.includes('l.ab_variant AS variant')) return { rows: [{ variant: 'A', leads: 12, sent: 12, replied: 1, hot: 0, bounced: 0 }, { variant: 'B', leads: 12, sent: 12, replied: 4, hot: 1, bounced: 0 }] };
+        if (sql.includes('UPDATE outreach_campaigns SET ab_winner')) return { rows: [{ ...camp, ab_winner: 'B' }] };
+        if (sql.includes('SELECT id, ab_variant FROM outreach_leads')) return { rows: [] };
+        return { rows: [] };
+      }),
+    };
+    const summary = await processAutoAbWinners(auto as never, { limit: 5 });
+    expect(summary).toEqual({ checked: 1, applied: 1 });
   });
 });

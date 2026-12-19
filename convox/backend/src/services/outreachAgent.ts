@@ -78,6 +78,10 @@ export interface OutreachLeadRow {
   ab_test_enabled?: boolean | null;
   ab_subject_b?: string | null;
   ab_body_b?: string | null;
+  ab_followup_subject_b?: string | null;
+  ab_followup_body_b?: string | null;
+  ab_followup2_subject_b?: string | null;
+  ab_followup2_body_b?: string | null;
   ab_split_percent?: number | null;
   ab_winner?: string | null;
   ab_variant?: string | null;
@@ -1273,10 +1277,23 @@ export async function processOutreachLead(
   for (const d of qualification.drafts.slice(0, 3)) {
     const baseSubject = d.subject.slice(0, 250);
     const baseBody = d.body.slice(0, 12000);
-    const useB = d.step === 1 && abEnabled && abVariant === 'B';
-    const subject = useB && ab.subjectB ? ab.subjectB.slice(0, 250) : baseSubject;
-    const body = useB && ab.bodyB
-      ? renderCampaignAbBody(ab.bodyB, { lead: updatedLead, research, playbook: ctx.playbook, brandVoice: ctx.brandVoice, senderName: ctx.senderName })
+    const useB = abEnabled && abVariant === 'B';
+    const subject = useB && d.step === 1 && ab.subjectB
+      ? ab.subjectB.slice(0, 250)
+      : useB && d.step === 2 && ab.followupSubjectB
+        ? ab.followupSubjectB.slice(0, 250)
+        : useB && d.step === 3 && ab.followup2SubjectB
+          ? ab.followup2SubjectB.slice(0, 250)
+          : baseSubject;
+    const bodyTemplate = useB && d.step === 1 && ab.bodyB
+      ? ab.bodyB
+      : useB && d.step === 2 && ab.followupBodyB
+        ? ab.followupBodyB
+        : useB && d.step === 3 && ab.followup2BodyB
+          ? ab.followup2BodyB
+          : null;
+    const body = bodyTemplate
+      ? renderCampaignAbBody(bodyTemplate, { lead: updatedLead, research, playbook: ctx.playbook, brandVoice: ctx.brandVoice, senderName: ctx.senderName })
       : baseBody;
     const up = await pg.query<OutreachDraftRow>(
       `INSERT INTO outreach_drafts (lead_id, step, kind, subject, body, status, ab_subject_a)

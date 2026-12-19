@@ -98,6 +98,22 @@ batch below.
   /api/outreach/discover/providers` reports server configuration; Google uses
   `GOOGLE_PLACES_API_KEY` (server env) with the Places API (New) and requires a
   website on each result. OpenStreetMap remains the free default.
+- **A/B follow-up variants + automatic winner** (migration 069):
+  campaigns gain variant B overrides for Follow-up 1 and Follow-up 2
+  subject/body, plus `ab_auto_winner` (default true). Draft generation applies
+  variant B follow-up overrides for new drafts. A 5-minute background worker
+  calls `processAutoAbWinners` and applies the statistically leading variant
+  for future leads once each variant has >=10 sends when the campaign opts in;
+  historical A/B labels remain intact.
+- **Large async Listclean batch cleaning** (migration 069
+  `outreach_provider_jobs`): `POST /api/outreach/providers/listclean/batch-clean`
+  creates a background job for up to 3,000 unsent unverified/unknown leads
+  through Listclean's batch endpoint (`/verify/email/batch/`), stores the
+  external list id and lead/email mapping, polls list status and clean/dirty/
+  unknown download results via `GET /api/outreach/providers/listclean/jobs/:id`
+  (plus a 30-second background worker), updates lead email statuses and logs
+  one batch activity. Listclean card adds a Background batch clean button with
+  inline status polling.
 
 ## Still open
 
@@ -117,15 +133,14 @@ batch below.
 - Production DNS/host smoke test, backup restore drill, monitoring alert test.
 
 ### B. Growth
-- A/B tests cover Email 1 subject and optional body with suggested winner
-  apply; follow-up/sequence-step variants and fully automatic (no-click)
-  winner enforcement are not built.
+- A/B tests now cover Email 1 subject+body and Follow-up 1/2 overrides with
+  automatic winner application after the minimum sample when enabled.
 - Lead discovery supports OpenStreetMap (free) and optional Google Places;
-  other paid directories or LinkedIn saved-lead import would need provider
-  decisions/keys.
-- Listclean bulk cleaning handles up to 10 unsent leads per explicit click via
-  the single verification API; large async batch upload/list cleaning through
-  Listclean's upload/batch endpoints is not exposed.
+  additional paid directories or LinkedIn saved-lead import would need
+  provider decisions/keys.
+- Listclean supports explicit-click 10-lead cleaning and background async
+  batches up to 3,000 leads. Native Listclean CSV upload chunks are not
+  exposed because Growth leads are sent via the JSON batch API.
 - Deeper deliverability analytics: time-window trends, mailbox/provider
   dimensions, soft-bounce rechecks or provider-webhook bounce ingestion.
 - Soft bounces are logged only; no automatic retry or threshold-based pause.
