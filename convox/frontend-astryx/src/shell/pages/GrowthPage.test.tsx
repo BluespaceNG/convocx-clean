@@ -27,6 +27,8 @@ const mockSaveProviders = vi.fn();
 const mockEnrichLead = vi.fn();
 const mockRegistrySearch = vi.fn();
 const mockDiscoverOutreach = vi.fn();
+const mockDiscoverProviders = vi.fn();
+const mockApplyAbWinner = vi.fn();
 const mockCleanListclean = vi.fn();
 const mockGetPlaybook = vi.fn();
 const mockSavePlaybook = vi.fn();
@@ -78,6 +80,8 @@ vi.mock('../../inbox/api', () => ({
     enrichOutreachLead: (...a: unknown[]) => mockEnrichLead(...a),
     registrySearch: (...a: unknown[]) => mockRegistrySearch(...a),
     discoverOutreach: (...a: unknown[]) => mockDiscoverOutreach(...a),
+    discoverProviders: (...a: unknown[]) => mockDiscoverProviders(...a),
+    applyOutreachAbWinner: (...a: unknown[]) => mockApplyAbWinner(...a),
     cleanOutreachLeadsWithListclean: (...a: unknown[]) => mockCleanListclean(...a),
     getGrowthPlaybook: (...a: unknown[]) => mockGetPlaybook(...a),
     saveGrowthPlaybook: (...a: unknown[]) => mockSavePlaybook(...a),
@@ -187,7 +191,12 @@ describe('GrowthPage', () => {
     }));
     mockEnrichLead.mockResolvedValue({ provider: 'hunter', domain: 'harborphysio.com', candidates: [] });
     mockRegistrySearch.mockResolvedValue({ configured: true, provider: 'companies_house', jurisdiction: 'uk', query: 'Harbor Physio', matches: [], links: [], notes: [] });
+    mockDiscoverProviders.mockResolvedValue({ providers: [
+      { key: 'osm', label: 'OpenStreetMap', configured: true, note: 'Free public map data' },
+      { key: 'google_places', label: 'Google Places', configured: false, note: 'Requires server key' },
+    ] });
     mockDiscoverOutreach.mockResolvedValue({ query: 'dentists', location: 'Lagos', radiusKm: 10, candidates: [], attribution: '' });
+    mockApplyAbWinner.mockResolvedValue({ campaign: { ...lead, ab_winner: 'A' }, winner: 'A' });
     mockCleanListclean.mockResolvedValue({ processed: 2, valid: 1, role_based: 0, unknown: 0, invalid: 1, results: [] });
     mockGetPlaybook.mockResolvedValue({
       playbook: {
@@ -264,8 +273,8 @@ describe('GrowthPage', () => {
       pipeline: { total_leads: 8, qualified: 5, approved: 4, contacted: 4, replied: 2, hot: 1, unsubscribed: 1, rejected: 1, bounced: 1, soft_bounced: 1, reply_rate: 0.5, hot_rate: 0.25, unsubscribe_rate: 0.25, bounce_rate: 0.5 },
       drafts: { total: 9, sent: 4, approved: 2, edited: 2, total_edits: 3, edit_rate: 0.222 },
       steps: [{ step: 1, leads_contacted: 4, replied: 2, hot: 1, unsubscribed: 1, bounced: 1 }],
-      ab_test: { variants: [{ variant: 'A', leads: 5, sent: 4, replied: 2, hot: 1, bounced: 0, reply_rate: 0.5, bounce_rate: 0 }, { variant: 'B', leads: 5, sent: 4, replied: 1, hot: 0, bounced: 1, reply_rate: 0.25, bounce_rate: 0.25 }] },
-      deliverability: { sent: 4, hard_bounced: 1, soft_bounced: 1, bounce_rate: 0.5, hard_bounce_rate: 0.25, by_campaign: [{ campaign_id: 'camp-1', campaign_name: 'Dental groups', reached: 4, replied: 2, reply_rate: 0.5, hard_bounced: 1, soft_bounced: 0, bounce_rate: 0.25 }], recent_bounces: [{ id: 'lead-b1', company_name: 'Hostlag', contact_email: 'support@hostlag.com', bounce_type: 'hard', bounce_note: 'Hard bounce: 550 User unknown', bounced_at: new Date().toISOString() }] },
+      ab_test: { min_sample: 10, variants: [{ variant: 'A', leads: 5, sent: 4, replied: 2, hot: 1, bounced: 0, reply_rate: 0.5, bounce_rate: 0 }, { variant: 'B', leads: 5, sent: 4, replied: 1, hot: 0, bounced: 1, reply_rate: 0.25, bounce_rate: 0.25 }], campaigns: [{ campaign_id: 'camp-1', campaign_name: 'Dental groups', enabled: true, subject_b: 'Alt subject', has_body_b: true, winner: null, suggested_winner: 'A', can_apply_winner: true, variants: [{ variant: 'A', leads: 5, sent: 12, replied: 6, hot: 1, bounced: 0, reply_rate: 0.5, bounce_rate: 0 }, { variant: 'B', leads: 5, sent: 12, replied: 3, hot: 0, bounced: 1, reply_rate: 0.25, bounce_rate: 0.083 }] }] },
+      deliverability: { sent: 4, hard_bounced: 1, soft_bounced: 1, bounce_rate: 0.5, hard_bounce_rate: 0.25, windows: { sent_7d: 6, sent_30d: 24, replied_30d: 6, bounced_30d: 1, bounce_rate_30d: 0.042, reply_rate_30d: 0.25 }, by_mailbox: [{ channel_id: 'ch-1', channel_name: 'hello@acme.com', sent_7d: 6, sent_30d: 20, replied_30d: 5, bounced_30d: 1, reply_rate_30d: 0.25, bounce_rate_30d: 0.05 }], by_campaign: [{ campaign_id: 'camp-1', campaign_name: 'Dental groups', reached: 4, replied: 2, reply_rate: 0.5, hard_bounced: 1, soft_bounced: 0, bounce_rate: 0.25 }], recent_bounces: [{ id: 'lead-b1', company_name: 'Hostlag', contact_email: 'support@hostlag.com', bounce_type: 'hard', bounce_note: 'Hard bounce: 550 User unknown', bounced_at: new Date().toISOString() }] },
       recent_replies: [{ id: 'lead-r', company_name: 'Harbor Physio', contact_name: 'Maya Chen', is_hot: true, first_subject: 'Quick idea for Harbor Physio', last_reply_at: new Date().toISOString() }],
       ai: { calls: 3, token_calls: 1, fallback_calls: 2, error_calls: 0, prompt_tokens: 900, completion_tokens: 400, total_tokens: 1300, credits_used: 1, credits_limit: 300 },
       safety: { suppressed: 1, sent_last_24h: 2, daily_send_limit: 30 },
@@ -416,10 +425,11 @@ describe('GrowthPage', () => {
     await waitFor(() => expect(screen.getByTestId('growth-campaign-ab-enabled')).toBeTruthy());
     fireEvent.click(screen.getByTestId('growth-campaign-ab-enabled'));
     fireEvent.change(screen.getByTestId('growth-campaign-ab-subject'), { target: { value: 'Alt Email 1 subject' } });
+    fireEvent.change(screen.getByTestId('growth-campaign-ab-body'), { target: { value: 'Hi {{first_name}}, alt body' } });
     fireEvent.change(screen.getByTestId('growth-campaign-ab-split'), { target: { value: '40' } });
     fireEvent.click(screen.getByTestId('growth-campaign-schedule-save'));
     await waitFor(() => expect(mockUpdateCampaign).toHaveBeenCalledWith('camp-1', expect.objectContaining({
-      abTestEnabled: true, abSubjectB: 'Alt Email 1 subject', abSplitPercent: 40,
+      abTestEnabled: true, abSubjectB: 'Alt Email 1 subject', abBodyB: 'Hi {{first_name}}, alt body', abSplitPercent: 40,
     })));
   });
 
@@ -602,8 +612,13 @@ describe('GrowthPage', () => {
     expect(screen.getByTestId('growth-insight-campaign-camp-1').textContent).toContain('25%');
     expect(screen.getByTestId('growth-insight-bounces').textContent).toContain('Hostlag');
     expect(screen.getByTestId('growth-insight-bounces').textContent).toContain('550 User unknown');
-    expect(screen.getByTestId('growth-insight-ab-A').textContent).toContain('50%');
-    expect(screen.getByTestId('growth-insight-ab-B').textContent).toContain('25%');
+    expect(screen.getByTestId('growth-insight-ab-campaign-camp-1').textContent).toContain('Suggested winner: variant A');
+    expect(screen.getByTestId('growth-insight-ab-camp-1-A').textContent).toContain('50%');
+    expect(screen.getByTestId('growth-insight-ab-camp-1-B').textContent).toContain('25%');
+    expect(screen.getByTestId('growth-insight-windows').textContent).toContain('Sent 7d');
+    expect(screen.getByTestId('growth-insight-mailbox-ch-1').textContent).toContain('hello@acme.com');
+    fireEvent.click(screen.getByTestId('growth-insight-ab-apply-camp-1'));
+    await waitFor(() => expect(mockApplyAbWinner).toHaveBeenCalledWith('camp-1'));
   });
 
   it('shows the fit-score breakdown and hides CSS leftovers from old research excerpts', async () => {

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { assignAbVariant, normalizeAbSplit, normalizeCampaignAb, syncCampaignAbTest } from './growthAbTests';
+import { AB_MIN_SAMPLE, assignAbVariant, normalizeAbSplit, normalizeCampaignAb, pickWinner, syncCampaignAbTest } from './growthAbTests';
 
 describe('Growth A/B subject tests', () => {
   it('assigns stable A/B variants from lead id and clamps split percentages', () => {
@@ -17,9 +17,19 @@ describe('Growth A/B subject tests', () => {
 
   it('normalizes campaign A/B config from DB fields', () => {
     expect(normalizeCampaignAb({ ab_test_enabled: true, ab_subject_b: '  Quick question  ', ab_split_percent: 40 }))
-      .toEqual({ enabled: true, subjectB: 'Quick question', splitPercent: 40 });
+      .toEqual({ enabled: true, subjectB: 'Quick question', bodyB: null, splitPercent: 40, winner: null });
+    expect(normalizeCampaignAb({ ab_test_enabled: true, ab_subject_b: 'B', ab_body_b: 'Hi {{first_name}}', ab_winner: 'B' }))
+      .toMatchObject({ bodyB: 'Hi {{first_name}}', winner: 'B' });
     expect(normalizeCampaignAb({ ab_test_enabled: false, ab_subject_b: '' }))
-      .toEqual({ enabled: false, subjectB: null, splitPercent: 50 });
+      .toEqual({ enabled: false, subjectB: null, bodyB: null, splitPercent: 50, winner: null });
+  });
+
+  it('picks a winner only when both variants meet the minimum sample', () => {
+    const base = { leads: 20, sent: 12, replied: 3, hot: 1, bounced: 0, reply_rate: 0.25, bounce_rate: 0 };
+    expect(pickWinner([{ ...base, variant: 'A' }, { ...base, variant: 'B', sent: AB_MIN_SAMPLE - 1, reply_rate: 0.5 }])).toBeNull();
+    expect(pickWinner([{ ...base, variant: 'A' }, { ...base, variant: 'B', sent: 12, replied: 6, reply_rate: 0.5 }])).toBe('B');
+    expect(pickWinner([{ ...base, variant: 'A', reply_rate: 0.5 }, { ...base, variant: 'B', reply_rate: 0.25 }])).toBe('A');
+    expect(pickWinner([{ ...base, variant: 'A', bounce_rate: 0.1 }, { ...base, variant: 'B', bounce_rate: 0.0 }])).toBe('B');
   });
 
   it('assigns missing variants and updates unedited Email 1 subjects', async () => {
@@ -62,5 +72,23 @@ describe('Growth A/B subject tests', () => {
     expect(calls.some((c) => c.sql.includes('SELECT id, ab_variant'))).toBe(false);
     const draftUpdate = calls.find((c) => c.sql.includes('SET subject = CASE'));
     expect(draftUpdate?.params[2]).toBe(false);
+  });
+
+  it('assigns new leads to the applied winner without relabeling historical leads', async () => {
+    const updated: Array<[unknown, unknown]> = [];
+    const pg = {
+      query: vi.fn(async (sql: string, params: unknown[] = []) => {
+        if (sql.includes('SELECT id, ab_variant FROM outreach_leads')) return { rows: [{ id: 'new-lead', ab_variant: null }, { id: 'old-lead', ab_variant: 'A' }] };
+        if (sql.includes('UPDATE outreach_leads SET ab_variant')) updated.push([params[0], params[1]]);
+        if (sql.includes('UPDATE outreach_drafts')) return { rows: [] };
+        return { rows: [] };
+      }),
+    };
+    const res = await syncCampaignAbTest(pg as never, {
+      accountId: 'acct-1', campaignId: 'camp-1',
+      config: { enabled: true, subjectB: 'Winner subject', bodyB: null, splitPercent: 50, winner: 'B' },
+    });
+    expect(res.assigned).toBe(1);
+    expect(updated).toEqual([['new-lead', 'B']]);
   });
 });

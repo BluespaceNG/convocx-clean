@@ -74,8 +74,8 @@ import { verifyEmailAddress } from '../services/emailVerification';
 import { deepRegistrySearch, RegistryLookupError } from '../services/registryLookup';
 import { EnrichmentError, cleanUnsentLeadsWithListclean, enrichLeadFromHunter, getProviderStatus, saveProviderSettings, verifyLeadMailbox } from '../services/contactEnrichment';
 import { listCampaignMailboxes, saveCampaignMailboxes, OutreachMailboxError } from '../services/outreachMailboxes';
-import { normalizeAbSplit, normalizeCampaignAb, syncCampaignAbTest } from '../services/growthAbTests';
-import { discoverBusinesses, LeadDiscoveryError } from '../services/leadDiscovery';
+import { AB_MIN_SAMPLE, normalizeAbSplit, normalizeCampaignAb, pickWinner, syncCampaignAbTest, type AbVariantStats } from '../services/growthAbTests';
+import { discoverBusinesses, googlePlacesConfigured, LeadDiscoveryError } from '../services/leadDiscovery';
 
 export const outreachRouter: Router = Router();
 
@@ -1531,6 +1531,7 @@ const campaignScheduleSchema = z.object({
   autoFollowups: z.boolean().optional(),
   abTestEnabled: z.boolean().optional(),
   abSubjectB: z.string().max(250).nullable().optional(),
+  abBodyB: z.string().max(12000).nullable().optional(),
   abSplitPercent: z.number().int().min(5).max(95).optional(),
 }).refine((v) => Object.keys(v).length > 0, { message: 'No schedule fields to update' });
 
@@ -1539,6 +1540,18 @@ const discoverSchema = z.object({
   location: z.string().min(2).max(160),
   radiusKm: z.number().min(1).max(50).optional(),
   limit: z.number().int().min(1).max(40).optional(),
+  provider: z.enum(['osm', 'google_places']).optional(),
+});
+
+// GET /discover/providers — which discovery sources are available server-side.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+outreachRouter.get('/discover/providers', async (_req: AuthenticatedRequest, res: Response) => {
+  res.json({
+    providers: [
+      { key: 'osm', label: 'OpenStreetMap', configured: true, note: 'Free public map data (Nominatim + Overpass).' },
+      { key: 'google_places', label: 'Google Places', configured: googlePlacesConfigured(), note: 'Requires GOOGLE_PLACES_API_KEY on the server; Google Places billing applies.' },
+    ],
+  });
 });
 
 // POST /discover — free OpenStreetMap local business discovery (no API key).
@@ -1616,6 +1629,80 @@ outreachRouter.put('/campaigns/:id/mailboxes', growthManagerOnly, validate(campa
   }
 });
 
+// POST /campaigns/:id/ab-winner — apply the statistically leading A/B variant
+// to future leads in this campaign when each variant has enough sends.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+outreachRouter.post('/campaigns/:id/ab-winner', growthManagerOnly, async (req: AuthenticatedRequest, res: Response) => {
+  const pg = pgOf(req);
+  const [accountId, workspaceId] = scopeParams(req);
+  try {
+    const campRes = await pg.query<Record<string, unknown> & { id: string; name: string }>(
+      `SELECT * FROM outreach_campaigns
+       WHERE id = $1 AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $3::uuid LIMIT 1`,
+      [req.params.id, accountId, workspaceId],
+    );
+    const camp = campRes.rows[0];
+    if (!camp) { res.status(404).json({ error: 'Campaign not found' }); return; }
+    const ab = normalizeCampaignAb(camp);
+    const statsRes = await pg.query<{ variant: string; leads: number; sent: number; replied: number; hot: number; bounced: number }>(
+      `SELECT l.ab_variant AS variant,
+              COUNT(*)::int AS leads,
+              COUNT(*) FILTER (WHERE EXISTS (
+                SELECT 1 FROM outreach_drafts d WHERE d.lead_id = l.id AND d.status = 'sent'
+              ))::int AS sent,
+              COUNT(*) FILTER (WHERE l.status = 'replied')::int AS replied,
+              COUNT(*) FILTER (WHERE l.is_hot = TRUE)::int AS hot,
+              COUNT(*) FILTER (WHERE l.status = 'bounced')::int AS bounced
+       FROM outreach_leads l
+       WHERE l.campaign_id = $1 AND l.account_id = $2 AND l.ab_variant IN ('A', 'B')
+       GROUP BY l.ab_variant ORDER BY l.ab_variant ASC`,
+      [camp.id, accountId],
+    );
+    const ratio = (part: number, whole: number) => (whole ? Math.round((part / whole) * 1000) / 1000 : 0);
+    const variants: AbVariantStats[] = statsRes.rows.map((row) => {
+      const variant = row.variant === 'B' ? 'B' : 'A';
+      const sent = Number(row.sent ?? 0);
+      const replied = Number(row.replied ?? 0);
+      const bounced = Number(row.bounced ?? 0);
+      return {
+        variant, leads: Number(row.leads ?? 0), sent, replied, hot: Number(row.hot ?? 0), bounced,
+        reply_rate: ratio(replied, sent), bounce_rate: ratio(bounced, sent),
+      };
+    });
+    const winner = pickWinner(variants, AB_MIN_SAMPLE);
+    if (!winner) {
+      res.status(422).json({
+        error: `Need at least ${AB_MIN_SAMPLE} sent emails per variant before applying a winner.`,
+        code: 'AB_WINNER_SAMPLE_TOO_SMALL',
+        min_sample: AB_MIN_SAMPLE,
+      });
+      return;
+    }
+    if (winner === 'B' && !ab.subjectB) {
+      res.status(422).json({ error: 'Variant B has no subject configured.', code: 'OUTREACH_AB_SUBJECT_REQUIRED' });
+      return;
+    }
+    const updated = await pg.query<Record<string, unknown>>(
+      `UPDATE outreach_campaigns SET ab_winner = $2, updated_at = NOW() WHERE id = $1 RETURNING *`,
+      [camp.id, winner],
+    );
+    await syncCampaignAbTest(pg, { accountId, campaignId: camp.id, config: { ...ab, winner } }).catch(() => undefined);
+    await pg.query(
+      `INSERT INTO outreach_activities (account_id, workspace_id, campaign_id, actor_user_id, type, detail, metadata)
+       VALUES ($1, $2, $3, $4, 'campaign.ab_winner_applied', $5, $6::jsonb)`,
+      [
+        accountId, workspaceId, camp.id, req.auth!.userId,
+        `Applied A/B winner variant ${winner} to future leads for ${camp.name}`.slice(0, 500),
+        JSON.stringify({ winner, variants, minSample: AB_MIN_SAMPLE }),
+      ],
+    ).catch(() => undefined);
+    res.json({ campaign: updated.rows[0] ?? { ...camp, ab_winner: winner }, winner, variants });
+  } catch (err) {
+    logger.error({ err }, 'Failed to apply A/B winner');
+    res.status(500).json({ error: 'Failed to apply A/B winner' });
+  }
+});
+
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 outreachRouter.patch('/campaigns/:id', growthManagerOnly, validate(campaignScheduleSchema), async (req: AuthenticatedRequest, res: Response) => {
   const pg = pgOf(req);
@@ -1653,13 +1740,19 @@ outreachRouter.patch('/campaigns/:id', growthManagerOnly, validate(campaignSched
       autoFollowups: body.autoFollowups !== undefined ? body.autoFollowups : current.autoFollowups,
     });
     const currentAb = normalizeCampaignAb(camp);
+    const abTouched = body.abTestEnabled !== undefined || body.abSubjectB !== undefined || body.abBodyB !== undefined || body.abSplitPercent !== undefined;
     const nextAb = {
       enabled: body.abTestEnabled !== undefined ? body.abTestEnabled : currentAb.enabled,
       subjectB: body.abSubjectB !== undefined
         ? (body.abSubjectB ? body.abSubjectB.trim().slice(0, 250) || null : null)
         : currentAb.subjectB,
+      bodyB: body.abBodyB !== undefined
+        ? (body.abBodyB ? body.abBodyB.trim().slice(0, 12000) || null : null)
+        : currentAb.bodyB,
       splitPercent: body.abSplitPercent !== undefined ? normalizeAbSplit(body.abSplitPercent) : currentAb.splitPercent,
+      winner: abTouched ? null : currentAb.winner,
     };
+    if (!nextAb.enabled) nextAb.winner = null;
     if (nextAb.enabled && !nextAb.subjectB) {
       res.status(422).json({ error: 'Add the alternate Email 1 subject (variant B) before enabling A/B testing.', code: 'OUTREACH_AB_SUBJECT_REQUIRED' });
       return;
@@ -1669,9 +1762,10 @@ outreachRouter.patch('/campaigns/:id', growthManagerOnly, validate(campaignSched
          timezone = $2, send_window_start = $3, send_window_end = $4,
          send_days = $5::int[], follow_up_delay_days = $6, auto_followups = $7,
          ab_test_enabled = $8, ab_subject_b = $9, ab_split_percent = $10,
+         ab_body_b = $11, ab_winner = $12,
          updated_at = NOW()
        WHERE id = $1 RETURNING *`,
-      [camp.id, schedule.timezone, schedule.sendWindowStart, schedule.sendWindowEnd, schedule.sendDays, schedule.followUpDelayDays, schedule.autoFollowups, nextAb.enabled, nextAb.subjectB, nextAb.splitPercent],
+      [camp.id, schedule.timezone, schedule.sendWindowStart, schedule.sendWindowEnd, schedule.sendDays, schedule.followUpDelayDays, schedule.autoFollowups, nextAb.enabled, nextAb.subjectB, nextAb.splitPercent, nextAb.bodyB, nextAb.winner],
     );
     const abSync = await syncCampaignAbTest(pg, { accountId, campaignId: camp.id, config: nextAb }).catch(() => ({ assigned: 0, draftsUpdated: 0 }));
     await pg.query(

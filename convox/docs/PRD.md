@@ -249,3 +249,9 @@ Status tags: **[Shipped]** live in prod · **[Phase 3]** to build for bundle lau
 - Import dialog adds free OpenStreetMap discovery (Nominatim + Overpass) with selectable candidates imported through the existing research pipeline (attribution ODbL).
 - Listclean card adds explicit-click cleaning of up to 10 unsent unverified/unknown leads per run, updating email status and skipping local-invalid addresses without spending credits.
 - Browser push VAPID keys verified present on staging and production.
+
+## A/B body + winner apply, mailbox/time deliverability & Google Places discovery (2026-12-19)
+
+- Migration `068_campaign_ab_body_winner.sql`: optional variant B Email 1 body template and campaign `ab_winner`. New drafts render variant B body with personalization placeholders; Insights shows per-campaign A/B results, suggests a winner after 10 sends/variant, and can apply it to future leads without changing historical labels. POST `/api/outreach/campaigns/:id/ab-winner`.
+- Deliverability analytics adds 7d/30d windows and per-mailbox 30d sent/reply/bounce table.
+- Optional Google Places discovery provider via server `GOOGLE_PLACES_API_KEY`, alongside free OpenStreetMap default.
