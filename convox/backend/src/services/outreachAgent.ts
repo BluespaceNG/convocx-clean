@@ -1109,8 +1109,8 @@ export async function processOutreachLead(
   );
   const lead = res.rows[0];
   if (!lead) return null;
-  if (['approved', 'contacted', 'replied', 'unsubscribed'].includes(lead.status)) {
-    throw new OutreachError(409, 'OUTREACH_LEAD_LOCKED', 'This lead is already approved, contacted, replied or unsubscribed — review it instead of re-running research.');
+  if (['approved', 'contacted', 'replied', 'unsubscribed', 'bounced'].includes(lead.status)) {
+    throw new OutreachError(409, 'OUTREACH_LEAD_LOCKED', 'This lead is already approved, contacted, replied, unsubscribed or bounced — review it instead of re-running research.');
   }
 
   const targetUrl = lead.website_url || (lead.domain ? websiteUrlFromInput(lead.domain) : null);
@@ -1343,10 +1343,12 @@ export async function sendOutreachDraft(
   const lead = leadRes.rows[0];
   if (!lead) throw new OutreachError(404, 'OUTREACH_LEAD_NOT_FOUND', 'Lead not found');
   const playbook = await loadGrowthPlaybook(pg, opts.workspaceId);
-  if (lead.status === 'replied' || lead.status === 'unsubscribed') {
+  if (lead.status === 'replied' || lead.status === 'unsubscribed' || lead.status === 'bounced') {
     throw new OutreachError(409, 'OUTREACH_LEAD_CLOSED', lead.status === 'replied'
       ? 'This lead already replied — continue the conversation in Inbox.'
-      : 'This lead is unsubscribed — no further sequence emails can be sent.');
+      : lead.status === 'bounced'
+        ? 'This lead hard bounced — update the email address and remove the suppression before contacting them again.'
+        : 'This lead is unsubscribed — no further sequence emails can be sent.');
   }
   if (lead.status === 'rejected') throw new OutreachError(409, 'OUTREACH_LEAD_REJECTED', 'This lead was rejected by the agent.');
   if (!['approved', 'contacted'].includes(lead.status)) {

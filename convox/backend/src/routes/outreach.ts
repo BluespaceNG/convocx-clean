@@ -213,6 +213,7 @@ outreachRouter.get('/overview', async (req: AuthenticatedRequest, res: Response)
            COUNT(*) FILTER (WHERE is_hot = true)::int AS hot,
            COUNT(*) FILTER (WHERE status = 'rejected')::int AS rejected,
            COUNT(*) FILTER (WHERE status = 'unsubscribed')::int AS unsubscribed,
+           COUNT(*) FILTER (WHERE status = 'bounced')::int AS bounced,
            COUNT(*) FILTER (WHERE created_at >= CURRENT_DATE)::int AS found_today,
            COUNT(*) FILTER (WHERE status = 'new')::int AS pending_research
          FROM outreach_leads
@@ -1272,7 +1273,7 @@ outreachRouter.patch('/drafts/:id', growthManagerOnly, validate(draftPatchSchema
       res.status(409).json({ error: 'This draft is already sent/skipped and cannot be edited.' });
       return;
     }
-    if (['replied', 'unsubscribed', 'rejected'].includes(draft.lead_status)) {
+    if (['replied', 'unsubscribed', 'rejected', 'bounced'].includes(draft.lead_status)) {
       res.status(409).json({ error: 'This lead is closed — drafts can no longer be edited.' });
       return;
     }
@@ -1625,7 +1626,7 @@ outreachRouter.post('/drafts/:id/schedule', growthManagerOnly, validate(draftSch
       res.status(409).json({ error: 'This draft is already sent/skipped and cannot be scheduled.', code: 'OUTREACH_DRAFT_CLOSED' });
       return;
     }
-    if (['replied', 'unsubscribed', 'rejected'].includes(draft.lead_status)) {
+    if (['replied', 'unsubscribed', 'rejected', 'bounced'].includes(draft.lead_status)) {
       res.status(409).json({ error: 'This lead is closed — drafts can no longer be scheduled.', code: 'OUTREACH_LEAD_CLOSED' });
       return;
     }

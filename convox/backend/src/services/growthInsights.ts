@@ -34,9 +34,37 @@ export interface GrowthInsights {
     hot: number;
     unsubscribed: number;
     rejected: number;
+    bounced: number;
+    soft_bounced: number;
     reply_rate: number;
     hot_rate: number;
     unsubscribe_rate: number;
+    bounce_rate: number;
+  };
+  deliverability: {
+    sent: number;
+    hard_bounced: number;
+    soft_bounced: number;
+    bounce_rate: number;
+    hard_bounce_rate: number;
+    by_campaign: Array<{
+      campaign_id: string;
+      campaign_name: string;
+      reached: number;
+      replied: number;
+      reply_rate: number;
+      hard_bounced: number;
+      soft_bounced: number;
+      bounce_rate: number;
+    }>;
+    recent_bounces: Array<{
+      id: string;
+      company_name: string;
+      contact_email: string | null;
+      bounce_type: 'hard' | 'soft' | null;
+      bounce_note: string | null;
+      bounced_at: string | null;
+    }>;
   };
   drafts: {
     total: number;
@@ -52,6 +80,7 @@ export interface GrowthInsights {
     replied: number;
     hot: number;
     unsubscribed: number;
+    bounced: number;
   }>;
   recent_replies: Array<{
     id: string;
@@ -91,17 +120,19 @@ export async function getGrowthInsights(
   const { accountId, workspaceId } = opts;
   const playbook = await loadGrowthPlaybook(pg, workspaceId);
   const score = workspaceId ?? null;
-  const [pipelineRes, draftRes, stepsRes, repliesRes, aiRes, creditsRes, suppressedRes, sentWindowRes] = await Promise.all([
+  const [pipelineRes, draftRes, stepsRes, repliesRes, aiRes, creditsRes, suppressedRes, sentWindowRes, campaignsRes, bouncesRes] = await Promise.all([
     pg.query<Record<string, number>>(
       `SELECT
          COUNT(*)::int AS total_leads,
-         COUNT(*) FILTER (WHERE status IN ('qualified','approved','contacted','replied'))::int AS qualified,
-         COUNT(*) FILTER (WHERE status IN ('approved','contacted','replied'))::int AS approved,
-         COUNT(*) FILTER (WHERE status IN ('contacted','replied'))::int AS contacted,
+         COUNT(*) FILTER (WHERE status IN ('qualified','approved','contacted','replied','bounced'))::int AS qualified,
+         COUNT(*) FILTER (WHERE status IN ('approved','contacted','replied','bounced'))::int AS approved,
+         COUNT(*) FILTER (WHERE status IN ('contacted','replied','bounced'))::int AS contacted,
          COUNT(*) FILTER (WHERE status = 'replied')::int AS replied,
          COUNT(*) FILTER (WHERE is_hot = true)::int AS hot,
          COUNT(*) FILTER (WHERE status = 'unsubscribed')::int AS unsubscribed,
-         COUNT(*) FILTER (WHERE status = 'rejected')::int AS rejected
+         COUNT(*) FILTER (WHERE status = 'rejected')::int AS rejected,
+         COUNT(*) FILTER (WHERE status = 'bounced')::int AS bounced,
+         COUNT(*) FILTER (WHERE bounce_type = 'soft' AND status <> 'bounced')::int AS soft_bounced
        FROM outreach_leads
        WHERE account_id = $1 AND workspace_id IS NOT DISTINCT FROM $2::uuid`,
       [accountId, score],
@@ -117,7 +148,7 @@ export async function getGrowthInsights(
        WHERE l.account_id = $1 AND l.workspace_id IS NOT DISTINCT FROM $2::uuid`,
       [accountId, score],
     ),
-    pg.query<{ step: number; leads_contacted: number; replied: number; hot: number; unsubscribed: number }>(
+    pg.query<{ step: number; leads_contacted: number; replied: number; hot: number; unsubscribed: number; bounced: number }>(
       `WITH first_sent AS (
          SELECT lead_id, MIN(step) AS step
          FROM outreach_drafts WHERE status = 'sent'
@@ -127,7 +158,8 @@ export async function getGrowthInsights(
               COUNT(*)::int AS leads_contacted,
               COUNT(*) FILTER (WHERE l.status = 'replied')::int AS replied,
               COUNT(*) FILTER (WHERE l.is_hot = true)::int AS hot,
-              COUNT(*) FILTER (WHERE l.status = 'unsubscribed')::int AS unsubscribed
+              COUNT(*) FILTER (WHERE l.status = 'unsubscribed')::int AS unsubscribed,
+              COUNT(*) FILTER (WHERE l.status = 'bounced')::int AS bounced
        FROM first_sent fs JOIN outreach_leads l ON l.id = fs.lead_id
        WHERE l.account_id = $1 AND l.workspace_id IS NOT DISTINCT FROM $2::uuid
        GROUP BY fs.step ORDER BY fs.step ASC`,
@@ -178,6 +210,36 @@ export async function getGrowthInsights(
          AND d.status = 'sent' AND d.sent_at >= NOW() - INTERVAL '24 hours'`,
       [accountId, score],
     ),
+    pg.query<{
+      campaign_id: string; campaign_name: string; reached: number; replied: number;
+      hard_bounced: number; soft_bounced: number;
+    }>(
+      `SELECT c.id AS campaign_id, c.name AS campaign_name,
+              COUNT(*) FILTER (WHERE l.status IN ('contacted','replied','bounced'))::int AS reached,
+              COUNT(*) FILTER (WHERE l.status = 'replied')::int AS replied,
+              COUNT(*) FILTER (WHERE l.status = 'bounced')::int AS hard_bounced,
+              COUNT(*) FILTER (WHERE l.bounce_type = 'soft' AND l.status <> 'bounced')::int AS soft_bounced
+       FROM outreach_leads l JOIN outreach_campaigns c ON c.id = l.campaign_id
+       WHERE l.account_id = $1 AND l.workspace_id IS NOT DISTINCT FROM $2::uuid
+       GROUP BY c.id, c.name, c.updated_at
+       HAVING COUNT(*) FILTER (WHERE l.status IN ('contacted','replied','bounced')) > 0
+          OR COUNT(*) FILTER (WHERE l.bounce_type = 'soft') > 0
+       ORDER BY c.updated_at DESC
+       LIMIT 20`,
+      [accountId, score],
+    ),
+    pg.query<{
+      id: string; company_name: string; contact_email: string | null;
+      bounce_type: string | null; bounce_note: string | null; bounced_at: string | null;
+    }>(
+      `SELECT id, company_name, contact_email, bounce_type, bounce_note, bounced_at
+       FROM outreach_leads
+       WHERE account_id = $1 AND workspace_id IS NOT DISTINCT FROM $2::uuid
+         AND bounced_at IS NOT NULL
+       ORDER BY bounced_at DESC NULLS LAST
+       LIMIT 5`,
+      [accountId, score],
+    ),
   ]);
 
   const p = pipelineRes.rows[0] ?? {};
@@ -185,6 +247,9 @@ export async function getGrowthInsights(
   const replied = Number(p.replied ?? 0);
   const hot = Number(p.hot ?? 0);
   const unsubscribed = Number(p.unsubscribed ?? 0);
+  const hardBounced = Number(p.bounced ?? 0);
+  const softBounced = Number(p.soft_bounced ?? 0);
+  const totalBounced = hardBounced + softBounced;
   const d = draftRes.rows[0] ?? {};
   const draftsEdited = Number(d.edited ?? 0);
   const draftsTotal = Number(d.total ?? 0);
@@ -201,9 +266,43 @@ export async function getGrowthInsights(
       hot,
       unsubscribed,
       rejected: Number(p.rejected ?? 0),
+      bounced: hardBounced,
+      soft_bounced: softBounced,
       reply_rate: ratio(replied, contacted),
       hot_rate: ratio(hot, contacted),
       unsubscribe_rate: ratio(unsubscribed, contacted),
+      bounce_rate: ratio(totalBounced, contacted),
+    },
+    deliverability: {
+      sent: Number(d.sent ?? 0),
+      hard_bounced: hardBounced,
+      soft_bounced: softBounced,
+      bounce_rate: ratio(totalBounced, contacted),
+      hard_bounce_rate: ratio(hardBounced, contacted),
+      by_campaign: campaignsRes.rows.map((row) => {
+        const reached = Number(row.reached ?? 0);
+        const campaignReplies = Number(row.replied ?? 0);
+        const campaignHard = Number(row.hard_bounced ?? 0);
+        const campaignSoft = Number(row.soft_bounced ?? 0);
+        return {
+          campaign_id: row.campaign_id,
+          campaign_name: row.campaign_name,
+          reached,
+          replied: campaignReplies,
+          reply_rate: ratio(campaignReplies, reached),
+          hard_bounced: campaignHard,
+          soft_bounced: campaignSoft,
+          bounce_rate: ratio(campaignHard + campaignSoft, reached),
+        };
+      }),
+      recent_bounces: bouncesRes.rows.map((row) => ({
+        id: row.id,
+        company_name: row.company_name,
+        contact_email: row.contact_email,
+        bounce_type: row.bounce_type === 'soft' ? 'soft' : row.bounce_type === 'hard' ? 'hard' : null,
+        bounce_note: row.bounce_note,
+        bounced_at: row.bounced_at,
+      })),
     },
     drafts: {
       total: draftsTotal,
@@ -219,6 +318,7 @@ export async function getGrowthInsights(
       replied: Number(row.replied ?? 0),
       hot: Number(row.hot ?? 0),
       unsubscribed: Number(row.unsubscribed ?? 0),
+      bounced: Number(row.bounced ?? 0),
     })),
     recent_replies: repliesRes.rows,
     ai: {

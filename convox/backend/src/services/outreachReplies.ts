@@ -7,6 +7,7 @@
 import type { Db } from './conversations';
 import { logger } from '../config/logger';
 import { addOutreachSuppression, domainFromEmail } from './outreachSuppression';
+import { parseBounceMessage, type ParsedBounce } from './bounceDetection';
 
 export interface OutreachInboundEvent {
   accountId: string;
@@ -24,14 +25,115 @@ const NEGATIVE_RE = /\b(unsubscribe|not interested|stop emailing|remove me|opt o
 
 export interface OutreachReplyResult {
   leadId: string;
-  status: 'replied' | 'unsubscribed';
+  status: 'replied' | 'unsubscribed' | 'bounced';
   isHot: boolean;
+  bounceType?: 'hard' | 'soft';
+}
+
+async function recordOutreachBounce(
+  pg: Db,
+  event: OutreachInboundEvent,
+  bounce: ParsedBounce,
+): Promise<OutreachReplyResult | null> {
+  if (!bounce.recipient) return null;
+  const { rows } = await pg.query<{
+    id: string; campaign_id: string; contact_id: string | null; contact_email: string | null;
+    domain: string | null; conversation_id: string | null; status: string; is_hot: boolean;
+    company_name: string; bounced_at: string | null; bounce_type: string | null;
+  }>(
+    `SELECT l.id, l.campaign_id, l.contact_id, l.contact_email, l.domain, l.conversation_id,
+            l.status, l.is_hot, l.company_name, l.bounced_at, l.bounce_type
+     FROM outreach_leads l
+     WHERE l.account_id = $1 AND l.workspace_id IS NOT DISTINCT FROM $2::uuid
+       AND lower(l.contact_email) = $3
+       AND (
+         l.status IN ('approved', 'contacted', 'replied', 'bounced')
+         OR EXISTS (SELECT 1 FROM outreach_drafts d WHERE d.lead_id = l.id AND d.status = 'sent')
+       )
+     ORDER BY (l.status = 'bounced') ASC, l.updated_at DESC
+     LIMIT 1`,
+    [event.accountId, event.workspaceId, bounce.recipient],
+  );
+  const lead = rows[0];
+  if (!lead) return null;
+  // Repeated hard-bounce notifications are idempotent.
+  if (bounce.bounceType === 'hard' && lead.status === 'bounced' && lead.bounce_type === 'hard') {
+    return { leadId: lead.id, status: 'bounced', isHot: false, bounceType: 'hard' };
+  }
+  const note = `${bounce.bounceType === 'hard' ? 'Hard' : 'Soft'} bounce: ${bounce.reason}`.slice(0, 500);
+  if (bounce.bounceType === 'hard') {
+    await pg.query(
+      `UPDATE outreach_leads SET
+         status = 'bounced',
+         is_hot = FALSE,
+         bounced_at = COALESCE(bounced_at, NOW()),
+         bounce_type = 'hard',
+         bounce_note = $2,
+         email_status = 'invalid',
+         email_verified_at = NOW(),
+         email_status_note = $2,
+         last_activity_at = NOW(),
+         updated_at = NOW()
+       WHERE id = $1::uuid AND account_id = $3`,
+      [lead.id, note, event.accountId],
+    );
+    // A dead mailbox always stops the remaining sequence.
+    await pg.query(
+      `UPDATE outreach_drafts SET status = 'skipped', updated_at = NOW()
+       WHERE lead_id = $1::uuid AND status IN ('draft', 'approved')`,
+      [lead.id],
+    ).catch(() => undefined);
+    await addOutreachSuppression(pg, {
+      accountId: event.accountId,
+      workspaceId: event.workspaceId,
+      email: bounce.recipient,
+      domain: domainFromEmail(bounce.recipient) || lead.domain,
+      reason: 'hard_bounce',
+      source: 'inbound_bounce',
+      leadId: lead.id,
+      note: note.slice(0, 300),
+    });
+  } else {
+    await pg.query(
+      `UPDATE outreach_leads SET
+         bounced_at = COALESCE(bounced_at, NOW()),
+         bounce_type = 'soft',
+         bounce_note = $2,
+         last_activity_at = NOW(),
+         updated_at = NOW()
+       WHERE id = $1::uuid AND account_id = $3`,
+      [lead.id, note, event.accountId],
+    );
+  }
+  await pg.query(
+    `INSERT INTO outreach_activities (account_id, workspace_id, campaign_id, lead_id, type, detail, metadata)
+     VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)`,
+    [
+      event.accountId, event.workspaceId, lead.campaign_id, lead.id,
+      bounce.bounceType === 'hard' ? 'bounce.hard' : 'bounce.soft',
+      `${bounce.bounceType === 'hard' ? 'Hard' : 'Soft'} bounce for ${bounce.recipient}: ${bounce.reason}`.slice(0, 500),
+      JSON.stringify({
+        recipient: bounce.recipient,
+        bounceType: bounce.bounceType,
+        reason: bounce.reason,
+        from: event.fromEmail ?? null,
+        subject: event.subject ?? null,
+        messageId: event.messageId ?? null,
+        conversationId: event.conversationId,
+      }),
+    ],
+  ).catch(() => undefined);
+  return { leadId: lead.id, status: 'bounced', isHot: false, bounceType: bounce.bounceType };
 }
 
 export async function recordOutreachReply(pg: Db, event: OutreachInboundEvent): Promise<OutreachReplyResult | null> {
   const from = (event.fromEmail ?? '').trim().toLowerCase();
   if (!from && !event.conversationId) return null;
   try {
+    // Bounce notifications must never be mistaken for human replies, even if
+    // the mail client threads them into the original outreach conversation.
+    const bounce = parseBounceMessage({ fromEmail: event.fromEmail, subject: event.subject, body: event.body });
+    if (bounce) return await recordOutreachBounce(pg, event, bounce);
     const { rows } = await pg.query<{
       id: string; campaign_id: string; contact_id: string | null; contact_email: string | null;
       domain: string | null; conversation_id: string | null; status: string; is_hot: boolean; company_name: string;

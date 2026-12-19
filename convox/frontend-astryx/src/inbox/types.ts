@@ -221,7 +221,7 @@ export interface WhatsAppTemplate {
 }
 
 /** Broadcast campaign to a segment (label) over a channel. */
-export type OutreachLeadStatus = 'new' | 'researching' | 'qualified' | 'rejected' | 'approved' | 'contacted' | 'replied' | 'unsubscribed' | string;
+export type OutreachLeadStatus = 'new' | 'researching' | 'qualified' | 'rejected' | 'approved' | 'contacted' | 'replied' | 'unsubscribed' | 'bounced' | string;
 
 export interface OutreachDraft {
   id: string;
@@ -326,6 +326,9 @@ export interface OutreachLead {
   is_hot?: boolean;
   approved_at?: string | null;
   replied_at?: string | null;
+  bounced_at?: string | null;
+  bounce_type?: 'hard' | 'soft' | string | null;
+  bounce_note?: string | null;
   last_reply_at?: string | null;
   last_activity_at?: string;
   created_at: string;
@@ -404,6 +407,7 @@ export interface OutreachMetrics {
   hot: number;
   rejected?: number;
   unsubscribed?: number;
+  bounced?: number;
   found_today?: number;
   pending_research?: number;
   sent_total?: number;
@@ -469,9 +473,37 @@ export interface OutreachInsights {
     hot: number;
     unsubscribed: number;
     rejected: number;
+    bounced: number;
+    soft_bounced: number;
     reply_rate: number;
     hot_rate: number;
     unsubscribe_rate: number;
+    bounce_rate: number;
+  };
+  deliverability?: {
+    sent: number;
+    hard_bounced: number;
+    soft_bounced: number;
+    bounce_rate: number;
+    hard_bounce_rate: number;
+    by_campaign: Array<{
+      campaign_id: string;
+      campaign_name: string;
+      reached: number;
+      replied: number;
+      reply_rate: number;
+      hard_bounced: number;
+      soft_bounced: number;
+      bounce_rate: number;
+    }>;
+    recent_bounces: Array<{
+      id: string;
+      company_name: string;
+      contact_email?: string | null;
+      bounce_type?: 'hard' | 'soft' | string | null;
+      bounce_note?: string | null;
+      bounced_at?: string | null;
+    }>;
   };
   drafts: {
     total: number;
@@ -487,6 +519,7 @@ export interface OutreachInsights {
     replied: number;
     hot: number;
     unsubscribed: number;
+    bounced?: number;
   }>;
   recent_replies: Array<{
     id: string;
