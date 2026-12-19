@@ -5,7 +5,7 @@ vi.mock('../utils/crypto', () => ({
   decrypt: (s: string) => Buffer.from(String(s).slice(4), 'base64').toString('utf8'),
 }));
 
-import { getProviderStatus, saveProviderSettings, enrichLeadFromHunter, verifyLeadMailbox, verifyLeadMailboxWithHunter, verifyLeadMailboxWithListclean, cleanUnsentLeadsWithListclean, EnrichmentError } from './contactEnrichment';
+import { getProviderStatus, saveProviderSettings, enrichLeadFromHunter, verifyLeadMailbox, verifyLeadMailboxWithHunter, verifyLeadMailboxWithListclean, cleanUnsentLeadsWithListclean, startListcleanBatchClean, pollListcleanBatchJob, processPendingListcleanJobs, EnrichmentError } from './contactEnrichment';
 
 function makePg() {
   const settings = new Map<string, unknown>();
@@ -298,6 +298,65 @@ describe('contact enrichment providers', () => {
     expect(updates).toHaveLength(3);
     expect(updates.some((u) => u.sql.includes("email_status = 'invalid'") && String(u.params[1]).includes('placeholder'))).toBe(true);
     expect(calls.some((c) => c.sql.includes('provider.listclean_cleaned'))).toBe(true);
+  });
+
+  it('starts and completes an async Listclean batch job for up to 3000 leads', async () => {
+    const settings = new Map<string, unknown>();
+    let job: Record<string, unknown> | null = null;
+    const leadUpdates: Array<{ email: string; status: string }> = [];
+    const pg = {
+      query: vi.fn(async (sql: string, params: unknown[] = []) => {
+        if (sql.includes('FROM workspace_settings WHERE workspace_id')) {
+          const v = settings.get(String(params[1]));
+          return { rows: v === undefined ? [] : [{ value: v }] };
+        }
+        if (sql.includes('INSERT INTO workspace_settings')) {
+          settings.set(String(params[1]), JSON.parse(String(params[2])));
+          return { rows: [] };
+        }
+        if (sql.includes('INSERT INTO outreach_provider_jobs')) {
+          job = {
+            id: 'job-1', account_id: 'acct-1', workspace_id: 'ws-1', provider: 'listclean', kind: 'bulk_clean',
+            campaign_id: null, status: 'submitted', external_id: null, email_count: params[4],
+            lead_ids: JSON.parse(String(params[5])), emails: JSON.parse(String(params[6])), summary: {}, error: null,
+            created_at: new Date().toISOString(), updated_at: new Date().toISOString(), completed_at: null,
+          };
+          return { rows: [job] };
+        }
+        if (sql.includes('UPDATE outreach_provider_jobs')) {
+          if (sql.includes("status = 'processing', external_id")) job = { ...job!, status: 'processing', external_id: String(params[1]) };
+          else if (sql.includes("SET status = 'completed', summary = $2::jsonb, error = NULL")) job = { ...job!, status: 'completed', summary: JSON.parse(String(params[1])), completed_at: new Date().toISOString() };
+          else if (sql.includes("SET status = 'processing', updated_at")) job = { ...job!, status: 'processing' };
+          return { rows: [job] };
+        }
+        if (sql.includes('SELECT * FROM outreach_provider_jobs')) return { rows: job ? [job] : [] };
+        if (sql.includes('SELECT id, contact_email FROM outreach_leads')) return { rows: [{ id: 'l1', contact_email: 'a@x.example' }, { id: 'l2', contact_email: 'b@x.example' }] };
+        if (sql.includes('UPDATE outreach_leads SET email_status')) { leadUpdates.push({ email: String(params[0]), status: String(params[1]) }); return { rows: [] }; }
+        return { rows: [] };
+      }),
+    };
+    await expect(startListcleanBatchClean(pg as never, { accountId: 'acct-1', workspaceId: 'ws-1', userId: 'u1' }))
+      .rejects.toMatchObject({ status: 422, code: 'ENRICHMENT_NOT_CONFIGURED' });
+    await saveProviderSettings(pg as never, 'ws-1', { listcleanApiKey: 'listclean-secret-key-5678', listcleanEnabled: true });
+    const fetchImpl = vi.fn(async (input: string | URL) => {
+      const url = String(input);
+      if (url.includes('/verify/email/batch')) return new Response(JSON.stringify({ success: 1, data: { list_id: 123 } }), { status: 200 });
+      if (url.includes('/lists/123')) return new Response(JSON.stringify({ success: 1, data: [{ list_id: 123, status: 'COMPLETED' }] }), { status: 200 });
+      if (url.includes('/downloads/json/123/clean')) return new Response(JSON.stringify({ data: [{ email: 'a@x.example' }] }), { status: 200 });
+      if (url.includes('/downloads/json/123/dirty')) return new Response(JSON.stringify({ data: [{ email: 'b@x.example' }] }), { status: 200 });
+      if (url.includes('/downloads/json/123/unknown')) return new Response(JSON.stringify({ data: [] }), { status: 200 });
+      return new Response('{}', { status: 404 });
+    });
+    const started = await startListcleanBatchClean(pg as never, { accountId: 'acct-1', workspaceId: 'ws-1', userId: 'u1', limit: 3000, fetchImpl: fetchImpl as unknown as typeof fetch });
+    expect(started).toMatchObject({ status: 'processing', externalId: '123', emailCount: 2 });
+    const batchCall = fetchImpl.mock.calls.find((c) => String(c[0]).includes('/verify/email/batch'));
+    expect(String((batchCall?.[1] as RequestInit | undefined)?.body)).toContain('a@x.example');
+    const done = await pollListcleanBatchJob(pg as never, { accountId: 'acct-1', workspaceId: 'ws-1', jobId: 'job-1', fetchImpl: fetchImpl as unknown as typeof fetch });
+    expect(done.status).toBe('completed');
+    expect(done.summary).toMatchObject({ total: 2, valid: 1, invalid: 1, unknown: 0, matchedLeads: 2 });
+    expect(leadUpdates).toHaveLength(2);
+    const summary = await processPendingListcleanJobs(pg as never, { limit: 5 });
+    expect(summary).toEqual({ checked: 0, completed: 0 });
   });
 
   it('maps Hunter errors clearly', async () => {

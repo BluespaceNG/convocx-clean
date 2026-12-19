@@ -654,3 +654,311 @@ export async function cleanUnsentLeadsWithListclean(
   ).catch(() => undefined);
   return { processed: results.length, ...counts, results };
 }
+
+const LISTCLEAN_EMAIL_RE = /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i;
+
+export interface ListcleanBatchJob {
+  id: string;
+  provider: 'listclean';
+  kind: 'bulk_clean';
+  status: 'submitted' | 'processing' | 'completed' | 'failed';
+  externalId: string | null;
+  emailCount: number;
+  summary: Record<string, number>;
+  error: string | null;
+  createdAt: string;
+  updatedAt: string;
+  completedAt: string | null;
+}
+
+interface ProviderJobRow {
+  id: string;
+  account_id: string;
+  workspace_id: string | null;
+  provider: string;
+  kind: string;
+  campaign_id: string | null;
+  status: string;
+  external_id: string | null;
+  email_count: number;
+  lead_ids: string[];
+  emails: string[];
+  summary: Record<string, number>;
+  error: string | null;
+  created_at: string;
+  updated_at: string;
+  completed_at: string | null;
+}
+
+function publicListcleanJob(row: ProviderJobRow): ListcleanBatchJob {
+  return {
+    id: row.id,
+    provider: 'listclean',
+    kind: 'bulk_clean',
+    status: (['submitted', 'processing', 'completed', 'failed'].includes(row.status) ? row.status : 'processing') as ListcleanBatchJob['status'],
+    externalId: row.external_id ?? null,
+    emailCount: Number(row.email_count ?? 0),
+    summary: row.summary && typeof row.summary === 'object' ? row.summary : {},
+    error: row.error ?? null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    completedAt: row.completed_at ?? null,
+  };
+}
+
+async function listcleanRequest(
+  url: string,
+  key: string,
+  opts: { fetchImpl?: typeof fetch; timeoutMs?: number; method?: string; body?: string; contentType?: string } = {},
+): Promise<Response> {
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const timeoutMs = opts.timeoutMs ?? 20_000;
+  let res: Response;
+  try {
+    res = await fetchImpl(url, {
+      method: opts.method ?? 'GET',
+      headers: {
+        Accept: 'application/json',
+        'X-Auth-Token': key,
+        ...(opts.contentType ? { 'Content-Type': opts.contentType } : {}),
+      },
+      ...(opts.body !== undefined ? { body: opts.body } : {}),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (err: unknown) {
+    throw new EnrichmentError(502, 'ENRICHMENT_UNAVAILABLE', `Could not reach Listclean: ${err instanceof Error ? err.message : 'network error'}`);
+  }
+  if (res.status === 401 || res.status === 403) {
+    throw new EnrichmentError(502, 'ENRICHMENT_AUTH_FAILED', 'Listclean rejected the API key. Update it in Growth → Playbook.');
+  }
+  if (res.status === 429) {
+    throw new EnrichmentError(502, 'ENRICHMENT_RATE_LIMITED', 'Listclean rate limit or credit limit reached. Check your Listclean account credits.');
+  }
+  if (!res.ok) throw new EnrichmentError(502, 'ENRICHMENT_SEARCH_FAILED', `Listclean returned HTTP ${res.status}.`);
+  return res;
+}
+
+export async function startListcleanBatchClean(
+  pg: Db,
+  opts: {
+    accountId: string; workspaceId: string | null; userId: string;
+    campaignId?: string | null; limit?: number;
+    fetchImpl?: typeof fetch; timeoutMs?: number;
+  },
+): Promise<ListcleanBatchJob> {
+  const stored = await loadStored(pg, opts.workspaceId);
+  const key = decodeKey(stored, 'listclean');
+  if (!key || stored.listclean?.enabled !== true) {
+    throw new EnrichmentError(422, 'ENRICHMENT_NOT_CONFIGURED', 'Connect and enable Listclean in Growth → Playbook before starting a batch clean.');
+  }
+  const limit = Math.max(1, Math.min(3000, Math.floor(Number(opts.limit) || 500)));
+  const campaignId = opts.campaignId || null;
+  const leadRes = await pg.query<{ id: string; contact_email: string }>(
+    `SELECT id, contact_email FROM outreach_leads
+     WHERE account_id = $1 AND workspace_id IS NOT DISTINCT FROM $2::uuid
+       AND contact_email IS NOT NULL AND btrim(contact_email) <> ''
+       AND status IN ('new', 'researching', 'qualified', 'approved')
+       AND (email_status IS NULL OR email_status = 'unknown')
+       AND ($3::uuid IS NULL OR campaign_id = $3::uuid)
+     ORDER BY updated_at DESC
+     LIMIT $4`,
+    [opts.accountId, opts.workspaceId, campaignId, limit],
+  );
+  const leads = leadRes.rows;
+  const emails: string[] = [];
+  const seen = new Set<string>();
+  for (const lead of leads) {
+    const email = lead.contact_email.trim().toLowerCase();
+    if (seen.has(email)) continue;
+    seen.add(email);
+    emails.push(email);
+  }
+  const inserted = await pg.query<ProviderJobRow>(
+    `INSERT INTO outreach_provider_jobs
+       (account_id, workspace_id, provider, kind, campaign_id, created_by, status, email_count, lead_ids, emails)
+     VALUES ($1, $2, 'listclean', 'bulk_clean', $3, $4, 'submitted', $5, $6::jsonb, $7::jsonb)
+     RETURNING *`,
+    [opts.accountId, opts.workspaceId, campaignId, opts.userId, emails.length, JSON.stringify(leads.map((l) => l.id)), JSON.stringify(emails)],
+  );
+  let job = inserted.rows[0];
+  if (emails.length === 0) {
+    const done = await pg.query<ProviderJobRow>(
+      `UPDATE outreach_provider_jobs
+       SET status = 'completed', summary = $2::jsonb, completed_at = NOW(), updated_at = NOW()
+       WHERE id = $1 RETURNING *`,
+      [job.id, JSON.stringify({ total: 0, valid: 0, role_based: 0, unknown: 0, invalid: 0 }),],
+    );
+    return publicListcleanJob(done.rows[0] ?? { ...job, status: 'completed' });
+  }
+  try {
+    const res = await listcleanRequest('https://api.listclean.xyz/v1/verify/email/batch/', key, {
+      fetchImpl: opts.fetchImpl, timeoutMs: opts.timeoutMs, method: 'POST', contentType: 'application/json',
+      body: JSON.stringify({ filename: `convocx-${job.id.slice(0, 8)}.csv`, emails }),
+    });
+    let body: { success?: number; message?: string; data?: { list_id?: number | string } };
+    try { body = await res.json() as { success?: number; message?: string; data?: { list_id?: number | string } }; } catch {
+      throw new EnrichmentError(502, 'ENRICHMENT_INVALID_RESPONSE', 'Listclean returned an invalid batch response.');
+    }
+    if (body.success === 0 || body.data?.list_id === undefined) {
+      throw new EnrichmentError(502, 'ENRICHMENT_SEARCH_FAILED', `Listclean batch failed: ${String(body.message || 'missing list id').slice(0, 160)}`);
+    }
+    const updated = await pg.query<ProviderJobRow>(
+      `UPDATE outreach_provider_jobs
+       SET status = 'processing', external_id = $2, updated_at = NOW()
+       WHERE id = $1 RETURNING *`,
+      [job.id, String(body.data.list_id)],
+    );
+    job = updated.rows[0] ?? { ...job, status: 'processing', external_id: String(body.data.list_id) };
+    return publicListcleanJob(job);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Listclean batch start failed';
+    await pg.query(
+      `UPDATE outreach_provider_jobs SET status = 'failed', error = $2, updated_at = NOW() WHERE id = $1`,
+      [job.id, message.slice(0, 500)],
+    ).catch(() => undefined);
+    throw err;
+  }
+}
+
+function collectEmailsFromResult(value: unknown, out: Set<string>): void {
+  if (typeof value === 'string') {
+    const email = value.trim().toLowerCase();
+    if (LISTCLEAN_EMAIL_RE.test(email)) out.add(email);
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) collectEmailsFromResult(item, out);
+    return;
+  }
+  if (value && typeof value === 'object') {
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (typeof v === 'string' && /^(?:email|email_address|address|value|mail)$/i.test(k)) {
+        const email = v.trim().toLowerCase();
+        if (LISTCLEAN_EMAIL_RE.test(email)) out.add(email);
+      } else {
+        collectEmailsFromResult(v, out);
+      }
+    }
+  }
+}
+
+export async function pollListcleanBatchJob(
+  pg: Db,
+  opts: { accountId: string; workspaceId: string | null; jobId: string; fetchImpl?: typeof fetch; timeoutMs?: number },
+): Promise<ListcleanBatchJob> {
+  const jobRes = await pg.query<ProviderJobRow>(
+    `SELECT * FROM outreach_provider_jobs
+     WHERE id = $1 AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $3::uuid AND provider = 'listclean' LIMIT 1`,
+    [opts.jobId, opts.accountId, opts.workspaceId],
+  );
+  const job = jobRes.rows[0];
+  if (!job) throw new EnrichmentError(404, 'PROVIDER_JOB_NOT_FOUND', 'Batch cleaning job not found.');
+  if (job.status === 'completed' || job.status === 'failed') return publicListcleanJob(job);
+  if (!job.external_id) {
+    const failed = await pg.query<ProviderJobRow>(
+      `UPDATE outreach_provider_jobs SET status = 'failed', error = 'Missing Listclean list id', updated_at = NOW() WHERE id = $1 RETURNING *`,
+      [job.id],
+    );
+    return publicListcleanJob(failed.rows[0] ?? { ...job, status: 'failed' });
+  }
+  const stored = await loadStored(pg, opts.workspaceId);
+  const key = decodeKey(stored, 'listclean');
+  if (!key) throw new EnrichmentError(422, 'ENRICHMENT_NOT_CONFIGURED', 'Listclean is not configured for this workspace.');
+
+  const statusRes = await listcleanRequest(`https://api.listclean.xyz/v1/lists/${encodeURIComponent(job.external_id)}`, key, {
+    fetchImpl: opts.fetchImpl, timeoutMs: opts.timeoutMs,
+  });
+  let statusBody: { success?: number; data?: Array<{ list_id?: number | string; status?: string }> };
+  try { statusBody = await statusRes.json() as { success?: number; data?: Array<{ list_id?: number | string; status?: string }> }; } catch {
+    throw new EnrichmentError(502, 'ENRICHMENT_INVALID_RESPONSE', 'Listclean returned an invalid list status.');
+  }
+  const listInfo = (statusBody.data ?? []).find((x) => String(x.list_id) === String(job.external_id)) ?? statusBody.data?.[0];
+  const remoteStatus = String(listInfo?.status ?? '').toUpperCase();
+  if (remoteStatus !== 'COMPLETED') {
+    const updated = await pg.query<ProviderJobRow>(
+      `UPDATE outreach_provider_jobs SET status = 'processing', updated_at = NOW() WHERE id = $1 RETURNING *`,
+      [job.id],
+    );
+    return publicListcleanJob(updated.rows[0] ?? { ...job, status: 'processing' });
+  }
+
+  const buckets: Record<'clean' | 'dirty' | 'unknown', Set<string>> = { clean: new Set(), dirty: new Set(), unknown: new Set() };
+  for (const type of ['clean', 'dirty', 'unknown'] as const) {
+    const dl = await listcleanRequest(`https://api.listclean.xyz/v1/downloads/json/${encodeURIComponent(job.external_id)}/${type}`, key, {
+      fetchImpl: opts.fetchImpl, timeoutMs: opts.timeoutMs,
+    });
+    let body: unknown;
+    try { body = await dl.json(); } catch {
+      throw new EnrichmentError(502, 'ENRICHMENT_INVALID_RESPONSE', `Listclean returned invalid ${type} results.`);
+    }
+    collectEmailsFromResult(body, buckets[type]);
+  }
+  const leadIds = Array.isArray(job.lead_ids) ? job.lead_ids : [];
+  const leadRes = await pg.query<{ id: string; contact_email: string }>(
+    `SELECT id, contact_email FROM outreach_leads
+     WHERE account_id = $1 AND id = ANY($2::uuid[])`,
+    [opts.accountId, leadIds],
+  );
+  const counts = { valid: 0, role_based: 0, unknown: 0, invalid: 0 };
+  for (const lead of leadRes.rows) {
+    const email = lead.contact_email.trim().toLowerCase();
+    let status: 'valid' | 'invalid' | 'unknown';
+    let note: string;
+    if (buckets.clean.has(email)) {
+      status = 'valid';
+      note = 'Listclean batch check: mailbox appeared deliverable.';
+    } else if (buckets.dirty.has(email)) {
+      status = 'invalid';
+      note = 'Listclean batch check: mailbox is undeliverable and would likely bounce.';
+    } else {
+      status = 'unknown';
+      note = 'Listclean batch check could not confirm this mailbox. Treat as risky: sending may bounce.';
+    }
+    await pg.query(
+      `UPDATE outreach_leads SET email_status = $2, email_verified_at = NOW(), email_status_note = $3, updated_at = NOW()
+       WHERE id = $1 AND account_id = $4`,
+      [lead.id, status, note, opts.accountId],
+    );
+    counts[status] += 1;
+  }
+  const summary = { total: job.emails?.length ?? job.email_count, ...counts, matchedLeads: leadRes.rows.length };
+  const completed = await pg.query<ProviderJobRow>(
+    `UPDATE outreach_provider_jobs
+     SET status = 'completed', summary = $2::jsonb, error = NULL, completed_at = NOW(), updated_at = NOW()
+     WHERE id = $1 RETURNING *`,
+    [job.id, JSON.stringify(summary)],
+  );
+  await pg.query(
+    `INSERT INTO outreach_activities (account_id, workspace_id, campaign_id, actor_user_id, type, detail, metadata)
+     VALUES ($1, $2, $3, NULL, 'provider.listclean_batch_cleaned', $4, $5::jsonb)`,
+    [
+      opts.accountId, opts.workspaceId, job.campaign_id,
+      `Listclean batch clean completed for ${summary.total} email${summary.total === 1 ? '' : 's'} (${counts.valid} valid, ${counts.unknown} unknown, ${counts.invalid} invalid)`.slice(0, 500),
+      JSON.stringify({ jobId: job.id, ...summary }),
+    ],
+  ).catch(() => undefined);
+  return publicListcleanJob(completed.rows[0] ?? { ...job, status: 'completed', summary, completed_at: new Date().toISOString() });
+}
+
+/** Background worker: refresh pending Listclean batch jobs. */
+export async function processPendingListcleanJobs(
+  pg: Db,
+  opts: { limit?: number } = {},
+): Promise<{ checked: number; completed: number }> {
+  const limit = Math.max(1, Math.min(20, Number(opts.limit) || 5));
+  const { rows } = await pg.query<{ id: string; account_id: string; workspace_id: string | null }>(
+    `SELECT id, account_id, workspace_id FROM outreach_provider_jobs
+     WHERE provider = 'listclean' AND kind = 'bulk_clean' AND status IN ('submitted', 'processing')
+       AND updated_at < NOW() - INTERVAL '5 seconds'
+     ORDER BY created_at ASC LIMIT $1`,
+    [limit],
+  );
+  let completed = 0;
+  for (const row of rows) {
+    try {
+      const res = await pollListcleanBatchJob(pg, { accountId: row.account_id, workspaceId: row.workspace_id, jobId: row.id });
+      if (res.status === 'completed') completed += 1;
+    } catch { /* retry next tick */ }
+  }
+  return { checked: rows.length, completed };
+}
