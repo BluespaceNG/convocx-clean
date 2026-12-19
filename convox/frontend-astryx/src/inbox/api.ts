@@ -872,6 +872,14 @@ export const api = {
     return request(`/api/outreach/leads/${encodeURIComponent(id)}/send`, { method: 'POST', body: JSON.stringify(payload) });
   },
 
+  verifyOutreachLeadEmail(id: string): Promise<{ lead: OutreachLead; verification: { status: string; roleBased: boolean; reason: string; mxHosts: string[]; checkedAt: string } }> {
+    return request(`/api/outreach/leads/${encodeURIComponent(id)}/verify-email`, { method: 'POST', body: JSON.stringify({}) });
+  },
+
+  logOutreachLinkedInTouch(id: string, payload: { note?: string; method?: 'connection' | 'message' | 'inmail' | 'other'; followUpAt?: string | null }): Promise<{ activity: Record<string, unknown>; task: Record<string, unknown> | null }> {
+    return request(`/api/outreach/leads/${encodeURIComponent(id)}/linkedin-touch`, { method: 'POST', body: JSON.stringify(payload) });
+  },
+
   // Growth Phase 2 — playbook (skills), insights/learning, suppression list
   getGrowthPlaybook(): Promise<{ playbook: import('./types').GrowthPlaybook }> {
     return request('/api/outreach/playbook');

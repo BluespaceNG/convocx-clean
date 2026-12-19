@@ -248,6 +248,11 @@ export function GrowthPage(_props: GrowthPageProps) {
   const [activeStep, setActiveStep] = useState(1);
   const [draftEdits, setDraftEdits] = useState<Record<string, { subject: string; body: string }>>({});
   const [editContact, setEditContact] = useState({ name: '', title: '', email: '', company: '' });
+  const [emailVerifying, setEmailVerifying] = useState(false);
+  const [linkedinMethod, setLinkedinMethod] = useState<'connection' | 'message' | 'inmail' | 'other'>('connection');
+  const [linkedinNote, setLinkedinNote] = useState('');
+  const [linkedinFollowUp, setLinkedinFollowUp] = useState('');
+  const [linkedinBusy, setLinkedinBusy] = useState(false);
   const [mailboxId, setMailboxId] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
 
@@ -575,6 +580,9 @@ export function GrowthPage(_props: GrowthPageProps) {
       });
       setLeadOwnerId(res.lead.owner_id ?? '');
       setLeadReassignReason('');
+      setLinkedinNote('');
+      setLinkedinFollowUp('');
+      setLinkedinMethod('connection');
       setMeetingWhen('');
       setMeetingDuration(30);
       setMeetingLocation('');
@@ -787,6 +795,45 @@ export function GrowthPage(_props: GrowthPageProps) {
     }
   };
 
+  const verifyLeadEmail = async () => {
+    if (!detail) return;
+    setEmailVerifying(true);
+    try {
+      const res = await api.verifyOutreachLeadEmail(detail.lead.id);
+      setDetail((prev) => (prev ? { ...prev, lead: res.lead } : prev));
+      toast({ body: res.verification.reason, type: res.verification.status === 'invalid' ? 'error' : 'info' });
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not verify email', type: 'error' });
+    } finally {
+      setEmailVerifying(false);
+    }
+  };
+
+  const logLinkedInTouch = async () => {
+    if (!detail) return;
+    if (!linkedinNote.trim() && !linkedinFollowUp) {
+      toast({ body: 'Add a note or follow-up reminder first', type: 'error' });
+      return;
+    }
+    setLinkedinBusy(true);
+    try {
+      const followUpAt = linkedinFollowUp ? new Date(linkedinFollowUp).toISOString() : null;
+      await api.logOutreachLinkedInTouch(detail.lead.id, {
+        note: linkedinNote.trim() || undefined,
+        method: linkedinMethod,
+        followUpAt,
+      });
+      toast({ body: followUpAt ? 'LinkedIn touch logged and follow-up reminder created' : 'LinkedIn touch logged' });
+      setLinkedinNote('');
+      setLinkedinFollowUp('');
+      await loadDetail(detail.lead.id);
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not log LinkedIn touch', type: 'error' });
+    } finally {
+      setLinkedinBusy(false);
+    }
+  };
+
   const activeDraft = detail?.drafts.find((d) => d.step === activeStep) ?? detail?.drafts[0] ?? null;
   const detailResearchDescription = cleanResearchText(detail?.lead.research?.description);
   const detailResearchExcerpt = cleanResearchText(detail?.lead.research?.textExcerpt);
@@ -803,6 +850,15 @@ export function GrowthPage(_props: GrowthPageProps) {
   const detailLinkedInSearch = detail
     ? `https://www.linkedin.com/search/results/all/?keywords=${encodeURIComponent([detail.lead.contact_name, detail.lead.company_name].filter(Boolean).join(' '))}`
     : '';
+  const detailDecisionMakers = Array.isArray(detail?.lead.research?.decisionMakers) ? detail!.lead.research!.decisionMakers! : [];
+  const emailStatus = detail?.lead.email_status ?? '';
+  const emailStatusLabel = emailStatus === 'valid' ? 'Verified business email'
+    : emailStatus === 'role_based' ? 'Role inbox, not a named decision maker'
+      : emailStatus === 'invalid' ? 'Invalid or undeliverable email'
+        : emailStatus === 'unknown' ? 'Mail server not confirmed yet'
+          : 'Not verified yet';
+  const emailDirtyForVerify = Boolean(detail && editContact.email.trim().toLowerCase() !== String(detail.lead.contact_email ?? '').trim().toLowerCase());
+  const registryQuery = detail ? encodeURIComponent(detail.lead.company_name) : '';
   const activeEdit = activeDraft ? (draftEdits[activeDraft.id] ?? { subject: activeDraft.subject, body: activeDraft.body }) : { subject: '', body: '' };
 
   const saveDraft = async (draft: OutreachDraft) => {
@@ -2903,7 +2959,7 @@ export function GrowthPage(_props: GrowthPageProps) {
                             Source: <a href={detail.lead.research.url || detail.lead.website_url || '#'} target="_blank" rel="noreferrer">{detail.lead.research.title}</a>
                           </p>
                         )}
-                        {(detailResearchHeadings.length > 0 || detailResearchDescription || detailResearchExcerpt || detail.lead.research?.note) && (
+                        {(detailResearchHeadings.length > 0 || detailResearchDescription || detailResearchExcerpt || detail.lead.research?.note || detailDecisionMakers.length > 0) && (
                           <div className="ccx-growth__research-box" data-testid="growth-research-facts">
                             <strong>Website research used for Email 1</strong>
                             {detailResearchHeadings.length > 0 ? (
@@ -2912,6 +2968,21 @@ export function GrowthPage(_props: GrowthPageProps) {
                             {detailResearchDescription ? <p><em>Meta description:</em> {detailResearchDescription}</p> : null}
                             {detailResearchExcerpt ? <p><em>Page excerpt:</em> {detailResearchExcerpt.slice(0, 220)}…</p> : null}
                             {detail.lead.research?.note ? <p className="ccx-growth__warn-text" data-testid="growth-research-note">{detail.lead.research.note}</p> : null}
+                            {detailDecisionMakers.length > 0 && (
+                              <div className="ccx-growth__decision-makers" data-testid="growth-decision-makers">
+                                <em>Decision makers found</em>
+                                {detailDecisionMakers.slice(0, 5).map((dm, i) => (
+                                  <div key={`${dm.name}-${i}`} data-testid={`growth-decision-maker-${i}`}>
+                                    <span><strong>{dm.name}</strong> · {dm.title}</span>
+                                    <a
+                                      href={`https://www.linkedin.com/search/results/all/?keywords=${encodeURIComponent(`${dm.name} ${detail.lead.company_name}`)}`}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                    >Find on LinkedIn</a>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
                           </div>
                         )}
                         <details className="ccx-growth__score-breakdown" data-testid="growth-score-breakdown" open={Boolean(detailScoreBreakdown)}>
@@ -3125,6 +3196,19 @@ export function GrowthPage(_props: GrowthPageProps) {
                             ? <>Emails send to: <strong>{detail.lead.contact_email}</strong></>
                             : 'No business email found yet. Add the email below (or pick one found on the website) before approving and sending.'}
                         </p>
+                        <div className={`ccx-growth__email-verify is-${emailStatus || 'unverified'}`} data-testid="growth-email-verification">
+                          <span className="ccx-growth__verify-pill" data-testid="growth-email-status">{emailStatusLabel}</span>
+                          {detail.lead.email_status_note && <small data-testid="growth-email-status-note">{detail.lead.email_status_note}</small>}
+                          <Button
+                            label={emailVerifying ? 'Verifying…' : 'Verify email'}
+                            size="sm"
+                            variant="ghost"
+                            isDisabled={!detail.lead.contact_email || emailVerifying || emailDirtyForVerify}
+                            onClick={() => void verifyLeadEmail()}
+                            data-testid="growth-verify-email"
+                          />
+                          {emailDirtyForVerify && <small>Save lead details first to verify the new address.</small>}
+                        </div>
                         {detailResearchEmails.length > 0 && (
                           <div className="ccx-growth__found-emails" data-testid="growth-research-emails">
                             <span>Emails found on the public website:</span>
@@ -3159,6 +3243,45 @@ export function GrowthPage(_props: GrowthPageProps) {
                             )}
                           </div>
                           <small>LinkedIn does not allow automated cold DMs through its standard API. Use these links for manual outreach; email sequences stay in ConvoCX.</small>
+                          <div className="ccx-growth__linkedin-log" data-testid="growth-linkedin-touch">
+                            <div className="ccx-growth__linkedin-log-row">
+                              <label>
+                                <span>Method</span>
+                                <select value={linkedinMethod} onChange={(e) => setLinkedinMethod(e.target.value as 'connection' | 'message' | 'inmail' | 'other')} data-testid="growth-linkedin-method">
+                                  <option value="connection">Connection request</option>
+                                  <option value="message">Message</option>
+                                  <option value="inmail">InMail</option>
+                                  <option value="other">Other</option>
+                                </select>
+                              </label>
+                              <label>
+                                <span>Follow-up reminder (optional)</span>
+                                <input type="datetime-local" value={linkedinFollowUp} onChange={(e) => setLinkedinFollowUp(e.target.value)} data-testid="growth-linkedin-followup" />
+                              </label>
+                            </div>
+                            <label>
+                              <span>What did you send or say?</span>
+                              <textarea rows={2} value={linkedinNote} onChange={(e) => setLinkedinNote(e.target.value)} placeholder="e.g. Sent connection note mentioning the clinic booking idea" data-testid="growth-linkedin-note" />
+                            </label>
+                            <Button
+                              label={linkedinBusy ? 'Logging…' : 'Log LinkedIn touch'}
+                              size="sm"
+                              variant="primary"
+                              isDisabled={linkedinBusy}
+                              onClick={() => void logLinkedInTouch()}
+                              data-testid="growth-linkedin-touch-save"
+                            />
+                          </div>
+                        </div>
+                        <div className="ccx-growth__registry-links" data-testid="growth-registry-links">
+                          <strong>Business registration lookup</strong>
+                          <div>
+                            <a href="https://search.cac.gov.ng/" target="_blank" rel="noreferrer" data-testid="growth-registry-cac">CAC Nigeria</a>
+                            <a href={`https://find-and-update.company-information.service.gov.uk/search?q=${registryQuery}`} target="_blank" rel="noreferrer" data-testid="growth-registry-uk">UK Companies House</a>
+                            <a href={`https://opencorporates.com/companies?q=${registryQuery}`} target="_blank" rel="noreferrer" data-testid="growth-registry-open">OpenCorporates</a>
+                            <a href={`https://www.sec.gov/cgi-bin/browse-edgar?company=${registryQuery}&type=10-K&action=getcompany`} target="_blank" rel="noreferrer" data-testid="growth-registry-sec">SEC EDGAR (US public)</a>
+                          </div>
+                          <small>Free public search. Certified extracts or premium registry documents may carry small official or provider fees. Confirm director names and roles before outreach.</small>
                         </div>
                       </div>
 
