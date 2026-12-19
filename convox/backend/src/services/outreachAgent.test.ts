@@ -35,6 +35,40 @@ describe('outreach website helpers', () => {
     expect(ex.text).not.toContain('display:inline');
   });
 
+  it('decodes Cloudflare-protected and JSON-LD emails and finds LinkedIn links', async () => {
+    const email = 'hello@clinic.example';
+    const key = 0x5a;
+    const cfHex = key.toString(16).padStart(2, '0') + [...email].map((c) => (c.charCodeAt(0) ^ key).toString(16).padStart(2, '0')).join('');
+    const html = `<html><head><title>Clinic</title></head><body>
+      <a href="/cdn-cgi/l/email-protection#${cfHex}">Email us</a>
+      <script type="application/ld+json">{"@type":"Organization","email":"sales\\u0040clinic.example"}</script>
+      <a href="https://www.linkedin.com/company/harbor-physio/">LinkedIn</a>
+      <p>Evening physiotherapy appointments in Westfield for local patients.</p>
+    </body></html>`;
+    const ex = extractSiteResearch(html, 'https://clinic.example/');
+    expect(ex.emails).toContain('hello@clinic.example');
+    expect(ex.emails).toContain('sales@clinic.example');
+    expect(ex.linkedinUrl).toContain('linkedin.com/company/harbor-physio');
+  });
+
+  it('probes a common contact path when no email is linked from the homepage', async () => {
+    const fetched: string[] = [];
+    const fetchImpl = vi.fn(async (input: string | URL) => {
+      const url = String(input);
+      fetched.push(url);
+      if (url.endsWith('/contact')) {
+        return new Response('<html><head><title>Contact</title></head><body><p>Email our team at office@brightsmile.example for appointments.</p></body></html>', { status: 200, headers: { 'content-type': 'text/html' } });
+      }
+      return new Response('<html><head><title>Brightsmile</title></head><body><h1>Brightsmile Dental</h1><p>Evening dental appointments and family care in Westfield.</p></body></html>', { status: 200, headers: { 'content-type': 'text/html' } });
+    });
+    const { research } = await crawlWebsite('https://brightsmile.example', {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      lookupImpl: async () => [{ address: '93.184.216.34' }],
+    });
+    expect(fetched).toContain('https://brightsmile.example/contact');
+    expect(research.emails).toContain('office@brightsmile.example');
+  });
+
   it('extracts title, meta, headings, text and public emails from HTML', () => {
     const html = `<html><head><title>Harbor Physio — Clinic</title>
       <meta name="description" content="Evening physio appointments in Westfield">

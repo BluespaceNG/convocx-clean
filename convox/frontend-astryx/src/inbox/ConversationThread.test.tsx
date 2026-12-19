@@ -104,7 +104,7 @@ describe('ConversationThread mobile header', () => {
       const url = String(input);
       const method = (init?.method ?? 'GET').toUpperCase();
       const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
-      if (url === '/api/outreach/booking-availability' && method === 'GET') {
+      if (url.startsWith('/api/outreach/booking-availability') && method === 'GET') {
         return json({ availability: {
           userId: 'agent-1', agentName: 'Ada Agent', workspaceName: 'Acme', timezone: 'UTC',
           slotMinutes: 30, openDays: [1, 2, 3, 4, 5], windowStart: '09:00', windowEnd: '17:00',

@@ -19,7 +19,7 @@ import {
   listAvailableSlots,
   normalizeBookingAvailability,
 } from './meetingSchedule';
-import { zonedParts } from './outreachSchedule';
+import { zonedParts, zonedTimeToUtc } from './outreachSchedule';
 import { bookingManageUrl, buildMeetingIcs, sendMeetingInviteEmail } from './meetingInvites';
 
 export class MeetingError extends Error {
@@ -147,18 +147,10 @@ async function assertManualMeetingSlotAvailable(
     [opts.accountId, opts.workspaceId, opts.assignedTo, opts.when, end, opts.excludeMeetingId ?? null],
   );
   if (overlap.rows[0]) {
-    const existing = overlap.rows[0];
     throw new MeetingError(
       409,
       'MEETING_TIME_CONFLICT',
-      `This agent already has a meeting at that time (${existing.title}). Reschedule the existing meeting instead of creating a second one.`,
-      {
-        existingMeeting: {
-          id: existing.id, title: existing.title, scheduled_at: existing.scheduled_at,
-          duration_minutes: Number(existing.duration_minutes) || 30, timezone: existing.timezone || 'UTC',
-          status: 'scheduled',
-        },
-      },
+      'That time is already booked on this agent\'s calendar. Pick another open slot.',
     );
   }
 
@@ -193,6 +185,57 @@ async function assertManualMeetingSlotAvailable(
       `That time is outside this agent's working hours (${avail.windowStart}-${avail.windowEnd} ${avail.timezone}). Pick a time inside their availability.`,
     );
   }
+}
+
+interface CustomerMeetingScope {
+  accountId: string;
+  workspaceId: string | null;
+  assignedTo: string;
+  leadId?: string | null;
+  contactId?: string | null;
+  conversationId?: string | null;
+  excludeMeetingId?: string | null;
+}
+
+/** Find an existing scheduled meeting for the same customer with this agent.
+ *  Meetings with other agents are deliberately outside this scope. */
+async function findCustomerMeetingForAgent(
+  pg: Db,
+  scope: CustomerMeetingScope,
+): Promise<{ id: string; title: string; scheduled_at: string; duration_minutes: number; timezone: string; status: string } | null> {
+  if (!scope.leadId && !scope.contactId && !scope.conversationId) return null;
+  const res = await pg.query<{ id: string; title: string; scheduled_at: string; duration_minutes: number; timezone: string; status: string }>(
+    `SELECT id, title, scheduled_at, duration_minutes, timezone, status
+     FROM outreach_meetings
+     WHERE account_id = $1 AND workspace_id IS NOT DISTINCT FROM $2::uuid
+       AND assigned_to = $3::uuid AND status = 'scheduled'
+       AND ($7::uuid IS NULL OR id <> $7::uuid)
+       AND (
+         ($4::uuid IS NOT NULL AND lead_id = $4::uuid)
+         OR ($5::uuid IS NOT NULL AND contact_id = $5::uuid)
+         OR ($6::uuid IS NOT NULL AND conversation_id = $6::uuid)
+       )
+     ORDER BY scheduled_at ASC LIMIT 1`,
+    [
+      scope.accountId, scope.workspaceId, scope.assignedTo,
+      scope.leadId ?? null, scope.contactId ?? null, scope.conversationId ?? null,
+      scope.excludeMeetingId ?? null,
+    ],
+  );
+  const row = res.rows[0];
+  if (!row) return null;
+  return {
+    id: row.id, title: row.title, scheduled_at: row.scheduled_at,
+    duration_minutes: Number(row.duration_minutes) || 30, timezone: row.timezone || 'UTC', status: row.status,
+  };
+}
+
+function meetingRowSummary(row: { id: string; title: string; scheduled_at: string; duration_minutes: number; timezone: string; status?: string }) {
+  return {
+    id: row.id, title: row.title, scheduled_at: row.scheduled_at,
+    duration_minutes: Number(row.duration_minutes) || 30, timezone: row.timezone || 'UTC',
+    status: row.status ?? 'scheduled',
+  };
 }
 
 async function logActivity(
@@ -313,7 +356,10 @@ export async function getPublicBookingAvailability(pg: Db, token: string) {
  *  14 days. Mirrors the public booking availability maths. */
 export async function getAgentBookingAvailability(
   pg: Db,
-  opts: { accountId: string; workspaceId: string | null; userId: string },
+  opts: {
+    accountId: string; workspaceId: string | null; userId: string;
+    leadId?: string | null; contactId?: string | null; conversationId?: string | null;
+  },
 ) {
   const link = await ensureBookingLink(pg, opts);
   const meta = await pg.query<{ user_name: string | null; account_name: string | null; workspace_name: string | null }>(
@@ -324,6 +370,49 @@ export async function getAgentBookingAvailability(
     [opts.userId],
   );
   const info = meta.rows[0] ?? { user_name: null, account_name: null, workspace_name: null };
+
+  // Resolve the customer record so only that customer's existing meeting with
+  // this agent is shown in the Book meeting dialog. Other customers' meetings
+  // still make slots unavailable but are never listed or rescheduled here.
+  let leadId = opts.leadId ?? null;
+  let contactId = opts.contactId ?? null;
+  let conversationId = opts.conversationId ?? null;
+  try {
+    if (leadId) {
+      const leadRow = await pg.query<{ contact_id: string | null; conversation_id: string | null }>(
+        `SELECT contact_id, conversation_id FROM outreach_leads
+         WHERE id = $1::uuid AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $3::uuid LIMIT 1`,
+        [leadId, opts.accountId, opts.workspaceId],
+      );
+      if (leadRow.rows[0]) {
+        contactId = contactId ?? leadRow.rows[0].contact_id ?? null;
+        conversationId = conversationId ?? leadRow.rows[0].conversation_id ?? null;
+      }
+    } else if (conversationId) {
+      const leadRow = await pg.query<{ id: string; contact_id: string | null }>(
+        `SELECT id, contact_id FROM outreach_leads
+         WHERE conversation_id = $1::uuid AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $3::uuid
+         ORDER BY updated_at DESC LIMIT 1`,
+        [conversationId, opts.accountId, opts.workspaceId],
+      );
+      if (leadRow.rows[0]) {
+        leadId = leadRow.rows[0].id;
+        contactId = contactId ?? leadRow.rows[0].contact_id ?? null;
+      }
+    } else if (contactId) {
+      const leadRow = await pg.query<{ id: string; conversation_id: string | null }>(
+        `SELECT id, conversation_id FROM outreach_leads
+         WHERE contact_id = $1::uuid AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $3::uuid
+         ORDER BY updated_at DESC LIMIT 1`,
+        [contactId, opts.accountId, opts.workspaceId],
+      );
+      if (leadRow.rows[0]) {
+        leadId = leadRow.rows[0].id;
+        conversationId = conversationId ?? leadRow.rows[0].conversation_id ?? null;
+      }
+    }
+  } catch { /* customer scope is advisory for read-only availability */ }
+
   const busy = await pg.query<{
     id: string; title: string; scheduled_at: string; duration_minutes: number; timezone: string;
     status: string; lead_id: string | null; contact_id: string | null; conversation_id: string | null;
@@ -336,6 +425,16 @@ export async function getAgentBookingAvailability(
      ORDER BY scheduled_at ASC`,
     [opts.userId, opts.accountId, opts.workspaceId],
   );
+  const matchesCustomer = (m: { lead_id: string | null; contact_id: string | null; conversation_id: string | null }) =>
+    Boolean((leadId && m.lead_id === leadId)
+      || (contactId && m.contact_id === contactId)
+      || (conversationId && m.conversation_id === conversationId));
+  const customerMeetings = busy.rows.filter(matchesCustomer).map((m) => ({
+    id: m.id, title: m.title, scheduled_at: m.scheduled_at,
+    duration_minutes: Number(m.duration_minutes) || 30, timezone: m.timezone || link.timezone,
+    status: m.status, lead_id: m.lead_id, contact_id: m.contact_id, conversation_id: m.conversation_id,
+  }));
+
   const now = new Date();
   const blocks = await loadBookingBlocks(pg, {
     accountId: opts.accountId, workspaceId: opts.workspaceId, userId: opts.userId,
@@ -347,6 +446,49 @@ export async function getAgentBookingAvailability(
   }));
   const avail = normalizeBookingAvailability(link);
   const days = listAvailableSlots(avail, [...busy.rows, ...blockedBusy], { from: now, days: 14, minNoticeMinutes: 30 });
+
+  // Build a complete 14-day calendar (including non-working days and blocked
+  // leave days) so the dialog marks closed days explicitly instead of hiding them.
+  const slotsByDate = new Map(days.map((d) => [d.date, d.slots]));
+  const localToday = zonedParts(now, avail.timezone);
+  const baseUtc = Date.UTC(localToday.year, localToday.month - 1, localToday.day);
+  const dayFmt = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' });
+  const calendarDays: Array<Record<string, unknown>> = [];
+  for (let offset = 0; offset < 14; offset += 1) {
+    const localDate = new Date(baseUtc + offset * 86_400_000);
+    const year = localDate.getUTCFullYear();
+    const month = localDate.getUTCMonth() + 1;
+    const day = localDate.getUTCDate();
+    const date = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    const dow = localDate.getUTCDay();
+    const isoWeekday = dow === 0 ? 7 : dow;
+    const isWorkingDay = avail.availDays.includes(isoWeekday);
+    const nextLocal = new Date(baseUtc + (offset + 1) * 86_400_000);
+    const dayStart = zonedTimeToUtc(year, month, day, 0, 0, avail.timezone);
+    const dayEnd = zonedTimeToUtc(
+      nextLocal.getUTCFullYear(), nextLocal.getUTCMonth() + 1, nextLocal.getUTCDate(), 0, 0, avail.timezone,
+    );
+    const dayBlocks = blocks.filter((b) => {
+      const bs = new Date(b.start_at).getTime();
+      const be = new Date(b.end_at).getTime();
+      return bs < dayEnd.getTime() && be > dayStart.getTime();
+    }).map((b) => ({
+      id: b.id, title: b.title, kind: b.kind, start_at: b.start_at, end_at: b.end_at,
+      user_id: b.user_id ?? null,
+    }));
+    const slots = slotsByDate.get(date) ?? [];
+    const status = !isWorkingDay
+      ? 'non_working'
+      : slots.length > 0
+        ? (dayBlocks.length > 0 ? 'partial' : 'open')
+        : dayBlocks.length > 0 ? 'blocked' : 'full';
+    calendarDays.push({
+      date, label: dayFmt.format(localDate), isoWeekday, isWorkingDay,
+      windowStart: avail.windowStart, windowEnd: avail.windowEnd,
+      slots, blocks: dayBlocks, status,
+    });
+  }
+
   return {
     userId: opts.userId,
     agentName: (info.user_name || 'Agent').trim(),
@@ -357,14 +499,12 @@ export async function getAgentBookingAvailability(
     windowStart: avail.windowStart,
     windowEnd: avail.windowEnd,
     days,
-    meetings: busy.rows.map((m) => ({
-      id: m.id, title: m.title, scheduled_at: m.scheduled_at,
-      duration_minutes: Number(m.duration_minutes) || 30, timezone: m.timezone || avail.timezone,
-      status: m.status, lead_id: m.lead_id, contact_id: m.contact_id, conversation_id: m.conversation_id,
-    })),
+    calendarDays,
+    meetings: customerMeetings,
     blocks: blocks.map((b) => ({
       id: b.id, title: b.title, kind: b.kind, start_at: b.start_at, end_at: b.end_at,
     })),
+    customerScope: { leadId, contactId, conversationId },
   };
 }
 
@@ -933,6 +1073,20 @@ export async function createManualMeeting(
   const assignedTo = opts.input.assignedTo || lead?.owner_id || opts.userId;
   if (!(await isActiveWorkspaceUser(pg, opts.accountId, opts.workspaceId, assignedTo))) {
     throw new MeetingError(422, 'MEETING_ASSIGNEE_INVALID', 'Choose an active team member for this meeting.');
+  }
+  const existingCustomerMeeting = await findCustomerMeetingForAgent(pg, {
+    accountId: opts.accountId, workspaceId: opts.workspaceId, assignedTo,
+    leadId: lead?.id ?? opts.input.leadId ?? null,
+    contactId: resolvedContactId,
+    conversationId,
+  });
+  if (existingCustomerMeeting) {
+    throw new MeetingError(
+      409,
+      'MEETING_CUSTOMER_ALREADY_BOOKED',
+      `This customer already has a meeting with this agent (${existingCustomerMeeting.title}). Reschedule the existing meeting instead of creating a new one.`,
+      { existingMeeting: meetingRowSummary(existingCustomerMeeting) },
+    );
   }
   await assertManualMeetingSlotAvailable(pg, {
     accountId: opts.accountId, workspaceId: opts.workspaceId, assignedTo,
