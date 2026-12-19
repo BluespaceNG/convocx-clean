@@ -8,6 +8,7 @@ import jwt from 'jsonwebtoken';
 import { config } from '../config';
 import { logger } from '../config/logger';
 import { authMiddleware } from '../middleware/auth';
+import { denyIfMissingPermissionOrAdmin } from '../middleware/permissions';
 import { AuthenticatedRequest } from '../middleware/types';
 import { validate } from '../validation';
 import { getPlanLimits } from '../services/planLimits';
@@ -31,15 +32,6 @@ function generateToken(userId: string, email: string, accountId: string): string
   } as jwt.SignOptions);
 }
 
-/** Workspace admins (and super admins) manage members/departments. A missing
- *  role (legacy tokens/tests) is treated as admin; an explicit agent role is not. */
-function isWorkspaceAdmin(auth: AuthenticatedRequest['auth']): boolean {
-  if (!auth) return false;
-  if (auth.isSuperAdmin) return true;
-  if (!auth.role) return true;
-  return /admin|super/i.test(auth.role);
-}
-
 async function resolveWorkspaceId(pg: Pool, auth: NonNullable<AuthenticatedRequest['auth']>): Promise<string | null> {
   if (auth.workspaceId) return auth.workspaceId;
   try {
@@ -51,10 +43,6 @@ async function resolveWorkspaceId(pg: Pool, auth: NonNullable<AuthenticatedReque
   } catch {
     return null;
   }
-}
-
-function adminOnly(res: Response): void {
-  res.status(403).json({ error: 'Only workspace admins can manage members and departments' });
 }
 
 // ── Public join endpoints (invitee has no session yet) — registered BEFORE
@@ -296,10 +284,7 @@ teamRouter.post('/invite', validate(inviteSchema), async (req: AuthenticatedRequ
 
   const pg: Pool = req.app.locals.pg;
 
-  if (!isWorkspaceAdmin(auth)) {
-    adminOnly(res);
-    return;
-  }
+  if (denyIfMissingPermissionOrAdmin(req, res, 'team.manage')) return;
 
   try {
     const normalized = await normalizeWorkspaceRole(pg, role);
@@ -395,7 +380,7 @@ teamRouter.delete(
     const { inviteId } = req.params;
     const pg: Pool = req.app.locals.pg;
 
-    if (!isWorkspaceAdmin(auth)) { adminOnly(res); return; }
+    if (denyIfMissingPermissionOrAdmin(req, res, 'team.manage')) return;
 
     try {
       const result = await pg.query(
@@ -424,7 +409,7 @@ teamRouter.patch('/members/:userId', validate(z.object({
   status: z.enum(['active', 'suspended']).optional(),
 })), async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   const auth = req.auth!;
-  if (!isWorkspaceAdmin(auth)) { adminOnly(res); return; }
+  if (denyIfMissingPermissionOrAdmin(req, res, 'team.manage')) return;
   const pg: Pool = req.app.locals.pg;
   const { displayName, role, status } = req.body as { displayName?: string; role?: string; status?: string };
   let normalizedRole: string | null = null;
@@ -490,7 +475,7 @@ teamRouter.delete(
     const { userId } = req.params;
     const pg: Pool = req.app.locals.pg;
 
-    if (!isWorkspaceAdmin(auth)) { adminOnly(res); return; }
+    if (denyIfMissingPermissionOrAdmin(req, res, 'team.manage')) return;
 
     if (userId === auth.userId) {
       res.status(400).json({ error: 'You cannot remove yourself' });
@@ -561,7 +546,7 @@ teamRouter.get('/departments', async (req: AuthenticatedRequest, res: Response):
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 teamRouter.post('/departments', validate(departmentSchema), async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   const auth = req.auth!;
-  if (!isWorkspaceAdmin(auth)) { adminOnly(res); return; }
+  if (denyIfMissingPermissionOrAdmin(req, res, 'team.manage')) return;
   const pg: Pool = req.app.locals.pg;
   const { name, description } = req.body as { name: string; description?: string };
   try {
@@ -604,7 +589,7 @@ teamRouter.post('/departments', validate(departmentSchema), async (req: Authenti
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 teamRouter.patch('/departments/:id', validate(departmentPatchSchema), async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   const auth = req.auth!;
-  if (!isWorkspaceAdmin(auth)) { adminOnly(res); return; }
+  if (denyIfMissingPermissionOrAdmin(req, res, 'team.manage')) return;
   const pg: Pool = req.app.locals.pg;
   const { name, description } = req.body as { name?: string; description?: string | null };
   try {
@@ -641,7 +626,7 @@ teamRouter.patch('/departments/:id', validate(departmentPatchSchema), async (req
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 teamRouter.delete('/departments/:id', async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   const auth = req.auth!;
-  if (!isWorkspaceAdmin(auth)) { adminOnly(res); return; }
+  if (denyIfMissingPermissionOrAdmin(req, res, 'team.manage')) return;
   const pg: Pool = req.app.locals.pg;
   try {
     const wsId = await resolveWorkspaceId(pg, auth);
@@ -663,7 +648,7 @@ teamRouter.delete('/departments/:id', async (req: AuthenticatedRequest, res: Res
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 teamRouter.post('/departments/:id/members', validate(departmentMemberSchema), async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   const auth = req.auth!;
-  if (!isWorkspaceAdmin(auth)) { adminOnly(res); return; }
+  if (denyIfMissingPermissionOrAdmin(req, res, 'team.manage')) return;
   const pg: Pool = req.app.locals.pg;
   const { userId } = req.body as { userId: string };
   try {
@@ -696,7 +681,7 @@ teamRouter.post('/departments/:id/members', validate(departmentMemberSchema), as
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 teamRouter.delete('/departments/:id/members/:userId', async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   const auth = req.auth!;
-  if (!isWorkspaceAdmin(auth)) { adminOnly(res); return; }
+  if (denyIfMissingPermissionOrAdmin(req, res, 'team.manage')) return;
   const pg: Pool = req.app.locals.pg;
   try {
     const wsId = await resolveWorkspaceId(pg, auth);
@@ -723,7 +708,7 @@ teamRouter.delete('/departments/:id/members/:userId', async (req: AuthenticatedR
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 teamRouter.post('/members', validate(createMemberSchema), async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   const auth = req.auth!;
-  if (!isWorkspaceAdmin(auth)) { adminOnly(res); return; }
+  if (denyIfMissingPermissionOrAdmin(req, res, 'team.manage')) return;
   const pg: Pool = req.app.locals.pg;
   const { email, displayName, role, departmentId } = req.body as {
     email: string; displayName: string; role?: string; departmentId?: string;

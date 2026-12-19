@@ -31,3 +31,25 @@ export function denyIfMissingPermission(
   res.status(403).json({ error: `Your role does not include the '${permission}' permission`, code: 'PERMISSION_REQUIRED', permission });
   return true;
 }
+
+/** Admin role or explicit RBAC permission (legacy role checks preserved). */
+export function hasPermissionOrAdminRole(auth: AuthenticatedRequest['auth'], permission: string): boolean {
+  if (!auth) return false;
+  if (auth.isSuperAdmin) return true;
+  const role = String(auth.role ?? '');
+  // Legacy tokens/tests without a role are treated as admin, matching the
+  // historical role-string checks in team/settings routes.
+  if (!role) return true;
+  if (['workspace_admin', 'super_admin_s1', 'super_admin_s2', 'admin'].includes(role)) return true;
+  return (auth.permissions ?? []).includes(permission);
+}
+
+export function denyIfMissingPermissionOrAdmin(
+  req: AuthenticatedRequest,
+  res: Response,
+  permission: string,
+): boolean {
+  if (hasPermissionOrAdminRole(req.auth, permission)) return false;
+  res.status(403).json({ error: `Your role does not include the '${permission}' permission`, code: 'PERMISSION_REQUIRED', permission });
+  return true;
+}

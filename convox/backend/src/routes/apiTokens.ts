@@ -10,6 +10,7 @@
 import { Router, Response } from 'express';
 import type { Pool } from 'pg';
 import { createHash, randomBytes } from 'crypto';
+import bcrypt from 'bcryptjs';
 import { authMiddleware } from '../middleware/auth';
 import { denyIfMissingPermission } from '../middleware/permissions';
 import { AuthenticatedRequest } from '../middleware/types';
@@ -26,6 +27,25 @@ apiTokensRouter.use(authMiddleware(true), (req: AuthenticatedRequest, res: Respo
   }
   next();
 });
+
+
+/** Sensitive token mutations require the signed-in user's current password. */
+async function confirmCurrentPassword(req: AuthenticatedRequest, res: Response, pg: Pool): Promise<boolean> {
+  const password = String((req.body as { password?: unknown } | undefined)?.password ?? '');
+  if (!password) {
+    res.status(403).json({ error: 'Confirm your account password before changing API tokens.', code: 'PASSWORD_CONFIRMATION_REQUIRED' });
+    return false;
+  }
+  const { rows } = await pg.query<{ password_hash: string }>('SELECT password_hash FROM users WHERE id = $1 LIMIT 1', [req.auth!.userId]);
+  const hash = rows[0]?.password_hash ?? '';
+  let valid = false;
+  try { valid = Boolean(hash) && await bcrypt.compare(password, hash); } catch { valid = false; }
+  if (!valid) {
+    res.status(403).json({ error: 'Password confirmation failed. Check your current password and try again.', code: 'PASSWORD_CONFIRMATION_FAILED' });
+    return false;
+  }
+  return true;
+}
 
 interface ApiTokenRow {
   id: string;
@@ -87,6 +107,7 @@ apiTokensRouter.post('/', async (req: AuthenticatedRequest, res: Response): Prom
     res.status(402).json({ error: 'The \'api_access\' feature is not included in your current plan. Upgrade your plan to use it.', code: 'FEATURE_NOT_INCLUDED', feature: 'api_access' });
     return;
   }
+  if (!(await confirmCurrentPassword(req, res, pg))) return;
   const body = (req.body ?? {}) as { name?: string; expiresInDays?: unknown };
   const expiry = parseExpiryDays(body.expiresInDays);
   if (!expiry.ok) {
@@ -122,6 +143,7 @@ apiTokensRouter.post('/:id/rotate', async (req: AuthenticatedRequest, res: Respo
     res.status(402).json({ error: 'The \'api_access\' feature is not included in your current plan. Upgrade your plan to use it.', code: 'FEATURE_NOT_INCLUDED', feature: 'api_access' });
     return;
   }
+  if (!(await confirmCurrentPassword(req, res, pg))) return;
   const body = (req.body ?? {}) as { expiresInDays?: unknown };
   const expiry = parseExpiryDays(body.expiresInDays);
   if (!expiry.ok) {
@@ -170,6 +192,7 @@ apiTokensRouter.post('/:id/rotate', async (req: AuthenticatedRequest, res: Respo
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 apiTokensRouter.delete('/:id', async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   const pg = req.app.locals.pg as Pool;
+  if (!(await confirmCurrentPassword(req, res, pg))) return;
   try {
     const { rowCount } = await pg.query(
       'UPDATE api_tokens SET revoked_at = NOW() WHERE id = $1 AND account_id = $2 AND revoked_at IS NULL',

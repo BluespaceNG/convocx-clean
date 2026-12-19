@@ -16,6 +16,7 @@ import type { AuthenticatedRequest } from '../middleware/types';
 import type { Db } from '../services/conversations';
 import { logger } from '../config/logger';
 import { authMiddleware } from '../middleware/auth';
+import { denyIfMissingPermissionOrAdmin } from '../middleware/permissions';
 import { moduleGate } from '../services/workspaceModules';
 import { getPlanLimits, hasPlanFeature } from '../services/planLimits';
 
@@ -69,8 +70,14 @@ interface OutgoingWebhookRow {
 outgoingWebhooksRouter.get('/', async (req: AuthenticatedRequest, res: Response) => {
   const pg: Db = req.db ?? (req.app.locals.pg as Pool);
   try {
-    const { rows } = await pg.query<OutgoingWebhookRow>(
-      `SELECT * FROM outgoing_webhooks WHERE account_id = $1 ORDER BY created_at ASC`,
+    const { rows } = await pg.query<OutgoingWebhookRow & { last_delivery_status?: string | null; last_delivery_code?: number | null; last_delivery_at?: string | null }>(
+      `SELECT w.*, ld.status AS last_delivery_status, ld.response_code AS last_delivery_code, ld.created_at AS last_delivery_at
+       FROM outgoing_webhooks w
+       LEFT JOIN LATERAL (
+         SELECT status, response_code, created_at FROM webhook_deliveries d
+         WHERE d.webhook_id = w.id ORDER BY d.created_at DESC LIMIT 1
+       ) ld ON TRUE
+       WHERE w.account_id = $1 ORDER BY w.created_at ASC`,
       [req.auth!.accountId],
     );
     res.json({
@@ -85,6 +92,11 @@ outgoingWebhooksRouter.get('/', async (req: AuthenticatedRequest, res: Response)
         hasSecret: !!w.secret,
         events: w.events ?? [],
         createdAt: w.created_at ?? null,
+        lastDelivery: w.last_delivery_status ? {
+          status: w.last_delivery_status,
+          responseCode: w.last_delivery_code ?? null,
+          createdAt: w.last_delivery_at ?? null,
+        } : null,
       })),
     });
   } catch (err: unknown) {
@@ -95,6 +107,7 @@ outgoingWebhooksRouter.get('/', async (req: AuthenticatedRequest, res: Response)
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 outgoingWebhooksRouter.post('/', async (req: AuthenticatedRequest, res: Response) => {
+  if (denyIfMissingPermissionOrAdmin(req, res, 'api.manage')) return;
   const pg: Db = req.db ?? (req.app.locals.pg as Pool);
   const { name, url, method = 'POST', contentType = 'application/json', maxAttempts = 3, active = true, secret, events = [] } = req.body as Record<string, unknown>;
   if (!name || !url) {
@@ -139,6 +152,7 @@ outgoingWebhooksRouter.post('/', async (req: AuthenticatedRequest, res: Response
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 outgoingWebhooksRouter.patch('/:id', async (req: AuthenticatedRequest, res: Response) => {
+  if (denyIfMissingPermissionOrAdmin(req, res, 'api.manage')) return;
   const pg: Db = req.db ?? (req.app.locals.pg as Pool);
   const { name, url, active, secret, events, maxAttempts } = req.body as Record<string, unknown>;
   try {
@@ -172,6 +186,7 @@ outgoingWebhooksRouter.patch('/:id', async (req: AuthenticatedRequest, res: Resp
 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 outgoingWebhooksRouter.delete('/:id', async (req: AuthenticatedRequest, res: Response) => {
+  if (denyIfMissingPermissionOrAdmin(req, res, 'api.manage')) return;
   const pg: Db = req.db ?? (req.app.locals.pg as Pool);
   try {
     const { rowCount } = await pg.query(
@@ -186,6 +201,56 @@ outgoingWebhooksRouter.delete('/:id', async (req: AuthenticatedRequest, res: Res
   } catch (err: unknown) {
     logger.error({ err }, 'Failed to delete outgoing webhook');
     res.status(500).json({ error: 'Failed to delete webhook' });
+  }
+});
+
+// POST /:id/test — send a test delivery immediately and record it.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+outgoingWebhooksRouter.post('/:id/test', async (req: AuthenticatedRequest, res: Response) => {
+  if (denyIfMissingPermissionOrAdmin(req, res, 'api.manage')) return;
+  const pg: Db = req.db ?? (req.app.locals.pg as Pool);
+  try {
+    const wRes = await pg.query<OutgoingWebhookRow>(
+      'SELECT * FROM outgoing_webhooks WHERE id = $1 AND account_id = $2',
+      [req.params.id, req.auth!.accountId],
+    );
+    const w = wRes.rows[0];
+    if (!w) {
+      res.status(404).json({ error: 'Webhook not found' });
+      return;
+    }
+    const event = (w.events ?? [])[0] ?? 'conversation.created';
+    const body = JSON.stringify({
+      event,
+      workspaceId: req.auth!.workspaceId ?? w.workspace_id ?? null,
+      data: { test: true, message: 'Test delivery from ConvoCX', webhookId: w.id },
+      timestamp: new Date().toISOString(),
+    });
+    const headers: Record<string, string> = { 'Content-Type': w.content_type || 'application/json' };
+    if (w.secret) headers['X-ConvoCX-Signature'] = 'sha256=' + crypto.createHmac('sha256', w.secret).update(body).digest('hex');
+    let code: number | null = null;
+    let responseBody: string | null = null;
+    let error = '';
+    let ok = false;
+    try {
+      const fetchRes = await fetch(w.url, { method: w.method || 'POST', headers, body });
+      code = fetchRes.status;
+      try { responseBody = (await fetchRes.text()).slice(0, 4000); } catch { /* ignore */ }
+      if (fetchRes.ok) ok = true;
+      else error = `HTTP ${fetchRes.status}`;
+    } catch (err: unknown) {
+      error = err instanceof Error ? err.message : 'delivery failed';
+    }
+    const inserted = await pg.query<{ id: string; event: string; status: string; response_code: number | null; response_body: string | null; error: string | null; attempt: number; created_at: string }>(
+      `INSERT INTO webhook_deliveries (webhook_id, event, payload, status, response_code, response_body, error, attempt)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, 1)
+       RETURNING id, event, status, response_code, response_body, error, attempt, created_at`,
+      [w.id, event, body.slice(0, 20000), ok ? 'delivered' : 'failed', code, responseBody, error || null],
+    );
+    res.status(201).json({ delivery: inserted.rows[0] });
+  } catch (err: unknown) {
+    logger.error({ err }, 'Failed to send test webhook');
+    res.status(500).json({ error: 'Failed to send test webhook' });
   }
 });
 
@@ -223,6 +288,7 @@ outgoingWebhooksRouter.get('/:id/deliveries', async (req: AuthenticatedRequest, 
 // attempt, recorded as a new delivery row with attempt = previous max + 1.
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 outgoingWebhooksRouter.post('/:id/deliveries/:deliveryId/resend', async (req: AuthenticatedRequest, res: Response) => {
+  if (denyIfMissingPermissionOrAdmin(req, res, 'api.manage')) return;
   const pg: Db = req.db ?? (req.app.locals.pg as Pool);
   try {
     const wRes = await pg.query<OutgoingWebhookRow>(

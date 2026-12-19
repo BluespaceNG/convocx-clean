@@ -24,6 +24,7 @@ import { buildGrowthPlaybookPrompt, humanizeAiCopy, loadGrowthPlaybook, splitPla
 import { autoScheduleNextFollowUp } from './outreachSchedule';
 import { ensureBookingLink } from './meetings';
 import { domainFromEmail, isSuppressed } from './outreachSuppression';
+import { effectiveWarmupCap, selectRotationCandidate, type MailboxRotationRow } from './outreachMailboxes';
 import { resolveUserDisplayName } from './senderIdentity';
 import { verifyEmailAddress, isPlaceholderEmailAddress, hasValidEmailTld, isFreeEmailDomain } from './emailVerification';
 import { recordAiUsage, usageFromOpenAi } from './aiUsageLedger';
@@ -1438,32 +1439,108 @@ export async function sendOutreachDraft(
     );
   }
 
-  const preferredChannel = opts.channelId || lead.campaign_channel_id || null;
-  const channelRes = await pg.query<{
-    id: string; name: string; platform: string; credentials: Record<string, unknown>; account_id: string; workspace_id: string | null; is_active: boolean; connection_status: string | null;
-  }>(
-    `SELECT id, name, platform, credentials, account_id, workspace_id, is_active, connection_status
-     FROM channels
-     WHERE account_id = $1 AND workspace_id IS NOT DISTINCT FROM $2::uuid
-       AND platform = 'email' AND is_active = true AND COALESCE(connection_status, 'connected') <> 'unauthorized'
-       AND ($3::uuid IS NULL OR id = $3::uuid)
-     ORDER BY (id = $3::uuid) DESC, created_at ASC
-     LIMIT 1`,
-    [opts.accountId, opts.workspaceId, preferredChannel],
-  );
-  const channel = channelRes.rows[0];
-  if (!channel || !isEmailChannelUsable(channel)) {
-    throw new OutreachError(422, 'OUTREACH_MAILBOX_REQUIRED', 'Connect an active email mailbox in Channels before sending outreach.');
-  }
-
-  let convo: { id: string; external_id: string | null; subject: string | null } | null = null;
+  type ChannelRow = {
+    id: string; name: string; platform: string; credentials: Record<string, unknown>;
+    account_id: string; workspace_id: string | null; is_active: boolean; connection_status: string | null;
+  };
+  let convo: { id: string; external_id: string | null; subject: string | null; channel_id?: string | null } | null = null;
   if (lead.conversation_id) {
-    const c = await pg.query<{ id: string; external_id: string | null; subject: string | null }>(
-      'SELECT id, external_id, subject FROM conversations WHERE id = $1 AND account_id = $2 LIMIT 1',
+    const c = await pg.query<{ id: string; external_id: string | null; subject: string | null; channel_id: string | null }>(
+      'SELECT id, external_id, subject, channel_id FROM conversations WHERE id = $1 AND account_id = $2 LIMIT 1',
       [lead.conversation_id, opts.accountId],
     );
     convo = c.rows[0] ?? null;
   }
+
+  const explicitChannel = opts.channelId || null;
+  let channel: ChannelRow | null = null;
+  if (explicitChannel) {
+    const channelRes = await pg.query<ChannelRow>(
+      `SELECT id, name, platform, credentials, account_id, workspace_id, is_active, connection_status
+       FROM channels
+       WHERE account_id = $1 AND workspace_id IS NOT DISTINCT FROM $2::uuid
+         AND platform = 'email' AND is_active = true AND COALESCE(connection_status, 'connected') <> 'unauthorized'
+         AND id = $3::uuid
+       LIMIT 1`,
+      [opts.accountId, opts.workspaceId, explicitChannel],
+    );
+    channel = channelRes.rows[0] ?? null;
+  } else {
+    const rotationRes = await pg.query<MailboxRotationRow & ChannelRow>(
+      `SELECT ch.id, ch.name, ch.platform, ch.credentials, ch.account_id, ch.workspace_id, ch.is_active, ch.connection_status,
+              m.warmup_enabled, m.warmup_started_at, m.warmup_start_limit, m.warmup_step, m.warmup_max,
+              COALESCE(sent.cnt, 0)::int AS sent_last_24h, sent.last_sent_at
+       FROM outreach_campaign_mailboxes m
+       JOIN channels ch ON ch.id = m.channel_id
+       LEFT JOIN LATERAL (
+         SELECT COUNT(*) FILTER (WHERE d.status = 'sent' AND d.sent_at >= NOW() - INTERVAL '24 hours')::int AS cnt,
+                MAX(d.sent_at) AS last_sent_at
+         FROM outreach_drafts d
+         JOIN outreach_leads l ON l.id = d.lead_id
+         WHERE d.channel_id = ch.id AND l.campaign_id = m.campaign_id
+           AND l.account_id = $1 AND l.workspace_id IS NOT DISTINCT FROM $2::uuid
+       ) sent ON TRUE
+       WHERE m.campaign_id = $3 AND m.account_id = $1
+         AND m.workspace_id IS NOT DISTINCT FROM $2::uuid
+         AND m.enabled = TRUE
+         AND ch.account_id = $1 AND ch.workspace_id IS NOT DISTINCT FROM $2::uuid
+         AND ch.platform = 'email' AND ch.is_active = TRUE
+         AND COALESCE(ch.connection_status, 'connected') <> 'unauthorized'
+       ORDER BY ch.created_at ASC`,
+      [opts.accountId, opts.workspaceId, lead.campaign_id],
+    );
+    const rotationRows = rotationRes.rows.filter((row) => isEmailChannelUsable(row));
+    if (rotationRows.length > 0) {
+      if (convo?.channel_id) {
+        // Follow-ups stay in the originating thread/mailbox.
+        const threadRow = rotationRows.find((row) => row.channel_id === convo!.channel_id);
+        if (threadRow) {
+          const cap = effectiveWarmupCap(threadRow);
+          if (cap !== null && Number(threadRow.sent_last_24h ?? 0) >= cap) {
+            throw new OutreachError(429, 'OUTREACH_MAILBOX_WARMUP_CAP', `The mailbox for this thread reached its warm-up daily cap (${cap}). Try again later or raise its warm-up limit.`);
+          }
+          channel = threadRow;
+        } else {
+          const threadRes = await pg.query<ChannelRow>(
+            `SELECT id, name, platform, credentials, account_id, workspace_id, is_active, connection_status
+             FROM channels
+             WHERE account_id = $1 AND workspace_id IS NOT DISTINCT FROM $2::uuid
+               AND platform = 'email' AND is_active = true AND COALESCE(connection_status, 'connected') <> 'unauthorized'
+               AND id = $3::uuid LIMIT 1`,
+            [opts.accountId, opts.workspaceId, convo.channel_id],
+          );
+          channel = threadRes.rows[0] ?? null;
+        }
+      }
+      if (!channel) {
+        const selected = selectRotationCandidate(rotationRows);
+        if (!selected) {
+          const caps = rotationRows.map((row) => effectiveWarmupCap(row)).filter((n): n is number => n !== null);
+          throw new OutreachError(429, 'OUTREACH_MAILBOX_WARMUP_CAP', caps.length > 0
+            ? `All campaign mailboxes reached their warm-up daily cap (${Math.min(...caps)}-${Math.max(...caps)} sends/24h). Add another mailbox or try again later.`
+            : 'All campaign mailboxes are temporarily unavailable.');
+        }
+        channel = selected;
+      }
+    } else {
+      const fallbackPreferred = lead.campaign_channel_id || null;
+      const channelRes = await pg.query<ChannelRow>(
+        `SELECT id, name, platform, credentials, account_id, workspace_id, is_active, connection_status
+         FROM channels
+         WHERE account_id = $1 AND workspace_id IS NOT DISTINCT FROM $2::uuid
+           AND platform = 'email' AND is_active = true AND COALESCE(connection_status, 'connected') <> 'unauthorized'
+           AND ($3::uuid IS NULL OR id = $3::uuid)
+         ORDER BY (id = $3::uuid) DESC, created_at ASC
+         LIMIT 1`,
+        [opts.accountId, opts.workspaceId, fallbackPreferred],
+      );
+      channel = channelRes.rows[0] ?? null;
+    }
+  }
+  if (!channel || !isEmailChannelUsable(channel)) {
+    throw new OutreachError(422, 'OUTREACH_MAILBOX_REQUIRED', 'Connect an active email mailbox in Channels before sending outreach.');
+  }
+
   if (!convo) {
     const inserted = await pg.query<{ id: string; external_id: string | null; subject: string | null }>(
       `INSERT INTO conversations (channel_id, external_id, subject, status, priority, participant_data, account_id, workspace_id, metadata, last_message_at, created_at, updated_at)
@@ -1531,9 +1608,9 @@ export async function sendOutreachDraft(
     ).catch(() => undefined);
 
     const draftUp = await pg.query<OutreachDraftRow>(
-      `UPDATE outreach_drafts SET status = 'sent', sent_at = NOW(), conversation_id = $2, provider_message_id = $3, updated_at = NOW()
+      `UPDATE outreach_drafts SET status = 'sent', sent_at = NOW(), conversation_id = $2, provider_message_id = $3, channel_id = $4, updated_at = NOW()
        WHERE id = $1 RETURNING *`,
-      [draft.id, convo.id, sent.gmailMessageId],
+      [draft.id, convo.id, sent.gmailMessageId, channel.id],
     );
     draft = draftUp.rows[0] ?? draft;
     const leadUp = await pg.query<OutreachLeadRow>(

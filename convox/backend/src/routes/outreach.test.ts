@@ -301,6 +301,35 @@ describe('outreach routes', () => {
     expect(badWindow.body.code).toBe('OUTREACH_INVALID_WINDOW');
   });
 
+  it('GET/PUT /campaigns/:id/mailboxes lists and saves rotation/warm-up mailboxes', async () => {
+    const campId = '66666666-6666-4666-8666-666666666666';
+    const chId = '77777777-7777-4777-8777-777777777777';
+    const queryMock = vi.fn(async (sql: string) => {
+      if (sql.includes('SELECT id FROM outreach_campaigns')) return { rows: [{ id: campId }] };
+      if (sql.includes('SELECT id, name FROM outreach_campaigns')) return { rows: [{ id: campId, name: 'Dental' }] };
+      if (sql.includes('FROM channels') && sql.includes('id = ANY')) return { rows: [{ id: chId }] };
+      if (sql.includes('INSERT INTO outreach_campaign_mailboxes')) return { rows: [] };
+      if (sql.includes('DELETE FROM outreach_campaign_mailboxes')) return { rows: [] };
+      if (sql.includes('UPDATE outreach_campaigns SET channel_id')) return { rows: [] };
+      if (sql.includes('SELECT ch.id AS channel_id')) {
+        return { rows: [{ channel_id: chId, name: 'hello@acme.com', mailbox_id: 'm1', enabled: true, warmup_enabled: true, warmup_started_at: '2026-12-19T00:00:00Z', warmup_start_limit: 5, warmup_step: 5, warmup_max: 30, legacy_channel_id: chId, sent_last_24h: 2, last_sent_at: null }] };
+      }
+      return { rows: [] };
+    });
+    const app = await richApp(queryMock);
+    const list = await request(app).get(`/api/outreach/campaigns/${campId}/mailboxes`);
+    expect(list.status).toBe(200);
+    expect(list.body.mailboxes[0]).toMatchObject({ channelId: chId, selected: true, warmupEnabled: true, sentLast24h: 2 });
+    const save = await request(app).put(`/api/outreach/campaigns/${campId}/mailboxes`).send({
+      mailboxes: [{ channelId: chId, warmupEnabled: true, warmupStartLimit: 5, warmupStep: 5, warmupMax: 30 }],
+    });
+    expect(save.status).toBe(200);
+    expect(queryMock.mock.calls.some((c) => String(c[0]).includes('campaign.mailboxes_updated'))).toBe(true);
+    const bad = await request(app).put(`/api/outreach/campaigns/${campId}/mailboxes`).send({ mailboxes: [] });
+    expect(bad.status).toBe(422);
+    expect(bad.body.code).toBe('OUTREACH_MAILBOX_REQUIRED');
+  });
+
   it('GET /calendar lists scheduled approved drafts in range', async () => {
     const queryMock = vi.fn(async (sql: string) => {
       if (sql.includes('LEFT JOIN channels ch') && sql.includes('d.scheduled_at')) {

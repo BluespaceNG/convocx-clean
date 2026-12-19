@@ -32,6 +32,32 @@ batch below.
   - API page adds expiry selector, Rotate action, and expiry display.
 - **Compliance/remaining-work docs**: `docs/PROVIDER_COMPLIANCE.md` records the
   provider DPA/BYO checklist; this file is the updated remaining-work view.
+- **Multi-mailbox rotation and warm-up** (migration
+  `066_outreach_mailbox_rotation_warmup.sql`):
+  - Campaign schedule dialog lists every connected email mailbox with selection
+    and per-mailbox warm-up controls (start, step/day, max), plus sent/24h and
+    current effective cap. GET/PUT
+    `/api/outreach/campaigns/:id/mailboxes` manage the settings and log
+    `campaign.mailboxes_updated`.
+  - First-touch sends rotate across selected mailboxes by fewest sends in the
+    last 24h, then oldest last send. Mailboxes over their warm-up cap are
+    skipped; when all are capped sending returns 429
+    `OUTREACH_MAILBOX_WARMUP_CAP`. Follow-ups stay on the originating thread
+    mailbox. Drafts record the sending `channel_id`. Existing single-mailbox
+    campaigns are backfilled.
+- **RBAC enforcement and token password confirmation**:
+  - Team, billing checkout/cancel, workspace settings writes and outgoing
+    webhook mutations now accept workspace admins or the matching RBAC
+    permission (`team.manage`, `billing.manage`, `settings.manage`,
+    `api.manage`), while legacy role-less tokens retain old behavior.
+  - API token create/rotate/revoke require the signed-in user's current
+    password (`PASSWORD_CONFIRMATION_REQUIRED` / `PASSWORD_CONFIRMATION_FAILED`);
+    the API page has a confirm-password field and does not persist it.
+- **Webhooks send-test and last-delivery status**:
+  - `POST /api/webhooks-out/:id/test` sends a signed test payload immediately,
+    records the attempt in `webhook_deliveries`, and returns the result.
+  - Webhook list includes `lastDelivery`, rendered as a status dot with tooltip
+    plus a Send test action on the Webhooks page.
 
 ## Still open
 
@@ -49,8 +75,6 @@ batch below.
 - Production DNS/host smoke test, backup restore drill, monitoring alert test.
 
 ### B. Growth
-- Multi-mailbox rotation and warm-up per campaign (currently one campaign
-  `channel_id`; sending through one connected mailbox).
 - Sequence/subject A/B tests.
 - Lead discovery sources beyond pasted domains/CSV/Inbox contacts.
 - Optional bulk list cleaning through Listclean (single explicit mailbox
@@ -60,17 +84,14 @@ batch below.
 - Soft bounces are logged only; no automatic retry or threshold-based pause.
 
 ### C. Platform / admin polish
-- Expand backend RBAC permission enforcement beyond channels/API token writes:
-  audit team, billing, settings and webhook write routes and apply the existing
-  permission catalog consistently; keep tests for legacy tokens.
-- Add password-confirmation gate for sensitive token/security mutations.
-- Webhooks: send-test button and last-delivery status dot on the list if still
-  wanted (deliveries tabs/detail/resend already exist).
+- Audit remaining write routes outside team/billing/settings/channels/API
+  tokens/webhooks for consistent RBAC permission use where custom roles matter.
 - Optional thread folding for long answered inbox threads.
 - Any remaining enterprise bulk-select/delete polish and provider subprocessor
   disclosure pages.
 
 ### D. Suggested next order
 1. Live provider/credential setup and compliance sign-off (section A).
-2. Multi-mailbox rotation/warm-up, then A/B tests (section B).
-3. Remaining RBAC enforcement and security polish (section C).
+2. A/B subject/sequence tests, then lead discovery sources and bulk Listclean
+   cleaning (section B).
+3. Optional thread-folding/enterprise polish (section C).

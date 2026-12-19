@@ -339,6 +339,21 @@ export interface OutreachLead {
   approved_drafts?: number;
 }
 
+export interface OutreachCampaignMailbox {
+  channelId: string;
+  name: string;
+  selected: boolean;
+  enabled: boolean;
+  warmupEnabled: boolean;
+  warmupStartedAt?: string | null;
+  warmupStartLimit: number;
+  warmupStep: number;
+  warmupMax: number;
+  warmupDay: number;
+  sentLast24h: number;
+  effectiveDailyCap: number | null;
+}
+
 export interface OutreachInboxContact {
   id: string;
   contact_name?: string | null;
