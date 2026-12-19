@@ -304,4 +304,49 @@ describe('processOutreachLead fallback', () => {
     const activityInsert = queries.find((q) => q.sql.includes('INSERT INTO outreach_activities'));
     expect(activityInsert?.params[5]).toBe('lead.qualified');
   });
+
+  it('applies variant B Email 1 subject, keeps the base A subject and labels the lead', async () => {
+    const queries: Array<{ sql: string; params: unknown[] }> = [];
+    const lead = {
+      id: 'lead-4', campaign_id: 'camp-1', account_id: 'acct-1', workspace_id: 'ws-1', contact_id: null, conversation_id: null,
+      company_name: 'Harbor Physio', domain: null, website_url: null, contact_name: 'Maya Chen', contact_title: 'Owner',
+      contact_email: 'maya@harborphysio.com', location: 'Westfield', industry: 'Physio', source: 'import', source_ref: 'Test',
+      status: 'new', score: null, fit_reasons: [], research: {}, research_error: null, is_hot: false,
+      approved_at: null, approved_by: null, replied_at: null, last_reply_at: null, last_activity_at: new Date().toISOString(),
+      created_by: 'user-1', created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+      campaign_name: 'Harbor campaign', campaign_channel_id: null,
+      ab_test_enabled: true, ab_subject_b: 'Alt subject for {{company}}', ab_split_percent: 50, ab_variant: null,
+    };
+    const storedDrafts: Array<Record<string, unknown>> = [];
+    const pg = {
+      query: vi.fn(async (sql: string, params: unknown[] = []) => {
+        queries.push({ sql, params });
+        if (sql.includes('SELECT l.*, c.name AS campaign_name') && sql.includes('FROM outreach_leads l')) return { rows: [lead] };
+        if (sql.includes('UPDATE outreach_leads SET') && sql.includes('fit_reasons')) {
+          Object.assign(lead, { status: 'qualified', score: 59, contact_email: 'maya@harborphysio.com' });
+          return { rows: [{ ...lead, fit_reasons: params[6], research: {} }] };
+        }
+        if (sql.includes('UPDATE outreach_leads SET ab_variant')) { lead.ab_variant = String(params[1]); return { rows: [] }; }
+        if (sql.includes('SELECT id FROM contacts')) return { rows: [] };
+        if (sql.includes('INSERT INTO contacts')) return { rows: [{ id: 'ct-1' }] };
+        if (sql.includes('UPDATE outreach_leads SET contact_id')) return { rows: [] };
+        if (sql.includes('INSERT INTO outreach_drafts')) {
+          const row = { id: `draft-${params[1]}`, lead_id: params[0], step: params[1], kind: params[2], subject: params[3], body: params[4], status: 'draft', ab_subject_a: params[5] };
+          storedDrafts.push(row);
+          return { rows: [row] };
+        }
+        return { rows: [] };
+      }),
+    };
+    const result = await processOutreachLead(pg as never, 'lead-4', {
+      accountId: 'acct-1', workspaceId: 'ws-1', userId: 'user-1', campaignName: 'Harbor campaign', senderName: 'Jordan',
+      apiKey: null, aiAllowed: false, brandVoice: null,
+    });
+    expect(lead.ab_variant).toBe('B');
+    const step1 = storedDrafts.find((d) => d.step === 1);
+    expect(step1?.subject).toBe('Alt subject for {{company}}');
+    expect(step1?.ab_subject_a).toBeTruthy();
+    expect(step1?.ab_subject_a).not.toBe('Alt subject for {{company}}');
+    expect(result?.lead.ab_variant).toBe('B');
+  });
 });

@@ -5,7 +5,7 @@ vi.mock('../utils/crypto', () => ({
   decrypt: (s: string) => Buffer.from(String(s).slice(4), 'base64').toString('utf8'),
 }));
 
-import { getProviderStatus, saveProviderSettings, enrichLeadFromHunter, verifyLeadMailbox, verifyLeadMailboxWithHunter, verifyLeadMailboxWithListclean, EnrichmentError } from './contactEnrichment';
+import { getProviderStatus, saveProviderSettings, enrichLeadFromHunter, verifyLeadMailbox, verifyLeadMailboxWithHunter, verifyLeadMailboxWithListclean, cleanUnsentLeadsWithListclean, EnrichmentError } from './contactEnrichment';
 
 function makePg() {
   const settings = new Map<string, unknown>();
@@ -250,6 +250,54 @@ describe('contact enrichment providers', () => {
       fetchImpl: cleanFetch as unknown as typeof fetch, verifyImpl: localValid as never,
     });
     expect(explicitListclean.verification.provider).toBe('listclean');
+  });
+
+  it('bulk-cleans unsent leads with Listclean, updating statuses and skipping local-invalid without credits', async () => {
+    const settings = new Map<string, unknown>();
+    const calls: Array<{ sql: string; params: unknown[] }> = [];
+    const pg = {
+      query: vi.fn(async (sql: string, params: unknown[] = []) => {
+        calls.push({ sql, params });
+        if (sql.includes('FROM workspace_settings WHERE workspace_id')) {
+          const v = settings.get(String(params[1]));
+          return { rows: v === undefined ? [] : [{ value: v }] };
+        }
+        if (sql.includes('INSERT INTO workspace_settings')) {
+          settings.set(String(params[1]), JSON.parse(String(params[2])));
+          return { rows: [] };
+        }
+        if (sql.includes('SELECT id, campaign_id, contact_email FROM outreach_leads')) {
+          return { rows: [
+            { id: 'l1', campaign_id: 'camp-1', contact_email: 'maya@harborphysio.com' },
+            { id: 'l2', campaign_id: 'camp-1', contact_email: 'you@yourcompany.com' },
+            { id: 'l3', campaign_id: 'camp-1', contact_email: 'info@harborphysio.com' },
+          ] };
+        }
+        return { rows: [] };
+      }),
+    };
+    await expect(cleanUnsentLeadsWithListclean(pg as never, { accountId: 'acct-1', workspaceId: 'ws-1', userId: 'u1' }))
+      .rejects.toMatchObject({ status: 422, code: 'ENRICHMENT_NOT_CONFIGURED' });
+    await saveProviderSettings(pg as never, 'ws-1', { listcleanApiKey: 'listclean-secret-key-5678', listcleanEnabled: true });
+    const fetchImpl = vi.fn(async (input: string | URL) => {
+      const url = String(input);
+      if (url.includes('maya%40')) return new Response(JSON.stringify({ success: 1, data: { status: 'clean', mx_found: true } }), { status: 200 });
+      return new Response(JSON.stringify({ success: 1, data: { status: 'dirty', remarks: 'Email does not exists', mx_found: true } }), { status: 200 });
+    });
+    const verifyImpl = vi.fn(async (email: string) => email === 'you@yourcompany.com'
+      ? { status: 'invalid' as const, roleBased: false, freeEmail: false, reason: 'This looks like a placeholder', mxHosts: [], checkedAt: new Date().toISOString() }
+      : { status: 'valid' as const, roleBased: false, freeEmail: false, reason: 'Mail server found', mxHosts: ['mx.example'], checkedAt: new Date().toISOString() });
+    const res = await cleanUnsentLeadsWithListclean(pg as never, {
+      accountId: 'acct-1', workspaceId: 'ws-1', userId: 'u1', limit: 10,
+      fetchImpl: fetchImpl as unknown as typeof fetch, verifyImpl: verifyImpl as never,
+    });
+    expect(res).toMatchObject({ processed: 3, valid: 1, invalid: 2, role_based: 0, unknown: 0 });
+    expect(res.results.map((r) => r.email)).toEqual(['maya@harborphysio.com', 'you@yourcompany.com', 'info@harborphysio.com']);
+    expect(fetchImpl).toHaveBeenCalledTimes(2); // placeholder never spent Listclean credit
+    const updates = calls.filter((c) => c.sql.includes('UPDATE outreach_leads SET email_status'));
+    expect(updates).toHaveLength(3);
+    expect(updates.some((u) => u.sql.includes("email_status = 'invalid'") && String(u.params[1]).includes('placeholder'))).toBe(true);
+    expect(calls.some((c) => c.sql.includes('provider.listclean_cleaned'))).toBe(true);
   });
 
   it('maps Hunter errors clearly', async () => {

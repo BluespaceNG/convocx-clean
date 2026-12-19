@@ -16,12 +16,15 @@ describe('growth insights', () => {
         if (sql.includes("INTERVAL '24 hours'")) return { rows: [{ count: 3 }] };
         if (sql.includes('JOIN outreach_campaigns c')) return { rows: [{ campaign_id: 'camp-1', campaign_name: 'Dental groups', reached: 4, replied: 2, hard_bounced: 1, soft_bounced: 0 }] };
         if (sql.includes('bounced_at IS NOT NULL')) return { rows: [{ id: 'l9', company_name: 'Hostlag', contact_email: 'support@hostlag.com', bounce_type: 'hard', bounce_note: 'Hard bounce: 550 User unknown', bounced_at: '2026-12-19T00:00:00Z' }] };
+        if (sql.includes('l.ab_variant AS variant')) return { rows: [{ variant: 'A', leads: 5, sent: 4, replied: 2, hot: 1, bounced: 0 }, { variant: 'B', leads: 5, sent: 4, replied: 1, hot: 0, bounced: 1 }] };
         return { rows: [] };
       }),
     };
     const res = await getGrowthInsights(pg as never, { accountId: 'acct-1', workspaceId: 'ws-1', limits: { aiCredits: 300 } });
     expect(res.pipeline).toMatchObject({ contacted: 4, replied: 2, reply_rate: 0.5, hot_rate: 0.25, unsubscribe_rate: 0.25, bounced: 1, soft_bounced: 1, bounce_rate: 0.5 });
     expect(res.deliverability).toMatchObject({ sent: 4, hard_bounced: 1, soft_bounced: 1, bounce_rate: 0.5, hard_bounce_rate: 0.25 });
+    expect(res.ab_test.variants[0]).toMatchObject({ variant: 'A', sent: 4, replied: 2, reply_rate: 0.5, bounce_rate: 0 });
+    expect(res.ab_test.variants[1]).toMatchObject({ variant: 'B', sent: 4, replied: 1, reply_rate: 0.25, bounced: 1, bounce_rate: 0.25 });
     expect(res.deliverability.by_campaign[0]).toMatchObject({ campaign_name: 'Dental groups', reached: 4, replied: 2, hard_bounced: 1, bounce_rate: 0.25 });
     expect(res.deliverability.recent_bounces[0]).toMatchObject({ company_name: 'Hostlag', bounce_type: 'hard' });
     expect(res.drafts).toMatchObject({ sent: 4, edited: 3, total_edits: 5, edit_rate: 0.333 });

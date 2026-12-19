@@ -41,6 +41,8 @@ import type {
   EnrichmentCandidate,
   RegistrySearchResult,
   OutreachCampaignMailbox,
+  OutreachDiscoveryCandidate,
+  OutreachImportRow,
 } from '../../inbox/types';
 import { PageHeader } from '../ui';
 import './pages.css';
@@ -326,6 +328,16 @@ export function GrowthPage(_props: GrowthPageProps) {
   const [importName, setImportName] = useState('');
   const [importText, setImportText] = useState('');
   const [importChannel, setImportChannel] = useState('');
+  const [importMode, setImportMode] = useState<'paste' | 'discover'>('paste');
+  const [discoverQuery, setDiscoverQuery] = useState('');
+  const [discoverLocation, setDiscoverLocation] = useState('');
+  const [discoverRadius, setDiscoverRadius] = useState('10');
+  const [discoverLoading, setDiscoverLoading] = useState(false);
+  const [discoverError, setDiscoverError] = useState<string | null>(null);
+  const [discovered, setDiscovered] = useState<OutreachDiscoveryCandidate[]>([]);
+  const [discoveredSelected, setDiscoveredSelected] = useState<Record<string, boolean>>({});
+  const [discoverAttribution, setDiscoverAttribution] = useState('');
+  const [listcleanCleaning, setListcleanCleaning] = useState(false);
   const [importing, setImporting] = useState(false);
   const importFileRef = useRef<HTMLInputElement | null>(null);
 
@@ -356,6 +368,7 @@ export function GrowthPage(_props: GrowthPageProps) {
   const [scheduleForm, setScheduleForm] = useState({
     timezone: 'UTC', sendWindowStart: '09:00', sendWindowEnd: '17:00',
     sendDays: [1, 2, 3, 4, 5] as number[], followUpDelayDays: 3, autoFollowups: false,
+    abTestEnabled: false, abSubjectB: '', abSplitPercent: 50,
   });
   const [savingCampaignSchedule, setSavingCampaignSchedule] = useState(false);
   const [scheduleMailboxes, setScheduleMailboxes] = useState<OutreachCampaignMailbox[]>([]);
@@ -721,6 +734,11 @@ export function GrowthPage(_props: GrowthPageProps) {
     setImportName(`Outreach ${new Date().toISOString().slice(0, 10)}`);
     setImportText('');
     setImportChannel(connectedMailbox?.id ?? '');
+    setImportMode('paste');
+    setDiscovered([]);
+    setDiscoveredSelected({});
+    setDiscoverError(null);
+    setDiscoverAttribution('');
     setImportOpen(true);
   };
 
@@ -738,17 +756,13 @@ export function GrowthPage(_props: GrowthPageProps) {
     }
   };
 
-  const submitImport = async () => {
-    if (parsedImportRows.length === 0) {
-      toast({ body: 'Paste a domain list or upload a CSV with at least one lead', type: 'error' });
-      return;
-    }
+  const runImportRows = async (rows: OutreachImportRow[]) => {
     setImporting(true);
     try {
       const res = await api.importOutreach({
         campaignName: importName.trim() || undefined,
         channelId: importChannel || null,
-        rows: parsedImportRows,
+        rows,
       });
       let runSummary = '';
       try {
@@ -775,6 +789,74 @@ export function GrowthPage(_props: GrowthPageProps) {
       toast({ body: err instanceof Error ? err.message : 'Import failed', type: 'error' });
     } finally {
       setImporting(false);
+    }
+  };
+
+  const submitImport = async () => {
+    if (parsedImportRows.length === 0) {
+      toast({ body: 'Paste a domain list or upload a CSV with at least one lead', type: 'error' });
+      return;
+    }
+    await runImportRows(parsedImportRows);
+  };
+
+  const searchBusinesses = async () => {
+    if (discoverQuery.trim().length < 2 || discoverLocation.trim().length < 2) {
+      toast({ body: 'Enter a business type and a location', type: 'error' });
+      return;
+    }
+    setDiscoverLoading(true);
+    setDiscoverError(null);
+    try {
+      const res = await api.discoverOutreach({
+        query: discoverQuery.trim(),
+        location: discoverLocation.trim(),
+        radiusKm: Math.max(1, Math.min(50, Number(discoverRadius) || 10)),
+        limit: 20,
+      });
+      setDiscovered(res.candidates ?? []);
+      setDiscoveredSelected(Object.fromEntries((res.candidates ?? []).map((c, i) => [`${c.companyName}|${c.domain ?? c.contactEmail ?? i}`, true])));
+      setDiscoverAttribution(res.attribution || '');
+      toast({ body: res.candidates.length > 0 ? `Found ${res.candidates.length} business${res.candidates.length === 1 ? '' : 'es'} with a website or email` : 'No businesses with a website or email found in that area' });
+    } catch (err: unknown) {
+      setDiscoverError(err instanceof Error ? err.message : 'Discovery search failed');
+    } finally {
+      setDiscoverLoading(false);
+    }
+  };
+
+  const discoveredKey = (c: OutreachDiscoveryCandidate, index: number) => `${c.companyName}|${c.domain ?? c.contactEmail ?? index}`;
+
+  const submitDiscovered = async () => {
+    const rows: OutreachImportRow[] = discovered
+      .filter((c, i) => discoveredSelected[discoveredKey(c, i)])
+      .map((c) => ({
+        companyName: c.companyName,
+        websiteUrl: c.websiteUrl ?? undefined,
+        domain: c.domain ?? undefined,
+        contactEmail: c.contactEmail ?? undefined,
+        location: c.location ?? undefined,
+        industry: c.industry ?? undefined,
+      }));
+    if (rows.length === 0) {
+      toast({ body: 'Select at least one discovered business', type: 'error' });
+      return;
+    }
+    await runImportRows(rows);
+  };
+
+  const cleanLeadsWithListclean = async () => {
+    setListcleanCleaning(true);
+    try {
+      const res = await api.cleanOutreachLeadsWithListclean({ limit: 10 });
+      toast({ body: res.processed === 0
+        ? 'No unsent leads need cleaning (already valid/invalid or none found)'
+        : `Listclean cleaned ${res.processed} lead${res.processed === 1 ? '' : 's'}: ${res.valid} valid, ${res.role_based} role, ${res.unknown} unknown, ${res.invalid} invalid` });
+      setRefreshTick((t) => t + 1);
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not clean leads with Listclean', type: 'error' });
+    } finally {
+      setListcleanCleaning(false);
     }
   };
 
@@ -1149,6 +1231,9 @@ export function GrowthPage(_props: GrowthPageProps) {
       sendDays: campaign.send_days?.length ? [...campaign.send_days] : [1, 2, 3, 4, 5],
       followUpDelayDays: campaign.follow_up_delay_days ?? 3,
       autoFollowups: campaign.auto_followups === true,
+      abTestEnabled: campaign.ab_test_enabled === true,
+      abSubjectB: campaign.ab_subject_b ?? '',
+      abSplitPercent: campaign.ab_split_percent ?? 50,
     });
     setScheduleMailboxes([]);
     if (typeof api.getOutreachCampaignMailboxes === 'function') {
@@ -1178,6 +1263,10 @@ export function GrowthPage(_props: GrowthPageProps) {
       toast({ body: 'Choose at least one send day', type: 'error' });
       return;
     }
+    if (scheduleForm.abTestEnabled && !scheduleForm.abSubjectB.trim()) {
+      toast({ body: 'Add the alternate Email 1 subject (variant B) before enabling A/B testing', type: 'error' });
+      return;
+    }
     const selectedMailboxes = scheduleMailboxes.filter((m) => m.selected);
     if (scheduleMailboxes.length > 0 && selectedMailboxes.length === 0) {
       toast({ body: 'Select at least one sending mailbox for this campaign', type: 'error' });
@@ -1185,7 +1274,11 @@ export function GrowthPage(_props: GrowthPageProps) {
     }
     setSavingCampaignSchedule(true);
     try {
-      await api.updateOutreachCampaign(scheduleCampaign.id, { ...scheduleForm, timezone: scheduleForm.timezone, sendWindowStart: scheduleForm.sendWindowStart, sendWindowEnd: scheduleForm.sendWindowEnd, sendDays: scheduleForm.sendDays, followUpDelayDays: scheduleForm.followUpDelayDays, autoFollowups: scheduleForm.autoFollowups });
+      await api.updateOutreachCampaign(scheduleCampaign.id, {
+        ...scheduleForm,
+        abSubjectB: scheduleForm.abSubjectB.trim() || null,
+        abSplitPercent: Math.max(5, Math.min(95, Number(scheduleForm.abSplitPercent) || 50)),
+      });
       if (selectedMailboxes.length > 0 && typeof api.saveOutreachCampaignMailboxes === 'function') {
         await api.saveOutreachCampaignMailboxes(scheduleCampaign.id, selectedMailboxes.map((m) => ({
           channelId: m.channelId,
@@ -2504,6 +2597,14 @@ export function GrowthPage(_props: GrowthPageProps) {
                         {providerStatus?.providers?.listclean?.configured && (
                           <Button label="Remove key" size="sm" variant="ghost" isDisabled={providerSaving} onClick={() => void saveProviderSettings('listclean', true)} data-testid="growth-listclean-clear" />
                         )}
+                        <Button
+                          label={listcleanCleaning ? 'Cleaning leads…' : 'Clean unsent leads (up to 10 credits)'}
+                          size="sm"
+                          variant="ghost"
+                          isDisabled={providerSaving || listcleanCleaning || !listcleanReady}
+                          onClick={() => void cleanLeadsWithListclean()}
+                          data-testid="growth-listclean-clean-leads"
+                        />
                         <a href="https://listclean.xyz/pricing" target="_blank" rel="noreferrer">Listclean pricing</a>
                       </div>
                       <p className="ccx-growth__muted">Pay as you go credits, no subscription from ConvoCX. Listclean is a separate account; ConvoCX adds no markup and never calls it automatically.</p>
@@ -2690,6 +2791,34 @@ export function GrowthPage(_props: GrowthPageProps) {
                     </section>
                   </div>
 
+                  <section className="ccx-growth__card" data-testid="growth-insight-ab">
+                    <div className="ccx-growth__card-head">
+                      <div>
+                        <h3 className="ccx-growth__card-title">A/B test results</h3>
+                        <p className="ccx-growth__card-desc">Email 1 subject variants: leads, sent, replies and bounces by deterministic variant.</p>
+                      </div>
+                    </div>
+                    {!insights.ab_test || insights.ab_test.variants.length === 0 ? (
+                      <div className="ccx-growth__empty">No A/B test leads yet. Enable A/B testing in a campaign schedule dialog and add a variant B subject.</div>
+                    ) : (
+                      <div className="ccx-growth__insight-table" data-testid="growth-insight-ab-table">
+                        <div className="ccx-growth__insight-table-row ccx-growth__insight-table-row--steps ccx-growth__insight-table-row--head">
+                          <span>Variant</span><span>Leads</span><span>Sent</span><span>Replied</span><span>Bounce rate</span><span>Reply rate</span>
+                        </div>
+                        {insights.ab_test.variants.map((v) => (
+                          <div className="ccx-growth__insight-table-row ccx-growth__insight-table-row--steps" key={v.variant} data-testid={`growth-insight-ab-${v.variant}`}>
+                            <span>Variant {v.variant}</span>
+                            <span>{v.leads}</span>
+                            <span>{v.sent}</span>
+                            <span>{v.replied}</span>
+                            <span>{pct(v.bounce_rate)}</span>
+                            <span>{pct(v.reply_rate)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+
                   <section className="ccx-growth__card" data-testid="growth-insight-steps">
                     <div className="ccx-growth__card-head">
                       <div>
@@ -2745,41 +2874,98 @@ export function GrowthPage(_props: GrowthPageProps) {
                     ))}
                   </select>
                 </label>
-                <div className="ccx-growth__import-tools">
-                  <Button label="Upload CSV" variant="ghost" size="sm" onClick={() => importFileRef.current?.click()} data-testid="growth-import-file-btn" />
-                  <Button label="Download CSV template" variant="ghost" size="sm" onClick={downloadTemplate} data-testid="growth-import-template" />
-                  <input
-                    ref={importFileRef}
-                    type="file"
-                    accept=".csv,text/csv,.txt,text/plain"
-                    style={{ display: 'none' }}
-                    data-testid="growth-import-file"
-                    onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void loadImportFile(f); }}
-                  />
+                <div className="ccx-templates__tabs" data-testid="growth-import-modes">
+                  <button type="button" className={importMode === 'paste' ? 'is-active' : ''} onClick={() => setImportMode('paste')} data-testid="growth-import-mode-paste">Paste / CSV / upload</button>
+                  <button type="button" className={importMode === 'discover' ? 'is-active' : ''} onClick={() => setImportMode('discover')} data-testid="growth-import-mode-discover">Discover local businesses</button>
                 </div>
-                <TextArea
-                  label="Domains / websites or CSV"
-                  value={importText}
-                  onChange={setImportText}
-                  rows={7}
-                  placeholder={'harborphysio.com\nbrightsmile.co\n\nor CSV: company,domain,name,email,title,location,industry'}
-                  data-testid="growth-import-text"
-                />
-                <div className="ccx-growth__import-preview" data-testid="growth-import-preview">
-                  {parsedImportRows.length > 0
-                    ? `${parsedImportRows.length} lead${parsedImportRows.length === 1 ? '' : 's'} detected`
-                    : 'No leads detected yet — paste domains or a CSV with a header row.'}
-                </div>
-                <div className="ccx-channels__cred-actions">
-                  <Button label="Cancel" variant="ghost" onClick={() => setImportOpen(false)} />
-                  <Button
-                    label={importing ? 'Importing & researching…' : `Import & run agent${parsedImportRows.length ? ` (${parsedImportRows.length})` : ''}`}
-                    variant="primary"
-                    isDisabled={importing || parsedImportRows.length === 0}
-                    onClick={() => void submitImport()}
-                    data-testid="growth-import-submit"
-                  />
-                </div>
+                {importMode === 'paste' ? (
+                  <>
+                    <div className="ccx-growth__import-tools">
+                      <Button label="Upload CSV" variant="ghost" size="sm" onClick={() => importFileRef.current?.click()} data-testid="growth-import-file-btn" />
+                      <Button label="Download CSV template" variant="ghost" size="sm" onClick={downloadTemplate} data-testid="growth-import-template" />
+                      <input
+                        ref={importFileRef}
+                        type="file"
+                        accept=".csv,text/csv,.txt,text/plain"
+                        style={{ display: 'none' }}
+                        data-testid="growth-import-file"
+                        onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void loadImportFile(f); }}
+                      />
+                    </div>
+                    <TextArea
+                      label="Domains / websites or CSV"
+                      value={importText}
+                      onChange={setImportText}
+                      rows={7}
+                      placeholder={'harborphysio.com\nbrightsmile.co\n\nor CSV: company,domain,name,email,title,location,industry'}
+                      data-testid="growth-import-text"
+                    />
+                    <div className="ccx-growth__import-preview" data-testid="growth-import-preview">
+                      {parsedImportRows.length > 0
+                        ? `${parsedImportRows.length} lead${parsedImportRows.length === 1 ? '' : 's'} detected`
+                        : 'No leads detected yet — paste domains or a CSV with a header row.'}
+                    </div>
+                    <div className="ccx-channels__cred-actions">
+                      <Button label="Cancel" variant="ghost" onClick={() => setImportOpen(false)} />
+                      <Button
+                        label={importing ? 'Importing & researching…' : `Import & run agent${parsedImportRows.length ? ` (${parsedImportRows.length})` : ''}`}
+                        variant="primary"
+                        isDisabled={importing || parsedImportRows.length === 0}
+                        onClick={() => void submitImport()}
+                        data-testid="growth-import-submit"
+                      />
+                    </div>
+                  </>
+                ) : (
+                  <div className="ccx-growth__discover" data-testid="growth-discover-panel">
+                    <p className="ccx-growth__muted">Free local business discovery from public OpenStreetMap data (Nominatim + Overpass). Returns businesses with a public website or email, then imports and researches them like any other lead. No API key required.</p>
+                    <div className="ccx-growth__form-grid ccx-growth__form-grid--2">
+                      <div className="ccx-growth__form-field">
+                        <label className="ccx-templates__field-label">Business type / keyword</label>
+                        <input className="ccx-growth__text-input" value={discoverQuery} onChange={(e) => setDiscoverQuery(e.target.value)} placeholder="dentists, accountants, clinics..." data-testid="growth-discover-query" />
+                      </div>
+                      <div className="ccx-growth__form-field">
+                        <label className="ccx-templates__field-label">Location</label>
+                        <input className="ccx-growth__text-input" value={discoverLocation} onChange={(e) => setDiscoverLocation(e.target.value)} placeholder="Lagos, London, Abuja..." data-testid="growth-discover-location" />
+                      </div>
+                    </div>
+                    <div className="ccx-growth__discover-row">
+                      <label className="ccx-growth__form-field">
+                        <span className="ccx-templates__field-label">Radius (km)</span>
+                        <input type="number" min={1} max={50} className="ccx-growth__text-input" value={discoverRadius} onChange={(e) => setDiscoverRadius(e.target.value)} data-testid="growth-discover-radius" />
+                      </label>
+                      <Button label={discoverLoading ? 'Searching…' : 'Search OpenStreetMap'} variant="ghost" isDisabled={discoverLoading} onClick={() => void searchBusinesses()} data-testid="growth-discover-search" />
+                    </div>
+                    {discoverError && <p className="ccx-growth__warn-text" role="alert" data-testid="growth-discover-error">{discoverError}</p>}
+                    {discovered.length > 0 && (
+                      <div className="ccx-growth__discover-results" data-testid="growth-discover-results">
+                        {discovered.map((c, i) => {
+                          const key = discoveredKey(c, i);
+                          return (
+                            <label key={key} className="ccx-growth__discover-item">
+                              <input type="checkbox" checked={discoveredSelected[key] !== false} onChange={(e) => setDiscoveredSelected((p) => ({ ...p, [key]: e.target.checked }))} data-testid={`growth-discover-item-${i}`} />
+                              <span>
+                                <strong>{c.companyName}</strong>
+                                <small>{[c.websiteUrl || c.contactEmail, c.industry, c.location].filter(Boolean).join(' · ')}</small>
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    )}
+                    {discoverAttribution && <small className="ccx-growth__muted" data-testid="growth-discover-attribution">{discoverAttribution}</small>}
+                    <div className="ccx-channels__cred-actions">
+                      <Button label="Cancel" variant="ghost" onClick={() => setImportOpen(false)} />
+                      <Button
+                        label={importing ? 'Importing & researching…' : `Import & run discovered${discovered.length ? ` (${Object.values(discoveredSelected).filter(Boolean).length})` : ''}`}
+                        variant="primary"
+                        isDisabled={importing || discovered.length === 0}
+                        onClick={() => void submitDiscovered()}
+                        data-testid="growth-discover-import"
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
             </LayoutContent>
           }
@@ -2877,6 +3063,47 @@ export function GrowthPage(_props: GrowthPageProps) {
                     <small>After Email 1/Follow-up 1 sends, schedule the next approved draft at the delay + next allowed window.</small>
                   </span>
                 </label>
+                <div className="ccx-growth__form-field ccx-growth__ab-config" data-testid="growth-campaign-ab">
+                  <label className="ccx-growth__toggle-row">
+                    <input
+                      type="checkbox"
+                      checked={scheduleForm.abTestEnabled}
+                      onChange={(e) => setScheduleForm((f) => ({ ...f, abTestEnabled: e.target.checked }))}
+                      data-testid="growth-campaign-ab-enabled"
+                    />
+                    <span>
+                      <strong>A/B test Email 1 subject</strong>
+                      <small>Variant A uses the generated Email 1 subject. Variant B uses the alternate subject below for a deterministic share of leads.</small>
+                    </span>
+                  </label>
+                  {scheduleForm.abTestEnabled && (
+                    <div className="ccx-growth__ab-fields">
+                      <label className="ccx-growth__form-field">
+                        <span className="ccx-templates__field-label">Variant B Email 1 subject</span>
+                        <input
+                          className="ccx-growth__text-input"
+                          value={scheduleForm.abSubjectB}
+                          onChange={(e) => setScheduleForm((f) => ({ ...f, abSubjectB: e.target.value }))}
+                          placeholder="Alternate subject for variant B"
+                          data-testid="growth-campaign-ab-subject"
+                        />
+                      </label>
+                      <label className="ccx-growth__form-field ccx-growth__ab-split">
+                        <span className="ccx-templates__field-label">Variant B share %</span>
+                        <input
+                          type="number"
+                          min={5}
+                          max={95}
+                          className="ccx-growth__text-input"
+                          value={scheduleForm.abSplitPercent}
+                          onChange={(e) => setScheduleForm((f) => ({ ...f, abSplitPercent: Math.max(5, Math.min(95, Number(e.target.value) || 50)) }))}
+                          data-testid="growth-campaign-ab-split"
+                        />
+                      </label>
+                    </div>
+                  )}
+                  <small>Changing or disabling the test updates unedited Email 1 drafts; human-edited drafts are never overwritten. Results appear in Insights.</small>
+                </div>
                 <div className="ccx-growth__form-field" data-testid="growth-campaign-mailboxes">
                   <span className="ccx-templates__field-label">Sending mailboxes & warm-up</span>
                   {scheduleMailboxesLoading ? (
