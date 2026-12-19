@@ -1,10 +1,11 @@
 /**
- * Optional paid contact enrichment provider settings + Hunter.io integration.
+ * Optional paid contact enrichment + mailbox verification providers.
  *
- * Workspace admins connect their own Hunter.io API key in Growth → Playbook.
- * The key is encrypted at rest with ENCRYPTION_KEY and never returned to the
- * browser. Searches only run when a user clicks "Find more contacts" and are
- * billed by Hunter.io against that workspace's own Hunter plan.
+ * Workspace admins connect their own Hunter.io key (contact search + mailbox
+ * verification) and/or Listclean key (mailbox verification only) in Growth →
+ * Playbook. Keys are encrypted at rest with ENCRYPTION_KEY and never returned
+ * to the browser. Calls only run on explicit clicks and use the workspace's
+ * own provider credits.
  */
 import type { Db } from './conversations';
 import { encrypt, decrypt } from '../utils/crypto';
@@ -20,7 +21,7 @@ export interface HunterProviderStatus {
 }
 
 export interface GrowthProvidersStatus {
-  providers: { hunter: HunterProviderStatus };
+  providers: { hunter: HunterProviderStatus; listclean: HunterProviderStatus };
   notes: string[];
 }
 
@@ -49,8 +50,16 @@ export class EnrichmentError extends Error {
   }
 }
 
+type MailboxProvider = 'hunter' | 'listclean';
+
+interface StoredProviderConfig {
+  enabled?: boolean;
+  apiKeyEnc?: string;
+}
+
 interface StoredProviders {
-  hunter?: { enabled?: boolean; apiKeyEnc?: string };
+  hunter?: StoredProviderConfig;
+  listclean?: StoredProviderConfig;
 }
 
 async function loadStored(pg: Db, workspaceId: string | null): Promise<StoredProviders> {
@@ -68,56 +77,83 @@ async function loadStored(pg: Db, workspaceId: string | null): Promise<StoredPro
   }
 }
 
-function decodeKey(stored: StoredProviders): string {
-  const enc = stored.hunter?.apiKeyEnc;
+function decodeKey(stored: StoredProviders, provider: MailboxProvider): string {
+  const enc = stored[provider]?.apiKeyEnc;
   if (!enc || typeof enc !== 'string') return '';
   try { return decrypt(enc); } catch { return ''; }
 }
 
+function providerStatus(stored: StoredProviders, provider: MailboxProvider): HunterProviderStatus {
+  const key = decodeKey(stored, provider);
+  return {
+    configured: Boolean(key),
+    enabled: stored[provider]?.enabled === true && Boolean(key),
+    keyHint: key ? key.slice(-4) : null,
+  };
+}
+
 export async function getProviderStatus(pg: Db, workspaceId: string | null): Promise<GrowthProvidersStatus> {
   const stored = await loadStored(pg, workspaceId);
-  const key = decodeKey(stored);
   return {
     providers: {
-      hunter: {
-        configured: Boolean(key),
-        enabled: stored.hunter?.enabled === true && Boolean(key),
-        keyHint: key ? key.slice(-4) : null,
-      },
+      hunter: providerStatus(stored, 'hunter'),
+      listclean: providerStatus(stored, 'listclean'),
     },
     notes: [
-      'Hunter.io is optional and paid. You bring your own Hunter API key; searches use your Hunter plan credits.',
+      'Hunter.io is optional and paid. You bring your own Hunter key; contact search uses your Hunter plan credits.',
+      'Listclean is optional pay-as-you-go mailbox verification. You bring your own Listclean credits/key.',
       'Keys are encrypted at rest and never shown again after saving.',
-      'No searches run automatically. ConvoCX only calls Hunter when you click Find more contacts on a lead.',
+      'No provider calls run automatically. ConvoCX only calls them when you click Find more contacts or Check mailbox on a lead.',
     ],
   };
+}
+
+export interface ProviderSettingsInput {
+  hunterApiKey?: string;
+  hunterEnabled?: boolean;
+  clearHunterKey?: boolean;
+  listcleanApiKey?: string;
+  listcleanEnabled?: boolean;
+  clearListcleanKey?: boolean;
 }
 
 export async function saveProviderSettings(
   pg: Db,
   workspaceId: string | null,
-  input: { hunterApiKey?: string; hunterEnabled?: boolean; clearHunterKey?: boolean },
+  input: ProviderSettingsInput,
 ): Promise<GrowthProvidersStatus> {
   if (!workspaceId) throw new EnrichmentError(422, 'WORKSPACE_REQUIRED', 'Select a workspace before saving provider settings.');
   const stored = await loadStored(pg, workspaceId);
-  let apiKeyEnc = stored.hunter?.apiKeyEnc;
-  if (input.clearHunterKey) apiKeyEnc = undefined;
-  const submittedKey = input.hunterApiKey?.trim();
-  if (submittedKey) {
-    if (submittedKey.length < 10 || submittedKey.length > 300 || /\s/.test(submittedKey)) {
-      throw new EnrichmentError(422, 'ENRICHMENT_KEY_INVALID', 'Enter a valid Hunter.io API key.');
+  const next: StoredProviders = { ...stored };
+  const apply = (
+    provider: MailboxProvider,
+    label: string,
+    apiKeyInput: string | undefined,
+    enabledInput: boolean | undefined,
+    clear: boolean | undefined,
+  ) => {
+    let apiKeyEnc = stored[provider]?.apiKeyEnc;
+    if (clear) apiKeyEnc = undefined;
+    const submittedKey = apiKeyInput?.trim();
+    if (submittedKey) {
+      if (submittedKey.length < 10 || submittedKey.length > 300 || /\s/.test(submittedKey)) {
+        throw new EnrichmentError(422, 'ENRICHMENT_KEY_INVALID', `Enter a valid ${label} API key.`);
+      }
+      apiKeyEnc = encrypt(submittedKey);
     }
-    apiKeyEnc = encrypt(submittedKey);
-  }
-  let enabled = input.hunterEnabled !== undefined ? input.hunterEnabled === true : stored.hunter?.enabled === true;
-  if (!apiKeyEnc) enabled = false;
-  const next: StoredProviders = {
-    ...stored,
-    hunter: {
+    let enabled = enabledInput !== undefined ? enabledInput === true : stored[provider]?.enabled === true;
+    if (!apiKeyEnc) enabled = false;
+    next[provider] = {
       enabled,
       ...(apiKeyEnc ? { apiKeyEnc } : {}),
-    },
+    };
   };
+  if (input.hunterApiKey !== undefined || input.hunterEnabled !== undefined || input.clearHunterKey !== undefined) {
+    apply('hunter', 'Hunter.io', input.hunterApiKey, input.hunterEnabled, input.clearHunterKey);
+  }
+  if (input.listcleanApiKey !== undefined || input.listcleanEnabled !== undefined || input.clearListcleanKey !== undefined) {
+    apply('listclean', 'Listclean', input.listcleanApiKey, input.listcleanEnabled, input.clearListcleanKey);
+  }
   await pg.query(
     `INSERT INTO workspace_settings (workspace_id, key, value, updated_at)
      VALUES ($1, $2, $3::jsonb, NOW())
@@ -152,7 +188,7 @@ export async function enrichLeadFromHunter(
   const lead = leadRes.rows[0];
   if (!lead) throw new EnrichmentError(404, 'OUTREACH_LEAD_NOT_FOUND', 'Lead not found');
   const stored = await loadStored(pg, opts.workspaceId);
-  const key = decodeKey(stored);
+  const key = decodeKey(stored, 'hunter');
   if (!key || stored.hunter?.enabled !== true) {
     throw new EnrichmentError(422, 'ENRICHMENT_NOT_CONFIGURED', 'Connect and enable Hunter.io in Growth → Playbook before running paid enrichment.');
   }
@@ -225,19 +261,35 @@ export async function enrichLeadFromHunter(
   return { provider: 'hunter', domain, candidates, lead };
 }
 
-export interface HunterMailboxVerification {
+export interface MailboxVerification {
   email: string;
   status: EmailStatus;
   reason: string;
   roleBased: boolean;
   freeEmail: boolean;
-  provider: 'hunter';
+  provider: MailboxProvider;
   mailboxStatus: string | null;
   mailboxResult: string | null;
   score: number | null;
   acceptAll: boolean;
   smtpCheck: boolean | null;
+  remarks?: string | null;
+  mxFound?: boolean | null;
   checkedAt: string;
+}
+
+export interface ListcleanVerifyData {
+  email?: string;
+  status?: string;
+  remarks?: string;
+  disposable?: boolean | null;
+  role_based?: boolean | null;
+  mx_found?: boolean | null;
+  mx_records?: string | null;
+  msp?: string | null;
+  email_user?: string | null;
+  email_domain?: string | null;
+  free_email?: boolean | null;
 }
 
 interface HunterVerifierData {
@@ -265,7 +317,7 @@ export async function verifyLeadMailboxWithHunter(
     fetchImpl?: typeof fetch; timeoutMs?: number;
     verifyImpl?: typeof verifyEmailAddress;
   },
-): Promise<{ lead: Record<string, unknown>; verification: HunterMailboxVerification }> {
+): Promise<{ lead: Record<string, unknown>; verification: MailboxVerification }> {
   const leadRes = await pg.query<{ id: string; campaign_id: string; contact_email: string | null }>(
     `SELECT id, campaign_id, contact_email FROM outreach_leads
      WHERE id = $1::uuid AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $3::uuid LIMIT 1`,
@@ -276,7 +328,7 @@ export async function verifyLeadMailboxWithHunter(
   const email = String(lead.contact_email ?? '').trim().toLowerCase();
   if (!email) throw new EnrichmentError(422, 'OUTREACH_EMAIL_MISSING', 'Add a business email before checking the mailbox.');
   const stored = await loadStored(pg, opts.workspaceId);
-  const key = decodeKey(stored);
+  const key = decodeKey(stored, 'hunter');
   if (!key || stored.hunter?.enabled !== true) {
     throw new EnrichmentError(422, 'ENRICHMENT_NOT_CONFIGURED', 'Connect and enable Hunter.io in Growth → Playbook before running a paid mailbox check.');
   }
@@ -353,9 +405,153 @@ export async function verifyLeadMailboxWithHunter(
     ],
   ).catch(() => undefined);
 
-  const verification: HunterMailboxVerification = {
+  const verification: MailboxVerification = {
     email, status, reason, roleBased: local.roleBased, freeEmail: local.freeEmail,
     provider: 'hunter', mailboxStatus, mailboxResult, score, acceptAll, smtpCheck, checkedAt,
   };
   return { lead: updated.rows[0] ?? { ...lead, contact_email: email, email_status: status, email_verified_at: checkedAt, email_status_note: reason }, verification };
+}
+
+/**
+ * Optional mailbox-level check through Listclean's Email Verification API.
+ * Uses the workspace's own Listclean key and pay-as-you-go credits only on
+ * explicit click. Listclean probes the specific mailbox via SMTP/MX and
+ * returns clean, dirty, unknown, or error.
+ */
+export async function verifyLeadMailboxWithListclean(
+  pg: Db,
+  opts: {
+    accountId: string; workspaceId: string | null; userId: string; leadId: string;
+    fetchImpl?: typeof fetch; timeoutMs?: number;
+    verifyImpl?: typeof verifyEmailAddress;
+  },
+): Promise<{ lead: Record<string, unknown>; verification: MailboxVerification }> {
+  const leadRes = await pg.query<{ id: string; campaign_id: string; contact_email: string | null }>(
+    `SELECT id, campaign_id, contact_email FROM outreach_leads
+     WHERE id = $1::uuid AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $3::uuid LIMIT 1`,
+    [opts.leadId, opts.accountId, opts.workspaceId],
+  );
+  const lead = leadRes.rows[0];
+  if (!lead) throw new EnrichmentError(404, 'OUTREACH_LEAD_NOT_FOUND', 'Lead not found');
+  const email = String(lead.contact_email ?? '').trim().toLowerCase();
+  if (!email) throw new EnrichmentError(422, 'OUTREACH_EMAIL_MISSING', 'Add a business email before checking the mailbox.');
+  const stored = await loadStored(pg, opts.workspaceId);
+  const key = decodeKey(stored, 'listclean');
+  if (!key || stored.listclean?.enabled !== true) {
+    throw new EnrichmentError(422, 'ENRICHMENT_NOT_CONFIGURED', 'Connect and enable Listclean in Growth → Playbook before running a paid mailbox check.');
+  }
+  const local = await (opts.verifyImpl ?? verifyEmailAddress)(email);
+  if (local.status === 'invalid') {
+    throw new EnrichmentError(422, 'OUTREACH_EMAIL_INVALID', local.reason);
+  }
+
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const timeoutMs = opts.timeoutMs ?? 20_000;
+  const url = `https://api.listclean.xyz/v1/verify/email/${encodeURIComponent(email)}`;
+  let res: Response;
+  try {
+    res = await fetchImpl(url, {
+      headers: { Accept: 'application/json', 'X-Auth-Token': key },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (err: unknown) {
+    throw new EnrichmentError(502, 'ENRICHMENT_UNAVAILABLE', `Could not reach Listclean: ${err instanceof Error ? err.message : 'network error'}`);
+  }
+  if (res.status === 401 || res.status === 403) {
+    throw new EnrichmentError(502, 'ENRICHMENT_AUTH_FAILED', 'Listclean rejected the API key. Update it in Growth → Playbook.');
+  }
+  if (res.status === 429) {
+    throw new EnrichmentError(502, 'ENRICHMENT_RATE_LIMITED', 'Listclean rate limit or credit limit reached. Check your Listclean account credits.');
+  }
+  if (!res.ok) {
+    throw new EnrichmentError(502, 'ENRICHMENT_SEARCH_FAILED', `Listclean returned HTTP ${res.status}.`);
+  }
+  let body: { success?: number; message?: string; data?: ListcleanVerifyData };
+  try {
+    body = await res.json() as { success?: number; message?: string; data?: ListcleanVerifyData };
+  } catch {
+    throw new EnrichmentError(502, 'ENRICHMENT_INVALID_RESPONSE', 'Listclean returned an invalid response.');
+  }
+  if (body.success === 0) {
+    throw new EnrichmentError(502, 'ENRICHMENT_SEARCH_FAILED', `Listclean returned an error: ${String(body.message || 'verification failed').slice(0, 160)}`);
+  }
+  const data = body.data ?? {};
+  const mailboxStatus = data.status ? String(data.status).trim().toLowerCase() : null;
+  const remarks = data.remarks ? String(data.remarks).trim().slice(0, 180) : '';
+  const roleBased = local.roleBased || data.role_based === true;
+  const freeEmail = local.freeEmail || data.free_email === true;
+  const mxFound = typeof data.mx_found === 'boolean' ? data.mx_found : null;
+  const note = remarks ? ` (${remarks})` : '';
+
+  let status: EmailStatus;
+  let reason: string;
+  if (mailboxStatus === 'dirty' || data.disposable === true || mxFound === false) {
+    status = 'invalid';
+    reason = `Listclean mailbox check: this specific mailbox is undeliverable and would likely bounce${note}.`;
+  } else if (mailboxStatus === 'clean') {
+    status = roleBased ? 'role_based' : 'valid';
+    reason = roleBased
+      ? `Listclean mailbox check: shared role inbox appeared deliverable${freeEmail ? ' (free inbox)' : ''}.`
+      : `Listclean mailbox check: mailbox appeared deliverable${freeEmail ? ' (free inbox, valid for a small business)' : ''}.`;
+  } else if (mailboxStatus === 'error') {
+    status = 'unknown';
+    reason = `Listclean mailbox check failed${remarks ? `: ${remarks}` : ''}. Treat as risky and try again later.`;
+  } else {
+    status = 'unknown';
+    reason = `Listclean could not confirm this specific mailbox${note}. Treat as risky: sending may bounce.`;
+  }
+
+  const checkedAt = new Date().toISOString();
+  const updated = await pg.query<Record<string, unknown>>(
+    `UPDATE outreach_leads
+     SET email_status = $2, email_verified_at = NOW(), email_status_note = $3, updated_at = NOW()
+     WHERE id = $1::uuid AND account_id = $4
+     RETURNING *`,
+    [lead.id, status, reason.slice(0, 500), opts.accountId],
+  );
+  await pg.query(
+    `INSERT INTO outreach_activities (account_id, workspace_id, campaign_id, lead_id, actor_user_id, type, detail, metadata)
+     VALUES ($1, $2, $3, $4, $5, 'email.mailbox_verified', $6, $7::jsonb)`,
+    [
+      opts.accountId, opts.workspaceId, lead.campaign_id, lead.id, opts.userId,
+      `Listclean mailbox check for ${email}: ${status}`.slice(0, 500),
+      JSON.stringify({ provider: 'listclean', email, status, mailboxStatus, remarks, freeEmail, mxFound }),
+    ],
+  ).catch(() => undefined);
+
+  const verification: MailboxVerification = {
+    email, status, reason, roleBased, freeEmail,
+    provider: 'listclean', mailboxStatus, mailboxResult: null, score: null, acceptAll: false,
+    smtpCheck: null, remarks: remarks || null, mxFound, checkedAt,
+  };
+  return { lead: updated.rows[0] ?? { ...lead, contact_email: email, email_status: status, email_verified_at: checkedAt, email_status_note: reason }, verification };
+}
+
+/**
+ * Run a paid mailbox check with the requested provider, or pick the enabled
+ * provider automatically when only one is configured. If both are enabled and
+ * no provider is specified, Hunter.io stays the default unless the caller
+ * chooses Listclean explicitly.
+ */
+export async function verifyLeadMailbox(
+  pg: Db,
+  opts: {
+    accountId: string; workspaceId: string | null; userId: string; leadId: string;
+    provider?: string | null;
+    fetchImpl?: typeof fetch; timeoutMs?: number;
+    verifyImpl?: typeof verifyEmailAddress;
+  },
+): Promise<{ lead: Record<string, unknown>; verification: MailboxVerification }> {
+  const requested = opts.provider?.trim().toLowerCase() || '';
+  if (requested && requested !== 'hunter' && requested !== 'listclean') {
+    throw new EnrichmentError(422, 'MAILBOX_PROVIDER_INVALID', 'Choose Hunter.io or Listclean for the mailbox check.');
+  }
+  if (requested === 'hunter') return verifyLeadMailboxWithHunter(pg, opts);
+  if (requested === 'listclean') return verifyLeadMailboxWithListclean(pg, opts);
+  const stored = await loadStored(pg, opts.workspaceId);
+  const hunterEnabled = stored.hunter?.enabled === true && Boolean(decodeKey(stored, 'hunter'));
+  const listcleanEnabled = stored.listclean?.enabled === true && Boolean(decodeKey(stored, 'listclean'));
+  if (hunterEnabled) return verifyLeadMailboxWithHunter(pg, opts);
+  if (listcleanEnabled) return verifyLeadMailboxWithListclean(pg, opts);
+  throw new EnrichmentError(422, 'ENRICHMENT_NOT_CONFIGURED', 'Connect and enable Hunter.io or Listclean in Growth → Playbook before running a paid mailbox check.');
 }

@@ -515,9 +515,16 @@ export interface OutreachInsights {
   generated_at: string;
 }
 
+export interface GrowthProviderKeyStatus {
+  configured: boolean;
+  enabled: boolean;
+  keyHint: string | null;
+}
+
 export interface GrowthProviderStatus {
   providers: {
-    hunter: { configured: boolean; enabled: boolean; keyHint: string | null };
+    hunter: GrowthProviderKeyStatus;
+    listclean: GrowthProviderKeyStatus;
   };
   notes: string[];
 }
