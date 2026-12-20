@@ -22,6 +22,7 @@ import { consumeAiCredit } from './aiCredits';
 import { recordAiUsage, usageFromOpenAi } from './aiUsageLedger';
 import { buildMemoryContext } from './aiMemory';
 import { resolveContactForConversation } from './contacts';
+import { autoReplyBlockReason, mailboxAddresses, normalizeReplyEmail } from './replyGuards';
 
 export interface AutoReplyContext {
   conversationId: string;
@@ -99,7 +100,7 @@ async function deliverAutoReply(
         pg,
         channel as never,
         { id: conversation.id, external_id: conversation.external_id, subject: conversation.subject },
-        { to, body: message },
+        { to, body: message, automated: true },
       );
       return true;
     }
@@ -197,6 +198,48 @@ export async function maybeAiAutoReply(
     );
     const conversation = convoRes.rows[0];
     if (!conversation || conversation.status === 'resolved') return { sent: false, reason: 'resolved' };
+
+    if (channel.platform === 'email') {
+      const pd = (conversation.participant_data ?? {}) as Record<string, unknown>;
+      let ownAddresses: string[] = [];
+      try {
+        ownAddresses = mailboxAddresses(decryptCredentials(channel.credentials) as Record<string, unknown>);
+      } catch { /* no own-address list; remaining guards still apply */ }
+      const latestInbound = await pg.query<{ metadata: Record<string, unknown> | null; sender_data: Record<string, unknown> | null }>(
+        `SELECT metadata, sender_data FROM messages
+         WHERE conversation_id = $1 AND direction = 'inbound'
+         ORDER BY created_at DESC LIMIT 1`,
+        [ctx.conversationId],
+      ).catch(() => ({ rows: [] }));
+      const inbound = latestInbound.rows[0];
+      const senderEmail = typeof inbound?.sender_data?.email === 'string'
+        ? inbound.sender_data.email
+        : (typeof pd.email === 'string' ? pd.email : '');
+      const meta = (inbound?.metadata ?? {}) as Record<string, unknown>;
+      const blocked = autoReplyBlockReason({
+        fromEmail: senderEmail,
+        subject: conversation.subject,
+        autoSubmitted: typeof meta.autoSubmitted === 'string' ? meta.autoSubmitted : undefined,
+        precedence: typeof meta.precedence === 'string' ? meta.precedence : undefined,
+        autoResponseSuppress: typeof meta.autoResponseSuppress === 'string' ? meta.autoResponseSuppress : undefined,
+        listId: typeof meta.listId === 'string' ? meta.listId : undefined,
+        mailboxEmails: ownAddresses,
+      });
+      if (blocked) return { sent: false, reason: blocked };
+      const recipientEmail = normalizeReplyEmail(senderEmail);
+      if (recipientEmail) {
+        const recipientThrottle = await pg.query<{ count: number }>(
+          `SELECT COUNT(*)::int AS count FROM messages m
+           JOIN conversations c ON c.id = m.conversation_id
+           WHERE c.channel_id = $1 AND m.direction = 'outbound'
+             AND m.metadata->>'aiAutoReply' = 'true'
+             AND lower(c.participant_data->>'email') = $2
+             AND m.created_at > NOW() - INTERVAL '10 minutes'`,
+          [ctx.channelId, recipientEmail],
+        ).catch(() => ({ rows: [] }));
+        if ((recipientThrottle.rows[0]?.count ?? 0) > 0) return { sent: false, reason: 'recipient-throttled' };
+      }
+    }
 
     const recentAi = await pg.query<{ count: number }>(
       `SELECT COUNT(*)::int AS count FROM messages
@@ -412,6 +455,35 @@ export async function maybeAutoReply(
     const conversation = convoRes.rows[0];
     if (!conversation || conversation.status === 'resolved') return { sent: false, reason: 'resolved' };
 
+    const pd = (conversation.participant_data ?? {}) as Record<string, unknown>;
+    let recipientEmail = normalizeReplyEmail(typeof pd.email === 'string' ? pd.email : '');
+    if (channel.platform === 'email') {
+      let ownAddresses: string[] = [];
+      try {
+        ownAddresses = mailboxAddresses(decryptCredentials(channel.credentials) as Record<string, unknown>);
+      } catch { /* no own-address list; remaining guards still apply */ }
+      const latestInbound = await pg.query<{ metadata: Record<string, unknown> | null; sender_data: Record<string, unknown> | null }>(
+        `SELECT metadata, sender_data FROM messages
+         WHERE conversation_id = $1 AND direction = 'inbound'
+         ORDER BY created_at DESC LIMIT 1`,
+        [ctx.conversationId],
+      ).catch(() => ({ rows: [] }));
+      const inbound = latestInbound.rows[0];
+      const senderEmail = typeof inbound?.sender_data?.email === 'string' ? inbound.sender_data.email : recipientEmail;
+      recipientEmail = normalizeReplyEmail(senderEmail);
+      const meta = (inbound?.metadata ?? {}) as Record<string, unknown>;
+      const blocked = autoReplyBlockReason({
+        fromEmail: senderEmail,
+        subject: conversation.subject,
+        autoSubmitted: typeof meta.autoSubmitted === 'string' ? meta.autoSubmitted : undefined,
+        precedence: typeof meta.precedence === 'string' ? meta.precedence : undefined,
+        autoResponseSuppress: typeof meta.autoResponseSuppress === 'string' ? meta.autoResponseSuppress : undefined,
+        listId: typeof meta.listId === 'string' ? meta.listId : undefined,
+        mailboxEmails: ownAddresses,
+      });
+      if (blocked) return { sent: false, reason: blocked };
+    }
+
     const recent = await pg.query<{ count: string }>(
       `SELECT COUNT(*)::int AS count FROM messages
        WHERE conversation_id = $1 AND direction = 'outbound'
@@ -420,6 +492,18 @@ export async function maybeAutoReply(
       [ctx.conversationId],
     );
     if (parseInt(recent.rows[0]?.count ?? '0', 10) > 0) return { sent: false, reason: 'throttled' };
+    if (recipientEmail && recipientEmail.includes('@')) {
+      const recipientThrottle = await pg.query<{ count: number }>(
+        `SELECT COUNT(*)::int AS count FROM messages m
+         JOIN conversations c ON c.id = m.conversation_id
+         WHERE c.channel_id = $1 AND m.direction = 'outbound'
+           AND m.metadata->>'autoReply' = 'true'
+           AND lower(c.participant_data->>'email') = $2
+           AND m.created_at > NOW() - INTERVAL '4 hours'`,
+        [ctx.channelId, recipientEmail],
+      ).catch(() => ({ rows: [] }));
+      if ((recipientThrottle.rows[0]?.count ?? 0) > 0) return { sent: false, reason: 'recipient-throttled' };
+    }
 
     const delivered = await deliverAutoReply(pg, channel, conversation, message);
     if (!delivered) return { sent: false, reason: 'delivery-failed' };

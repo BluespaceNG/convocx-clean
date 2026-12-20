@@ -49,7 +49,12 @@ describe('out-of-office auto-reply', () => {
     mockSendEmailReply.mockResolvedValue({ gmailMessageId: 'msg-ooo', gmailThreadId: 'thread-1' });
   });
 
-  function makePg(overrides: { block?: Record<string, unknown> | null; convo?: Record<string, unknown> } = {}) {
+  function makePg(overrides: {
+    block?: Record<string, unknown> | null;
+    convo?: Record<string, unknown>;
+    channel?: Record<string, unknown>;
+    recipientAutoReplies?: number;
+  } = {}) {
     const calls: Array<{ sql: string; params: unknown[] }> = [];
     const block = overrides.block === undefined ? {
       id: 'blk-1', account_id: 'acct-1', workspace_id: 'ws-1', user_id: AGENT1, title: 'Annual leave',
@@ -63,8 +68,9 @@ describe('out-of-office auto-reply', () => {
     const pg = {
       query: vi.fn(async (sql: string, params: unknown[] = []) => {
         calls.push({ sql, params });
-        if (sql.includes('FROM channels')) return { rows: [{ id: 'ch-1', name: 'Shared mailbox', credentials: {}, account_id: 'acct-1', workspace_id: 'ws-1', platform_metadata: {} }] };
+        if (sql.includes('FROM channels')) return { rows: [{ id: 'ch-1', name: 'Shared mailbox', credentials: {}, account_id: 'acct-1', workspace_id: 'ws-1', platform_metadata: {}, ...(overrides.channel ?? {}) }] };
         if (sql.includes('FROM conversations') && sql.includes('SELECT id, external_id')) return { rows: [convo] };
+        if (sql.includes('FROM messages m') && sql.includes("metadata->>'ooo'")) return { rows: [{ count: overrides.recipientAutoReplies ?? 0 }] };
         if (sql.includes('FROM outreach_calendar_blocks b')) return { rows: block ? [block] : [] };
         if (sql.includes('SELECT display_name, email FROM users')) {
           if (params[0] === AGENT1) return { rows: [{ display_name: 'Ada Agent', email: 'ada@example.com' }] };
@@ -88,6 +94,7 @@ describe('out-of-office auto-reply', () => {
     expect(opts.body).toContain('Tola Ade');
     expect(opts.body).toContain('Ada Agent');
     expect(opts.senderName).toBe('Ada Agent');
+    expect((opts as unknown as { automated?: boolean }).automated).toBe(true);
     expect(calls.some((c) => c.sql.includes('INSERT INTO messages') && String(c.params[2]).includes('"ooo":true'))).toBe(true);
     const metaCall = calls.find((c) => c.sql.includes('UPDATE conversations SET') && c.sql.includes('metadata = COALESCE'));
     expect(metaCall).toBeTruthy();
@@ -121,6 +128,23 @@ describe('out-of-office auto-reply', () => {
     expect(await handleOutOfOfficeAutoReply(auto.pg as never, { ...event, fromEmail: 'no-reply@example.com' })).toMatchObject({ sent: false, reason: 'automated-sender' });
     const none = makePg({ block: null });
     expect(await handleOutOfOfficeAutoReply(none.pg as never, event)).toMatchObject({ sent: false, reason: 'no-active-block' });
+    expect(mockSendEmailReply).not.toHaveBeenCalled();
+  });
+
+  it('never replies to its own mailbox, RFC auto-submitted mail or repeated recipients across threads', async () => {
+    const own = makePg({ channel: { credentials: { email: 'events@afcokearo.org', imapLogin: 'events@afcokearo.org' } } });
+    expect(await handleOutOfOfficeAutoReply(own.pg as never, { ...event, fromEmail: 'events@afcokearo.org' }))
+      .toMatchObject({ sent: false, reason: 'self-message' });
+
+    const auto = makePg();
+    expect(await handleOutOfOfficeAutoReply(auto.pg as never, { ...event, autoSubmitted: 'auto-replied' }))
+      .toMatchObject({ sent: false, reason: 'auto-submitted' });
+    expect(await handleOutOfOfficeAutoReply(auto.pg as never, { ...event, subject: 'Automatic reply: Pricing question' }))
+      .toMatchObject({ sent: false, reason: 'auto-subject' });
+
+    const throttled = makePg({ recipientAutoReplies: 1 });
+    expect(await handleOutOfOfficeAutoReply(throttled.pg as never, event))
+      .toMatchObject({ sent: false, reason: 'recipient-throttled' });
     expect(mockSendEmailReply).not.toHaveBeenCalled();
   });
 });

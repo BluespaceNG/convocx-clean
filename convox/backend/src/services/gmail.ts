@@ -62,6 +62,10 @@ export interface GmailParsedMessage {
   messageId?: string;
   inReplyTo?: string;
   references?: string;
+  autoSubmitted?: string;
+  precedence?: string;
+  autoResponseSuppress?: string;
+  listId?: string;
   textBody?: string;
   htmlBody?: string;
   attachments: Array<{
@@ -85,6 +89,7 @@ export interface GmailSendOptions {
   cc?: string[];
   bcc?: string[];
   listUnsubscribe?: string;
+  automated?: boolean;
   attachments?: Array<{ filename: string; mimeType: string; data: Buffer }>;
 }
 
@@ -281,6 +286,10 @@ export function parseGmailMessage(message: GmailMessage): GmailParsedMessage {
     messageId: findHeader(headers, 'Message-ID'),
     inReplyTo: findHeader(headers, 'In-Reply-To'),
     references: findHeader(headers, 'References'),
+    autoSubmitted: findHeader(headers, 'Auto-Submitted'),
+    precedence: findHeader(headers, 'Precedence'),
+    autoResponseSuppress: findHeader(headers, 'X-Auto-Response-Suppress'),
+    listId: findHeader(headers, 'List-Id'),
     textBody: acc.text,
     htmlBody: acc.html,
     attachments: acc.attachments,
@@ -321,6 +330,9 @@ export function buildRawMessage(opts: GmailSendOptions): string {
   if (opts.inReplyTo) fromHeader.push(`In-Reply-To: ${mimeHeader(opts.inReplyTo)}`);
   if (opts.references) fromHeader.push(`References: ${mimeHeader(opts.references)}`);
   if (opts.listUnsubscribe) fromHeader.push(`List-Unsubscribe: ${mimeHeader(opts.listUnsubscribe)}`);
+  if (opts.automated) {
+    fromHeader.push('Auto-Submitted: auto-replied', 'X-Auto-Response-Suppress: All');
+  }
   fromHeader.push(`Date: ${new Date().toUTCString()}`);
 
   const attachments = opts.attachments ?? [];

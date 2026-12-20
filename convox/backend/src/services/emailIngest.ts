@@ -62,6 +62,10 @@ export interface EmailInboundEvent {
   subject?: string;
   body?: string;
   messageId?: string;
+  autoSubmitted?: string;
+  precedence?: string;
+  autoResponseSuppress?: string;
+  listId?: string;
 }
 
 export interface EmailPollOptions {
@@ -217,6 +221,10 @@ export async function upsertEmailMessage(
     threadId: parsed.threadId,
     date: parsed.date,
     attachments: parsed.attachments,
+    autoSubmitted: parsed.autoSubmitted,
+    precedence: parsed.precedence,
+    autoResponseSuppress: parsed.autoResponseSuppress,
+    listId: parsed.listId,
   };
 
   const result = await pg.query<MessageRow>(
@@ -294,6 +302,10 @@ export async function upsertEmailMessage(
         subject: parsed.subject,
         body: parsed.textBody,
         messageId: parsed.messageId,
+        autoSubmitted: parsed.autoSubmitted,
+        precedence: parsed.precedence,
+        autoResponseSuppress: parsed.autoResponseSuppress,
+        listId: parsed.listId,
       });
       if (out && typeof (out as Promise<void>).then === 'function') {
         await (out as Promise<void>).catch((err) => logger.warn({ err, conversationId }, 'Inbound email callback failed'));
@@ -507,7 +519,7 @@ export async function sendEmailReply(
   conversation: { id: string; external_id: string | null; subject: string | null },
   opts: {
     to: string; body: string; htmlBody?: string; subject?: string; cc?: string[]; bcc?: string[];
-    listUnsubscribe?: string; senderName?: string; attachments?: EmailAttachment[];
+    listUnsubscribe?: string; senderName?: string; automated?: boolean; attachments?: EmailAttachment[];
   },
 ): Promise<EmailReplyResult> {
   // Resolve the thread context (Message-ID / References) from the last inbound
@@ -548,6 +560,7 @@ export async function sendEmailReply(
       bcc: opts.bcc,
       listUnsubscribe: opts.listUnsubscribe,
       fromName: senderName || undefined,
+      automated: opts.automated,
       attachments: opts.attachments?.map((a) => ({
         filename: a.filename,
         contentType: a.contentType,
@@ -570,6 +583,7 @@ export async function sendEmailReply(
     cc: opts.cc,
     bcc: opts.bcc,
     listUnsubscribe: opts.listUnsubscribe,
+    automated: opts.automated,
     attachments: opts.attachments?.map((a) => ({
       filename: a.filename,
       mimeType: a.contentType,
