@@ -81,6 +81,15 @@ export interface GrowthInsights {
       reply_rate_30d: number;
       bounce_rate_30d: number;
     }>;
+    daily: Array<{ day: string; sent: number; replied: number; bounced: number }>;
+    by_domain: Array<{
+      domain: string;
+      reached: number;
+      replied: number;
+      bounced: number;
+      reply_rate: number;
+      bounce_rate: number;
+    }>;
     by_campaign: Array<{
       campaign_id: string;
       campaign_name: string;
@@ -154,7 +163,7 @@ export async function getGrowthInsights(
   const { accountId, workspaceId } = opts;
   const playbook = await loadGrowthPlaybook(pg, workspaceId);
   const score = workspaceId ?? null;
-  const [pipelineRes, draftRes, stepsRes, repliesRes, aiRes, creditsRes, suppressedRes, sentWindowRes, campaignsRes, bouncesRes, abRes, windowRes, mailboxRes] = await Promise.all([
+  const [pipelineRes, draftRes, stepsRes, repliesRes, aiRes, creditsRes, suppressedRes, sentWindowRes, campaignsRes, bouncesRes, abRes, windowRes, mailboxRes, dailyRes, domainRes] = await Promise.all([
     pg.query<Record<string, number>>(
       `SELECT
          COUNT(*)::int AS total_leads,
@@ -326,6 +335,53 @@ export async function getGrowthInsights(
        LIMIT 15`,
       [accountId, score],
     ),
+    pg.query<{ day: string; sent: number; replied: number; bounced: number }>(
+      `WITH days AS (
+         SELECT generate_series(CURRENT_DATE - INTERVAL '13 days', CURRENT_DATE, INTERVAL '1 day')::date AS day
+       ), sent AS (
+         SELECT d.sent_at::date AS day, COUNT(DISTINCT d.lead_id)::int AS sent
+         FROM outreach_drafts d JOIN outreach_leads l ON l.id = d.lead_id
+         WHERE l.account_id = $1 AND l.workspace_id IS NOT DISTINCT FROM $2::uuid
+           AND d.status = 'sent' AND d.sent_at >= CURRENT_DATE - INTERVAL '13 days'
+         GROUP BY d.sent_at::date
+       ), replied AS (
+         SELECT last_reply_at::date AS day, COUNT(*)::int AS replied
+         FROM outreach_leads
+         WHERE account_id = $1 AND workspace_id IS NOT DISTINCT FROM $2::uuid
+           AND status = 'replied' AND last_reply_at >= CURRENT_DATE - INTERVAL '13 days'
+         GROUP BY last_reply_at::date
+       ), bounced AS (
+         SELECT bounced_at::date AS day, COUNT(*)::int AS bounced
+         FROM outreach_leads
+         WHERE account_id = $1 AND workspace_id IS NOT DISTINCT FROM $2::uuid
+           AND status = 'bounced' AND bounced_at >= CURRENT_DATE - INTERVAL '13 days'
+         GROUP BY bounced_at::date
+       )
+       SELECT to_char(days.day, 'YYYY-MM-DD') AS day,
+              COALESCE(sent.sent, 0)::int AS sent,
+              COALESCE(replied.replied, 0)::int AS replied,
+              COALESCE(bounced.bounced, 0)::int AS bounced
+       FROM days
+       LEFT JOIN sent ON sent.day = days.day
+       LEFT JOIN replied ON replied.day = days.day
+       LEFT JOIN bounced ON bounced.day = days.day
+       ORDER BY days.day ASC`,
+      [accountId, score],
+    ),
+    pg.query<{ domain: string; reached: number; replied: number; bounced: number }>(
+      `SELECT lower(split_part(contact_email, '@', 2)) AS domain,
+              COUNT(*) FILTER (WHERE status IN ('contacted','replied','bounced'))::int AS reached,
+              COUNT(*) FILTER (WHERE status = 'replied')::int AS replied,
+              COUNT(*) FILTER (WHERE status = 'bounced')::int AS bounced
+       FROM outreach_leads
+       WHERE account_id = $1 AND workspace_id IS NOT DISTINCT FROM $2::uuid
+         AND contact_email IS NOT NULL AND contact_email <> ''
+         AND status IN ('contacted', 'replied', 'bounced')
+       GROUP BY 1
+       ORDER BY reached DESC, domain ASC
+       LIMIT 15`,
+      [accountId, score],
+    ),
   ]);
 
   const p = pipelineRes.rows[0] ?? {};
@@ -440,6 +496,25 @@ export async function getGrowthInsights(
           bounced_30d: bounced,
           reply_rate_30d: ratio(replied, sent),
           bounce_rate_30d: ratio(bounced, sent),
+        };
+      }),
+      daily: dailyRes.rows.map((row) => ({
+        day: row.day,
+        sent: Number(row.sent ?? 0),
+        replied: Number(row.replied ?? 0),
+        bounced: Number(row.bounced ?? 0),
+      })),
+      by_domain: domainRes.rows.map((row) => {
+        const reached = Number(row.reached ?? 0);
+        const replied = Number(row.replied ?? 0);
+        const bounced = Number(row.bounced ?? 0);
+        return {
+          domain: row.domain,
+          reached,
+          replied,
+          bounced,
+          reply_rate: ratio(replied, reached),
+          bounce_rate: ratio(bounced, reached),
         };
       }),
       by_campaign: campaignsRes.rows.map((row) => {

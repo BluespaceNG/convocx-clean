@@ -139,6 +139,16 @@ batch below.
     this month`) or plan exclusion; managed fallback searches write an audit
     log entry `growth.discovery_managed_search`; all searches are recorded in
     `discovery_usage` with source workspace/platform/server.
+- **Soft-bounce escalation + deliverability trends/domains** (migration 071):
+  - Leads track `soft_bounce_count`, `last_soft_bounce_at`, and
+    `bounce_paused_at`. A third soft bounce within 14 days pauses the sequence
+    (remaining drafts skipped, send/research blocked with
+    `OUTREACH_LEAD_PAUSED`, email marked unknown, activity
+    `bounce.soft_paused`) without adding a permanent suppression. Editing the
+    contact email resets soft/hard bounce state and paused/bounced status.
+  - Insights deliverability adds 14-day daily sent/replied/bounced trends and
+    top recipient domains with reached/replied/bounce/reply rates; UI adds
+    compact tables in the deliverability card.
 
 ## Still open
 
@@ -169,9 +179,11 @@ batch below.
 - Listclean supports explicit-click 10-lead cleaning and background async
   batches up to 3,000 leads. Native Listclean CSV upload chunks are not
   exposed because Growth leads are sent via the JSON batch API.
-- Deeper deliverability analytics: time-window trends, mailbox/provider
-  dimensions, soft-bounce rechecks or provider-webhook bounce ingestion.
-- Soft bounces are logged only; no automatic retry or threshold-based pause.
+- Deeper deliverability analytics now cover 14-day daily trends, 7d/30d
+  windows, mailbox and recipient-domain dimensions. Provider-webhook bounce
+  ingestion and manual soft-bounce retry controls remain optional.
+- Soft bounces pause after 3 in 14 days; there is no timed auto-retry (email
+  update resets the pause by design).
 
 ### C. Platform / admin polish
 - Audit remaining write routes outside team/billing/settings/channels/API

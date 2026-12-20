@@ -338,6 +338,9 @@ export interface OutreachLead {
   bounced_at?: string | null;
   bounce_type?: 'hard' | 'soft' | string | null;
   bounce_note?: string | null;
+  soft_bounce_count?: number | null;
+  last_soft_bounce_at?: string | null;
+  bounce_paused_at?: string | null;
   last_reply_at?: string | null;
   last_activity_at?: string;
   created_at: string;
@@ -635,6 +638,15 @@ export interface OutreachInsights {
       bounced_30d: number;
       reply_rate_30d: number;
       bounce_rate_30d: number;
+    }>;
+    daily?: Array<{ day: string; sent: number; replied: number; bounced: number }>;
+    by_domain?: Array<{
+      domain: string;
+      reached: number;
+      replied: number;
+      bounced: number;
+      reply_rate: number;
+      bounce_rate: number;
     }>;
     by_campaign: Array<{
       campaign_id: string;

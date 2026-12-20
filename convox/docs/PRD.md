@@ -270,3 +270,8 @@ Status tags: **[Shipped]** live in prod · **[Phase 3]** to build for bundle lau
 
 - Migration `070_discovery_platform_keys_metering.sql`: `discovery_usage` ledger + `managed_discovery` plan feature for Growth/Business/Unlimited (`enterprise_plans` backfilled).
 - Admin Console lets super admin save encrypted platform discovery fallback keys (`platform_settings.discovery.platform_providers`). Resolution order: workspace key, platform key, server env key. Platform/env usage requires `managed_discovery`, enforces monthly workspace quota (Growth 100, Business 500, Unlimited unlimited; override `discoverySearches`), returns 402/429 when blocked, records usage and audit log. Growth card shows quota; workspace keys bypass quota.
+
+## Soft-bounce escalation + deliverability trends/domains (2026-12-20)
+
+- Migration `071_soft_bounce_pause.sql`: leads track soft bounce count/last time and `bounce_paused_at`. Third soft bounce in 14 days pauses sequence, skips remaining drafts, blocks send/research until email update; no suppression added. Email edits reset bounce/paused state and hard-bounced status.
+- Insights adds 14-day daily sent/replied/bounced trends and top recipient domains with reply/bounce rates; Growth deliverability card renders both tables and a soft-bounce paused notice.

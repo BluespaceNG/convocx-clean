@@ -85,6 +85,9 @@ export interface OutreachLeadRow {
   ab_split_percent?: number | null;
   ab_winner?: string | null;
   ab_variant?: string | null;
+  soft_bounce_count?: number | null;
+  last_soft_bounce_at?: string | null;
+  bounce_paused_at?: string | null;
 }
 
 export interface OutreachDraftRow {
@@ -1167,6 +1170,9 @@ export async function processOutreachLead(
   );
   const lead = res.rows[0];
   if (!lead) return null;
+  if (lead.bounce_paused_at) {
+    throw new OutreachError(409, 'OUTREACH_LEAD_PAUSED', 'Sequence paused after repeated soft bounces. Update the email address to reset the mailbox check before re-running research.');
+  }
   if (['approved', 'contacted', 'replied', 'unsubscribed', 'bounced'].includes(lead.status)) {
     throw new OutreachError(409, 'OUTREACH_LEAD_LOCKED', 'This lead is already approved, contacted, replied, unsubscribed or bounced — review it instead of re-running research.');
   }
@@ -1431,6 +1437,9 @@ export async function sendOutreachDraft(
   const lead = leadRes.rows[0];
   if (!lead) throw new OutreachError(404, 'OUTREACH_LEAD_NOT_FOUND', 'Lead not found');
   const playbook = await loadGrowthPlaybook(pg, opts.workspaceId);
+  if (lead.bounce_paused_at) {
+    throw new OutreachError(409, 'OUTREACH_LEAD_PAUSED', 'This lead is paused after 3 soft bounces in 14 days. Update the email address to reset the mailbox check, then approve/research again.');
+  }
   if (lead.status === 'replied' || lead.status === 'unsubscribed' || lead.status === 'bounced') {
     throw new OutreachError(409, 'OUTREACH_LEAD_CLOSED', lead.status === 'replied'
       ? 'This lead already replied — continue the conversation in Inbox.'

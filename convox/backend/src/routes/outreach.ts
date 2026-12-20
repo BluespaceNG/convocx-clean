@@ -1128,7 +1128,12 @@ outreachRouter.patch('/leads/:id', growthManagerOnly, validate(leadPatchSchema),
       return;
     }
     push('contact_email', email);
-    sets.push('email_status = NULL', 'email_verified_at = NULL', 'email_status_note = NULL');
+    sets.push(
+      'email_status = NULL', 'email_verified_at = NULL', 'email_status_note = NULL',
+      'soft_bounce_count = 0', 'last_soft_bounce_at = NULL', 'bounce_paused_at = NULL',
+      'bounce_type = NULL', 'bounce_note = NULL', 'bounced_at = NULL',
+      "status = CASE WHEN status = 'bounced' THEN 'qualified' ELSE status END",
+    );
   }
   if (body.location !== undefined) push('location', body.location ? body.location.trim() : null);
   if (body.industry !== undefined) push('industry', body.industry ? body.industry.trim() : null);

@@ -28,6 +28,8 @@ export interface OutreachReplyResult {
   status: 'replied' | 'unsubscribed' | 'bounced';
   isHot: boolean;
   bounceType?: 'hard' | 'soft';
+  paused?: boolean;
+  softBounceCount?: number;
 }
 
 async function recordOutreachBounce(
@@ -40,9 +42,11 @@ async function recordOutreachBounce(
     id: string; campaign_id: string; contact_id: string | null; contact_email: string | null;
     domain: string | null; conversation_id: string | null; status: string; is_hot: boolean;
     company_name: string; bounced_at: string | null; bounce_type: string | null;
+    soft_bounce_count?: number | null; last_soft_bounce_at?: string | null; bounce_paused_at?: string | null;
   }>(
     `SELECT l.id, l.campaign_id, l.contact_id, l.contact_email, l.domain, l.conversation_id,
-            l.status, l.is_hot, l.company_name, l.bounced_at, l.bounce_type
+            l.status, l.is_hot, l.company_name, l.bounced_at, l.bounce_type,
+            l.soft_bounce_count, l.last_soft_bounce_at, l.bounce_paused_at
      FROM outreach_leads l
      WHERE l.account_id = $1 AND l.workspace_id IS NOT DISTINCT FROM $2::uuid
        AND lower(l.contact_email) = $3
@@ -94,16 +98,47 @@ async function recordOutreachBounce(
       note: note.slice(0, 300),
     });
   } else {
+    const recentSoft = lead.last_soft_bounce_at
+      ? Date.now() - new Date(lead.last_soft_bounce_at).getTime() < 14 * 86_400_000
+      : false;
+    const softCount = (recentSoft ? Number(lead.soft_bounce_count ?? 0) : 0) + 1;
+    const paused = softCount >= 3 && !lead.bounce_paused_at;
     await pg.query(
       `UPDATE outreach_leads SET
          bounced_at = COALESCE(bounced_at, NOW()),
          bounce_type = 'soft',
          bounce_note = $2,
+         soft_bounce_count = $4,
+         last_soft_bounce_at = NOW(),
+         bounce_paused_at = CASE WHEN $5::boolean THEN COALESCE(bounce_paused_at, NOW()) ELSE bounce_paused_at END,
+         email_status = CASE WHEN $5::boolean THEN 'unknown' ELSE email_status END,
+         email_status_note = CASE WHEN $5::boolean THEN $2 ELSE email_status_note END,
          last_activity_at = NOW(),
          updated_at = NOW()
        WHERE id = $1::uuid AND account_id = $3`,
-      [lead.id, note, event.accountId],
+      [lead.id, `${note}${paused ? ' · Sequence paused after 3 soft bounces.' : ''}`.slice(0, 500), event.accountId, softCount, paused],
     );
+    if (paused) {
+      await pg.query(
+        `UPDATE outreach_drafts SET status = 'skipped', updated_at = NOW()
+         WHERE lead_id = $1::uuid AND status IN ('draft', 'approved')`,
+        [lead.id],
+      ).catch(() => undefined);
+    }
+    lead.soft_bounce_count = softCount;
+    if (paused) {
+      lead.bounce_paused_at = new Date().toISOString();
+      const activityPaused = await pg.query(
+        `INSERT INTO outreach_activities (account_id, workspace_id, campaign_id, lead_id, type, detail, metadata)
+         VALUES ($1, $2, $3, $4, 'bounce.soft_paused', $5, $6::jsonb)`,
+        [
+          event.accountId, event.workspaceId, lead.campaign_id, lead.id,
+          `Soft bounce threshold reached for ${bounce.recipient}: ${softCount} in 14 days — sequence paused`.slice(0, 500),
+          JSON.stringify({ recipient: bounce.recipient, bounceType: 'soft', softBounceCount: softCount, reason: bounce.reason }),
+        ],
+      ).catch(() => undefined);
+      void activityPaused;
+    }
   }
   await pg.query(
     `INSERT INTO outreach_activities (account_id, workspace_id, campaign_id, lead_id, type, detail, metadata)
@@ -123,7 +158,12 @@ async function recordOutreachBounce(
       }),
     ],
   ).catch(() => undefined);
-  return { leadId: lead.id, status: 'bounced', isHot: false, bounceType: bounce.bounceType };
+  return {
+    leadId: lead.id, status: 'bounced', isHot: false, bounceType: bounce.bounceType,
+    ...(bounce.bounceType === 'soft'
+      ? { softBounceCount: Number(lead.soft_bounce_count ?? 0), paused: Boolean(lead.bounce_paused_at) }
+      : {}),
+  };
 }
 
 export async function recordOutreachReply(pg: Db, event: OutreachInboundEvent): Promise<OutreachReplyResult | null> {
