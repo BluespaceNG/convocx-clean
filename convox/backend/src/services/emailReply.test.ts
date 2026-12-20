@@ -56,6 +56,7 @@ describe('sendEmailReply — IMAP channel', () => {
     expect(opts.inReplyTo).toBe('<orig@test>');
     expect(opts.listUnsubscribe).toBe('<mailto:events@afcokearo.org?subject=unsubscribe>');
     expect(opts.fromName).toBe('Ada Agent');
+    expect(opts.automated).toBeUndefined();
     expect(res.gmailMessageId).toBe('<m1@afcokearo.org>');
   });
 
@@ -65,6 +66,14 @@ describe('sendEmailReply — IMAP channel', () => {
       { id: 'c1', external_id: null, subject: 'Testing ConvoCX' },
       { to: 'cust@example.com', body: 'hi' });
     expect(mockSendImapEmail.mock.calls[0][1].subject).toBe('Re: Testing ConvoCX');
+  });
+
+  it('marks automatic replies with the automated flag', async () => {
+    const pg = { query: vi.fn().mockResolvedValue({ rows: [{ metadata: {} }] }) } as never;
+    await sendEmailReply(pg, channel as never,
+      { id: 'c1', external_id: null, subject: 'Pricing question' },
+      { to: 'cust@example.com', body: 'Out of office', automated: true });
+    expect(mockSendImapEmail.mock.calls[0][1].automated).toBe(true);
   });
 
   it('resolves the assigned agent display name for shared-mailbox replies', async () => {

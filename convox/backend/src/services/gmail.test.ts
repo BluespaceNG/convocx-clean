@@ -135,6 +135,9 @@ describe('gmail', () => {
             { name: 'Subject', value: 'Hello' },
             { name: 'Message-ID', value: '<abc@example.com>' },
             { name: 'In-Reply-To', value: '<parent@example.com>' },
+            { name: 'Auto-Submitted', value: 'auto-replied' },
+            { name: 'Precedence', value: 'bulk' },
+            { name: 'List-Id', value: '<news.example.com>' },
           ],
           parts: [
             { mimeType: 'text/plain', body: { data: Buffer.from('Hi there').toString('base64') } },
@@ -152,6 +155,9 @@ describe('gmail', () => {
       expect(parsed.subject).toBe('Hello');
       expect(parsed.messageId).toBe('<abc@example.com>');
       expect(parsed.inReplyTo).toBe('<parent@example.com>');
+      expect(parsed.autoSubmitted).toBe('auto-replied');
+      expect(parsed.precedence).toBe('bulk');
+      expect(parsed.listId).toBe('<news.example.com>');
       expect(parsed.textBody).toBe('Hi there');
       expect(parsed.attachments).toHaveLength(1);
       expect(parsed.attachments[0].filename).toBe('report.pdf');
@@ -208,6 +214,18 @@ describe('gmail', () => {
       expect(raw).toContain('References: <parent@example.com>');
       expect(raw).toContain('List-Unsubscribe: <mailto:team@convocx.com?subject=unsubscribe>');
       expect(raw).toContain('Hi');
+    });
+
+    it('adds RFC 3834 automated headers when sending an auto-reply', () => {
+      const raw = buildRawMessage({
+        to: 'ada@example.com',
+        from: 'team@convocx.com',
+        subject: 'Auto: Out of office',
+        textBody: 'We are offline.',
+        automated: true,
+      });
+      expect(raw).toContain('Auto-Submitted: auto-replied');
+      expect(raw).toContain('X-Auto-Response-Suppress: All');
     });
 
     it('encodes .ics attachments as multipart/mixed base64', () => {
