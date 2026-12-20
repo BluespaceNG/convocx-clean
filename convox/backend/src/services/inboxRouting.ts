@@ -13,14 +13,9 @@ import { decryptCredentials } from '../utils/crypto';
 import { sendEmailReply, type EmailChannelRow, type EmailInboundEvent } from './emailIngest';
 import { getActiveBlocksForUser, type CalendarBlockRow } from './calendarBlocks';
 import { resolveUserDisplayName } from './senderIdentity';
+import { autoReplyBlockReason, mailboxAddresses, normalizeReplyEmail as normalizeEmail } from './replyGuards';
 
-const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
-const AUTOMATED_SENDER_RE = /^(?:no-?reply|do-?not-?reply|mailer-daemon|postmaster|bounce[s]?|notifications?)(?:[+._-].*)?@/i;
 const OOO_THROTTLE_HOURS = 12;
-
-function normalizeEmail(value: string | null | undefined): string {
-  return String(value ?? '').trim().toLowerCase();
-}
 
 /**
  * Route an inbound shared-mailbox email to the lead/contact owner if the
@@ -114,8 +109,11 @@ export async function handleOutOfOfficeAutoReply(
   event: EmailInboundEvent,
 ): Promise<OooReplyResult> {
   const fromEmail = normalizeEmail(event.fromEmail);
-  if (!fromEmail || !EMAIL_RE.test(fromEmail)) return { sent: false, reason: 'invalid-sender' };
-  if (AUTOMATED_SENDER_RE.test(fromEmail)) return { sent: false, reason: 'automated-sender' };
+  const earlyBlock = autoReplyBlockReason({
+    fromEmail, subject: event.subject, autoSubmitted: event.autoSubmitted,
+    precedence: event.precedence, autoResponseSuppress: event.autoResponseSuppress, listId: event.listId,
+  });
+  if (earlyBlock) return { sent: false, reason: earlyBlock };
   if (!event.conversationId || !event.channelId) return { sent: false, reason: 'missing-context' };
   try {
     const channelRes = await pg.query<EmailChannelRow>(
@@ -126,11 +124,18 @@ export async function handleOutOfOfficeAutoReply(
     const channel = channelRes.rows[0];
     if (!channel) return { sent: false, reason: 'channel-not-found' };
     let mailboxEmail = '';
+    let ownAddresses: string[] = [];
     try {
       const creds = decryptCredentials(channel.credentials) as Record<string, unknown>;
-      mailboxEmail = normalizeEmail(typeof creds.email === 'string' ? creds.email : '');
+      ownAddresses = mailboxAddresses(creds);
+      mailboxEmail = normalizeEmail(typeof creds.email === 'string' ? creds.email : '') || ownAddresses[0] || '';
     } catch { /* still continue; sender loop guard falls back to conversation throttle */ }
-    if (mailboxEmail && mailboxEmail === fromEmail) return { sent: false, reason: 'self-message' };
+    const selfOrAutomated = autoReplyBlockReason({
+      fromEmail, subject: event.subject, autoSubmitted: event.autoSubmitted,
+      precedence: event.precedence, autoResponseSuppress: event.autoResponseSuppress,
+      listId: event.listId, mailboxEmails: ownAddresses,
+    });
+    if (selfOrAutomated) return { sent: false, reason: selfOrAutomated };
 
     const convoRes = await pg.query<{
       id: string; external_id: string | null; subject: string | null; status: string;
@@ -150,10 +155,20 @@ export async function handleOutOfOfficeAutoReply(
     if (lastReplyAt && Date.now() - lastReplyAt < OOO_THROTTLE_HOURS * 3_600_000) {
       return { sent: false, reason: 'throttled' };
     }
-    if (typeof convo.subject === 'string' && /^\s*(?:auto:|automatic reply|out of office)/i.test(convo.subject)
-      && /^\s*(?:auto:|automatic reply|out of office)/i.test(String(event.subject ?? ''))) {
-      return { sent: false, reason: 'auto-subject-loop-guard' };
-    }
+    // Throttle by recipient across separate conversations too. Without this,
+    // a self-delivered auto-reply (or a new thread from the same sender) can
+    // bypass the per-conversation timestamp and loop forever.
+    const recipientThrottle = await pg.query<{ count: number }>(
+      `SELECT COUNT(*)::int AS count FROM messages m
+       JOIN conversations c ON c.id = m.conversation_id
+       WHERE c.channel_id = $1::uuid AND c.account_id = $2
+         AND m.direction = 'outbound'
+         AND m.metadata->>'ooo' = 'true'
+         AND lower(c.participant_data->>'email') = $3
+         AND m.created_at > NOW() - ($4::int * INTERVAL '1 hour')`,
+      [event.channelId, event.accountId, fromEmail, OOO_THROTTLE_HOURS],
+    );
+    if ((recipientThrottle.rows[0]?.count ?? 0) > 0) return { sent: false, reason: 'recipient-throttled' };
 
     let assignee = convo.assigned_to;
     if (!assignee) {
@@ -180,7 +195,7 @@ export async function handleOutOfOfficeAutoReply(
       pg,
       channel,
       { id: convo.id, external_id: convo.external_id, subject: convo.subject },
-      { to: fromEmail, body, subject: subjectLine, senderName: agentName },
+      { to: fromEmail, body, subject: subjectLine, senderName: agentName, automated: true },
     );
 
     // Record the outbound auto-reply in the same Inbox thread (marked so

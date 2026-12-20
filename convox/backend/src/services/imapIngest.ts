@@ -62,6 +62,11 @@ function imapClient(creds: ImapCredentials): ImapFlow {
 async function toParsed(mail: ParsedMail, uidHint: number): Promise<GmailParsedMessage> {
   const fromAddress = mail.from?.value?.[0]?.address ?? '';
   const fromName = mail.from?.value?.[0]?.name ?? '';
+  const header = (name: string): string | undefined => {
+    const v = mail.headers.get(name);
+    const text = Array.isArray(v) ? v.join(' ') : String(v ?? '');
+    return text.trim() || undefined;
+  };
   const references = String(mail.headers.get('references') ?? '').trim();
   const inReplyTo = String(mail.headers.get('in-reply-to') ?? '').trim();
   // Thread key: reply chains share the root Message-ID; otherwise derive a
@@ -86,6 +91,10 @@ async function toParsed(mail: ParsedMail, uidHint: number): Promise<GmailParsedM
     messageId: String(mail.messageId ?? ''),
     inReplyTo,
     references: references || undefined,
+    autoSubmitted: header('auto-submitted'),
+    precedence: header('precedence'),
+    autoResponseSuppress: header('x-auto-response-suppress'),
+    listId: header('list-id'),
     textBody: (mail.text ?? '').toString().trim(),
     htmlBody: html ? String(html) : undefined,
     attachments,
@@ -194,7 +203,7 @@ export async function sendImapEmail(
   channel: EmailChannelRow,
   opts: {
     to: string; subject: string; body: string; inReplyTo?: string; references?: string;
-    cc?: string[]; bcc?: string[]; listUnsubscribe?: string; fromName?: string;
+    cc?: string[]; bcc?: string[]; listUnsubscribe?: string; fromName?: string; automated?: boolean;
     attachments?: Array<{ filename: string; contentType: string; content: Buffer }>;
   },
 ): Promise<{ messageId: string }> {
@@ -216,7 +225,10 @@ export async function sendImapEmail(
     text: opts.body,
     inReplyTo: opts.inReplyTo,
     references: opts.references,
-    headers: opts.listUnsubscribe ? { 'List-Unsubscribe': opts.listUnsubscribe } : undefined,
+    headers: {
+      ...(opts.listUnsubscribe ? { 'List-Unsubscribe': opts.listUnsubscribe } : {}),
+      ...(opts.automated ? { 'Auto-Submitted': 'auto-replied', 'X-Auto-Response-Suppress': 'All' } : {}),
+    },
     attachments: opts.attachments?.map((a) => ({
       filename: a.filename,
       contentType: a.contentType,
