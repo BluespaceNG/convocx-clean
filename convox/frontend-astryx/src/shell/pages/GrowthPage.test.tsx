@@ -291,7 +291,7 @@ describe('GrowthPage', () => {
       drafts: { total: 9, sent: 4, approved: 2, edited: 2, total_edits: 3, edit_rate: 0.222 },
       steps: [{ step: 1, leads_contacted: 4, replied: 2, hot: 1, unsubscribed: 1, bounced: 1 }],
       ab_test: { min_sample: 10, variants: [{ variant: 'A', leads: 5, sent: 4, replied: 2, hot: 1, bounced: 0, reply_rate: 0.5, bounce_rate: 0 }, { variant: 'B', leads: 5, sent: 4, replied: 1, hot: 0, bounced: 1, reply_rate: 0.25, bounce_rate: 0.25 }], campaigns: [{ campaign_id: 'camp-1', campaign_name: 'Dental groups', enabled: true, subject_b: 'Alt subject', has_body_b: true, winner: null, suggested_winner: 'A', can_apply_winner: true, variants: [{ variant: 'A', leads: 5, sent: 12, replied: 6, hot: 1, bounced: 0, reply_rate: 0.5, bounce_rate: 0 }, { variant: 'B', leads: 5, sent: 12, replied: 3, hot: 0, bounced: 1, reply_rate: 0.25, bounce_rate: 0.083 }] }] },
-      deliverability: { sent: 4, hard_bounced: 1, soft_bounced: 1, bounce_rate: 0.5, hard_bounce_rate: 0.25, windows: { sent_7d: 6, sent_30d: 24, replied_30d: 6, bounced_30d: 1, bounce_rate_30d: 0.042, reply_rate_30d: 0.25 }, by_mailbox: [{ channel_id: 'ch-1', channel_name: 'hello@acme.com', sent_7d: 6, sent_30d: 20, replied_30d: 5, bounced_30d: 1, reply_rate_30d: 0.25, bounce_rate_30d: 0.05 }], by_campaign: [{ campaign_id: 'camp-1', campaign_name: 'Dental groups', reached: 4, replied: 2, reply_rate: 0.5, hard_bounced: 1, soft_bounced: 0, bounce_rate: 0.25 }], recent_bounces: [{ id: 'lead-b1', company_name: 'Hostlag', contact_email: 'support@hostlag.com', bounce_type: 'hard', bounce_note: 'Hard bounce: 550 User unknown', bounced_at: new Date().toISOString() }] },
+      deliverability: { sent: 4, hard_bounced: 1, soft_bounced: 1, bounce_rate: 0.5, hard_bounce_rate: 0.25, windows: { sent_7d: 6, sent_30d: 24, replied_30d: 6, bounced_30d: 1, bounce_rate_30d: 0.042, reply_rate_30d: 0.25 }, by_mailbox: [{ channel_id: 'ch-1', channel_name: 'hello@acme.com', sent_7d: 6, sent_30d: 20, replied_30d: 5, bounced_30d: 1, reply_rate_30d: 0.25, bounce_rate_30d: 0.05 }], daily: [{ day: '2026-12-19', sent: 4, replied: 2, bounced: 1 }], by_domain: [{ domain: 'harbor.example', reached: 4, replied: 2, bounced: 1, reply_rate: 0.5, bounce_rate: 0.25 }], by_campaign: [{ campaign_id: 'camp-1', campaign_name: 'Dental groups', reached: 4, replied: 2, reply_rate: 0.5, hard_bounced: 1, soft_bounced: 0, bounce_rate: 0.25 }], recent_bounces: [{ id: 'lead-b1', company_name: 'Hostlag', contact_email: 'support@hostlag.com', bounce_type: 'hard', bounce_note: 'Hard bounce: 550 User unknown', bounced_at: new Date().toISOString() }] },
       recent_replies: [{ id: 'lead-r', company_name: 'Harbor Physio', contact_name: 'Maya Chen', is_hot: true, first_subject: 'Quick idea for Harbor Physio', last_reply_at: new Date().toISOString() }],
       ai: { calls: 3, token_calls: 1, fallback_calls: 2, error_calls: 0, prompt_tokens: 900, completion_tokens: 400, total_tokens: 1300, credits_used: 1, credits_limit: 300 },
       safety: { suppressed: 1, sent_last_24h: 2, daily_send_limit: 30 },
@@ -639,6 +639,8 @@ describe('GrowthPage', () => {
     expect(screen.getByTestId('growth-insight-ab-camp-1-B').textContent).toContain('25%');
     expect(screen.getByTestId('growth-insight-windows').textContent).toContain('Sent 7d');
     expect(screen.getByTestId('growth-insight-mailbox-ch-1').textContent).toContain('hello@acme.com');
+    expect(screen.getByTestId('growth-insight-day-2026-12-19').textContent).toContain('2026-12-19');
+    expect(screen.getByTestId('growth-insight-domain-harbor.example').textContent).toContain('harbor.example');
     fireEvent.click(screen.getByTestId('growth-insight-ab-apply-camp-1'));
     await waitFor(() => expect(mockApplyAbWinner).toHaveBeenCalledWith('camp-1'));
   });
@@ -762,6 +764,20 @@ describe('GrowthPage', () => {
     fireEvent.click(screen.getByTestId('growth-tab-leads'));
     await waitFor(() => expect(screen.getByTestId('growth-filter-bounced')).toBeTruthy(), { timeout: 3000 });
     expect(screen.getByTestId('growth-filter-bounced').textContent).toContain('Bounced');
+  });
+
+  it('shows the soft-bounce pause notice when a sequence is paused', async () => {
+    mockGetLead.mockResolvedValueOnce({
+      lead: { ...lead, status: 'contacted', bounce_type: 'soft', soft_bounce_count: 3, bounce_paused_at: new Date().toISOString(), bounce_note: 'Soft bounce: 452 Mailbox full' },
+      drafts,
+      activities: [],
+    });
+    render(<Harness><GrowthPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('growth-home-review-open-lead-1')).toBeTruthy(), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('growth-home-review-open-lead-1'));
+    await waitFor(() => expect(screen.getByTestId('growth-soft-bounce-paused-notice')).toBeTruthy(), { timeout: 3000 });
+    expect(screen.getByTestId('growth-soft-bounce-paused-notice').textContent).toContain('3 soft bounces');
+    expect(screen.getByTestId('growth-soft-bounce-paused-notice').textContent).toContain('Update the email address');
   });
 
   it('keeps a free-inbox business email and labels verification as a free inbox', async () => {

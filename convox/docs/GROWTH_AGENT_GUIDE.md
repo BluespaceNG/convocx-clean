@@ -185,3 +185,7 @@ Admins can save their own encrypted keys per workspace for Google Places, Foursq
 ### Platform fallback discovery keys
 
 Super admin can configure encrypted platform fallback keys in Admin Console → Discovery providers. Resolution order is workspace key, platform key, then server env key. Platform fallback requires the `managed_discovery` plan feature and is metered per workspace monthly in `discovery_usage`; Growth card shows used/limit searches, and managed searches are audit logged. Workspace keys are always first and do not consume platform quota.
+
+### Soft-bounce pause and deeper deliverability views
+
+Soft bounces are counted per lead in a rolling 14-day window. A third soft bounce pauses the sequence (drafts skipped, send/research blocked with `OUTREACH_LEAD_PAUSED`, no suppression) and shows a notice; updating the email resets bounce state. Insights adds 14-day daily trends and top recipient-domain deliverability tables alongside 7d/30d, mailbox, campaign and A/B views.

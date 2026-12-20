@@ -7165,3 +7165,4 @@ button.ccx-growth__action-link { background: transparent; font-family: inherit; 
 .ccx-growth__discovery-controls { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .ccx-growth__discovery-controls input { flex: 1 1 260px; min-width: 0; }
 @media (max-width: 720px) { .ccx-growth__discovery-row { grid-template-columns: 1fr; } }
+.ccx-growth__insight-table--scroll { max-height: 240px; overflow-y: auto; }

@@ -157,6 +157,9 @@ describe('sendOutreachDraft', () => {
     const bounced = makeDb({ lead: { status: 'bounced' } });
     await expect(sendOutreachDraft(bounced.pg as never, { accountId: 'acct-1', workspaceId: 'ws-1', userId: 'user-1', leadId: 'lead-1' }))
       .rejects.toMatchObject({ code: 'OUTREACH_LEAD_CLOSED' });
+    const paused = makeDb({ lead: { status: 'contacted', bounce_paused_at: new Date().toISOString() } });
+    await expect(sendOutreachDraft(paused.pg as never, { accountId: 'acct-1', workspaceId: 'ws-1', userId: 'user-1', leadId: 'lead-1' }))
+      .rejects.toMatchObject({ code: 'OUTREACH_LEAD_PAUSED' });
   });
 
   it('blocks recipients on the do-not-contact list before any send', async () => {
