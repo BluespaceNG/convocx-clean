@@ -76,4 +76,57 @@ describe('OpenStreetMap lead discovery', () => {
       if (oldKey === undefined) delete process.env.GOOGLE_PLACES_API_KEY; else process.env.GOOGLE_PLACES_API_KEY = oldKey;
     }
   });
+
+  it('maps Foursquare Places results with websites', async () => {
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ results: [
+      { fsq_id: 'fsq-1', name: 'BrightSmile Dental', website: 'https://brightsmile.example/', tel: '+2348011111111', location: { formatted_address: '12 Awolowo Rd, Lagos' }, categories: [{ name: 'Dentist' }] },
+      { fsq_id: 'fsq-2', name: 'No Site Shop', location: { formatted_address: 'Lagos' }, categories: [{ name: 'Shop' }] },
+    ] }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    const res = await discoverBusinesses({ query: 'dentists', location: 'Lagos', provider: 'foursquare' }, { fetchImpl: fetchImpl as unknown as typeof fetch, apiKey: 'fsq-key' });
+    expect(res.provider).toBe('foursquare');
+    expect(res.candidates).toHaveLength(1);
+    expect(res.candidates[0]).toMatchObject({ companyName: 'BrightSmile Dental', domain: 'brightsmile.example', source: 'foursquare', industry: 'Dentist' });
+    const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toContain('api.foursquare.com/v3/places/search');
+    expect((init.headers as Record<string, string>).Authorization).toBe('fsq-key');
+  });
+
+  it('maps Apollo organization search results', async () => {
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ organizations: [
+      { id: 'org-1', name: 'Acme Email Services', website_url: 'https://acme.example/', industry: 'Marketing', raw_address: 'Lagos, Nigeria', phone: '+2348011111111' },
+      { id: 'org-2', name: 'No Domain Co' },
+    ] }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    const res = await discoverBusinesses({ query: 'email agency', location: 'Lagos', provider: 'apollo' }, { fetchImpl: fetchImpl as unknown as typeof fetch, apiKey: 'apollo-key' });
+    expect(res.provider).toBe('apollo');
+    expect(res.candidates).toHaveLength(1);
+    expect(res.candidates[0]).toMatchObject({ companyName: 'Acme Email Services', domain: 'acme.example', source: 'apollo', industry: 'Marketing' });
+    const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toContain('api.apollo.io/api/v1/organizations/search');
+    expect((init.headers as Record<string, string>)['X-Api-Key']).toBe('apollo-key');
+  });
+
+  it('maps Brave web results and filters directory hosts', async () => {
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ web: { results: [
+      { title: 'BrightSmile Dental | Dentists in Lagos', url: 'https://brightsmile.example/contact' },
+      { title: 'BrightSmile on Yelp', url: 'https://www.yelp.com/biz/brightsmile' },
+      { title: 'BrightSmile Dental', url: 'https://brightsmile.example/' },
+    ] } }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    const res = await discoverBusinesses({ query: 'dentists', location: 'Lagos', provider: 'brave_search' }, { fetchImpl: fetchImpl as unknown as typeof fetch, apiKey: 'brave-key' });
+    expect(res.provider).toBe('brave_search');
+    expect(res.candidates).toHaveLength(1);
+    expect(res.candidates[0]).toMatchObject({ companyName: 'BrightSmile Dental', domain: 'brightsmile.example', source: 'brave_search' });
+  });
+
+  it('maps Companies House advanced search companies without inventing a website', async () => {
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ items: [
+      { company_name: 'HARBOR PHYSIO LTD', company_number: '12345678', company_status: 'active', date_of_creation: '2020-01-02', sic_codes: ['86900'], registered_office_address: { premises: '1', address_line_1: 'High St', locality: 'London', postal_code: 'SW1A 1AA' } },
+    ] }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    const res = await discoverBusinesses({ query: 'physio', location: 'London', provider: 'companies_house' }, { fetchImpl: fetchImpl as unknown as typeof fetch, apiKey: 'ch-key' });
+    expect(res.provider).toBe('companies_house');
+    expect(res.candidates[0]).toMatchObject({ companyName: 'HARBOR PHYSIO LTD', websiteUrl: null, domain: null, source: 'companies_house', sourceRef: 'companies-house:12345678' });
+    expect(res.candidates[0].location).toContain('London');
+    const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toContain('/advanced-search/companies');
+    expect(String((init.headers as Record<string, string>).Authorization)).toMatch(/^Basic /);
+  });
 });

@@ -75,7 +75,8 @@ import { deepRegistrySearch, RegistryLookupError } from '../services/registryLoo
 import { EnrichmentError, cleanUnsentLeadsWithListclean, enrichLeadFromHunter, getProviderStatus, pollListcleanBatchJob, saveProviderSettings, startListcleanBatchClean, verifyLeadMailbox } from '../services/contactEnrichment';
 import { listCampaignMailboxes, saveCampaignMailboxes, OutreachMailboxError } from '../services/outreachMailboxes';
 import { AB_MIN_SAMPLE, normalizeAbSplit, normalizeCampaignAb, pickWinner, syncCampaignAbTest, type AbVariantStats } from '../services/growthAbTests';
-import { discoverBusinesses, googlePlacesConfigured, LeadDiscoveryError } from '../services/leadDiscovery';
+import { discoverBusinesses, LeadDiscoveryError } from '../services/leadDiscovery';
+import { getDiscoveryProviderStatuses, resolveDiscoveryKey, saveDiscoveryProviderSettings } from '../services/discoveryProviders';
 
 export const outreachRouter: Router = Router();
 
@@ -953,7 +954,12 @@ outreachRouter.get('/providers/listclean/jobs/:id', growthManagerOnly, async (re
 outreachRouter.get('/registry-search', async (req: AuthenticatedRequest, res: Response) => {
   const company = typeof req.query.company === 'string' ? req.query.company : '';
   try {
-    const result = await deepRegistrySearch(company);
+    let registryKey: string | undefined;
+    try {
+      const resolved = await resolveDiscoveryKey(pgOf(req), req.auth?.workspaceId ?? null, 'companies_house');
+      registryKey = resolved.key ?? undefined;
+    } catch { /* env fallback inside deepRegistrySearch */ }
+    const result = await deepRegistrySearch(company, registryKey ? { apiKey: registryKey } : {});
     res.json(result);
   } catch (err) {
     if (err instanceof RegistryLookupError) {
@@ -1583,26 +1589,82 @@ const discoverSchema = z.object({
   location: z.string().min(2).max(160),
   radiusKm: z.number().min(1).max(50).optional(),
   limit: z.number().int().min(1).max(40).optional(),
-  provider: z.enum(['osm', 'google_places']).optional(),
+  provider: z.enum(['osm', 'google_places', 'foursquare', 'apollo', 'brave_search', 'companies_house']).optional(),
 });
 
-// GET /discover/providers — which discovery sources are available server-side.
+// GET /discover/providers — discovery sources available for this workspace.
+// Workspace-admin keys take precedence; server env keys are optional fallback.
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
-outreachRouter.get('/discover/providers', async (_req: AuthenticatedRequest, res: Response) => {
-  res.json({
-    providers: [
-      { key: 'osm', label: 'OpenStreetMap', configured: true, note: 'Free public map data (Nominatim + Overpass).' },
-      { key: 'google_places', label: 'Google Places', configured: googlePlacesConfigured(), note: 'Requires GOOGLE_PLACES_API_KEY on the server; Google Places billing applies.' },
-    ],
-  });
+outreachRouter.get('/discover/providers', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const providers = await getDiscoveryProviderStatuses(pgOf(req), req.auth!.workspaceId ?? null);
+    res.json({ providers });
+  } catch (err) {
+    logger.error({ err }, 'Failed to load discovery providers');
+    res.status(500).json({ error: 'Could not load discovery providers' });
+  }
 });
 
-// POST /discover — free OpenStreetMap local business discovery (no API key).
+const discoveryProviderPatchSchema = z.object({
+  apiKey: z.string().max(400).optional(),
+  enabled: z.boolean().optional(),
+  clearKey: z.boolean().optional(),
+});
+const discoveryProvidersSaveSchema = z.object({
+  providers: z.object({
+    google_places: discoveryProviderPatchSchema.optional(),
+    foursquare: discoveryProviderPatchSchema.optional(),
+    apollo: discoveryProviderPatchSchema.optional(),
+    brave_search: discoveryProviderPatchSchema.optional(),
+    companies_house: discoveryProviderPatchSchema.optional(),
+  }).refine((v) => Object.values(v).some((p) => p && (p.apiKey !== undefined || p.enabled !== undefined || p.clearKey !== undefined)), { message: 'No discovery provider settings to update' }),
+});
+
+// PUT /discover/providers — workspace admin saves encrypted keys + enable
+// toggles for discovery providers (Growth → Playbook).
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+outreachRouter.put('/discover/providers', growthManagerOnly, validate(discoveryProvidersSaveSchema), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const body = req.body as z.infer<typeof discoveryProvidersSaveSchema>;
+    const providers = await saveDiscoveryProviderSettings(pgOf(req), req.auth!.workspaceId ?? null, body);
+    await pgOf(req).query(
+      `INSERT INTO outreach_activities (account_id, workspace_id, actor_user_id, type, detail, metadata)
+       VALUES ($1, $2, $3, 'providers.discovery_updated', 'Updated paid discovery provider settings', $4::jsonb)`,
+      [
+        req.auth!.accountId, req.auth!.workspaceId ?? null, req.auth!.userId,
+        JSON.stringify({
+          configured: Object.fromEntries(providers.map((p) => [p.key, { configured: p.configured, source: p.source }])),
+        }),
+      ],
+    ).catch(() => undefined);
+    res.json({ providers });
+  } catch (err) {
+    const status = Number((err as { status?: number }).status) || 500;
+    if (status === 422) { res.status(422).json({ error: (err as Error).message, code: (err as { code?: string }).code || 'DISCOVERY_KEY_INVALID' }); return; }
+    logger.error({ err }, 'Failed to save discovery providers');
+    res.status(500).json({ error: 'Could not save discovery providers' });
+  }
+});
+
+// POST /discover — local business discovery through OSM or a configured provider.
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 outreachRouter.post('/discover', growthManagerOnly, validate(discoverSchema), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const body = req.body as z.infer<typeof discoverSchema>;
-    const result = await discoverBusinesses(body);
+    const provider = body.provider ?? 'osm';
+    let apiKey: string | undefined;
+    if (provider !== 'osm') {
+      const resolved = await resolveDiscoveryKey(pgOf(req), req.auth!.workspaceId ?? null, provider);
+      if (!resolved.key) {
+        res.status(422).json({
+          error: `${provider.replace(/_/g, ' ')} discovery needs an API key. A workspace admin can add it in Growth → Playbook, or the server can provide a fallback key.`,
+          code: 'DISCOVERY_PROVIDER_NOT_CONFIGURED',
+        });
+        return;
+      }
+      apiKey = resolved.key;
+    }
+    const result = await discoverBusinesses({ ...body, provider }, { apiKey });
     res.json(result);
   } catch (err) {
     if (err instanceof LeadDiscoveryError) { res.status(err.status).json({ error: err.message, code: err.code }); return; }

@@ -106,9 +106,10 @@ describe('sendOutreachDraft', () => {
   });
 
   it('rotates across campaign mailboxes, respecting warm-up caps and thread mailbox', async () => {
+    const todayIso = new Date().toISOString();
     const mailboxes = [
-      { channel_id: 'ch-a', id: 'ch-a', name: 'a@acme.com', platform: 'email', credentials: { refreshToken: 'rt', email: 'a@acme.com' }, account_id: 'acct-1', workspace_id: 'ws-1', is_active: true, connection_status: 'connected', warmup_enabled: true, warmup_started_at: '2026-12-19T00:00:00Z', warmup_start_limit: 5, warmup_step: 5, warmup_max: 30, sent_last_24h: 3, last_sent_at: '2026-12-19T09:00:00Z' },
-      { channel_id: 'ch-b', id: 'ch-b', name: 'b@acme.com', platform: 'email', credentials: { refreshToken: 'rt', email: 'b@acme.com' }, account_id: 'acct-1', workspace_id: 'ws-1', is_active: true, connection_status: 'connected', warmup_enabled: true, warmup_started_at: '2026-12-19T00:00:00Z', warmup_start_limit: 5, warmup_step: 5, warmup_max: 30, sent_last_24h: 1, last_sent_at: '2026-12-19T10:00:00Z' },
+      { channel_id: 'ch-a', id: 'ch-a', name: 'a@acme.com', platform: 'email', credentials: { refreshToken: 'rt', email: 'a@acme.com' }, account_id: 'acct-1', workspace_id: 'ws-1', is_active: true, connection_status: 'connected', warmup_enabled: true, warmup_started_at: todayIso, warmup_start_limit: 5, warmup_step: 5, warmup_max: 30, sent_last_24h: 3, last_sent_at: '2026-12-19T09:00:00Z' },
+      { channel_id: 'ch-b', id: 'ch-b', name: 'b@acme.com', platform: 'email', credentials: { refreshToken: 'rt', email: 'b@acme.com' }, account_id: 'acct-1', workspace_id: 'ws-1', is_active: true, connection_status: 'connected', warmup_enabled: true, warmup_started_at: todayIso, warmup_start_limit: 5, warmup_step: 5, warmup_max: 30, sent_last_24h: 1, last_sent_at: '2026-12-19T10:00:00Z' },
     ];
     const { pg, calls } = makeDb({ rotation: mailboxes });
     await sendOutreachDraft(pg as never, { accountId: 'acct-1', workspaceId: 'ws-1', userId: 'user-1', leadId: 'lead-1' });

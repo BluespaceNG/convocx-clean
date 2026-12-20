@@ -19,6 +19,13 @@ vi.mock('../middleware/auth', () => ({
   },
 }));
 vi.mock('../config/logger', () => ({ logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() } }));
+vi.mock('../utils/crypto', () => ({
+  encrypt: (s: string) => `enc:${Buffer.from(s).toString('base64')}`,
+  decrypt: (s: string) => Buffer.from(String(s).slice(4), 'base64').toString('utf8'),
+  isEncrypted: () => true,
+  encryptCredentials: (c: unknown) => c,
+  decryptCredentials: (c: unknown) => c,
+}));
 vi.mock('../services/aiProvider', () => ({ resolveOpenAiKey: vi.fn(async () => '') }));
 import { clearPlanLimitsCacheForTests } from '../services/planLimits';
 
@@ -145,6 +152,32 @@ describe('outreach routes', () => {
     expect(res.status).toBe(200);
     expect(res.body.verification.status).toBe('invalid');
     expect(res.body.lead.email_status).toBe('invalid');
+  });
+
+  it('GET/PUT /discover/providers lets a workspace admin save encrypted provider keys', async () => {
+    const savedSettings = new Map<string, unknown>();
+    const queryMock = vi.fn(async (sql: string, params: unknown[] = []) => {
+      if (sql.includes('FROM workspace_settings WHERE workspace_id')) {
+        const v = savedSettings.get(String(params[1]));
+        return { rows: v === undefined ? [] : [{ value: v }] };
+      }
+      if (sql.includes('INSERT INTO workspace_settings')) { savedSettings.set(String(params[1]), JSON.parse(String(params[2]))); return { rows: [] }; }
+      if (sql.includes('INSERT INTO outreach_activities')) return { rows: [] };
+      return { rows: [] };
+    });
+    const app = await richApp(queryMock);
+    const list = await request(app).get('/api/outreach/discover/providers');
+    expect(list.status).toBe(200);
+    expect(list.body.providers.map((p: { key: string }) => p.key)).toEqual(['osm', 'google_places', 'foursquare', 'apollo', 'brave_search', 'companies_house']);
+    const save = await request(app).put('/api/outreach/discover/providers').send({
+      providers: { foursquare: { apiKey: 'foursquare-secret-key-1234', enabled: true } },
+    });
+    expect(save.status).toBe(200);
+    const foursquare = save.body.providers.find((p: { key: string }) => p.key === 'foursquare');
+    expect(foursquare).toMatchObject({ configured: true, workspaceConfigured: true, workspaceEnabled: true, source: 'workspace', keyHint: '1234' });
+    const stored = String(queryMock.mock.calls.find((c) => String(c[0]).includes('INSERT INTO workspace_settings'))?.[1]?.[2]);
+    expect(stored).toContain('apiKeyEnc');
+    expect(stored).not.toContain('foursquare-secret-key-1234');
   });
 
   it('validates discovery input and requires Listclean for bulk cleaning', async () => {
