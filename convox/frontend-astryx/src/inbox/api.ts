@@ -832,12 +832,16 @@ export const api = {
     return request('/api/outreach/inbox-contacts');
   },
 
-  discoverOutreach(payload: { query: string; location: string; provider?: 'osm' | 'google_places'; radiusKm?: number; limit?: number }): Promise<import('./types').OutreachDiscoveryResult> {
+  discoverOutreach(payload: { query: string; location: string; provider?: 'osm' | 'google_places' | 'foursquare' | 'apollo' | 'brave_search' | 'companies_house'; radiusKm?: number; limit?: number }): Promise<import('./types').OutreachDiscoveryResult> {
     return request<import('./types').OutreachDiscoveryResult>('/api/outreach/discover', { method: 'POST', body: JSON.stringify(payload) });
   },
 
   discoverProviders(): Promise<{ providers: import('./types').OutreachDiscoveryProvider[] }> {
     return request('/api/outreach/discover/providers');
+  },
+
+  saveDiscoveryProviders(payload: { providers: Partial<Record<'google_places' | 'foursquare' | 'apollo' | 'brave_search' | 'companies_house', { apiKey?: string; enabled?: boolean; clearKey?: boolean }>> }): Promise<{ providers: import('./types').OutreachDiscoveryProvider[] }> {
+    return request('/api/outreach/discover/providers', { method: 'PUT', body: JSON.stringify(payload) });
   },
 
   applyOutreachAbWinner(id: string): Promise<{ campaign: import('./types').OutreachCampaign; winner: 'A' | 'B' }> {

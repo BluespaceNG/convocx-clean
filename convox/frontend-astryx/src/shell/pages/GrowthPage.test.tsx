@@ -29,6 +29,7 @@ const mockRegistrySearch = vi.fn();
 const mockDiscoverOutreach = vi.fn();
 const mockDiscoverProviders = vi.fn();
 const mockApplyAbWinner = vi.fn();
+const mockSaveDiscoveryProviders = vi.fn();
 const mockCleanListclean = vi.fn();
 const mockStartListcleanBatch = vi.fn();
 const mockGetListcleanBatchJob = vi.fn();
@@ -83,6 +84,7 @@ vi.mock('../../inbox/api', () => ({
     registrySearch: (...a: unknown[]) => mockRegistrySearch(...a),
     discoverOutreach: (...a: unknown[]) => mockDiscoverOutreach(...a),
     discoverProviders: (...a: unknown[]) => mockDiscoverProviders(...a),
+    saveDiscoveryProviders: (...a: unknown[]) => mockSaveDiscoveryProviders(...a),
     applyOutreachAbWinner: (...a: unknown[]) => mockApplyAbWinner(...a),
     cleanOutreachLeadsWithListclean: (...a: unknown[]) => mockCleanListclean(...a),
     startListcleanBatchClean: (...a: unknown[]) => mockStartListcleanBatch(...a),
@@ -196,9 +198,18 @@ describe('GrowthPage', () => {
     mockEnrichLead.mockResolvedValue({ provider: 'hunter', domain: 'harborphysio.com', candidates: [] });
     mockRegistrySearch.mockResolvedValue({ configured: true, provider: 'companies_house', jurisdiction: 'uk', query: 'Harbor Physio', matches: [], links: [], notes: [] });
     mockDiscoverProviders.mockResolvedValue({ providers: [
-      { key: 'osm', label: 'OpenStreetMap', configured: true, note: 'Free public map data' },
-      { key: 'google_places', label: 'Google Places', configured: false, note: 'Requires server key' },
+      { key: 'osm', label: 'OpenStreetMap', configured: true, source: 'workspace', workspaceConfigured: true, workspaceEnabled: true, note: 'Free public map data' },
+      { key: 'google_places', label: 'Google Places', configured: false, source: 'none', workspaceConfigured: false, workspaceEnabled: false, keyHint: null, note: 'Google Places API' },
+      { key: 'foursquare', label: 'Foursquare Places', configured: false, source: 'none', workspaceConfigured: false, workspaceEnabled: false, keyHint: null, note: 'Local business API' },
+      { key: 'apollo', label: 'Apollo.io', configured: false, source: 'none', workspaceConfigured: false, workspaceEnabled: false, keyHint: null, note: 'B2B org search' },
+      { key: 'brave_search', label: 'Brave Search', configured: false, source: 'none', workspaceConfigured: false, workspaceEnabled: false, keyHint: null, note: 'Web search' },
+      { key: 'companies_house', label: 'Companies House', configured: false, source: 'none', workspaceConfigured: false, workspaceEnabled: false, keyHint: null, note: 'UK registry' },
     ] });
+    mockSaveDiscoveryProviders.mockImplementation(async (payload: { providers: Record<string, { apiKey?: string }> }) => {
+      const key = Object.keys(payload.providers)[0];
+      const list = (await mockDiscoverProviders.mock.results.at(-1)?.value)?.providers ?? [];
+      return { providers: list.map((p: Record<string, unknown>) => p.key === key ? { ...p, configured: true, source: 'workspace', workspaceConfigured: true, workspaceEnabled: true, keyHint: String(payload.providers[key]?.apiKey ?? '').slice(-4) || '3456' } : p) };
+    });
     mockDiscoverOutreach.mockResolvedValue({ query: 'dentists', location: 'Lagos', radiusKm: 10, candidates: [], attribution: '' });
     mockApplyAbWinner.mockResolvedValue({ campaign: { ...lead, ab_winner: 'A' }, winner: 'A' });
     mockCleanListclean.mockResolvedValue({ processed: 2, valid: 1, role_based: 0, unknown: 0, invalid: 1, results: [] });
@@ -803,6 +814,21 @@ describe('GrowthPage', () => {
     await waitFor(() => expect(mockStartListcleanBatch).toHaveBeenCalledWith({ limit: 3000 }));
     await waitFor(() => expect(screen.getByTestId('growth-listclean-batch-status').textContent).toContain('completed'));
     expect(screen.getByTestId('growth-listclean-batch-status').textContent).toContain('20 valid, 3 unknown, 2 invalid');
+  });
+
+  it('lets a workspace admin save and clear discovery provider keys', async () => {
+    render(<Harness><GrowthPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('growth-tab-playbook')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('growth-tab-playbook'));
+    await waitFor(() => expect(screen.getByTestId('growth-discovery-row-foursquare')).toBeTruthy());
+    expect(screen.getByTestId('growth-discovery-status-foursquare').textContent).toContain('Not configured');
+    fireEvent.change(screen.getByTestId('growth-discovery-key-foursquare'), { target: { value: 'fsq-secret-key-3456' } });
+    fireEvent.click(screen.getByTestId('growth-discovery-save-foursquare'));
+    await waitFor(() => expect(mockSaveDiscoveryProviders).toHaveBeenCalledWith({ providers: { foursquare: { apiKey: 'fsq-secret-key-3456', enabled: true } } }));
+    await waitFor(() => expect(screen.getByTestId('growth-discovery-status-foursquare').textContent).toContain('Workspace key ending 3456'));
+    expect((screen.getByTestId('growth-discovery-key-foursquare') as HTMLInputElement).value).toBe('');
+    fireEvent.click(screen.getByTestId('growth-discovery-clear-foursquare'));
+    await waitFor(() => expect(mockSaveDiscoveryProviders).toHaveBeenCalledWith({ providers: { foursquare: { clearKey: true, enabled: false } } }));
   });
 
   it('lets admins choose between enabled mailbox providers and calls Listclean explicitly', async () => {

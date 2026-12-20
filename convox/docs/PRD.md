@@ -260,3 +260,8 @@ Status tags: **[Shipped]** live in prod · **[Phase 3]** to build for bundle lau
 
 - Migration `069_ab_auto_followup_listclean_jobs.sql`: campaign variant B Follow-up 1/2 subject/body overrides and `ab_auto_winner`; `outreach_provider_jobs` for background provider jobs. New drafts apply follow-up overrides; a 5-minute worker applies leading variant winners for future leads when auto-winner is enabled.
 - Async Listclean batch clean: up to 3,000 unsent leads via batch endpoint, status polling/download results through `/providers/listclean/jobs/:id`, background worker and UI status polling; single-click 10-lead cleaning remains.
+
+## Workspace-keyed discovery providers: Foursquare, Apollo, Brave & Companies House (2026-12-20)
+
+- `growth_discovery_providers` workspace setting stores encrypted provider keys and enable flags; workspace admins configure them in Growth → Playbook. Server env keys (`GOOGLE_PLACES_API_KEY`, `FOURSQUARE_API_KEY`, `APOLLO_API_KEY`, `BRAVE_SEARCH_API_KEY`, `COMPANIES_HOUSE_API_KEY`) remain optional super-admin fallbacks.
+- `GET/PUT /api/outreach/discover/providers` returns availability/source and saves keys; `POST /api/outreach/discover` supports osm, google_places, foursquare, apollo, brave_search and companies_house. Companies House keys also power registry deep search.

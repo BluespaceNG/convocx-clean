@@ -385,10 +385,15 @@ export interface OutreachDiscoveryResult {
 }
 
 export interface OutreachDiscoveryProvider {
-  key: 'osm' | 'google_places' | string;
+  key: 'osm' | 'google_places' | 'foursquare' | 'apollo' | 'brave_search' | 'companies_house' | string;
   label: string;
   configured: boolean;
   note: string;
+  workspaceConfigured?: boolean;
+  workspaceEnabled?: boolean;
+  serverConfigured?: boolean;
+  source?: 'workspace' | 'server' | 'none' | string;
+  keyHint?: string | null;
 }
 
 export interface OutreachBulkCleanResult {

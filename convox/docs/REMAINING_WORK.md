@@ -114,6 +114,15 @@ batch below.
   (plus a 30-second background worker), updates lead email statuses and logs
   one batch activity. Listclean card adds a Background batch clean button with
   inline status polling.
+- **Workspace-configurable discovery providers**: Growth Playbook adds a
+  Discovery providers card where workspace admins save encrypted keys for
+  Google Places, Foursquare Places, Apollo.io, Brave Search, and Companies
+  House. `GET/PUT /api/outreach/discover/providers` expose availability and
+  source (workspace vs server fallback); server env keys are optional super
+  admin fallbacks. Discovery service implements all providers; Companies
+  House returns registered companies without inventing websites; Brave filters
+  directory/social hosts. Companies House workspace key also works for the
+  registry deep-search lookup. Docs/env examples updated.
 
 ## Still open
 
@@ -135,9 +144,11 @@ batch below.
 ### B. Growth
 - A/B tests now cover Email 1 subject+body and Follow-up 1/2 overrides with
   automatic winner application after the minimum sample when enabled.
-- Lead discovery supports OpenStreetMap (free) and optional Google Places;
-  additional paid directories or LinkedIn saved-lead import would need
-  provider decisions/keys.
+- Lead discovery supports OpenStreetMap (free), Google Places, Foursquare,
+  Apollo.io, Brave Search and Companies House. Workspace admins can add their
+  own encrypted keys in Growth Playbook; live provider tests need real keys.
+  Any further niche directories or LinkedIn saved-lead import would need a
+  provider decision.
 - Listclean supports explicit-click 10-lead cleaning and background async
   batches up to 3,000 leads. Native Listclean CSV upload chunks are not
   exposed because Growth leads are sent via the JSON batch API.
