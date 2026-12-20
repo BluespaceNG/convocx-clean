@@ -7158,3 +7158,10 @@ button.ccx-growth__action-link { background: transparent; font-family: inherit; 
 .ccx-growth__ab-campaign { display: flex; flex-direction: column; gap: 5px; padding-top: 8px; border-top: 1px solid var(--color-border); }
 .ccx-growth__ab-campaign:first-child { padding-top: 0; border-top: 0; }
 .ccx-growth__ab-campaign-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; justify-content: space-between; font-size: 12px; }
+.ccx-growth__discovery-list { display: flex; flex-direction: column; gap: 8px; }
+.ccx-growth__discovery-row { display: grid; grid-template-columns: minmax(180px, 1fr) auto; gap: 6px 10px; align-items: center; padding: 8px 9px; border: 1px solid var(--color-border); border-radius: 7px; background: var(--color-background-card); }
+.ccx-growth__discovery-info { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
+.ccx-growth__discovery-info small { color: var(--color-text-muted); font-size: 10.5px; line-height: 1.35; }
+.ccx-growth__discovery-controls { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.ccx-growth__discovery-controls input { flex: 1 1 260px; min-width: 0; }
+@media (max-width: 720px) { .ccx-growth__discovery-row { grid-template-columns: 1fr; } }

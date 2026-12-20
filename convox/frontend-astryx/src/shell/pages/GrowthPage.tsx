@@ -339,10 +339,16 @@ export function GrowthPage(_props: GrowthPageProps) {
   const [discovered, setDiscovered] = useState<OutreachDiscoveryCandidate[]>([]);
   const [discoveredSelected, setDiscoveredSelected] = useState<Record<string, boolean>>({});
   const [discoverAttribution, setDiscoverAttribution] = useState('');
-  const [discoverProvider, setDiscoverProvider] = useState<'osm' | 'google_places'>('osm');
+  const [discoverProvider, setDiscoverProvider] = useState<'osm' | 'google_places' | 'foursquare' | 'apollo' | 'brave_search' | 'companies_house'>('osm');
+  const [discoveryKeys, setDiscoveryKeys] = useState<Record<string, string>>({});
+  const [discoverySaving, setDiscoverySaving] = useState<string | null>(null);
   const [discoverProviders, setDiscoverProviders] = useState<OutreachDiscoveryProvider[]>([
-    { key: 'osm', label: 'OpenStreetMap', configured: true, note: 'Free public map data (Nominatim + Overpass).' },
-    { key: 'google_places', label: 'Google Places', configured: false, note: 'Requires server GOOGLE_PLACES_API_KEY; Google billing applies.' },
+    { key: 'osm', label: 'OpenStreetMap', configured: true, source: 'workspace', note: 'Free public map data (Nominatim + Overpass).' },
+    { key: 'google_places', label: 'Google Places', configured: false, source: 'none', note: 'Google Places API (New).' },
+    { key: 'foursquare', label: 'Foursquare Places', configured: false, source: 'none', note: 'Local business places API.' },
+    { key: 'apollo', label: 'Apollo.io', configured: false, source: 'none', note: 'B2B organization search API.' },
+    { key: 'brave_search', label: 'Brave Search', configured: false, source: 'none', note: 'Web search discovery API.' },
+    { key: 'companies_house', label: 'Companies House', configured: false, source: 'none', note: 'UK company registry advanced search.' },
   ]);
   const [listcleanCleaning, setListcleanCleaning] = useState(false);
   const [listcleanBatchStarting, setListcleanBatchStarting] = useState(false);
@@ -521,6 +527,16 @@ export function GrowthPage(_props: GrowthPageProps) {
         setListcleanEnabled(Boolean(status.providers?.listclean?.enabled));
       })
       .catch(() => { /* provider settings optional */ });
+    return () => { cancelled = true; };
+  }, []);
+
+  // Load workspace discovery provider configuration (workspace keys + server fallback).
+  useEffect(() => {
+    let cancelled = false;
+    if (typeof api.discoverProviders !== 'function') return;
+    api.discoverProviders()
+      .then((res) => { if (!cancelled && res.providers?.length) setDiscoverProviders(res.providers); })
+      .catch(() => { /* defaults */ });
     return () => { cancelled = true; };
   }, []);
 
@@ -890,6 +906,29 @@ export function GrowthPage(_props: GrowthPageProps) {
       setRefreshTick((t) => t + 1);
     } catch (err: unknown) {
       toast({ body: err instanceof Error ? err.message : 'Could not apply A/B winner', type: 'error' });
+    }
+  };
+
+  const saveDiscoveryProvider = async (provider: string, clear = false) => {
+    const typed = provider as 'google_places' | 'foursquare' | 'apollo' | 'brave_search' | 'companies_house';
+    const keyValue = (discoveryKeys[provider] ?? '').trim();
+    if (!clear && !keyValue) {
+      toast({ body: 'Paste an API key first', type: 'error' });
+      return;
+    }
+    setDiscoverySaving(provider);
+    try {
+      const res = await api.saveDiscoveryProviders({
+        providers: { [typed]: clear ? { clearKey: true, enabled: false } : { apiKey: keyValue, enabled: true } },
+      });
+      setDiscoverProviders(res.providers ?? []);
+      if (!clear) setDiscoveryKeys((p) => ({ ...p, [provider]: '' }));
+      const label = res.providers.find((p) => p.key === provider)?.label ?? provider;
+      toast({ body: clear ? `${label} workspace key removed` : `${label} workspace key saved` });
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not save discovery provider key', type: 'error' });
+    } finally {
+      setDiscoverySaving(null);
     }
   };
 
@@ -2703,6 +2742,63 @@ export function GrowthPage(_props: GrowthPageProps) {
                       <p className="ccx-growth__muted">Pay as you go credits, no subscription from ConvoCX. Listclean is a separate account; ConvoCX adds no markup and never calls it automatically. Batch jobs use Listclean's async batch API and poll in the background.</p>
                     </section>
 
+                    <section className="ccx-growth__card ccx-growth__provider-card" data-testid="growth-discovery-provider-card">
+                      <div className="ccx-growth__card-head">
+                        <div>
+                          <h3 className="ccx-growth__card-title">Discovery providers (workspace keys)</h3>
+                          <p className="ccx-growth__card-desc">
+                            Workspace admins can connect their own API keys for each discovery source. Keys are encrypted at rest, never shown again and only used when someone runs a discovery search. OpenStreetMap is always free with no key. Super admin can optionally set server fallback keys; a workspace key overrides the server fallback.
+                          </p>
+                        </div>
+                        <span className="ccx-growth__pill ccx-growth__pill--muted">Workspace admin</span>
+                      </div>
+                      <div className="ccx-growth__discovery-list">
+                        {discoverProviders.filter((p) => p.key !== 'osm').map((p) => (
+                          <div className="ccx-growth__discovery-row" key={p.key} data-testid={`growth-discovery-row-${p.key}`}>
+                            <div className="ccx-growth__discovery-info">
+                              <strong>{p.label}</strong>
+                              <small>{p.note}</small>
+                            </div>
+                            <span className="ccx-growth__pill ccx-growth__pill--muted" data-testid={`growth-discovery-status-${p.key}`}>
+                              {p.workspaceConfigured
+                                ? (p.workspaceEnabled ? `Workspace key ending ${p.keyHint ?? ''}` : 'Workspace key disabled')
+                                : (p.configured && p.source === 'server' ? 'Server fallback key' : 'Not configured')}
+                            </span>
+                            <div className="ccx-growth__discovery-controls">
+                              <input
+                                type="password"
+                                autoComplete="off"
+                                className="ccx-growth__text-input"
+                                value={discoveryKeys[p.key] ?? ''}
+                                onChange={(e) => setDiscoveryKeys((prev) => ({ ...prev, [p.key]: e.target.value }))}
+                                placeholder={p.workspaceConfigured ? `Saved key ending ${p.keyHint ?? ''}` : `Paste ${p.label} API key`}
+                                data-testid={`growth-discovery-key-${p.key}`}
+                              />
+                              <Button
+                                label={discoverySaving === p.key ? 'Saving…' : 'Save key'}
+                                size="sm"
+                                variant="primary"
+                                isDisabled={discoverySaving === p.key}
+                                onClick={() => void saveDiscoveryProvider(p.key)}
+                                data-testid={`growth-discovery-save-${p.key}`}
+                              />
+                              {p.workspaceConfigured && (
+                                <Button
+                                  label="Remove key"
+                                  size="sm"
+                                  variant="ghost"
+                                  isDisabled={discoverySaving === p.key}
+                                  onClick={() => void saveDiscoveryProvider(p.key, true)}
+                                  data-testid={`growth-discovery-clear-${p.key}`}
+                                />
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                      <p className="ccx-growth__muted">Separate provider accounts and usage billing apply. ConvoCX adds no markup, never calls a provider automatically and does not store provider billing.</p>
+                    </section>
+
                     <section className="ccx-growth__card" data-testid="growth-suppressions-card">
                       <div className="ccx-growth__card-head">
                         <div>
@@ -3067,7 +3163,7 @@ export function GrowthPage(_props: GrowthPageProps) {
                         id="growth-discover-provider"
                         className="ccx-growth__select"
                         value={discoverProvider}
-                        onChange={(e) => setDiscoverProvider(e.target.value === 'google_places' ? 'google_places' : 'osm')}
+                        onChange={(e) => setDiscoverProvider(e.target.value as 'osm' | 'google_places' | 'foursquare' | 'apollo' | 'brave_search' | 'companies_house')}
                         data-testid="growth-discover-provider"
                       >
                         {discoverProviders.map((p) => (

@@ -177,3 +177,7 @@ That is the core idea: **AI is one bounded component inside an accountable workf
 - Growth Insights now shows pipeline bounce counts/rate, safety hard/soft bounce stats, a per-campaign deliverability table (reached/replied/bounced/bounce rate), step-level bounces and recent bounce details.
 - Multi-mailbox rotation/warm-up: campaigns can select up to 10 connected mailboxes in the schedule dialog with per-mailbox warm-up start/step/max. First-touch sends pick the least-used eligible mailbox; capped mailboxes wait; follow-ups stay on the thread mailbox. Migration `066_outreach_mailbox_rotation_warmup.sql`.
 - A/B Email 1 subject tests, OpenStreetMap lead discovery and Listclean bulk cleaning (10 unsent leads per click) are now shipped. Still open in Growth: A/B body/sequence tests, additional discovery providers, async Listclean batch uploads, and deeper time/mailbox deliverability views.
+
+### Workspace-configured discovery providers
+
+Admins can save their own encrypted keys per workspace for Google Places, Foursquare Places, Apollo.io, Brave Search and Companies House in Growth → Playbook → Discovery providers. Super-admin server env keys act as optional fallbacks. OpenStreetMap remains free with no key. The import dialog provider selector only enables configured sources; Companies House returns registered UK companies without websites/emails, while Brave filters directory/social hosts.
