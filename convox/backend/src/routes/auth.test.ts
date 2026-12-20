@@ -371,7 +371,7 @@ describe('POST /api/auth/login', () => {
       aiCredits: 300,
       storageMb: 2048,
       csvImportRows: 1000,
-      features: ['unified_inbox', 'analytics', 'canned_responses', 'webhooks', 'csat', 'campaigns', 'ai_assist', 'integrations', 'csv_import', 'voice_calls'],
+      features: ['unified_inbox', 'analytics', 'canned_responses', 'webhooks', 'csat', 'campaigns', 'ai_assist', 'integrations', 'csv_import', 'voice_calls', 'managed_discovery'],
     });
   });
 });

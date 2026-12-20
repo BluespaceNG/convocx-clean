@@ -384,6 +384,15 @@ export interface OutreachDiscoveryResult {
   attribution: string;
 }
 
+export interface OutreachManagedDiscoveryQuota {
+  plan?: string;
+  enabled: boolean;
+  used: number;
+  limit: number | null;
+  remaining: number | null;
+  allowed: boolean;
+}
+
 export interface OutreachDiscoveryProvider {
   key: 'osm' | 'google_places' | 'foursquare' | 'apollo' | 'brave_search' | 'companies_house' | string;
   label: string;

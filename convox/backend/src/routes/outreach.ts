@@ -76,7 +76,8 @@ import { EnrichmentError, cleanUnsentLeadsWithListclean, enrichLeadFromHunter, g
 import { listCampaignMailboxes, saveCampaignMailboxes, OutreachMailboxError } from '../services/outreachMailboxes';
 import { AB_MIN_SAMPLE, normalizeAbSplit, normalizeCampaignAb, pickWinner, syncCampaignAbTest, type AbVariantStats } from '../services/growthAbTests';
 import { discoverBusinesses, LeadDiscoveryError } from '../services/leadDiscovery';
-import { getDiscoveryProviderStatuses, resolveDiscoveryKey, saveDiscoveryProviderSettings } from '../services/discoveryProviders';
+import { getDiscoveryProviderStatuses, getManagedDiscoveryQuota, recordDiscoveryUsage, resolveDiscoveryKey, saveDiscoveryProviderSettings } from '../services/discoveryProviders';
+import { writeAuditLog } from '../services/auditLog';
 
 export const outreachRouter: Router = Router();
 
@@ -1597,8 +1598,10 @@ const discoverSchema = z.object({
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 outreachRouter.get('/discover/providers', async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const providers = await getDiscoveryProviderStatuses(pgOf(req), req.auth!.workspaceId ?? null);
-    res.json({ providers });
+    const pg = pgOf(req);
+    const providers = await getDiscoveryProviderStatuses(pg, req.auth!.workspaceId ?? null);
+    const managed = await getManagedDiscoveryQuota(pg, req.auth!.accountId, req.auth!.workspaceId ?? null);
+    res.json({ providers, managed });
   } catch (err) {
     logger.error({ err }, 'Failed to load discovery providers');
     res.status(500).json({ error: 'Could not load discovery providers' });
@@ -1637,7 +1640,8 @@ outreachRouter.put('/discover/providers', growthManagerOnly, validate(discoveryP
         }),
       ],
     ).catch(() => undefined);
-    res.json({ providers });
+    const managed = await getManagedDiscoveryQuota(pgOf(req), req.auth!.accountId, req.auth!.workspaceId ?? null);
+    res.json({ providers, managed });
   } catch (err) {
     const status = Number((err as { status?: number }).status) || 500;
     if (status === 422) { res.status(422).json({ error: (err as Error).message, code: (err as { code?: string }).code || 'DISCOVERY_KEY_INVALID' }); return; }
@@ -1650,21 +1654,59 @@ outreachRouter.put('/discover/providers', growthManagerOnly, validate(discoveryP
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 outreachRouter.post('/discover', growthManagerOnly, validate(discoverSchema), async (req: AuthenticatedRequest, res: Response) => {
   try {
+    const pg = pgOf(req);
     const body = req.body as z.infer<typeof discoverSchema>;
     const provider = body.provider ?? 'osm';
     let apiKey: string | undefined;
+    let source: 'workspace' | 'platform' | 'server' | 'none' = 'none';
     if (provider !== 'osm') {
-      const resolved = await resolveDiscoveryKey(pgOf(req), req.auth!.workspaceId ?? null, provider);
+      const resolved = await resolveDiscoveryKey(pg, req.auth!.workspaceId ?? null, provider);
       if (!resolved.key) {
         res.status(422).json({
-          error: `${provider.replace(/_/g, ' ')} discovery needs an API key. A workspace admin can add it in Growth → Playbook, or the server can provide a fallback key.`,
+          error: `${provider.replace(/_/g, ' ')} discovery needs an API key. A workspace admin can add it in Growth → Playbook, or the server can provide a managed fallback key.`,
           code: 'DISCOVERY_PROVIDER_NOT_CONFIGURED',
         });
         return;
       }
       apiKey = resolved.key;
+      source = resolved.source;
+      if (source !== 'workspace') {
+        const quota = await getManagedDiscoveryQuota(pg, req.auth!.accountId, req.auth!.workspaceId ?? null);
+        if (!quota.enabled) {
+          res.status(402).json({
+            error: 'Platform-managed discovery is not included in this workspace plan. Add your own provider key in Growth → Playbook or upgrade your plan.',
+            code: 'MANAGED_DISCOVERY_NOT_INCLUDED',
+            feature: 'managed_discovery',
+          });
+          return;
+        }
+        if (!quota.allowed) {
+          res.status(429).json({
+            error: `Monthly managed discovery search limit reached (${quota.limit ?? 0}). Add your own workspace key or ask an admin to raise the workspace limit.`,
+            code: 'DISCOVERY_QUOTA_EXCEEDED',
+            limit: quota.limit,
+            used: quota.used,
+          });
+          return;
+        }
+      }
     }
     const result = await discoverBusinesses({ ...body, provider }, { apiKey });
+    await recordDiscoveryUsage(pg, {
+      accountId: req.auth!.accountId, workspaceId: req.auth!.workspaceId ?? null,
+      provider, source: source === 'none' ? 'workspace' : source,
+      actorUserId: req.auth!.userId, resultsCount: result.candidates.length,
+      query: body.query, location: body.location,
+    });
+    if (source === 'platform' || source === 'server') {
+      await writeAuditLog(pg as unknown as Pool, req.auth, req, {
+        action: 'growth.discovery_managed_search',
+        entityType: 'workspace',
+        entityId: req.auth!.workspaceId ?? null,
+        summary: `Used platform-managed ${provider} discovery (${result.candidates.length} results)`,
+        metadata: { provider, source, resultCount: result.candidates.length },
+      });
+    }
     res.json(result);
   } catch (err) {
     if (err instanceof LeadDiscoveryError) { res.status(err.status).json({ error: err.message, code: err.code }); return; }

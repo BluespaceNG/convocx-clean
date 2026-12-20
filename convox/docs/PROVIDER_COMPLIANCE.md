@@ -19,6 +19,7 @@ or announcing them as launch features.
 
 ## Data processing notes
 
+- **Platform fallback keys.** Super admin can save encrypted platform keys in Admin Console → Discovery providers. They are used only after a workspace key and only when the workspace plan includes `managed_discovery`; usage is metered monthly per workspace in `discovery_usage` (Growth 100, Business 500, Unlimited unlimited, overridable with `discoverySearches`) and audit logged. Environment keys are last-resort fallback.
 - **No automatic provider calls.** Hunter/Listclean/discovery provider calls
   only happen when an admin clicks a search/check button. Discovery providers
   receive the workspace's query/location and API key; contact providers

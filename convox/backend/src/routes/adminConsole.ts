@@ -8,6 +8,7 @@
  * system email (SMTP) and object storage (S3).
  */
 import { Router, Response } from 'express';
+import { z } from 'zod';
 import type { Pool } from 'pg';
 import nodemailer from 'nodemailer';
 import net from 'net';
@@ -15,6 +16,8 @@ import type { AuthenticatedRequest } from '../middleware/types';
 import { logger } from '../config/logger';
 import { authMiddleware } from '../middleware/auth';
 import { superAdminMiddleware } from '../middleware/admin';
+import { getPlatformDiscoveryStatuses, savePlatformDiscoverySettings } from '../services/discoveryProviders';
+import { writeAuditLog } from '../services/auditLog';
 
 export const adminConsoleRouter: Router = Router();
 
@@ -316,5 +319,58 @@ adminConsoleRouter.delete('/webhooks/:id', async (req: AuthenticatedRequest, res
   } catch (err: unknown) {
     logger.error({ err }, 'Failed to delete system webhook');
     res.status(500).json({ error: 'Failed to delete webhook' });
+  }
+});
+
+// ── Platform discovery provider keys (super admin) ──────────────────────
+// Encrypted in platform_settings and used as the managed fallback after
+// workspace keys. Metered per workspace under the managed_discovery flag.
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+adminConsoleRouter.get('/discovery-providers', async (req: AuthenticatedRequest, res: Response) => {
+  const pg = req.app.locals.pg as Pool;
+  try {
+    const providers = await getPlatformDiscoveryStatuses(pg);
+    res.json({ providers });
+  } catch (err) {
+    logger.error({ err }, 'Failed to load platform discovery providers');
+    res.status(500).json({ error: 'Failed to load platform discovery providers' });
+  }
+});
+
+const platformDiscoveryPatchSchema = z.object({
+  apiKey: z.string().max(400).optional(),
+  enabled: z.boolean().optional(),
+  clearKey: z.boolean().optional(),
+});
+const platformDiscoverySaveSchema = z.object({
+  providers: z.object({
+    google_places: platformDiscoveryPatchSchema.optional(),
+    foursquare: platformDiscoveryPatchSchema.optional(),
+    apollo: platformDiscoveryPatchSchema.optional(),
+    brave_search: platformDiscoveryPatchSchema.optional(),
+    companies_house: platformDiscoveryPatchSchema.optional(),
+  }).refine((v) => Object.values(v).some((p) => p && (p.apiKey !== undefined || p.enabled !== undefined || p.clearKey !== undefined)), { message: 'No platform discovery provider settings to update' }),
+});
+
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+adminConsoleRouter.put('/discovery-providers', async (req: AuthenticatedRequest, res: Response) => {
+  const pg = req.app.locals.pg as Pool;
+  try {
+    const body = req.body as z.infer<typeof platformDiscoverySaveSchema>;
+    const providers = await savePlatformDiscoverySettings(pg, body);
+    await writeAuditLog(pg, req.auth, req, {
+      action: 'platform.discovery_providers.update',
+      entityType: 'platform',
+      entityId: 'discovery_providers',
+      summary: 'Updated platform discovery provider keys',
+      metadata: { providers: providers.map((p) => ({ key: p.key, configured: p.configured, source: p.source })) },
+    });
+    res.json({ providers });
+  } catch (err) {
+    const status = Number((err as { status?: number }).status) || 500;
+    if (status === 422) { res.status(422).json({ error: (err as Error).message, code: (err as { code?: string }).code || 'DISCOVERY_KEY_INVALID' }); return; }
+    logger.error({ err }, 'Failed to save platform discovery providers');
+    res.status(500).json({ error: 'Failed to save platform discovery providers' });
   }
 });
