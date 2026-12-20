@@ -23,6 +23,8 @@ describe('growth insights', () => {
         if (sql.includes('bounced_at IS NOT NULL')) return { rows: [{ id: 'l9', company_name: 'Hostlag', contact_email: 'support@hostlag.com', bounce_type: 'hard', bounce_note: 'Hard bounce: 550 User unknown', bounced_at: '2026-12-19T00:00:00Z' }] };
         if (sql.includes('JOIN outreach_campaigns c')) return { rows: [{ campaign_id: 'camp-1', campaign_name: 'Dental groups', reached: 4, replied: 2, hard_bounced: 1, soft_bounced: 0 }] };
         if (sql.includes('AS sent_7d') && sql.includes('FROM outreach_leads l')) return { rows: [{ sent_7d: 6, sent_30d: 24, replied_30d: 6, bounced_30d: 1 }] };
+        if (sql.includes('WITH days AS')) return { rows: [{ day: '2026-12-19', sent: 4, replied: 2, bounced: 1 }] };
+        if (sql.includes("GROUP BY 1") && sql.includes("split_part(contact_email")) return { rows: [{ domain: 'harbor.example', reached: 4, replied: 2, bounced: 1 }] };
         return { rows: [] };
       }),
     };
@@ -34,6 +36,8 @@ describe('growth insights', () => {
     expect(res.ab_test.campaigns[0]).toMatchObject({ campaign_id: 'camp-1', campaign_name: 'Dental groups', suggested_winner: 'A', can_apply_winner: true });
     expect(res.deliverability.windows).toEqual({ sent_7d: 6, sent_30d: 24, replied_30d: 6, bounced_30d: 1, bounce_rate_30d: 0.042, reply_rate_30d: 0.25 });
     expect(res.deliverability.by_mailbox[0]).toMatchObject({ channel_name: 'hello@acme.com', sent_7d: 6, sent_30d: 20, bounce_rate_30d: 0.05 });
+    expect(res.deliverability.daily[0]).toEqual({ day: '2026-12-19', sent: 4, replied: 2, bounced: 1 });
+    expect(res.deliverability.by_domain[0]).toMatchObject({ domain: 'harbor.example', reached: 4, replied: 2, bounced: 1, reply_rate: 0.5, bounce_rate: 0.25 });
     expect(res.deliverability.by_campaign[0]).toMatchObject({ campaign_name: 'Dental groups', reached: 4, replied: 2, hard_bounced: 1, bounce_rate: 0.25 });
     expect(res.deliverability.recent_bounces[0]).toMatchObject({ company_name: 'Hostlag', bounce_type: 'hard' });
     expect(res.drafts).toMatchObject({ sent: 4, edited: 3, total_edits: 5, edit_rate: 0.333 });

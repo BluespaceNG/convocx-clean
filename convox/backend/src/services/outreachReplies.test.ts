@@ -95,11 +95,49 @@ describe('recordOutreachReply', () => {
       fromEmail: 'postmaster@clinic.com', subject: 'Delivery Status Notification (Delay)',
       body: 'Delivery to sales@clinic.com delayed.\nStatus: 4.2.2\nDiagnostic-Code: smtp; 452 Mailbox full, try again later',
     });
-    expect(res).toEqual({ leadId: 'lead-4', status: 'bounced', isHot: false, bounceType: 'soft' });
+    expect(res).toEqual({ leadId: 'lead-4', status: 'bounced', isHot: false, bounceType: 'soft', softBounceCount: 1, paused: false });
     expect(calls.some((c) => c.sql.includes('UPDATE outreach_leads SET') && c.sql.includes("bounce_type = 'soft'"))).toBe(true);
     expect(calls.some((c) => c.sql.includes("UPDATE outreach_drafts SET status = 'skipped'"))).toBe(false);
     expect(calls.some((c) => c.sql.includes('INSERT INTO outreach_suppressions'))).toBe(false);
     expect(calls.find((c) => c.sql.includes('INSERT INTO outreach_activities'))?.params[4]).toBe('bounce.soft');
+  });
+
+  it('pauses the sequence after three soft bounces within 14 days', async () => {
+    const { pg, calls } = makeDb({
+      id: 'lead-5', campaign_id: 'camp-1', contact_id: null, contact_email: 'sales@clinic.com',
+      domain: 'clinic.com', conversation_id: null, status: 'contacted', is_hot: false,
+      company_name: 'Clinic', bounced_at: null, bounce_type: 'soft',
+      soft_bounce_count: 2, last_soft_bounce_at: new Date(Date.now() - 86_400_000).toISOString(), bounce_paused_at: null,
+    });
+    const res = await recordOutreachReply(pg as never, {
+      accountId: 'acct-1', workspaceId: 'ws-1', channelId: 'ch-1', conversationId: 'conv-5',
+      fromEmail: 'postmaster@clinic.com', subject: 'Delivery Status Notification (Delay)',
+      body: 'Delivery to sales@clinic.com delayed.\nStatus: 4.2.2\nDiagnostic-Code: smtp; 452 Mailbox full, try again later',
+    });
+    expect(res).toMatchObject({ leadId: 'lead-5', status: 'bounced', bounceType: 'soft', softBounceCount: 3, paused: true });
+    const update = calls.find((c) => c.sql.includes('UPDATE outreach_leads SET') && c.sql.includes('soft_bounce_count = $4'));
+    expect(update?.params[3]).toBe(3);
+    expect(update?.params[4]).toBe(true);
+    expect(String(update?.params[1])).toContain('Sequence paused after 3 soft bounces');
+    expect(calls.some((c) => c.sql.includes("UPDATE outreach_drafts SET status = 'skipped'"))).toBe(true);
+    expect(calls.some((c) => c.sql.includes("'bounce.soft_paused'"))).toBe(true);
+    expect(calls.some((c) => c.sql.includes('INSERT INTO outreach_suppressions'))).toBe(false);
+  });
+
+  it('resets the soft-bounce streak when the previous soft bounce is older than 14 days', async () => {
+    const { pg, calls } = makeDb({
+      id: 'lead-6', campaign_id: 'camp-1', contact_id: null, contact_email: 'sales@clinic.com',
+      domain: 'clinic.com', conversation_id: null, status: 'contacted', is_hot: false,
+      company_name: 'Clinic', bounced_at: null, bounce_type: 'soft',
+      soft_bounce_count: 5, last_soft_bounce_at: new Date(Date.now() - 20 * 86_400_000).toISOString(), bounce_paused_at: null,
+    });
+    const res = await recordOutreachReply(pg as never, {
+      accountId: 'acct-1', workspaceId: 'ws-1', channelId: 'ch-1', conversationId: 'conv-6',
+      fromEmail: 'postmaster@clinic.com', subject: 'Delivery Status Notification (Delay)',
+      body: 'Delivery to sales@clinic.com delayed.\nStatus: 4.2.2',
+    });
+    expect(res).toMatchObject({ status: 'bounced', bounceType: 'soft', softBounceCount: 1, paused: false });
+    expect(calls.some((c) => c.sql.includes("UPDATE outreach_drafts SET status = 'skipped'"))).toBe(false);
   });
 
   it('ignores bounce notifications for unknown recipients', async () => {

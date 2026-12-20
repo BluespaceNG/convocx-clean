@@ -3021,6 +3021,38 @@ export function GrowthPage(_props: GrowthPageProps) {
                           ))}
                         </div>
                       )}
+                      {insights.deliverability?.daily && insights.deliverability.daily.length > 0 && (
+                        <div className="ccx-growth__insight-table ccx-growth__insight-table--scroll" data-testid="growth-insight-daily">
+                          <div className="ccx-growth__insight-table-row ccx-growth__insight-table-row--head">
+                            <span>Day</span><span>Sent</span><span>Replied</span><span>Bounced</span><span>Active</span>
+                          </div>
+                          {insights.deliverability.daily.map((d) => (
+                            <div className="ccx-growth__insight-table-row" key={d.day} data-testid={`growth-insight-day-${d.day}`}>
+                              <span>{d.day}</span>
+                              <span>{d.sent}</span>
+                              <span>{d.replied}</span>
+                              <span>{d.bounced}</span>
+                              <span>{d.sent + d.replied + d.bounced > 0 ? 'Yes' : '·'}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {insights.deliverability?.by_domain && insights.deliverability.by_domain.length > 0 && (
+                        <div className="ccx-growth__insight-table" data-testid="growth-insight-domains">
+                          <div className="ccx-growth__insight-table-row ccx-growth__insight-table-row--head">
+                            <span>Recipient domain</span><span>Reached</span><span>Replied</span><span>Bounce rate</span><span>Reply rate</span>
+                          </div>
+                          {insights.deliverability.by_domain.map((d) => (
+                            <div className="ccx-growth__insight-table-row" key={d.domain} data-testid={`growth-insight-domain-${d.domain}`}>
+                              <span>{d.domain}</span>
+                              <span>{d.reached}</span>
+                              <span>{d.replied}</span>
+                              <span>{pct(d.bounce_rate)}</span>
+                              <span>{pct(d.reply_rate)}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </section>
                   </div>
 
@@ -3878,6 +3910,11 @@ export function GrowthPage(_props: GrowthPageProps) {
                   )}
                   {detail.lead.status === 'unsubscribed' && (
                     <div className="ccx-growth__notice ccx-growth__notice--warn">Unsubscribed — no further sequence emails will be sent.</div>
+                  )}
+                  {detail.lead.bounce_paused_at && (
+                    <div className="ccx-growth__notice ccx-growth__notice--warn" data-testid="growth-soft-bounce-paused-notice">
+                      Sequence paused after {detail.lead.soft_bounce_count ?? 3} soft bounces in 14 days{detail.lead.bounce_note ? ` · ${detail.lead.bounce_note}` : ''}. Update the email address to reset the mailbox check and resume the sequence.
+                    </div>
                   )}
                   {detail.lead.status === 'bounced' && (
                     <div className="ccx-growth__notice ccx-growth__notice--warn" data-testid="growth-bounced-notice">
