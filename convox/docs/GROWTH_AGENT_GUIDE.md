@@ -181,3 +181,7 @@ That is the core idea: **AI is one bounded component inside an accountable workf
 ### Workspace-configured discovery providers
 
 Admins can save their own encrypted keys per workspace for Google Places, Foursquare Places, Apollo.io, Brave Search and Companies House in Growth → Playbook → Discovery providers. Super-admin server env keys act as optional fallbacks. OpenStreetMap remains free with no key. The import dialog provider selector only enables configured sources; Companies House returns registered UK companies without websites/emails, while Brave filters directory/social hosts.
+
+### Platform fallback discovery keys
+
+Super admin can configure encrypted platform fallback keys in Admin Console → Discovery providers. Resolution order is workspace key, platform key, then server env key. Platform fallback requires the `managed_discovery` plan feature and is metered per workspace monthly in `discovery_usage`; Growth card shows used/limit searches, and managed searches are audit logged. Workspace keys are always first and do not consume platform quota.

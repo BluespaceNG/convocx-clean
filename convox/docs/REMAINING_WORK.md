@@ -123,6 +123,22 @@ batch below.
   House returns registered companies without inventing websites; Brave filters
   directory/social hosts. Companies House workspace key also works for the
   registry deep-search lookup. Docs/env examples updated.
+- **Platform fallback keys, plan gating & usage metering** (migration 070):
+  - Super admin Admin Console adds Discovery providers (platform fallback)
+    card backed by encrypted `platform_settings` key
+    `discovery.platform_providers`; env keys remain last-resort fallback.
+  - Workspace key always wins, then platform key, then env key. Platform/env
+    fallback requires the `managed_discovery` plan feature (included by
+    default on Growth/Business/Unlimited, not Starter) and is metered per
+    workspace per month in `discovery_usage`; default caps are Growth 100,
+    Business 500, Unlimited unlimited, with optional per-workspace override
+    `discoverySearches`. Over-quota or unentitled fallback calls return
+    `DISCOVERY_QUOTA_EXCEEDED` / `MANAGED_DISCOVERY_NOT_INCLUDED`. Workspace
+    keys bypass platform quota.
+  - Growth discovery card shows platform fallback usage (`used / limit searches
+    this month`) or plan exclusion; managed fallback searches write an audit
+    log entry `growth.discovery_managed_search`; all searches are recorded in
+    `discovery_usage` with source workspace/platform/server.
 
 ## Still open
 
@@ -146,9 +162,10 @@ batch below.
   automatic winner application after the minimum sample when enabled.
 - Lead discovery supports OpenStreetMap (free), Google Places, Foursquare,
   Apollo.io, Brave Search and Companies House. Workspace admins can add their
-  own encrypted keys in Growth Playbook; live provider tests need real keys.
-  Any further niche directories or LinkedIn saved-lead import would need a
-  provider decision.
+  own encrypted keys in Growth Playbook; super admin can add platform fallback
+  keys with metered `managed_discovery` access. Live provider tests need real
+  keys. Any further niche directories or LinkedIn saved-lead import would need
+  a provider decision.
 - Listclean supports explicit-click 10-lead cleaning and background async
   batches up to 3,000 leads. Native Listclean CSV upload chunks are not
   exposed because Growth leads are sent via the JSON batch API.
