@@ -836,12 +836,20 @@ export const api = {
     return request<import('./types').OutreachDiscoveryResult>('/api/outreach/discover', { method: 'POST', body: JSON.stringify(payload) });
   },
 
-  discoverProviders(): Promise<{ providers: import('./types').OutreachDiscoveryProvider[] }> {
+  discoverProviders(): Promise<{ providers: import('./types').OutreachDiscoveryProvider[]; managed?: import('./types').OutreachManagedDiscoveryQuota }> {
     return request('/api/outreach/discover/providers');
   },
 
-  saveDiscoveryProviders(payload: { providers: Partial<Record<'google_places' | 'foursquare' | 'apollo' | 'brave_search' | 'companies_house', { apiKey?: string; enabled?: boolean; clearKey?: boolean }>> }): Promise<{ providers: import('./types').OutreachDiscoveryProvider[] }> {
+  saveDiscoveryProviders(payload: { providers: Partial<Record<'google_places' | 'foursquare' | 'apollo' | 'brave_search' | 'companies_house', { apiKey?: string; enabled?: boolean; clearKey?: boolean }>> }): Promise<{ providers: import('./types').OutreachDiscoveryProvider[]; managed?: import('./types').OutreachManagedDiscoveryQuota }> {
     return request('/api/outreach/discover/providers', { method: 'PUT', body: JSON.stringify(payload) });
+  },
+
+  adminDiscoveryProviders(): Promise<{ providers: Array<{ key: string; label: string; configured: boolean; platformConfigured: boolean; envConfigured: boolean; source: string; keyHint: string | null; note: string }> }> {
+    return request('/api/admin/console/discovery-providers');
+  },
+
+  adminSaveDiscoveryProviders(payload: { providers: Partial<Record<'google_places' | 'foursquare' | 'apollo' | 'brave_search' | 'companies_house', { apiKey?: string; enabled?: boolean; clearKey?: boolean }>> }): Promise<{ providers: Array<{ key: string; label: string; configured: boolean; platformConfigured: boolean; envConfigured: boolean; source: string; keyHint: string | null; note: string }> }> {
+    return request('/api/admin/console/discovery-providers', { method: 'PUT', body: JSON.stringify(payload) });
   },
 
   applyOutreachAbWinner(id: string): Promise<{ campaign: import('./types').OutreachCampaign; winner: 'A' | 'B' }> {

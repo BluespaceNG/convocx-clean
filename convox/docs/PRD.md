@@ -265,3 +265,8 @@ Status tags: **[Shipped]** live in prod · **[Phase 3]** to build for bundle lau
 
 - `growth_discovery_providers` workspace setting stores encrypted provider keys and enable flags; workspace admins configure them in Growth → Playbook. Server env keys (`GOOGLE_PLACES_API_KEY`, `FOURSQUARE_API_KEY`, `APOLLO_API_KEY`, `BRAVE_SEARCH_API_KEY`, `COMPANIES_HOUSE_API_KEY`) remain optional super-admin fallbacks.
 - `GET/PUT /api/outreach/discover/providers` returns availability/source and saves keys; `POST /api/outreach/discover` supports osm, google_places, foursquare, apollo, brave_search and companies_house. Companies House keys also power registry deep search.
+
+## Platform discovery fallback keys, plan gating & metering (2026-12-20)
+
+- Migration `070_discovery_platform_keys_metering.sql`: `discovery_usage` ledger + `managed_discovery` plan feature for Growth/Business/Unlimited (`enterprise_plans` backfilled).
+- Admin Console lets super admin save encrypted platform discovery fallback keys (`platform_settings.discovery.platform_providers`). Resolution order: workspace key, platform key, server env key. Platform/env usage requires `managed_discovery`, enforces monthly workspace quota (Growth 100, Business 500, Unlimited unlimited; override `discoverySearches`), returns 402/429 when blocked, records usage and audit log. Growth card shows quota; workspace keys bypass quota.

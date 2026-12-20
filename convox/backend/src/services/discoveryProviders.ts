@@ -1,15 +1,17 @@
 /**
  * Optional paid discovery providers with workspace-admin keys.
  *
- * Each workspace admin can save their own API key for Google Places,
- * Foursquare, Apollo.io, Brave Search and Companies House in Growth →
- * Playbook. Keys are encrypted at rest with ENCRYPTION_KEY, never returned
- * to the browser, and enabled per provider. Server env keys act as an optional
- * platform fallback when a workspace has not configured its own key.
+ * Workspace admins can save their own API key per provider in Growth →
+ * Playbook. Keys are encrypted at rest with ENCRYPTION_KEY, never returned to
+ * the browser, and enabled per provider. Super admins can optionally set
+ * encrypted platform keys in the Admin Console; server env keys remain a
+ * last-resort fallback. Billing for platform-managed fallback usage is gated
+ * by the managed_discovery plan feature and metered monthly in discovery_usage.
  * OpenStreetMap stays free and requires no key.
  */
 import type { Db } from './conversations';
 import { encrypt, decrypt } from '../utils/crypto';
+import { getPlanLimits, hasPlanFeature } from './planLimits';
 
 export type KeyedDiscoveryProvider = 'google_places' | 'foursquare' | 'apollo' | 'brave_search' | 'companies_house';
 export type DiscoveryProviderKey = 'osm' | KeyedDiscoveryProvider;
@@ -45,6 +47,10 @@ export const DISCOVERY_PROVIDER_NOTES: Record<DiscoveryProviderKey, string> = {
 };
 
 export const DISCOVERY_SETTING_KEY = 'growth_discovery_providers';
+export const PLATFORM_DISCOVERY_SETTING_KEY = 'discovery.platform_providers';
+const MANAGED_DISCOVERY_DEFAULT_CAPS: Record<string, number> = {
+  starter: 0, growth: 100, business: 500, unlimited: Infinity,
+};
 
 export interface DiscoveryProviderStatus {
   key: DiscoveryProviderKey;
@@ -53,7 +59,9 @@ export interface DiscoveryProviderStatus {
   workspaceConfigured: boolean;
   workspaceEnabled: boolean;
   serverConfigured: boolean;
-  source: 'workspace' | 'server' | 'none';
+  platformConfigured: boolean;
+  envConfigured: boolean;
+  source: 'workspace' | 'platform' | 'server' | 'none';
   keyHint: string | null;
   note: string;
 }
@@ -80,10 +88,30 @@ async function loadStored(pg: Db, workspaceId: string | null): Promise<StoredPro
   }
 }
 
-function decodeWorkspaceKey(stored: StoredProviders, provider: KeyedDiscoveryProvider): string {
+async function loadPlatformStored(pg: Db): Promise<StoredProviders> {
+  try {
+    const { rows } = await pg.query<{ value: unknown }>(
+      'SELECT value FROM platform_settings WHERE key = $1 LIMIT 1',
+      [PLATFORM_DISCOVERY_SETTING_KEY],
+    );
+    const raw = rows[0]?.value;
+    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as StoredProviders : {};
+  } catch {
+    return {};
+  }
+}
+
+function decodeEncryptedKey(stored: StoredProviders, provider: KeyedDiscoveryProvider): string {
   const enc = stored[provider]?.apiKeyEnc;
   if (!enc || typeof enc !== 'string') return '';
   try { return decrypt(enc); } catch { return ''; }
+}
+
+function platformActiveKey(stored: StoredProviders, provider: KeyedDiscoveryProvider): string {
+  const key = decodeEncryptedKey(stored, provider);
+  if (!key || stored[provider]?.enabled === false) return '';
+  return key;
 }
 
 export function serverDiscoveryKey(provider: KeyedDiscoveryProvider): string {
@@ -92,22 +120,27 @@ export function serverDiscoveryKey(provider: KeyedDiscoveryProvider): string {
 
 export async function getDiscoveryProviderStatuses(pg: Db, workspaceId: string | null): Promise<DiscoveryProviderStatus[]> {
   const stored = await loadStored(pg, workspaceId);
+  const platform = await loadPlatformStored(pg);
   const statuses: DiscoveryProviderStatus[] = [{
     key: 'osm', label: DISCOVERY_PROVIDER_LABELS.osm,
     configured: true, workspaceConfigured: true, workspaceEnabled: true,
-    serverConfigured: false, source: 'workspace', keyHint: null,
+    serverConfigured: false, platformConfigured: false, envConfigured: false,
+    source: 'workspace', keyHint: null,
     note: DISCOVERY_PROVIDER_NOTES.osm,
   }];
   for (const provider of KEYED_DISCOVERY_PROVIDERS) {
-    const key = decodeWorkspaceKey(stored, provider);
+    const key = decodeEncryptedKey(stored, provider);
     const workspaceConfigured = Boolean(key);
     const saved = stored[provider];
-    // A saved workspace key is enabled unless explicitly disabled; if no
-    // workspace key exists, server env keys are the fallback.
     const workspaceEnabled = workspaceConfigured && saved?.enabled !== false;
-    const serverConfigured = Boolean(serverDiscoveryKey(provider));
-    const configured = workspaceEnabled || (!workspaceConfigured && serverConfigured);
-    const source: DiscoveryProviderStatus['source'] = workspaceEnabled ? 'workspace' : (!workspaceConfigured && serverConfigured ? 'server' : 'none');
+    const platformKey = platformActiveKey(platform, provider);
+    const platformConfigured = Boolean(platformKey);
+    const envConfigured = Boolean(serverDiscoveryKey(provider));
+    const serverConfigured = platformConfigured || envConfigured;
+    const configured = workspaceEnabled || (!workspaceConfigured && (platformConfigured || envConfigured));
+    const source: DiscoveryProviderStatus['source'] = workspaceEnabled
+      ? 'workspace'
+      : (!workspaceConfigured && platformKey ? 'platform' : (!workspaceConfigured && envConfigured ? 'server' : 'none'));
     statuses.push({
       key: provider,
       label: DISCOVERY_PROVIDER_LABELS[provider],
@@ -115,9 +148,11 @@ export async function getDiscoveryProviderStatuses(pg: Db, workspaceId: string |
       workspaceConfigured,
       workspaceEnabled,
       serverConfigured,
+      platformConfigured,
+      envConfigured,
       source,
       keyHint: key ? key.slice(-4) : null,
-      note: `${DISCOVERY_PROVIDER_NOTES[provider]}${serverConfigured ? ' A server-level fallback key is also configured.' : ''}`,
+      note: `${DISCOVERY_PROVIDER_NOTES[provider]}${platformConfigured || envConfigured ? ' A server-level fallback key is also configured.' : ''}`,
     });
   }
   return statuses;
@@ -127,14 +162,17 @@ export async function resolveDiscoveryKey(
   pg: Db,
   workspaceId: string | null,
   provider: DiscoveryProviderKey,
-): Promise<{ key: string | null; source: 'workspace' | 'server' | 'none' }> {
+): Promise<{ key: string | null; source: 'workspace' | 'platform' | 'server' | 'none' }> {
   if (provider === 'osm') return { key: null, source: 'none' };
   const stored = await loadStored(pg, workspaceId);
-  const workspaceKey = decodeWorkspaceKey(stored, provider);
+  const workspaceKey = decodeEncryptedKey(stored, provider);
   if (workspaceKey) {
     if (stored[provider]?.enabled === false) return { key: null, source: 'none' };
     return { key: workspaceKey, source: 'workspace' };
   }
+  const platform = await loadPlatformStored(pg);
+  const platformKey = platformActiveKey(platform, provider);
+  if (platformKey) return { key: platformKey, source: 'platform' };
   const envKey = serverDiscoveryKey(provider);
   if (envKey) return { key: envKey, source: 'server' };
   return { key: null, source: 'none' };
@@ -146,6 +184,33 @@ export interface DiscoveryProviderSaveInput {
     enabled?: boolean;
     clearKey?: boolean;
   }>>;
+}
+
+function validateKey(provider: KeyedDiscoveryProvider, value: string, platform = false): string {
+  if (value.length < 8 || value.length > 400 || /\s/.test(value)) {
+    const err = new Error(`Enter a valid ${DISCOVERY_PROVIDER_LABELS[provider]}${platform ? ' platform' : ''} API key.`);
+    (err as Error & { status?: number; code?: string }).status = 422;
+    (err as Error & { code?: string }).code = 'DISCOVERY_KEY_INVALID';
+    throw err;
+  }
+  return value;
+}
+
+function applyProviderPatch(
+  next: StoredProviders,
+  stored: StoredProviders,
+  provider: KeyedDiscoveryProvider,
+  patch: { apiKey?: string; enabled?: boolean; clearKey?: boolean } | undefined,
+  platform = false,
+): void {
+  if (!patch || (patch.apiKey === undefined && patch.enabled === undefined && patch.clearKey === undefined)) return;
+  let apiKeyEnc = stored[provider]?.apiKeyEnc;
+  if (patch.clearKey) apiKeyEnc = undefined;
+  const submitted = patch.apiKey?.trim();
+  if (submitted) apiKeyEnc = encrypt(validateKey(provider, submitted, platform));
+  let enabled = patch.enabled !== undefined ? patch.enabled === true : stored[provider]?.enabled !== false;
+  if (!apiKeyEnc) enabled = false;
+  next[provider] = { enabled, ...(apiKeyEnc ? { apiKeyEnc } : {}) };
 }
 
 export async function saveDiscoveryProviderSettings(
@@ -162,23 +227,7 @@ export async function saveDiscoveryProviderSettings(
   const stored = await loadStored(pg, workspaceId);
   const next: StoredProviders = { ...stored };
   for (const provider of KEYED_DISCOVERY_PROVIDERS) {
-    const patch = input.providers?.[provider];
-    if (!patch || (patch.apiKey === undefined && patch.enabled === undefined && patch.clearKey === undefined)) continue;
-    let apiKeyEnc = stored[provider]?.apiKeyEnc;
-    if (patch.clearKey) apiKeyEnc = undefined;
-    const submitted = patch.apiKey?.trim();
-    if (submitted) {
-      if (submitted.length < 8 || submitted.length > 400 || /\s/.test(submitted)) {
-        const err = new Error(`Enter a valid ${DISCOVERY_PROVIDER_LABELS[provider]} API key.`);
-        (err as Error & { status?: number; code?: string }).status = 422;
-        (err as Error & { status?: number; code?: string }).code = 'DISCOVERY_KEY_INVALID';
-        throw err;
-      }
-      apiKeyEnc = encrypt(submitted);
-    }
-    let enabled = patch.enabled !== undefined ? patch.enabled === true : stored[provider]?.enabled !== false;
-    if (!apiKeyEnc) enabled = false;
-    next[provider] = { enabled, ...(apiKeyEnc ? { apiKeyEnc } : {}) };
+    applyProviderPatch(next, stored, provider, input.providers?.[provider]);
   }
   await pg.query(
     `INSERT INTO workspace_settings (workspace_id, key, value, updated_at)
@@ -187,4 +236,128 @@ export async function saveDiscoveryProviderSettings(
     [workspaceId, DISCOVERY_SETTING_KEY, JSON.stringify(next)],
   );
   return getDiscoveryProviderStatuses(pg, workspaceId);
+}
+
+export interface PlatformDiscoveryStatus {
+  key: KeyedDiscoveryProvider;
+  label: string;
+  configured: boolean;
+  platformConfigured: boolean;
+  envConfigured: boolean;
+  source: 'platform' | 'server' | 'none';
+  keyHint: string | null;
+  note: string;
+}
+
+export async function getPlatformDiscoveryStatuses(pg: Db): Promise<PlatformDiscoveryStatus[]> {
+  const stored = await loadPlatformStored(pg);
+  return KEYED_DISCOVERY_PROVIDERS.map((provider) => {
+    const key = decodeEncryptedKey(stored, provider);
+    const platformKey = platformActiveKey(stored, provider);
+    const envConfigured = Boolean(serverDiscoveryKey(provider));
+    const platformConfigured = Boolean(platformKey);
+    const source: PlatformDiscoveryStatus['source'] = platformConfigured ? 'platform' : (envConfigured ? 'server' : 'none');
+    return {
+      key: provider,
+      label: DISCOVERY_PROVIDER_LABELS[provider],
+      configured: platformConfigured || envConfigured,
+      platformConfigured,
+      envConfigured,
+      source,
+      keyHint: key ? key.slice(-4) : null,
+      note: DISCOVERY_PROVIDER_NOTES[provider],
+    };
+  });
+}
+
+export async function savePlatformDiscoverySettings(
+  pg: Db,
+  input: DiscoveryProviderSaveInput,
+): Promise<PlatformDiscoveryStatus[]> {
+  const stored = await loadPlatformStored(pg);
+  const next: StoredProviders = { ...stored };
+  for (const provider of KEYED_DISCOVERY_PROVIDERS) {
+    applyProviderPatch(next, stored, provider, input.providers?.[provider], true);
+  }
+  await pg.query(
+    `INSERT INTO platform_settings (key, value, updated_at)
+     VALUES ($1, $2::jsonb, NOW())
+     ON CONFLICT (key) DO UPDATE SET value = $2::jsonb, updated_at = NOW()`,
+    [PLATFORM_DISCOVERY_SETTING_KEY, JSON.stringify(next)],
+  );
+  return getPlatformDiscoveryStatuses(pg);
+}
+
+export interface ManagedDiscoveryQuota {
+  plan: string;
+  enabled: boolean;
+  used: number;
+  limit: number | null;
+  remaining: number | null;
+  allowed: boolean;
+}
+
+export async function getManagedDiscoveryQuota(
+  pg: Db,
+  accountId: string,
+  workspaceId: string | null,
+): Promise<ManagedDiscoveryQuota> {
+  let plan = 'starter';
+  let override: Record<string, unknown> | null = null;
+  try {
+    const { rows } = await pg.query<{ plan: string; limits_override: Record<string, unknown> | null }>(
+      "SELECT COALESCE(plan, 'starter') AS plan, limits_override FROM accounts WHERE id = $1",
+      [accountId],
+    );
+    plan = rows[0]?.plan ?? 'starter';
+    override = rows[0]?.limits_override ?? null;
+  } catch { /* defaults */ }
+  let enabled = false;
+  try {
+    const limits = await getPlanLimits(pg as never, plan, accountId);
+    enabled = hasPlanFeature(limits, 'managed_discovery');
+  } catch { enabled = false; }
+  let cap = MANAGED_DISCOVERY_DEFAULT_CAPS[plan] ?? 0;
+  if (override && Object.prototype.hasOwnProperty.call(override, 'discoverySearches')) {
+    const raw = override.discoverySearches;
+    if (raw === null || raw === '' || raw === 'unlimited' || raw === -1) cap = Infinity;
+    else {
+      const n = Number(raw);
+      if (Number.isFinite(n) && n >= 0) cap = n;
+    }
+  }
+  if (!enabled) cap = 0;
+  let used = 0;
+  try {
+    const { rows } = await pg.query<{ count: number }>(
+      `SELECT COUNT(*)::int AS count FROM discovery_usage
+       WHERE account_id = $1 AND workspace_id IS NOT DISTINCT FROM $2::uuid
+         AND source IN ('platform', 'server') AND created_at >= date_trunc('month', NOW())`,
+      [accountId, workspaceId],
+    );
+    used = Number(rows[0]?.count ?? 0);
+  } catch { used = 0; }
+  const limit = cap === Infinity ? null : cap;
+  const remaining = cap === Infinity ? null : Math.max(0, cap - used);
+  return { plan, enabled, used, limit, remaining, allowed: enabled && (cap === Infinity || used < cap) };
+}
+
+export async function recordDiscoveryUsage(
+  pg: Db,
+  opts: {
+    accountId: string; workspaceId: string | null; provider: string;
+    source: 'workspace' | 'platform' | 'server'; actorUserId?: string | null;
+    resultsCount: number; query: string; location: string;
+  },
+): Promise<void> {
+  try {
+    await pg.query(
+      `INSERT INTO discovery_usage (account_id, workspace_id, provider, source, action, query_count, results_count, actor_user_id, metadata)
+       VALUES ($1, $2, $3, $4, 'search', 1, $5, $6, $7::jsonb)`,
+      [
+        opts.accountId, opts.workspaceId, opts.provider, opts.source, opts.resultsCount, opts.actorUserId ?? null,
+        JSON.stringify({ query: opts.query.slice(0, 120), location: opts.location.slice(0, 160) }),
+      ],
+    );
+  } catch { /* metering must not break the search */ }
 }

@@ -204,7 +204,7 @@ describe('GrowthPage', () => {
       { key: 'apollo', label: 'Apollo.io', configured: false, source: 'none', workspaceConfigured: false, workspaceEnabled: false, keyHint: null, note: 'B2B org search' },
       { key: 'brave_search', label: 'Brave Search', configured: false, source: 'none', workspaceConfigured: false, workspaceEnabled: false, keyHint: null, note: 'Web search' },
       { key: 'companies_house', label: 'Companies House', configured: false, source: 'none', workspaceConfigured: false, workspaceEnabled: false, keyHint: null, note: 'UK registry' },
-    ] });
+    ], managed: { plan: 'growth', enabled: true, used: 4, limit: 100, remaining: 96, allowed: true } });
     mockSaveDiscoveryProviders.mockImplementation(async (payload: { providers: Record<string, { apiKey?: string }> }) => {
       const key = Object.keys(payload.providers)[0];
       const list = (await mockDiscoverProviders.mock.results.at(-1)?.value)?.providers ?? [];
@@ -822,6 +822,7 @@ describe('GrowthPage', () => {
     fireEvent.click(screen.getByTestId('growth-tab-playbook'));
     await waitFor(() => expect(screen.getByTestId('growth-discovery-row-foursquare')).toBeTruthy());
     expect(screen.getByTestId('growth-discovery-status-foursquare').textContent).toContain('Not configured');
+    expect(screen.getByTestId('growth-discovery-managed').textContent).toContain('4 of 100 searches used');
     fireEvent.change(screen.getByTestId('growth-discovery-key-foursquare'), { target: { value: 'fsq-secret-key-3456' } });
     fireEvent.click(screen.getByTestId('growth-discovery-save-foursquare'));
     await waitFor(() => expect(mockSaveDiscoveryProviders).toHaveBeenCalledWith({ providers: { foursquare: { apiKey: 'fsq-secret-key-3456', enabled: true } } }));

@@ -45,6 +45,7 @@ import type {
   OutreachDiscoveryProvider,
   OutreachImportRow,
   OutreachBatchCleanJob,
+  OutreachManagedDiscoveryQuota,
 } from '../../inbox/types';
 import { PageHeader } from '../ui';
 import './pages.css';
@@ -342,6 +343,7 @@ export function GrowthPage(_props: GrowthPageProps) {
   const [discoverProvider, setDiscoverProvider] = useState<'osm' | 'google_places' | 'foursquare' | 'apollo' | 'brave_search' | 'companies_house'>('osm');
   const [discoveryKeys, setDiscoveryKeys] = useState<Record<string, string>>({});
   const [discoverySaving, setDiscoverySaving] = useState<string | null>(null);
+  const [discoveryManaged, setDiscoveryManaged] = useState<OutreachManagedDiscoveryQuota | null>(null);
   const [discoverProviders, setDiscoverProviders] = useState<OutreachDiscoveryProvider[]>([
     { key: 'osm', label: 'OpenStreetMap', configured: true, source: 'workspace', note: 'Free public map data (Nominatim + Overpass).' },
     { key: 'google_places', label: 'Google Places', configured: false, source: 'none', note: 'Google Places API (New).' },
@@ -535,7 +537,11 @@ export function GrowthPage(_props: GrowthPageProps) {
     let cancelled = false;
     if (typeof api.discoverProviders !== 'function') return;
     api.discoverProviders()
-      .then((res) => { if (!cancelled && res.providers?.length) setDiscoverProviders(res.providers); })
+      .then((res) => {
+        if (cancelled) return;
+        if (res.providers?.length) setDiscoverProviders(res.providers);
+        setDiscoveryManaged(res.managed ?? null);
+      })
       .catch(() => { /* defaults */ });
     return () => { cancelled = true; };
   }, []);
@@ -789,7 +795,10 @@ export function GrowthPage(_props: GrowthPageProps) {
     setDiscoverProvider('osm');
     if (typeof api.discoverProviders === 'function') {
       api.discoverProviders()
-        .then((res) => { if (res.providers?.length) setDiscoverProviders(res.providers); })
+        .then((res) => {
+          if (res.providers?.length) setDiscoverProviders(res.providers);
+          setDiscoveryManaged(res.managed ?? null);
+        })
         .catch(() => { /* defaults */ });
     }
     setImportOpen(true);
@@ -922,6 +931,7 @@ export function GrowthPage(_props: GrowthPageProps) {
         providers: { [typed]: clear ? { clearKey: true, enabled: false } : { apiKey: keyValue, enabled: true } },
       });
       setDiscoverProviders(res.providers ?? []);
+      if (res.managed) setDiscoveryManaged(res.managed);
       if (!clear) setDiscoveryKeys((p) => ({ ...p, [provider]: '' }));
       const label = res.providers.find((p) => p.key === provider)?.label ?? provider;
       toast({ body: clear ? `${label} workspace key removed` : `${label} workspace key saved` });
@@ -2752,6 +2762,13 @@ export function GrowthPage(_props: GrowthPageProps) {
                         </div>
                         <span className="ccx-growth__pill ccx-growth__pill--muted">Workspace admin</span>
                       </div>
+                      <p className="ccx-growth__muted" data-testid="growth-discovery-managed">
+                        {discoveryManaged
+                          ? (discoveryManaged.enabled
+                            ? `Platform-managed fallback: ${discoveryManaged.used} of ${discoveryManaged.limit == null ? 'unlimited' : discoveryManaged.limit} searches used this month${discoveryManaged.limit == null ? '' : ` (${discoveryManaged.remaining ?? 0} left)`}. Workspace keys do not use platform quota.`
+                            : 'Platform-managed fallback is not included in this workspace plan. Use OpenStreetMap or add workspace keys above.')
+                          : 'Workspace keys are used first. Platform-managed fallback is metered per workspace when enabled.'}
+                      </p>
                       <div className="ccx-growth__discovery-list">
                         {discoverProviders.filter((p) => p.key !== 'osm').map((p) => (
                           <div className="ccx-growth__discovery-row" key={p.key} data-testid={`growth-discovery-row-${p.key}`}>

@@ -696,11 +696,30 @@ function pageMockApi() {
   const platformUsers: Array<Record<string, unknown>> = [{ id: 'u1', email: 'ops@allpost.co', displayName: 'Ops Admin', role: 'workspace_admin', accountName: 'AllPost Ops', createdAt: '2026-12-01T00:00:00Z' }];
   const kb: Array<Record<string, unknown>> = [];
   const toks: Array<Record<string, unknown>> = [];
+  const platformDiscovery: Array<Record<string, unknown>> = [
+    { key: 'google_places', label: 'Google Places', configured: false, platformConfigured: false, envConfigured: false, source: 'none', keyHint: null, note: 'Google Places API' },
+    { key: 'foursquare', label: 'Foursquare Places', configured: false, platformConfigured: false, envConfigured: false, source: 'none', keyHint: null, note: 'Foursquare Places API' },
+    { key: 'apollo', label: 'Apollo.io', configured: false, platformConfigured: false, envConfigured: false, source: 'none', keyHint: null, note: 'Apollo API' },
+    { key: 'brave_search', label: 'Brave Search', configured: false, platformConfigured: false, envConfigured: false, source: 'none', keyHint: null, note: 'Brave API' },
+    { key: 'companies_house', label: 'Companies House', configured: false, platformConfigured: false, envConfigured: false, source: 'none', keyHint: null, note: 'Companies House API' },
+  ];
   return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = (init?.method ?? 'GET').toUpperCase();
     const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
     if (url === '/api/csat') return json({ total: 0, average: null, buckets: [0, 0, 0, 0, 0] });
+    if (url === '/api/admin/console/discovery-providers' && method === 'GET') return json({ providers: platformDiscovery });
+    if (url === '/api/admin/console/discovery-providers' && method === 'PUT') {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { providers?: Record<string, { apiKey?: string; clearKey?: boolean }> };
+      const key = Object.keys(body.providers ?? {})[0];
+      const patch = body.providers?.[key];
+      const row = platformDiscovery.find((p) => p.key === key);
+      if (row) {
+        if (patch?.clearKey) Object.assign(row, { configured: false, platformConfigured: false, source: 'none', keyHint: null });
+        else Object.assign(row, { configured: true, platformConfigured: true, source: 'platform', keyHint: String(patch?.apiKey ?? '').slice(-4) });
+      }
+      return json({ providers: platformDiscovery });
+    }
     if (url === '/api/account/tokens' && method === 'GET') return json({ tokens: toks });
     if (url === '/api/account/tokens' && method === 'POST') {
       const body = JSON.parse(String(init?.body ?? '{}')) as { name?: string; expiresInDays?: number };
@@ -1056,6 +1075,18 @@ describe('AdminConsolePage (impersonation console)', () => {
     render(<Harness><AdminConsolePage /></Harness>);
     expect(await screen.findByTestId('admin-body')).toBeTruthy();
     expect(screen.getByTestId('admin-nav-home')).toBeTruthy();
+  });
+
+  it('configures platform discovery provider fallback keys', async () => {
+    render(<Harness><AdminConsolePage /></Harness>);
+    fireEvent.click(await screen.findByTestId('admin-nav-discovery', {}, { timeout: 3000 }));
+    await waitFor(() => expect(screen.getByTestId('admin-discovery-row-foursquare')).toBeTruthy());
+    expect(screen.getByTestId('admin-discovery-status-foursquare').textContent).toContain('Not configured');
+    fireEvent.change(screen.getByTestId('admin-discovery-key-foursquare'), { target: { value: 'platform-fsq-key-9876' } });
+    fireEvent.click(screen.getByTestId('admin-discovery-save-foursquare'));
+    await waitFor(() => expect(screen.getByTestId('admin-discovery-status-foursquare').textContent).toContain('Platform key ending 9876'));
+    const put = fetchMock.mock.calls.find(([u, i]) => String(u) === '/api/admin/console/discovery-providers' && (i?.method ?? 'GET') === 'PUT');
+    expect(JSON.parse(String(put?.[1]?.body))).toEqual({ providers: { foursquare: { apiKey: 'platform-fsq-key-9876', enabled: true } } });
   });
 
   it('lists platform users with accounts and super admin stages', async () => {

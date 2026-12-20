@@ -51,7 +51,7 @@ function paging(req: AuthenticatedRequest): { page: number; perPage: number; off
   return { page, perPage, offset: (page - 1) * perPage };
 }
 
-const LIMIT_KEYS = ['channels', 'users', 'conversationsPerDay', 'departments', 'templates', 'aiCredits', 'storageMb', 'csvImportRows'] as const;
+const LIMIT_KEYS = ['channels', 'users', 'conversationsPerDay', 'departments', 'templates', 'aiCredits', 'storageMb', 'csvImportRows', 'discoverySearches'] as const;
 
 
 // ── Dashboard ───────────────────────────────────────────────────────────

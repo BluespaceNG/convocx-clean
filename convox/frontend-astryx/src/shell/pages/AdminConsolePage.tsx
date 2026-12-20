@@ -21,6 +21,7 @@ const SECTIONS = [
   ] },
   { group: 'System', items: [
     { key: 'webhooks', label: 'Webhooks' },
+    { key: 'discovery', label: 'Discovery providers' },
   ] },
   { group: 'Access', items: [
     { key: 'superadmins', label: 'Super Admins' },
@@ -70,12 +71,91 @@ export function AdminConsolePage(_props: AdminConsolePageProps) {
         {section === 'home' && <HomeSection onGo={go} />}
         {section === 'status' && <StatusSection />}
         {section === 'webhooks' && <SystemWebhooksSection />}
+        {section === 'discovery' && <DiscoveryProvidersSection />}
         {section === 'superadmins' && <SuperAdminsSection />}
         {section === 'users' && <UsersSection />}
         {section === 'roles' && <RolesSection />}
       </div>
       </div>
     </div>
+  );
+}
+
+/* ── Platform discovery provider keys (super admin fallback) ─────────── */
+function DiscoveryProvidersSection() {
+  const toast = useToast();
+  const [providers, setProviders] = useState<Array<{ key: string; label: string; configured: boolean; platformConfigured: boolean; envConfigured: boolean; source: string; keyHint: string | null; note: string }>>([]);
+  const [keys, setKeys] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const res = await api.adminDiscoveryProviders();
+      setProviders(res.providers ?? []);
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not load discovery providers', type: 'error' });
+    }
+  }, [toast]);
+  useEffect(() => { void load(); }, [load]);
+
+  const save = async (key: string, clear = false) => {
+    const typed = key as 'google_places' | 'foursquare' | 'apollo' | 'brave_search' | 'companies_house';
+    const value = (keys[key] ?? '').trim();
+    if (!clear && !value) {
+      toast({ body: 'Paste an API key first', type: 'error' });
+      return;
+    }
+    setSaving(key);
+    try {
+      const res = await api.adminSaveDiscoveryProviders({
+        providers: { [typed]: clear ? { clearKey: true, enabled: false } : { apiKey: value, enabled: true } },
+      });
+      setProviders(res.providers ?? []);
+      if (!clear) setKeys((p) => ({ ...p, [key]: '' }));
+      toast({ body: clear ? 'Platform discovery key removed' : 'Platform discovery key saved' });
+    } catch (err: unknown) {
+      toast({ body: err instanceof Error ? err.message : 'Could not save platform discovery key', type: 'error' });
+    } finally {
+      setSaving(null);
+    }
+  };
+
+  return (
+    <section className="ccx-wssettings__card" data-testid="admin-discovery-providers">
+      <h2 className="ccx-templates__wa-title">Discovery providers (platform fallback)</h2>
+      <p className="ccx-channels__cred-desc">
+        Optional super-admin fallback keys used after workspace keys, encrypted at rest. Managed fallback usage requires the managed_discovery plan feature and is metered monthly per workspace. Environment keys remain last-resort fallback.
+      </p>
+      <div className="ccx-growth__discovery-list">
+        {providers.map((p) => (
+          <div className="ccx-growth__discovery-row" key={p.key} data-testid={`admin-discovery-row-${p.key}`}>
+            <div className="ccx-growth__discovery-info">
+              <strong>{p.label}</strong>
+              <small>{p.note}</small>
+            </div>
+            <span className="ccx-growth__pill ccx-growth__pill--muted" data-testid={`admin-discovery-status-${p.key}`}>
+              {p.platformConfigured ? `Platform key ending ${p.keyHint ?? ''}` : (p.envConfigured ? 'Environment key configured' : 'Not configured')}
+            </span>
+            <div className="ccx-growth__discovery-controls">
+              <input
+                type="password"
+                autoComplete="off"
+                className="ccx-growth__text-input"
+                value={keys[p.key] ?? ''}
+                onChange={(e) => setKeys((prev) => ({ ...prev, [p.key]: e.target.value }))}
+                placeholder={p.platformConfigured ? `Saved platform key ending ${p.keyHint ?? ''}` : `Paste ${p.label} platform API key`}
+                data-testid={`admin-discovery-key-${p.key}`}
+              />
+              <Button label={saving === p.key ? 'Saving…' : 'Save platform key'} size="sm" variant="primary" isDisabled={saving === p.key} onClick={() => void save(p.key)} data-testid={`admin-discovery-save-${p.key}`} />
+              {p.platformConfigured && (
+                <Button label="Remove key" size="sm" variant="ghost" isDisabled={saving === p.key} onClick={() => void save(p.key, true)} data-testid={`admin-discovery-clear-${p.key}`} />
+              )}
+            </div>
+          </div>
+        ))}
+        {providers.length === 0 && <div className="ccx-channels__state">Loading discovery providers…</div>}
+      </div>
+    </section>
   );
 }
 

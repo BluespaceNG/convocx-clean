@@ -180,6 +180,33 @@ describe('outreach routes', () => {
     expect(stored).not.toContain('foursquare-secret-key-1234');
   });
 
+  it('blocks server-managed discovery fallback on plans without managed_discovery', async () => {
+    const oldKey = process.env.FOURSQUARE_API_KEY;
+    process.env.FOURSQUARE_API_KEY = 'server-foursquare-key-1234';
+    const { clearPlanLimitsCacheForTests } = await import('../services/planLimits');
+    clearPlanLimitsCacheForTests();
+    const queryMock = vi.fn(async (sql: string, params: unknown[] = []) => {
+      if (sql.includes('FROM workspace_settings WHERE workspace_id')) return { rows: [] };
+      if (sql.includes('FROM platform_settings WHERE key')) return { rows: [] };
+      if (sql.includes('FROM accounts WHERE id')) return { rows: [{ plan: 'starter', limits_override: null }] };
+      if (sql.includes('FROM enterprise_plans WHERE tier')) {
+        const tier = String(params[0] ?? '');
+        return { rows: [{ limits: { features: tier === 'starter' ? ['unified_inbox'] : ['unified_inbox', 'campaigns', 'managed_discovery'], discoverySearches: 0 } }] };
+      }
+      if (sql.includes('FROM discovery_usage')) return { rows: [{ count: 0 }] };
+      return { rows: [] };
+    });
+    try {
+      const app = await richApp(queryMock);
+      const res = await request(app).post('/api/outreach/discover').send({ query: 'bank', location: 'Lagos', provider: 'foursquare' });
+      expect(res.status).toBe(402);
+      expect(res.body.code).toBe('MANAGED_DISCOVERY_NOT_INCLUDED');
+    } finally {
+      clearPlanLimitsCacheForTests();
+      if (oldKey === undefined) delete process.env.FOURSQUARE_API_KEY; else process.env.FOURSQUARE_API_KEY = oldKey;
+    }
+  });
+
   it('validates discovery input and requires Listclean for bulk cleaning', async () => {
     const queryMock = vi.fn(async (sql: string) => {
       if (sql.includes('FROM workspace_settings WHERE workspace_id')) return { rows: [] };
