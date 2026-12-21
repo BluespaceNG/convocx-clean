@@ -62,6 +62,48 @@ function mapChannel(row: ChannelRow) {
   };
 }
 
+interface TelegramBotOwner {
+  id: string;
+  name: string;
+  account_id: string;
+  workspace_id: string | null;
+}
+
+/**
+ * A Telegram bot token has one getUpdates queue, so only one active channel
+ * can own it. Check all active Telegram channels (including other workspaces)
+ * before allowing a new connection; tokens are encrypted, so compare after
+ * decrypting and also use the validated numeric botId when available.
+ */
+async function findTelegramBotOwner(
+  pg: Db,
+  opts: { token: string; botId?: number; excludeId?: string },
+): Promise<TelegramBotOwner | null> {
+  const result = await pg.query<{
+    id: string; name: string; account_id: string; workspace_id: string | null;
+    credentials: Record<string, unknown>; platform_metadata: Record<string, unknown> | null;
+  }>(
+    `SELECT id, name, account_id, workspace_id, credentials, platform_metadata
+     FROM channels
+     WHERE platform = 'telegram' AND is_active = true
+       AND COALESCE(platform_metadata->>'borrowed', 'false') <> 'true'
+       AND ($1::uuid IS NULL OR id <> $1::uuid)`,
+    [opts.excludeId ?? null],
+  );
+  for (const row of result.rows) {
+    let creds: Record<string, unknown> = {};
+    try {
+      creds = decryptCredentials(row.credentials ?? {}) as Record<string, unknown>;
+    } catch { /* unreadable credentials cannot match a token */ }
+    const rowToken = typeof creds.botToken === 'string' ? creds.botToken.trim() : '';
+    const rowBotId = Number((row.platform_metadata ?? {}).botId ?? 0);
+    if ((opts.token && rowToken === opts.token) || (opts.botId && rowBotId === opts.botId)) {
+      return { id: row.id, name: row.name, account_id: row.account_id, workspace_id: row.workspace_id };
+    }
+  }
+  return null;
+}
+
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 channelsRouter.get('/', async (req: AuthenticatedRequest, res: Response) => {
   const auth = req.auth!;
@@ -407,6 +449,24 @@ channelsRouter.post('/', validate(createChannelSchema), async (req: Authenticate
         return;
       } else {
         logger.warn({ platform }, 'Telegram API unreachable during manual connect, proceeding with unverified token');
+      }
+    }
+
+    if (platform === 'telegram' && typeof credentials?.botToken === 'string' && credentials.botToken.trim()) {
+      const owner = await findTelegramBotOwner(req.app.locals.pg as Db, {
+        token: credentials.botToken.trim(),
+        botId: typeof platformMetadata.botId === 'number' ? platformMetadata.botId : undefined,
+      });
+      if (owner) {
+        const sameWorkspace = owner.account_id === auth.accountId && (owner.workspace_id ?? null) === (auth.workspaceId ?? null);
+        res.status(409).json({
+          error: sameWorkspace
+            ? `This Telegram bot is already connected as "${owner.name}". Remove that channel before connecting it again.`
+            : 'This Telegram bot is already connected to another workspace. Disconnect it there before connecting it here.',
+          code: 'TELEGRAM_BOT_ALREADY_CONNECTED',
+          ...(sameWorkspace ? { existingChannelId: owner.id } : {}),
+        });
+        return;
       }
     }
 

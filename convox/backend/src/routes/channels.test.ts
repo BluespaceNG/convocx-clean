@@ -779,6 +779,34 @@ describe('POST /api/channels — Telegram token gate (Dec 2026)', () => {
     expect(queryMock.mock.calls.some(([sql]) => String(sql).includes('INSERT INTO channels'))).toBe(false);
   });
 
+  it('409s when the same Telegram bot is already connected', async () => {
+    const { validateTelegramBotToken } = await import('../services/allpost');
+    (validateTelegramBotToken as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      valid: true, reachable: true, botId: 1, botUsername: 'b', botName: 'B',
+    });
+    queryMock.mockImplementation(async (sql: string) => {
+      if (sql.includes("platform = 'telegram'") && sql.includes('COALESCE(platform_metadata')) {
+        return {
+          rows: [{
+            id: 'ch-existing', name: 'Existing Telegram', account_id: 'acct-1', workspace_id: null,
+            credentials: { botToken: 'good-token' }, platform_metadata: { botId: 1 },
+          }],
+        };
+      }
+      if (sql.includes('COUNT(*)::int AS count FROM channels')) return { rows: [{ count: 0 }] };
+      if (sql.includes('INSERT INTO channels')) throw new Error('duplicate should not be inserted');
+      return { rows: [] };
+    });
+
+    const res = await request(app)
+      .post('/api/channels')
+      .send({ name: 'T2', platform: 'telegram', credentials: { botToken: 'good-token' } });
+
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('TELEGRAM_BOT_ALREADY_CONNECTED');
+    expect(res.body.existingChannelId).toBe('ch-existing');
+  });
+
   it('creates the channel when Telegram accepts the token', async () => {
     const { validateTelegramBotToken } = await import('../services/allpost');
     (validateTelegramBotToken as ReturnType<typeof vi.fn>).mockResolvedValueOnce({

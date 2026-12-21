@@ -309,7 +309,7 @@ describe('updateMeeting', () => {
         return { rows: [] };
       }),
     };
-    const when = '2026-12-21T11:00:00.000Z';
+    const when = new Date(Date.now() + 2 * 86_400_000).toISOString();
     const res = await updateMeeting(pg as never, {
       accountId: 'acct-1', workspaceId: 'ws-1', userId: 'user-1', id: 'meet-1',
       input: { scheduledAt: when },
