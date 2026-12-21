@@ -28,6 +28,7 @@ interface TelegramChannelRow {
   account_id: string;
   workspace_id: string | null;
   created_by: string | null;
+  created_at?: string;
 }
 
 interface TgUser {
@@ -62,8 +63,8 @@ async function withChannelSession<T>(
       const m = await client.query<{ id: string }>(
         `SELECT wm.user_id AS id FROM workspace_members wm
          WHERE wm.workspace_id = $1 AND wm.status = 'active'
-         ORDER BY (wm.user_id = $2) DESC, wm.joined_at ASC NULLS LAST LIMIT 1`,
-        [channel.workspace_id, channel.created_by ?? ''],
+         ORDER BY (wm.user_id = $2::uuid) DESC NULLS LAST, wm.joined_at ASC NULLS LAST LIMIT 1`,
+        [channel.workspace_id, channel.created_by || null],
       );
       userId = m.rows[0]?.id ?? null;
     }
@@ -209,14 +210,56 @@ export async function pollTelegramChannel(
   return { newMessages };
 }
 
+/**
+ * A Telegram bot token has exactly one getUpdates queue. If duplicate active
+ * channels exist for the same bot (e.g. reconnecting the same bot in another
+ * workspace), polling every row would let channels steal each other's updates
+ * and even ingest the same updates into multiple workspaces. Pick one owner per
+ * token, preferring the most recently created channel.
+ */
+export function selectTelegramPollChannels(channels: TelegramChannelRow[]): {
+  picked: TelegramChannelRow[];
+  skipped: string[];
+} {
+  const sorted = [...channels].sort((a, b) => {
+    const at = Date.parse(a.created_at ?? '') || 0;
+    const bt = Date.parse(b.created_at ?? '') || 0;
+    return bt - at;
+  });
+  const seenTokens = new Set<string>();
+  const picked: TelegramChannelRow[] = [];
+  const skipped: string[] = [];
+  for (const channel of sorted) {
+    const token = botTokenOf(channel);
+    if (!token) continue;
+    if (seenTokens.has(token)) {
+      skipped.push(channel.id);
+      continue;
+    }
+    seenTokens.add(token);
+    picked.push(channel);
+  }
+  return { picked, skipped };
+}
+
+let lastDuplicateWarningKey = '';
+
 export async function pollAllTelegramChannels(pool: Pool, redis: { publish: (channel: string, message: string) => Promise<unknown> } | undefined): Promise<{ channels: number; newMessages: number }> {
   const { rows } = await pool.query<TelegramChannelRow>(
-    `SELECT id, name, credentials, platform_metadata, account_id, workspace_id, NULL::uuid AS created_by
+    `SELECT id, name, credentials, platform_metadata, account_id, workspace_id,
+            NULL::uuid AS created_by, created_at
      FROM channels WHERE platform = 'telegram' AND is_active = true
-       AND COALESCE(platform_metadata->>'borrowed', 'false') <> 'true'`,
+       AND COALESCE(platform_metadata->>'borrowed', 'false') <> 'true'
+     ORDER BY created_at DESC`,
   );
+  const { picked, skipped } = selectTelegramPollChannels(rows);
+  const skippedKey = skipped.sort().join(',');
+  if (skippedKey && skippedKey !== lastDuplicateWarningKey) {
+    logger.warn({ skippedChannelIds: skipped }, 'Skipping duplicate Telegram bot connections for the same token');
+  }
+  lastDuplicateWarningKey = skippedKey;
   let newMessages = 0;
-  for (const ch of rows) {
+  for (const ch of picked) {
     try {
       const r = await pollTelegramChannel(pool, redis, ch);
       newMessages += r.newMessages;
@@ -224,5 +267,5 @@ export async function pollAllTelegramChannels(pool: Pool, redis: { publish: (cha
       logger.warn({ err, channelId: ch.id }, 'Telegram channel poll failed');
     }
   }
-  return { channels: rows.length, newMessages };
+  return { channels: picked.length, newMessages };
 }
