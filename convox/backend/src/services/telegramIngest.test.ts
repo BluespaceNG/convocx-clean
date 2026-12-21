@@ -78,9 +78,19 @@ describe('telegram poller', () => {
       }),
     });
 
-    const res = await pollTelegramChannel(pool, undefined, channel() as never);
+    const published: Array<{ channel: string; body: Record<string, unknown> }> = [];
+    const redis = {
+      publish: vi.fn(async (channel: string, raw: string) => {
+        published.push({ channel, body: JSON.parse(raw) });
+        return 1;
+      }),
+    };
+    const res = await pollTelegramChannel(pool, redis, channel() as never);
     expect(res).toEqual({ newMessages: 1 });
 
+    const fetchUrl = String((global.fetch as ReturnType<typeof vi.fn>).mock.calls[0][0]);
+    expect(fetchUrl).toContain('allowed_updates=');
+    expect(decodeURIComponent(fetchUrl)).toContain('message_reaction');
     const memberLookup = clientCalls.find((c) => c.sql.includes('FROM workspace_members'));
     expect(memberLookup?.sql).toContain('$2::uuid');
     expect(memberLookup?.params).toEqual(['ws-1', null]);
@@ -89,6 +99,63 @@ describe('telegram poller', () => {
     expect(messageInsert?.params[0]).toBe('conv-tg-1');
     const offsetUpdate = poolCalls.find((c) => c.sql.includes('UPDATE channels SET platform_metadata'));
     expect(String(offsetUpdate?.params[1])).toContain('"telegramOffset":879084125');
+
+    // Live portal updates: per-thread + account new_message and queue update.
+    const msgEvent = published.find((p) => p.channel === 'conversation:conv-tg-1:messages');
+    expect(msgEvent?.body.type).toBe('new_message');
+    expect((msgEvent?.body.message as { body?: string })?.body).toBe('Hello');
+    expect(published.some((p) => p.channel === 'account:acct-1:updates' && p.body.type === 'new_message')).toBe(true);
+    expect(published.some((p) => p.channel === 'account:acct-1:updates' && p.body.type === 'conversation_updated')).toBe(true);
+  });
+
+  it('applies inbound Telegram message_reaction updates to the target message metadata', async () => {
+    const clientCalls: Array<{ sql: string; params: unknown[] }> = [];
+    const published: Array<{ channel: string; body: Record<string, unknown> }> = [];
+    const client = {
+      query: vi.fn(async (sql: string, params: unknown[] = []) => {
+        clientCalls.push({ sql, params });
+        if (sql.includes('FROM workspace_members')) return { rows: [] };
+        if (sql.includes('FROM users WHERE account_id')) return { rows: [{ id: 'user-1' }] };
+        if (sql.includes('FROM conversations WHERE channel_id')) return { rows: [{ id: 'conv-tg-1' }] };
+        if (sql.includes('SELECT id, conversation_id, metadata FROM messages')) {
+          return { rows: [{ id: 'msg-tg-1', conversation_id: 'conv-tg-1', metadata: { telegram: { chatId: '439310446', messageId: 5 } } }] };
+        }
+        return { rows: [] };
+      }),
+      release: vi.fn(),
+    };
+    const pool = {
+      query: vi.fn(async () => ({ rows: [] })),
+      connect: vi.fn(async () => client),
+    } as unknown as Pool;
+    (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        ok: true,
+        result: [{
+          update_id: 879084130,
+          message_reaction: {
+            chat: { id: 439310446 },
+            message_id: 5,
+            new_reaction: [{ type: 'emoji', emoji: '👍' }],
+          },
+        }],
+      }),
+    });
+    const redis = {
+      publish: vi.fn(async (channel: string, raw: string) => {
+        published.push({ channel, body: JSON.parse(raw) });
+        return 1;
+      }),
+    };
+
+    const res = await pollTelegramChannel(pool, redis, channel({ platform_metadata: { telegramOffset: 0 } }) as never);
+    expect(res).toEqual({ newMessages: 0 });
+    const update = clientCalls.find((c) => c.sql.includes('UPDATE messages SET metadata'));
+    expect((update?.params[1] as { meta?: { reaction?: string } })?.meta?.reaction).toBe('👍');
+    const updEvent = published.find((p) => p.body.type === 'message_updated');
+    expect(updEvent?.channel).toBe('conversation:conv-tg-1:messages');
+    expect((updEvent?.body.message as { metadata?: { meta?: { reaction?: string } } })?.metadata?.meta?.reaction).toBe('👍');
   });
 
   it('polls each bot token only once across duplicate active channels', async () => {

@@ -11,6 +11,7 @@ import { listConversations as localListConversations, getConversation as localGe
 import { sendEmailReply } from '../services/emailIngest';
 import { sendWhatsAppReply } from '../services/whatsappIngest';
 import { sendWhatsAppReaction } from '../services/whatsapp';
+import { sendTelegramMessage, sendTelegramReaction, telegramMessageIdFrom } from '../services/telegramApi';
 import { storeAttachmentBestEffort } from '../services/objectStore';
 import { scanAttachment } from '../services/attachmentScanner';
 import { realtimeKitConfigured, loadRealtimeKitConfig, createRealtimeKitMeeting, addRealtimeKitParticipant } from '../services/realtimeKit';
@@ -446,7 +447,7 @@ conversationsRouter.get('/:id/messages', async (req: AuthenticatedRequest, res: 
 // @ts-expect-error TS2769 — Express v5 router overload incompatibility
 conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const { body, content, isPrivate } = req.body as { body?: string; content?: string; isPrivate?: boolean };
+    const { body, content, isPrivate, replyToMessageId } = req.body as { body?: string; content?: string; isPrivate?: boolean; replyToMessageId?: string };
     const rawAttachments = (req.body as { attachments?: Array<{ filename?: string; contentType?: string; dataBase64?: string }> }).attachments;
     // Chatwoot parity: base64 attachments persist with the message as data
     // URLs under metadata.attachments (text still goes to the provider).
@@ -492,13 +493,42 @@ conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (re
       }
     }
     const messageBody = (body || content || '').trim();
+    const pg = req.db ?? (req.app.locals.pg as Pool);
+    const accountId = req.auth!.accountId;
+    const workspaceId = req.auth!.workspaceId ?? null;
+
+    // Quoted message (all chat channels): verify the target belongs to this
+    // conversation and build the reusable metadata.replyTo preview.
+    interface ReplyTargetRow {
+      id: string; external_id: string | null; body: string | null; direction: string;
+      sender_data: Record<string, unknown> | null; metadata: Record<string, unknown> | null;
+    }
+    let replyTarget: ReplyTargetRow | null = null;
+    if (replyToMessageId) {
+      const tr = await pg.query<ReplyTargetRow>(
+        `SELECT id, external_id, body, direction, sender_data, metadata
+         FROM messages WHERE id::text = $1 AND conversation_id::text = $2 LIMIT 1`,
+        [replyToMessageId, req.params.id],
+      );
+      replyTarget = tr.rows[0] ?? null;
+      if (!replyTarget) {
+        res.status(404).json({ error: 'The quoted message was not found in this conversation', code: 'REPLY_TARGET_NOT_FOUND' });
+        return;
+      }
+    }
+    const baseReplyTo = replyTarget ? {
+      messageId: replyTarget.id,
+      mid: replyTarget.external_id ?? null,
+      snippet: String(replyTarget.body ?? '').slice(0, 240),
+      author: String((replyTarget.sender_data ?? {}).name ?? (replyTarget.direction === 'outbound' ? 'Agent' : 'Customer')),
+      direction: replyTarget.direction as 'inbound' | 'outbound',
+    } : undefined;
+
     if (isPrivate) {
       // LibreDesk/Chatwoot parity: private note — stored locally with the
       // is_private flag, never sent to any provider (no adapter call).
-      const pg = req.db ?? (req.app.locals.pg as Pool);
-      const accountId = req.auth!.accountId;
       const mentions = await resolveNoteMentions(pg, accountId, messageBody);
-      const message = await localSendMessage(pg, req.params.id, accountId, req.auth!.workspaceId ?? null, { body: messageBody, isPrivate: true, attachments, mentionedUserIds: mentions.mentionedUserIds, mentionedTeamIds: mentions.mentionedTeamIds }, req.auth!.userId);
+      const message = await localSendMessage(pg, req.params.id, accountId, workspaceId, { body: messageBody, isPrivate: true, attachments, mentionedUserIds: mentions.mentionedUserIds, mentionedTeamIds: mentions.mentionedTeamIds, replyTo: baseReplyTo }, req.auth!.userId);
       const redis: RedisClientType = req.app.locals.redis;
       const event = JSON.stringify({ type: 'new_message', message });
       redis.publish(`conversation:${req.params.id}:messages`, event).catch((e) => logger.error({ err: e }, 'Redis publish failed'));
@@ -506,10 +536,6 @@ conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (re
       res.status(201).json(message);
       return;
     }
-
-    const pg = req.db ?? (req.app.locals.pg as Pool);
-    const accountId = req.auth!.accountId;
-    const workspaceId = req.auth!.workspaceId ?? null;
 
     // Local (owned-channel) conversations use UUID ids and stream/send through
     // the channel adapter — email replies go back out through Gmail (FR-2.4).
@@ -532,7 +558,11 @@ conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (re
         res.status(404).json({ error: 'Channel not found' });
         return;
       }
-
+      const convoParticipant = (localConvo.participant_data ?? {}) as Record<string, unknown>;
+      const participantLabel = String(convoParticipant.name ?? convoParticipant.email ?? convoParticipant.phone ?? '').trim();
+      const replyTo = baseReplyTo
+        ? { ...baseReplyTo, author: baseReplyTo.direction === 'outbound' ? baseReplyTo.author : (participantLabel || 'Customer') }
+        : undefined;
       // B-2 borrowed channel: credentials stay vaulted in Mixpost, so there
       // is no local provider call to make. Persist the outbound message
       // locally (queued for bridge delivery in the M2 wiring follow-up) and
@@ -546,7 +576,7 @@ conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (re
           });
           return;
         }
-        const message = await localSendMessage(pg, localConvo.id, accountId, workspaceId, { body: messageBody, attachments }, req.auth!.userId);
+        const message = await localSendMessage(pg, localConvo.id, accountId, workspaceId, { body: messageBody, attachments, ...(replyTo ? { replyTo } : {}) }, req.auth!.userId);
         await pg.query('UPDATE messages SET metadata = metadata || $1 WHERE id = $2', [
           JSON.stringify({ borrowed: true, mixpostAccountUuid: borrowedMeta.mixpostAccountUuid, bridgeStatus: 'queued' }),
           message.id,
@@ -622,15 +652,18 @@ conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (re
           }
         }
         if (messageBody) {
+          const replyMid = replyTarget?.external_id ?? undefined;
           sent = channel.rows[0].platform === 'instagram'
-            ? await sendInstagramMessage(metaPageId, pageAccessToken, recipientId, messageBody, { standalone: instagramStandalone })
-            : await sendMessengerMessage(pageAccessToken, recipientId, messageBody);
+            ? await sendInstagramMessage(metaPageId, pageAccessToken, recipientId, messageBody, { standalone: instagramStandalone, ...(replyMid ? { replyToMid: replyMid } : {}) })
+            : (replyMid
+              ? await sendMessengerMessage(pageAccessToken, recipientId, messageBody, { replyToMid: replyMid })
+              : await sendMessengerMessage(pageAccessToken, recipientId, messageBody));
           if (sent.error) {
             res.status(502).json({ error: sent.error, code: 'META_SEND_FAILED' });
             return;
           }
         }
-        const message = await localSendMessage(pg, localConvo.id, accountId, workspaceId, { body: messageBody, attachments }, req.auth!.userId);
+        const message = await localSendMessage(pg, localConvo.id, accountId, workspaceId, { body: messageBody, attachments, ...(replyTo ? { replyTo } : {}) }, req.auth!.userId);
         if (sent.messageId) {
           await pg.query('UPDATE messages SET external_id = $1 WHERE id = $2', [sent.messageId, message.id]);
         }
@@ -672,6 +705,9 @@ conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (re
           res.status(400).json({ error: 'No recipient address on this conversation' });
           return;
         }
+        const emailQuotedBody = replyTo
+          ? `${messageBody}\n\n> ${replyTo.snippet.split('\n').join('\n> ')}`
+          : messageBody;
         const reply = await sendEmailReply(
           pg,
           {
@@ -685,7 +721,7 @@ conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (re
           { id: localConvo.id, external_id: localConvo.external_id, subject: localConvo.subject },
           {
             to,
-            body: messageBody,
+            body: emailQuotedBody,
             // Composer-provided subject/cc/bcc (Chatwoot email reply parity).
             subject: (req.body as { subject?: string }).subject,
             cc: (req.body as { cc?: string }).cc
@@ -697,7 +733,7 @@ conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (re
           },
         );
 
-        const message = await localSendMessage(pg, localConvo.id, accountId, workspaceId, { body: messageBody, attachments }, req.auth!.userId);
+        const message = await localSendMessage(pg, localConvo.id, accountId, workspaceId, { body: messageBody, attachments, ...(replyTo ? { replyTo } : {}) }, req.auth!.userId);
         if (reply.gmailMessageId) {
           await pg.query('UPDATE messages SET external_id = $1, metadata = metadata || $2 WHERE id = $3', [
             reply.gmailMessageId,
@@ -745,7 +781,7 @@ conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (re
           res.status(502).json({ error: sent.error });
           return;
         }
-        const message = await localSendMessage(pg, localConvo.id, accountId, workspaceId, { body: messageBody, attachments }, req.auth!.userId);
+        const message = await localSendMessage(pg, localConvo.id, accountId, workspaceId, { body: messageBody, attachments, ...(replyTo ? { replyTo } : {}) }, req.auth!.userId);
         await pg.query('UPDATE messages SET external_id = $1 WHERE id = $2', [sent.eventId ?? null, message.id]);
         const redis: RedisClientType = req.app.locals.redis;
         const event = JSON.stringify({ type: 'new_message', message });
@@ -777,7 +813,7 @@ conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (re
           res.status(502).json({ error: sent.error });
           return;
         }
-        const message = await localSendMessage(pg, localConvo.id, accountId, workspaceId, { body: messageBody, attachments }, req.auth!.userId);
+        const message = await localSendMessage(pg, localConvo.id, accountId, workspaceId, { body: messageBody, attachments, ...(replyTo ? { replyTo } : {}) }, req.auth!.userId);
         const redis: RedisClientType = req.app.locals.redis;
         const event = JSON.stringify({ type: 'new_message', message });
         redis.publish(`conversation:${localConvo.id}:messages`, event).catch((e) => logger.error({ err: e }, 'Redis publish failed'));
@@ -809,6 +845,7 @@ conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (re
           {
             to,
             body: messageBody,
+            ...(replyTarget?.external_id ? { contextMessageId: replyTarget.external_id } : {}),
             template: template?.name
               ? { name: template.name, language: template.language || 'en_US', components: template.components }
               : undefined,
@@ -833,7 +870,7 @@ conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (re
           return;
         }
 
-        const message = await localSendMessage(pg, localConvo.id, accountId, workspaceId, { body: messageBody, attachments }, req.auth!.userId);
+        const message = await localSendMessage(pg, localConvo.id, accountId, workspaceId, { body: messageBody, attachments, ...(replyTo ? { replyTo } : {}) }, req.auth!.userId);
         if (reply.messageId) {
           await pg.query('UPDATE messages SET external_id = $1, metadata = metadata || $2 WHERE id = $3', [
             reply.messageId,
@@ -881,18 +918,17 @@ conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (re
           res.status(422).json({ error: 'Telegram channel is missing its bot token — reconnect it.', code: 'TELEGRAM_NOT_CONNECTED' });
           return;
         }
-        const apiRes = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ chat_id: chatId, text: messageBody }),
-        }).catch(() => null);
-        if (!apiRes || !apiRes.ok) {
-          const detail = apiRes ? await apiRes.text().catch(() => '') : 'network error';
-          logger.warn({ status: apiRes?.status, detail: detail.slice(0, 200) }, 'Telegram sendMessage failed');
+        const replyTelegramId = replyTarget ? telegramMessageIdFrom(replyTarget) : null;
+        const sentTg = await sendTelegramMessage(botToken, chatId, messageBody, { replyToMessageId: replyTelegramId });
+        if (sentTg.error) {
+          logger.warn({ detail: sentTg.error.slice(0, 200) }, 'Telegram sendMessage failed');
           res.status(502).json({ error: 'Telegram delivery failed — the customer may have blocked the bot or never started it.', code: 'TELEGRAM_SEND_FAILED' });
           return;
         }
-        const message = await localSendMessage(pg, localConvo.id, accountId, workspaceId, { body: messageBody, attachments }, req.auth!.userId);
+        const message = await localSendMessage(pg, localConvo.id, accountId, workspaceId, { body: messageBody, attachments, ...(replyTo ? { replyTo } : {}) }, req.auth!.userId);
+        if (sentTg.messageId) {
+          await pg.query('UPDATE messages SET external_id = $1 WHERE id = $2', [`tg:${chatId}:${sentTg.messageId}`, message.id]);
+        }
         const redis: RedisClientType = req.app.locals.redis;
         const event = JSON.stringify({ type: 'new_message', message });
         redis.publish(`conversation:${localConvo.id}:messages`, event).catch((e) => logger.error({ err: e }, 'Redis publish failed'));
@@ -909,7 +945,7 @@ conversationsRouter.post('/:id/messages', validate(sendMessageSchema), async (re
       }
 
       // Non-email local channel: persist the outbound message locally.
-      const message = await localSendMessage(pg, localConvo.id, accountId, workspaceId, { body: messageBody, attachments }, req.auth!.userId);
+      const message = await localSendMessage(pg, localConvo.id, accountId, workspaceId, { body: messageBody, attachments, ...(replyTo ? { replyTo } : {}) }, req.auth!.userId);
       // Fire-and-forget webhook (message.sent).
       void dispatchWebhook(
         (req.app.locals.pg as PgPool),
@@ -1294,12 +1330,32 @@ conversationsRouter.post('/:id/messages/:messageId/reaction', async (req: Authen
         } catch (err) {
           logger.warn({ err }, 'WhatsApp provider reaction failed (stored locally)');
         }
+      } else if (ch.rows[0]?.platform === 'telegram') {
+        // Telegram Bot API setMessageReaction; unsupported emoji fall back to
+        // the nearest Telegram reaction in the helper. Local chip still shows.
+        try {
+          const decrypted = decryptCredentials(ch.rows[0].credentials as Record<string, unknown>) as Record<string, string>;
+          const botToken = typeof decrypted.botToken === 'string' ? decrypted.botToken.trim() : '';
+          const participant = (channel.participant_data ?? {}) as Record<string, unknown>;
+          const chatId = String(
+            participant.external_id ?? participant.providerId ??
+            String(channel.external_id ?? '').replace(/^telegram:/, ''),
+          );
+          const telegramMessageId = telegramMessageIdFrom(message.rows[0]);
+          if (botToken && chatId && telegramMessageId) {
+            const r = await sendTelegramReaction(botToken, chatId, telegramMessageId, emoji ? String(emoji) : '');
+            if (!r.ok) logger.warn({ err: r.error }, 'Telegram provider reaction failed (stored locally)');
+          }
+        } catch (err) {
+          logger.warn({ err }, 'Telegram provider reaction failed (stored locally)');
+        }
       }
     }
 
     const redis: RedisClientType = req.app.locals.redis;
     const event = JSON.stringify({ type: 'message_updated', message: { id: message.rows[0].id, conversation_id: message.rows[0].conversation_id, metadata: meta } });
     redis.publish(`conversation:${message.rows[0].conversation_id}:messages`, event).catch(() => {});
+    redis.publish(`account:${req.auth!.accountId}:updates`, event).catch(() => {});
     res.status(200).json({ ok: true, reaction: metaReaction });
   } catch (err: unknown) {
     logger.error({ err }, 'Reaction failed');

@@ -252,6 +252,7 @@ export function useInbox(token: string | null) {
       cc?: string;
       bcc?: string;
       template?: { name: string; language?: string; components?: Array<Record<string, unknown>> };
+      replyTo?: { messageId: string; snippet?: string; author?: string; direction?: 'inbound' | 'outbound' };
     },
   ) => {
     if (!selectedId) return null;
@@ -274,7 +275,18 @@ export function useInbox(token: string | null) {
       direction: 'outbound',
       body,
       html_body: null,
-      metadata: optimisticAttachments.length ? { attachments: optimisticAttachments } : {},
+      metadata: {
+        ...(optimisticAttachments.length ? { attachments: optimisticAttachments } : {}),
+        ...(opts?.replyTo ? {
+          replyTo: {
+            messageId: opts.replyTo.messageId,
+            mid: null,
+            snippet: (opts.replyTo.snippet ?? '').slice(0, 240),
+            author: opts.replyTo.author ?? 'Customer',
+            direction: opts.replyTo.direction ?? 'inbound',
+          },
+        } : {}),
+      },
       sender_data: { name: 'You', type: 'agent' },
       is_private: opts?.isPrivate ?? false,
       delivered_at: null,
@@ -285,7 +297,11 @@ export function useInbox(token: string | null) {
       prev.map((c) => (c.id === convoId ? { ...c, last_message_preview: preview, last_message_at: nowIso, last_message_direction: 'outbound' } : c)),
     );
     try {
-      const msg = await api.sendMessage(convoId, body, opts);
+      const { replyTo: replyToOpt, ...apiOpts } = opts ?? {};
+      const msg = await api.sendMessage(convoId, body, {
+        ...apiOpts,
+        ...(replyToOpt ? { replyToMessageId: replyToOpt.messageId } : {}),
+      });
       // The WS event (published before this response resolves) may already
       // have replaced the optimistic bubble — dedupe by id either way.
       setMessages((prev) => {

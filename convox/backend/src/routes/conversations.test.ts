@@ -9,6 +9,8 @@ const mockLocalGetMessages = vi.fn();
 const mockLocalSendMessage = vi.fn();
 const mockLocalMarkConversationRead = vi.fn();
 const mockCountUnreadInbound = vi.fn();
+const mockSendTelegramMessage = vi.fn();
+const mockSendTelegramReaction = vi.fn();
 
 vi.mock('../services/conversations', () => ({
   listConversations: mockListLocalConversations,
@@ -37,6 +39,17 @@ vi.mock('../services/metaGraph', () => ({
 vi.mock('../utils/crypto', () => ({
   decryptCredentials: vi.fn(),
   encryptCredentials: vi.fn(),
+}));
+
+vi.mock('../services/telegramApi', () => ({
+  sendTelegramMessage: (...args: unknown[]) => mockSendTelegramMessage(...args),
+  sendTelegramReaction: (...args: unknown[]) => mockSendTelegramReaction(...args),
+  telegramMessageIdFrom: (m: { external_id?: string | null; metadata?: { telegram?: { messageId?: number } } | null }) => {
+    const match = /^tg:([^:]+):(\d+)$/.exec(String(m.external_id ?? ''));
+    if (match) return Number(match[2]);
+    const n = Number(m.metadata?.telegram?.messageId ?? 0);
+    return Number.isFinite(n) && n > 0 ? n : null;
+  },
 }));
 
 vi.mock('../config/logger', () => ({
@@ -906,5 +919,88 @@ describe('GET /api/conversations/unread-count', () => {
     expect(res.status).toBe(200);
     expect(res.body.unread).toBe(5);
     expect(mockCountUnreadInbound).toHaveBeenCalledWith(expect.anything(), 'test-account-id', null);
+  });
+});
+
+
+describe('POST /:id/messages — quotes and Telegram reactions', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  const tgChannel = {
+    id: 'ch-tg', platform: 'telegram', credentials: { _enc: 'cipher' },
+    platform_metadata: { botUsername: 'convocx_bot' },
+  };
+
+  it('quotes an earlier message and sends Telegram reply_parameters', async () => {
+    mockLocalGetConversation.mockResolvedValue({
+      id: 'convo-tg', account_id: 'test-account-id', channel_id: 'ch-tg',
+      channel_name: 'Telegram', external_id: 'telegram:439310446',
+      participant_data: { name: 'Oluwatobi', external_id: '439310446' },
+    });
+    mockLocalSendMessage.mockResolvedValue({ id: 'msg-q1', body: 'Quoted reply', metadata: {}, created_at: new Date().toISOString() });
+    mockSendTelegramMessage.mockResolvedValue({ messageId: 77 });
+    const { decryptCredentials: decrypt } = await import('../utils/crypto') as { decryptCredentials: ReturnType<typeof vi.fn> };
+    decrypt.mockReturnValue({ botToken: '123:tok' });
+    const pgQuery = vi.fn(async (sql: string) => {
+      if (sql.includes('SELECT id, external_id, body, direction, sender_data, metadata')) {
+        return { rows: [{ id: 'm-orig', external_id: 'tg:439310446:5', body: 'Original question', direction: 'inbound', sender_data: { name: 'Oluwatobi' }, metadata: { telegram: { messageId: 5 } } }] };
+      }
+      if (sql.includes('SELECT id, platform, credentials, platform_metadata FROM channels')) return { rows: [tgChannel] };
+      return { rows: [] };
+    });
+    const app = await createApp();
+    app.locals.pg = { query: pgQuery };
+    app.locals.redis = { publish: vi.fn().mockResolvedValue(1) };
+
+    const res = await request(app)
+      .post('/api/conversations/convo-tg/messages')
+      .send({ body: 'Quoted reply', replyToMessageId: 'm-orig' });
+
+    expect(res.status).toBe(201);
+    expect(mockSendTelegramMessage).toHaveBeenCalledWith('123:tok', '439310446', 'Quoted reply', { replyToMessageId: 5 });
+    const sentPayload = mockLocalSendMessage.mock.calls[0][4] as { replyTo?: { messageId: string; snippet: string; author: string } };
+    expect(sentPayload.replyTo).toMatchObject({ messageId: 'm-orig', snippet: 'Original question', author: 'Oluwatobi' });
+    expect(pgQuery.mock.calls.some(([sql, params]) => String(sql).includes('UPDATE messages SET external_id') && params?.[0] === 'tg:439310446:77')).toBe(true);
+  });
+
+  it('404s when the quoted message is not in the conversation', async () => {
+    const pgQuery = vi.fn().mockResolvedValue({ rows: [] });
+    const app = await createApp();
+    app.locals.pg = { query: pgQuery };
+    const res = await request(app)
+      .post('/api/conversations/convo-tg/messages')
+      .send({ body: 'hi', replyToMessageId: 'missing-message' });
+    expect(res.status).toBe(404);
+    expect(res.body.code).toBe('REPLY_TARGET_NOT_FOUND');
+    expect(mockLocalSendMessage).not.toHaveBeenCalled();
+  });
+
+  it('sends Telegram agent reactions through setMessageReaction', async () => {
+    mockSendTelegramReaction.mockResolvedValue({ ok: true });
+    const pgQuery = vi.fn(async (sql: string) => {
+      if (sql.includes('FROM messages WHERE id::text')) {
+        return { rows: [{ id: 'msg-tg-1', external_id: 'tg:439310446:5', metadata: { telegram: { messageId: 5 } }, conversation_id: 'convo-tg' }] };
+      }
+      if (sql.includes('FROM conversations WHERE id::text')) {
+        return { rows: [{ channel_id: 'ch-tg', external_id: 'telegram:439310446', participant_data: { external_id: '439310446' } }] };
+      }
+      if (sql.includes('FROM channels WHERE id = $1')) {
+        return { rows: [{ platform: 'telegram', credentials: { _enc: 'cipher' }, platform_metadata: {} }] };
+      }
+      return { rows: [] };
+    });
+    const { decryptCredentials: decrypt } = await import('../utils/crypto') as { decryptCredentials: ReturnType<typeof vi.fn> };
+    decrypt.mockReturnValue({ botToken: '123:tok' });
+    const app = await createApp();
+    app.locals.pg = { query: pgQuery };
+    app.locals.redis = { publish: vi.fn().mockResolvedValue(1) };
+
+    const res = await request(app)
+      .post('/api/conversations/convo-tg/messages/msg-tg-1/reaction')
+      .send({ emoji: '😂' });
+
+    expect(res.status).toBe(200);
+    expect(res.body.reaction).toBe('😂');
+    expect(mockSendTelegramReaction).toHaveBeenCalledWith('123:tok', '439310446', 5, '😂');
   });
 });

@@ -128,6 +128,14 @@ export interface SendMessagePayload {
   /** Private-note mentions resolved server-side from @Name tokens in body. */
   mentionedUserIds?: string[];
   mentionedTeamIds?: string[];
+  /** Quoted message preview (metadata.replyTo) — all chat channels. */
+  replyTo?: {
+    messageId: string;
+    mid: string | null;
+    snippet: string;
+    author: string;
+    direction: MessageDirection;
+  };
 }
 
 export interface UpdateConversationPayload {
