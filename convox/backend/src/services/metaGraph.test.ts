@@ -261,6 +261,17 @@ describe('metaGraph', () => {
       expect(body.message.text).toBe('Hello!');
     });
 
+    it('sends a Messenger reply_to mid when quoting', async () => {
+      vi.mocked(global.fetch).mockResolvedValueOnce({
+        ok: true,
+        json: () => Promise.resolve({ message_id: 'mid.q' }),
+      } as any);
+      const mod = await import('./metaGraph');
+      await mod.sendMessengerMessage('EAA-page', 'psid-1', 'Quoted', { replyToMid: 'mid.orig' });
+      const body = JSON.parse((vi.mocked(global.fetch).mock.calls[0][1] as RequestInit).body as string);
+      expect(body.message.reply_to).toEqual({ mid: 'mid.orig' });
+    });
+
     it('returns an error when the send fails', async () => {
       vi.mocked(global.fetch).mockResolvedValueOnce({
         ok: false,
@@ -314,6 +325,16 @@ describe('standalone Instagram Login send helpers', () => {
     expect(String(url)).toBe('https://graph.instagram.com/v21.0/1784/messages');
     expect((init?.headers as Record<string, string>).Authorization).toBe('Bearer ig-token');
     expect(JSON.parse(String(init?.body))).toMatchObject({ recipient: { id: 'igsid-9' }, message: { text: 'Hello' } });
+  });
+
+  it('sends an Instagram reply_to mid when quoting', async () => {
+    vi.mocked(global.fetch).mockResolvedValueOnce({
+      ok: true, json: () => Promise.resolve({ message_id: 'm_q' }),
+    } as never);
+    const mod = await import('./metaGraph');
+    await mod.sendInstagramMessage('1784', 'ig-token', 'igsid-9', 'Quoted', { replyToMid: 'mid.orig' });
+    const body = JSON.parse(String((vi.mocked(global.fetch).mock.calls[0][1] as RequestInit).body));
+    expect(body.message.reply_to).toEqual({ mid: 'mid.orig' });
   });
 
   it('sends standalone reactions with the Instagram Login payload shape', async () => {

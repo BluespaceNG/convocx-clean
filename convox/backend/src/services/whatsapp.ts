@@ -263,7 +263,12 @@ export async function sendWhatsAppMessage(
   phoneNumberId: string,
   accessToken: string,
   to: string,
-  message: { text?: string; template?: { name: string; language: { code: string }; components?: Array<Record<string, unknown>> } },
+  message: {
+    text?: string;
+    template?: { name: string; language: { code: string }; components?: Array<Record<string, unknown>> };
+    /** Quote/reply to an inbound or outbound message id (Cloud API context). */
+    contextMessageId?: string;
+  },
 ): Promise<WhatsAppSendResult> {
   const url = buildWhatsAppGraphUrl(config.meta.apiVersion, `/${phoneNumberId}/messages`, {
     access_token: accessToken,
@@ -280,6 +285,7 @@ export async function sendWhatsAppMessage(
   } else {
     body.type = 'text';
     body.text = { body: message.text ?? '' };
+    if (message.contextMessageId) body.context = { message_id: message.contextMessageId };
   }
 
   const res = await fetch(url, {
@@ -437,7 +443,7 @@ export async function sendWhatsAppMedia(
   phoneNumberId: string,
   accessToken: string,
   to: string,
-  media: { type: string; mediaId: string; caption?: string },
+  media: { type: string; mediaId: string; caption?: string; contextMessageId?: string },
 ): Promise<WhatsAppSendResult> {
   const url = buildWhatsAppGraphUrl(config.meta.apiVersion, `/${phoneNumberId}/messages`, {
     access_token: accessToken,
@@ -446,7 +452,8 @@ export async function sendWhatsAppMedia(
   const payload: Record<string, unknown> = { id: media.mediaId };
   if (media.caption && waType !== 'audio' && waType !== 'sticker') payload.caption = media.caption;
 
-  const body = { messaging_product: 'whatsapp', recipient_type: 'individual', to, type: waType, [waType]: payload };
+  const body: Record<string, unknown> = { messaging_product: 'whatsapp', recipient_type: 'individual', to, type: waType, [waType]: payload };
+  if (media.contextMessageId) body.context = { message_id: media.contextMessageId };
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

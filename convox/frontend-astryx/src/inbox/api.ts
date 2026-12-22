@@ -342,6 +342,8 @@ export const api = {
     bcc?: string;
     /** WhatsApp: send via an approved template instead of free text. */
     template?: { name: string; language?: string; components?: Array<Record<string, unknown>> };
+    /** Quote/reply to an earlier message in this conversation. */
+    replyToMessageId?: string;
   }): Promise<Message> {
     return request<Message>(`/api/conversations/${encodeURIComponent(id)}/messages`, {
       method: 'POST',
@@ -353,6 +355,7 @@ export const api = {
         ...(opts?.cc ? { cc: opts.cc } : {}),
         ...(opts?.bcc ? { bcc: opts.bcc } : {}),
         ...(opts?.template ? { template: opts.template } : {}),
+        ...(opts?.replyToMessageId ? { replyToMessageId: opts.replyToMessageId } : {}),
       }),
     });
   },

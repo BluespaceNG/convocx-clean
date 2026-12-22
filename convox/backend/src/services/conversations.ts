@@ -637,6 +637,7 @@ export async function sendMessage(
         ...(payload.attachments?.length ? { attachments: payload.attachments } : {}),
         ...(payload.mentionedUserIds?.length ? { mentionedUserIds: payload.mentionedUserIds } : {}),
         ...(payload.mentionedTeamIds?.length ? { mentionedTeamIds: payload.mentionedTeamIds } : {}),
+        ...(payload.replyTo ? { replyTo: payload.replyTo } : {}),
       }),
     ],
   );

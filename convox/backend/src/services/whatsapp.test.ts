@@ -116,6 +116,17 @@ describe('whatsapp', () => {
       expect(result.messageId).toBe('wamid.123');
     });
 
+    it('quotes an earlier message with the Cloud API context id', async () => {
+      vi.mocked(global.fetch).mockResolvedValueOnce({
+        ok: true,
+        json: () => Promise.resolve({ messages: [{ id: 'wamid.quoted' }] }),
+      } as any);
+      const mod = await import('./whatsapp');
+      await mod.sendWhatsAppMessage('phone-1', 'token', '+2348000000000', { text: 'Quoted', contextMessageId: 'wamid.orig' });
+      const body = JSON.parse(vi.mocked(global.fetch).mock.calls[0][1]!.body as string);
+      expect(body.context).toEqual({ message_id: 'wamid.orig' });
+    });
+
     it('sends a template message with name/language', async () => {
       vi.mocked(global.fetch).mockResolvedValueOnce({
         ok: true,

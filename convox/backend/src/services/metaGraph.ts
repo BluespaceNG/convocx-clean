@@ -259,6 +259,8 @@ export function verifyMetaWebhookSignature(rawBody: Buffer, signatureHeader: str
 interface InstagramSendOpts {
   /** True for Instagram API with Instagram Login (graph.instagram.com + Bearer). */
   standalone?: boolean;
+  /** Quote/reply to an earlier message (Send API message.reply_to.mid). */
+  replyToMid?: string;
 }
 
 function instagramGraphVersion(): string {
@@ -280,7 +282,10 @@ export async function sendInstagramMessage(
       });
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (opts?.standalone) headers.Authorization = `Bearer ${pageAccessToken}`;
-  const body = { recipient: { id: recipientId }, message: { text: message } };
+  const body = {
+    recipient: { id: recipientId },
+    message: { text: message, ...(opts?.replyToMid ? { reply_to: { mid: opts.replyToMid } } : {}) },
+  };
 
   const res = await fetch(url, {
     method: 'POST',
@@ -370,9 +375,13 @@ export async function sendMessengerMessage(
   pageAccessToken: string,
   psid: string,
   text: string,
+  opts?: { replyToMid?: string },
 ): Promise<{ messageId?: string; error?: string }> {
   const url = metaGraphUrl(config.meta.apiVersion, '/me/messages', { access_token: pageAccessToken });
-  const body = { recipient: { id: psid }, message: { text } };
+  const body = {
+    recipient: { id: psid },
+    message: { text, ...(opts?.replyToMid ? { reply_to: { mid: opts.replyToMid } } : {}) },
+  };
 
   const res = await fetch(url, {
     method: 'POST',
