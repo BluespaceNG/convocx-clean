@@ -397,24 +397,30 @@ async function start(): Promise<void> {
     }, 120_000);
     xPollTimer.unref?.();
 
-    // ── Telegram poller (Bot API has no usable webhook per-channel here) ──
-    let tgPollBusy = false;
-    const tgPollTimer = setInterval(() => {
-      if (tgPollBusy) return;
-      tgPollBusy = true;
-      void (async () => {
-        try {
-          const { pollAllTelegramChannels } = await import('./services/telegramIngest.js');
-          const r = await pollAllTelegramChannels(pgPool, redis);
-          if (r.newMessages > 0) logger.info(r, 'Telegram poll delivered new messages');
-        } catch (err) {
-          logger.error({ err }, 'Telegram poll failed');
-        } finally {
-          tgPollBusy = false;
+    // ── Telegram long-poll loop (near-real-time inbox delivery) ──────────
+    // Telegram holds getUpdates open for up to 25s and returns the instant a
+    // customer message arrives; we immediately start the next poll. No 30s
+    // timer wait between polls. If there are no active bots (or every poll
+    // errors) we back off briefly instead of spinning.
+    let tgPollStopped = false;
+    void (async () => {
+      const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+      try {
+        const { pollAllTelegramChannels } = await import('./services/telegramIngest.js');
+        while (!tgPollStopped) {
+          try {
+            const r = await pollAllTelegramChannels(pgPool, redis, { longPollSeconds: 25 });
+            if (r.newMessages > 0) logger.info(r, 'Telegram poll delivered new messages');
+            if (r.channels === 0 || r.errors >= r.channels) await sleep(5_000);
+          } catch (err) {
+            logger.error({ err }, 'Telegram poll failed');
+            await sleep(5_000);
+          }
         }
-      })();
-    }, 30_000);
-    tgPollTimer.unref?.();
+      } catch (err) {
+        logger.error({ err }, 'Telegram poll loop failed');
+      }
+    })();
 
     let bskyPollBusy = false;
     const bskyPollTimer = setInterval(() => {
@@ -476,7 +482,7 @@ async function start(): Promise<void> {
       clearInterval(borrowedPollTimer);
       clearInterval(xPollTimer);
       clearInterval(bskyPollTimer);
-      clearInterval(tgPollTimer);
+      tgPollStopped = true;
       server.close();
       await redis.quit();
       await pgPool.end();
