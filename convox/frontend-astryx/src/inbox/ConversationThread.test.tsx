@@ -300,3 +300,41 @@ describe('ConversationThread WhatsApp calling UI', () => {
     await waitFor(() => expect(screen.queryByTestId('thread-call-dock')).toBeNull());
   });
 });
+
+
+describe('ConversationThread quoting', () => {
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ data: [], total: 0 }), {
+      status: 200, headers: { 'Content-Type': 'application/json' },
+    })));
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('quotes a selected message in the composer and sends replyTo metadata', async () => {
+    const onSend = vi.fn();
+    render(
+      <Harness>
+        <ConversationThread
+          conversation={conversation}
+          messages={messages}
+          loading={false}
+          sending={false}
+          onSend={onSend}
+          canSend
+          privateNote={false}
+          onPrivateNoteChange={() => {}}
+        />
+      </Harness>,
+    );
+    await waitFor(() => expect(screen.getByTestId('msg-quote-btn-m-new')).toBeTruthy(), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('msg-quote-btn-m-new'));
+    expect(screen.getByTestId('composer-quote-preview').textContent).toContain('Today message');
+    expect(screen.getByTestId('composer-quote-preview').textContent).toContain('Jane Visitor');
+    fireEvent.change(screen.getByTestId('composer-input'), { target: { value: 'Quoted answer' } });
+    fireEvent.click(screen.getByTestId('composer-send'));
+    expect(onSend).toHaveBeenCalledWith('Quoted answer', expect.objectContaining({
+      replyTo: expect.objectContaining({ messageId: 'm-new', snippet: 'Today message', author: 'Jane Visitor', direction: 'inbound' }),
+    }));
+    expect(screen.queryByTestId('composer-quote-preview')).toBeNull();
+  });
+});

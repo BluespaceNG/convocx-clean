@@ -68,6 +68,7 @@ export function InboxPage({ mode }: InboxPageProps) {
       attachments?: Array<{ filename: string; contentType: string; dataBase64: string }>;
       subject?: string; cc?: string; bcc?: string;
       template?: { name: string; language?: string; components?: Array<Record<string, unknown>> };
+      replyTo?: { messageId: string; snippet?: string; author?: string; direction?: 'inbound' | 'outbound' };
     },
   ) => {
     const attachments = extras?.attachments;
@@ -81,6 +82,7 @@ export function InboxPage({ mode }: InboxPageProps) {
         ...(extras?.cc ? { cc: extras.cc } : {}),
         ...(extras?.bcc ? { bcc: extras.bcc } : {}),
         ...(extras?.template ? { template: extras.template } : {}),
+        ...(extras?.replyTo ? { replyTo: extras.replyTo } : {}),
       });
       if (privateNote) setPrivateNote(false);
     } finally {

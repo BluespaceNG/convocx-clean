@@ -69,6 +69,19 @@ describe('whatsappIngest', () => {
       expect(message.text).toBe('Hello again');
     });
 
+    it('forwards quote context only for free-form replies', async () => {
+      const pg = {
+        query: vi.fn().mockResolvedValue({
+          rows: [{ created_at: new Date(Date.now() - 60 * 1000).toISOString() }],
+        }),
+      };
+      vi.mocked(sendWhatsAppMessage).mockResolvedValue({ messageId: 'wamid.context' });
+      await sendWhatsAppReply(pg as any, channel as any, { id: 'convo-1' }, {
+        to: '+2348000000000', body: 'Quoted reply', contextMessageId: 'wamid.orig',
+      });
+      expect(vi.mocked(sendWhatsAppMessage).mock.calls[0][3].contextMessageId).toBe('wamid.orig');
+    });
+
     it('sends a template regardless of window state', async () => {
       const pg = {
         query: vi.fn().mockResolvedValue({

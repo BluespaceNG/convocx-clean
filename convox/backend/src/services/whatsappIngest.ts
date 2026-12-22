@@ -331,6 +331,8 @@ export async function sendWhatsAppReply(
     to: string;
     body: string;
     template?: { name: string; language: string; components?: Array<Record<string, unknown>> };
+    /** Quote/reply to a specific message id (Cloud API context). */
+    contextMessageId?: string;
     /** WhatsApp media (attachments both ways): uploaded to /media, then sent. */
     attachments?: Array<{ buffer: Buffer; contentType: string; filename: string }>;
   },
@@ -367,6 +369,7 @@ export async function sendWhatsAppReply(
         type: mediaType,
         mediaId: up.mediaId!,
         caption: i === 0 ? opts.body || undefined : undefined,
+        ...(i === 0 && opts.contextMessageId ? { contextMessageId: opts.contextMessageId } : {}),
       });
       if (sent.error) return { ...last, error: sent.error, within24h: window.within24h };
       last = { messageId: sent.messageId, within24h: window.within24h };
@@ -379,6 +382,7 @@ export async function sendWhatsAppReply(
     template: opts.template
       ? { name: opts.template.name, language: { code: opts.template.language }, components: opts.template.components }
       : undefined,
+    ...(!opts.template && opts.contextMessageId ? { contextMessageId: opts.contextMessageId } : {}),
   });
 
   return { ...sendResult, within24h: window.within24h };

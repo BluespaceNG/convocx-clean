@@ -37,6 +37,10 @@ interface TgUser {
   last_name?: string;
   username?: string;
 }
+interface TgReaction {
+  type?: string;
+  emoji?: string;
+}
 interface TgMessage {
   message_id: number;
   date: number;
@@ -44,11 +48,22 @@ interface TgMessage {
   caption?: string;
   chat: { id: number; type?: string };
   from?: TgUser;
+  reply_to_message?: { message_id: number; text?: string; caption?: string };
+}
+interface TgMessageReactionUpdate {
+  chat?: { id?: number };
+  message_id?: number;
+  date?: number;
+  old_reaction?: TgReaction[];
+  new_reaction?: TgReaction[];
 }
 interface TgUpdate {
   update_id: number;
   message?: TgMessage;
+  message_reaction?: TgMessageReactionUpdate;
 }
+
+type RedisPublisher = { publish: (channel: string, message: string) => Promise<unknown> } | undefined;
 
 async function withChannelSession<T>(
   pool: Pool,
@@ -93,7 +108,58 @@ function botTokenOf(channel: TelegramChannelRow): string {
   }
 }
 
-async function ingestUpdate(client: PoolClient, channel: TelegramChannelRow, update: TgUpdate): Promise<boolean> {
+async function ingestReactionUpdate(
+  client: PoolClient,
+  channel: TelegramChannelRow,
+  update: TgMessageReactionUpdate,
+  redis: RedisPublisher,
+): Promise<boolean> {
+  const chatId = update.chat?.id ? String(update.chat.id) : '';
+  if (!chatId || !update.message_id) return false;
+  const convo = await client.query<{ id: string }>(
+    'SELECT id FROM conversations WHERE channel_id = $1 AND external_id = $2 LIMIT 1',
+    [channel.id, `telegram:${chatId}`],
+  );
+  const conversationId = convo.rows[0]?.id;
+  if (!conversationId) return false;
+  const msg = await client.query<{ id: string; conversation_id: string; metadata: Record<string, unknown> | null }>(
+    'SELECT id, conversation_id, metadata FROM messages WHERE conversation_id = $1 AND external_id = $2 LIMIT 1',
+    [conversationId, `tg:${chatId}:${update.message_id}`],
+  );
+  const row = msg.rows[0];
+  if (!row) return false;
+  const emoji = (update.new_reaction ?? []).find((r) => r?.type === 'emoji' && r.emoji)?.emoji ?? null;
+  const existing = (row.metadata ?? {}) as Record<string, unknown>;
+  const prevMeta = { ...((existing.meta ?? {}) as Record<string, unknown>) };
+  if (emoji) prevMeta.reaction = emoji;
+  else delete prevMeta.reaction;
+  const nextMeta = { ...existing };
+  if (Object.keys(prevMeta).length > 0) nextMeta.meta = prevMeta;
+  else delete nextMeta.meta;
+  await client.query('UPDATE messages SET metadata = $2 WHERE id = $1', [row.id, nextMeta]);
+  if (redis) {
+    const upd = JSON.stringify({
+      type: 'message_updated',
+      message: { id: row.id, conversation_id: row.conversation_id, metadata: nextMeta },
+    });
+    await Promise.all([
+      redis.publish(`conversation:${row.conversation_id}:messages`, upd).catch(() => undefined),
+      redis.publish(`account:${channel.account_id}:updates`, upd).catch(() => undefined),
+    ]);
+  }
+  return true;
+}
+
+async function ingestUpdate(
+  client: PoolClient,
+  channel: TelegramChannelRow,
+  update: TgUpdate,
+  redis: RedisPublisher,
+): Promise<boolean> {
+  if (update.message_reaction) {
+    await ingestReactionUpdate(client, channel, update.message_reaction, redis);
+    return false;
+  }
   const msg = update.message;
   if (!msg || !msg.chat?.id) return false;
   const text = msg.text ?? msg.caption ?? '';
@@ -143,6 +209,18 @@ async function ingestUpdate(client: PoolClient, channel: TelegramChannelRow, upd
   if (existingMsg.rows[0]) return false;
 
   const createdAt = new Date((msg.date ?? Math.floor(Date.now() / 1000)) * 1000).toISOString();
+  const inboundMeta: Record<string, unknown> = {
+    telegram: { chatId, messageId: msg.message_id, username: from?.username ?? null },
+  };
+  if (msg.reply_to_message?.message_id) {
+    inboundMeta.meta = {
+      replyTo: {
+        mid: `tg:${chatId}:${msg.reply_to_message.message_id}`,
+        snippet: (msg.reply_to_message.text ?? msg.reply_to_message.caption ?? '').slice(0, 120) || null,
+      },
+    };
+  }
+  const senderData = { name, type: 'contact' };
   const inserted = await client.query<{ id: string }>(
     `INSERT INTO messages (
        conversation_id, external_id, direction, body, metadata, sender_data, workspace_id, created_at, delivered_at
@@ -152,8 +230,8 @@ async function ingestUpdate(client: PoolClient, channel: TelegramChannelRow, upd
       conversationId,
       messageExternalId,
       text,
-      JSON.stringify({ telegram: { chatId, messageId: msg.message_id, username: from?.username ?? null } }),
-      JSON.stringify({ name, type: 'contact' }),
+      JSON.stringify(inboundMeta),
+      JSON.stringify(senderData),
       channel.workspace_id,
       createdAt,
     ],
@@ -162,6 +240,38 @@ async function ingestUpdate(client: PoolClient, channel: TelegramChannelRow, upd
     'UPDATE conversations SET last_message_at = $2, updated_at = NOW() WHERE id = $1',
     [conversationId, createdAt],
   );
+  if (redis && inserted.rows[0]) {
+    const message = {
+      id: inserted.rows[0].id,
+      conversation_id: conversationId,
+      external_id: messageExternalId,
+      direction: 'inbound',
+      body: text,
+      html_body: null,
+      metadata: inboundMeta,
+      sender_data: senderData,
+      delivered_at: createdAt,
+      read_at: null,
+      created_at: createdAt,
+      is_private: false,
+    };
+    const msgEvent = JSON.stringify({ type: 'new_message', message });
+    const convoEvent = JSON.stringify({
+      type: 'conversation_updated',
+      conversation: {
+        id: conversationId,
+        last_message_preview: text.slice(0, 120),
+        last_message_at: createdAt,
+        last_message_direction: 'inbound',
+      },
+    });
+    await Promise.all([
+      redis.publish(`conversation:${conversationId}:messages`, msgEvent),
+      redis.publish(`conversation:${conversationId}:updates`, convoEvent),
+      redis.publish(`account:${channel.account_id}:updates`, convoEvent),
+      redis.publish(`account:${channel.account_id}:updates`, msgEvent),
+    ].map((p) => Promise.resolve(p).catch((e) => logger.error({ err: e, channelId: channel.id }, 'Telegram Redis publish failed'))));
+  }
   void evaluateAutomation(client as unknown as Pool, {
     conversationId, accountId: channel.account_id, workspaceId: channel.workspace_id,
     channelId: channel.id, body: text,
@@ -179,7 +289,13 @@ export async function pollTelegramChannel(
   const token = botTokenOf(channel);
   if (!token) return { newMessages: 0 };
   const offset = Number(channel.platform_metadata?.telegramOffset ?? 0) || 0;
-  const url = `https://api.telegram.org/bot${token}/getUpdates?timeout=0&limit=100${offset ? `&offset=${offset}` : ''}`;
+  const params = new URLSearchParams({
+    timeout: '0',
+    limit: '100',
+    allowed_updates: JSON.stringify(['message', 'message_reaction']),
+  });
+  if (offset) params.set('offset', String(offset));
+  const url = `https://api.telegram.org/bot${token}/getUpdates?${params.toString()}`;
   const res = await fetch(url).catch(() => null);
   if (!res || !res.ok) return { newMessages: 0 };
   const body = (await res.json().catch(() => null)) as { ok?: boolean; result?: TgUpdate[] } | null;
@@ -192,7 +308,7 @@ export async function pollTelegramChannel(
     for (const update of updates) {
       maxUpdateId = Math.max(maxUpdateId, update.update_id);
       try {
-        const inserted = await ingestUpdate(client, channel, update);
+        const inserted = await ingestUpdate(client, channel, update, redis);
         if (inserted) newMessages += 1;
       } catch (err) {
         logger.warn({ err, channelId: channel.id, updateId: update.update_id }, 'Telegram update ingest failed');
@@ -203,9 +319,6 @@ export async function pollTelegramChannel(
   if (maxUpdateId > offset) {
     const meta = { ...(channel.platform_metadata ?? {}), telegramOffset: maxUpdateId + 1 };
     await pool.query('UPDATE channels SET platform_metadata = $2 WHERE id = $1', [channel.id, JSON.stringify(meta)]);
-    if (redis && newMessages > 0) {
-      await redis.publish(`account:${channel.account_id}:updates`, JSON.stringify({ type: 'telegram_poll', channelId: channel.id, newMessages })).catch(() => {});
-    }
   }
   return { newMessages };
 }

@@ -107,7 +107,7 @@ interface ThreadProps {
   messages: Message[];
   loading: boolean;
   sending: boolean;
-  onSend: (body: string, extras?: { attachments?: Array<{ filename: string; contentType: string; dataBase64: string }>; subject?: string; cc?: string; bcc?: string; template?: { name: string; language?: string; components?: Array<Record<string, unknown>> } }) => void;
+  onSend: (body: string, extras?: { attachments?: Array<{ filename: string; contentType: string; dataBase64: string }>; subject?: string; cc?: string; bcc?: string; template?: { name: string; language?: string; components?: Array<Record<string, unknown>> }; replyTo?: { messageId: string; snippet?: string; author?: string; direction?: 'inbound' | 'outbound' } }) => void;
   onBack?: () => void;
   canSend: boolean;
   onToggleStar?: () => void;
@@ -240,6 +240,7 @@ export function ConversationThread({ conversation, messages, loading, sending, o
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [recording, setRecording] = useState(false);
   const [reactionFor, setReactionFor] = useState<string | null>(null);
+  const [quote, setQuote] = useState<{ id: string; snippet: string; author: string; direction: 'inbound' | 'outbound' } | null>(null);
   const [subject, setSubject] = useState('');
   const [cc, setCc] = useState('');
   const [bcc, setBcc] = useState('');
@@ -287,6 +288,7 @@ export function ConversationThread({ conversation, messages, loading, sending, o
     setSummaryOpen(false);
     setAttachments([]);
     setEmojiOpen(false);
+    setQuote(null);
     setSubject('');
     setCc('');
     setBcc('');
@@ -496,11 +498,13 @@ export function ConversationThread({ conversation, messages, loading, sending, o
         ...(isEmail && cc.trim() ? { cc: cc.trim() } : {}),
         ...(isEmail && bcc.trim() ? { bcc: bcc.trim() } : {}),
         ...(isWhatsApp && templateName ? { template: { name: templateName, language: selectedTemplate?.language || 'en_US', components: buildTemplateComponents(selectedTemplate, templateVars) } } : {}),
+        ...(quote ? { replyTo: { messageId: quote.id, snippet: quote.snippet, author: quote.author, direction: quote.direction } } : {}),
       },
     );
     setDraft('');
     setAttachments([]);
     setEmojiOpen(false);
+    setQuote(null);
     setTemplateName('');
     setTemplateVars({});
   };
@@ -959,15 +963,15 @@ export function ConversationThread({ conversation, messages, loading, sending, o
                       }
                     >
                       {(() => {
-                        const meta = (m.metadata ?? {}) as { meta?: { replyTo?: { mid: string; snippet: string | null }; reaction?: string }; agentReaction?: string | null; attachments?: Array<{ fileType: string; dataUrl: string; name?: string; fileSize?: number }> };
-                        const quoted = meta.meta?.replyTo;
+                        const meta = (m.metadata ?? {}) as { meta?: { replyTo?: { mid: string; snippet: string | null }; reaction?: string }; replyTo?: { mid?: string | null; snippet?: string | null; author?: string; messageId?: string }; agentReaction?: string | null; attachments?: Array<{ fileType: string; dataUrl: string; name?: string; fileSize?: number }> };
+                        const quoted = meta.replyTo ?? meta.meta?.replyTo;
                         const reactions = [meta.meta?.reaction, meta.agentReaction].filter(Boolean) as string[];
                         return (
                           <>
                             {quoted && (
                               <div className="ccx-msg__quoted" data-testid={`msg-quote-${m.id}`}>
                                 <span className="ccx-msg__quoted-bar" />
-                                <span className="ccx-msg__quoted-text">{quoted.snippet ?? quoted.mid}</span>
+                                <span className="ccx-msg__quoted-text">{'author' in quoted && quoted.author ? `${quoted.author}: ` : ''}{quoted.snippet ?? quoted.mid ?? 'Quoted message'}</span>
                               </div>
                             )}
                             {m.is_private && (
@@ -1014,6 +1018,32 @@ export function ConversationThread({ conversation, messages, loading, sending, o
                         </button>
                               </span>
                             )}
+                    {!m.is_private && (
+                              <span className="ccx-msg__quote-wrap">
+                        <button
+                          type="button"
+                          className="ccx-msg__quote-btn"
+                          title="Quote this message"
+                          aria-label={`Quote message ${m.id}`}
+                          onClick={() => {
+                            const author = m.direction === 'outbound'
+                              ? (senderInfo.name && senderInfo.name !== 'You' ? senderInfo.name : 'Agent')
+                              : (senderInfo.name && !/^\d+$/.test(senderInfo.name) && senderInfo.name.length < 40 ? senderInfo.name : displayName);
+                            setQuote({
+                              id: m.id,
+                              snippet: (m.body ?? (meta.attachments?.length ? 'Attachment' : '')).slice(0, 240),
+                              author,
+                              direction: m.direction,
+                            });
+                            setReactionFor(null);
+                            requestAnimationFrame(() => taRef.current?.focus());
+                          }}
+                          data-testid={`msg-quote-btn-${m.id}`}
+                        >
+                          {uiIcon('quote', 12)}
+                        </button>
+                              </span>
+                    )}
                     {!m.is_private && onReact && (
                               <span className="ccx-msg__react-wrap">
                       <button
@@ -1292,16 +1322,39 @@ export function ConversationThread({ conversation, messages, loading, sending, o
               <button type="button" className="ccx-composer__fmt-btn" title="Code" onClick={() => wrapSelection('`')} data-testid="composer-code">{uiIcon('code', 14)}</button>
             </div>
           }
-          /* Attachments preview drawer (Chatwoot parity). */
-          drawer={attachments.length > 0 ? (
-            <div className="ccx-composer__drawer" data-testid="composer-attachments">
-              {attachments.map((a, i) => (
-                <span className="ccx-composer__chip" key={`${a.filename}-${i}`}>
-                  {a.fileType === 'image' && a.dataUrl ? <img src={a.dataUrl} alt={a.filename} /> : <span className="ccx-composer__chip-icon">{uiIcon(a.fileType === 'audio' ? 'mic' : 'paperclip', 13)}</span>}
-                  <span className="ccx-composer__chip-name" title={a.filename}>{a.fileType === 'audio' ? 'Voice note' : a.filename}</span>
-                  <button type="button" aria-label={`Remove ${a.filename}`} onClick={() => setAttachments((prev) => prev.filter((_, j) => j !== i))}>×</button>
-                </span>
-              ))}
+          /* Quote + attachments preview drawer (Chatwoot parity). */
+          drawer={quote || attachments.length > 0 ? (
+            <div className="ccx-composer__drawer" data-testid="composer-drawer">
+              {quote && (
+                <div className="ccx-composer__quote" data-testid="composer-quote-preview">
+                  <span className="ccx-composer__quote-bar" />
+                  <span className="ccx-composer__quote-main">
+                    <span className="ccx-composer__quote-author">Replying to {quote.author}</span>
+                    <span className="ccx-composer__quote-text">{quote.snippet || 'Message'}</span>
+                  </span>
+                  <button
+                    type="button"
+                    className="ccx-composer__quote-clear"
+                    aria-label="Cancel quote"
+                    title="Cancel quote"
+                    onClick={() => setQuote(null)}
+                    data-testid="composer-quote-clear"
+                  >
+                    ×
+                  </button>
+                </div>
+              )}
+              {attachments.length > 0 && (
+                <div className="ccx-composer__attachments" data-testid="composer-attachments">
+                  {attachments.map((a, i) => (
+                    <span className="ccx-composer__chip" key={`${a.filename}-${i}`}>
+                      {a.fileType === 'image' && a.dataUrl ? <img src={a.dataUrl} alt={a.filename} /> : <span className="ccx-composer__chip-icon">{uiIcon(a.fileType === 'audio' ? 'mic' : 'paperclip', 13)}</span>}
+                      <span className="ccx-composer__chip-name" title={a.filename}>{a.fileType === 'audio' ? 'Voice note' : a.filename}</span>
+                      <button type="button" aria-label={`Remove ${a.filename}`} onClick={() => setAttachments((prev) => prev.filter((_, j) => j !== i))}>×</button>
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
           ) : undefined}
           /* Left footer: emoji · attach · voice · AI (Chatwoot footer parity). */

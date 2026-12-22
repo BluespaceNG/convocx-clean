@@ -18,6 +18,7 @@ export const sendMessageSchema = z.object({
   subject: z.string().max(500).optional(),
   cc: z.string().max(2000).optional(),
   bcc: z.string().max(2000).optional(),
+  replyToMessageId: z.string().min(1).max(100).optional(),
 }).refine(
   (data) =>
     (data.body !== undefined && data.body.trim().length > 0) ||
