@@ -108,6 +108,25 @@ export async function sendTelegramReaction(
   return res.ok ? { ok: true } : { ok: false, error: res.error };
 }
 
+/** Register a Telegram bot webhook (push delivery; replaces getUpdates). */
+export async function setTelegramWebhook(
+  botToken: string,
+  url: string,
+  secretToken: string,
+): Promise<{ ok: boolean; error?: string }> {
+  const res = await telegramBotRequest<boolean>(botToken, 'setWebhook', {
+    url,
+    secret_token: secretToken,
+    allowed_updates: ['message', 'message_reaction'],
+  });
+  return res.ok ? { ok: true } : { ok: false, error: res.error };
+}
+
+export async function deleteTelegramWebhook(botToken: string): Promise<{ ok: boolean; error?: string }> {
+  const res = await telegramBotRequest<boolean>(botToken, 'deleteWebhook', { drop_pending_updates: false });
+  return res.ok ? { ok: true } : { ok: false, error: res.error };
+}
+
 /** Resolve the Telegram message_id from a stored inbound/outbound message. */
 export function telegramMessageIdFrom(message: {
   external_id?: string | null;

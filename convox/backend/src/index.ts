@@ -409,7 +409,7 @@ async function start(): Promise<void> {
         const { pollAllTelegramChannels } = await import('./services/telegramIngest.js');
         while (!tgPollStopped) {
           try {
-            const r = await pollAllTelegramChannels(pgPool, redis, { longPollSeconds: 25 });
+            const r = await pollAllTelegramChannels(pgPool, redis, { longPollSeconds: 25, webhookBaseUrl: config.frontendUrl });
             if (r.newMessages > 0) logger.info(r, 'Telegram poll delivered new messages');
             if (r.channels === 0 || r.errors >= r.channels) await sleep(5_000);
           } catch (err) {
