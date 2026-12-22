@@ -158,6 +158,19 @@ describe('telegram poller', () => {
     expect((updEvent?.body.message as { metadata?: { meta?: { reaction?: string } } })?.metadata?.meta?.reaction).toBe('👍');
   });
 
+  it('uses long polling so new messages are returned as soon as they arrive', async () => {
+    (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ ok: true, result: [] }),
+    });
+    const pg = { query: vi.fn() } as unknown as Pool;
+    const res = await pollTelegramChannel(pg, undefined, channel() as never, { longPollSeconds: 25 });
+    expect(res).toEqual({ newMessages: 0 });
+    const [url, init] = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0];
+    expect(decodeURIComponent(String(url))).toContain('timeout=25');
+    expect((init as RequestInit).signal).toBeTruthy();
+  });
+
   it('polls each bot token only once across duplicate active channels', async () => {
     const rows = [
       channel({ id: 'ch-old', created_at: '2026-12-10T12:00:00.000Z' }),

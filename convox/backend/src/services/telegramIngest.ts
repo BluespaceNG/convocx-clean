@@ -285,19 +285,26 @@ export async function pollTelegramChannel(
   pool: Pool,
   redis: { publish: (channel: string, message: string) => Promise<unknown> } | undefined,
   channel: TelegramChannelRow,
+  opts: { longPollSeconds?: number } = {},
 ): Promise<{ newMessages: number }> {
   const token = botTokenOf(channel);
   if (!token) return { newMessages: 0 };
   const offset = Number(channel.platform_metadata?.telegramOffset ?? 0) || 0;
+  const longPollSeconds = Math.max(0, Math.min(50, opts.longPollSeconds ?? 0));
   const params = new URLSearchParams({
-    timeout: '0',
+    timeout: String(longPollSeconds),
     limit: '100',
     allowed_updates: JSON.stringify(['message', 'message_reaction']),
   });
   if (offset) params.set('offset', String(offset));
   const url = `https://api.telegram.org/bot${token}/getUpdates?${params.toString()}`;
-  const res = await fetch(url).catch(() => null);
-  if (!res || !res.ok) return { newMessages: 0 };
+  let res: Response;
+  try {
+    res = await fetch(url, { signal: AbortSignal.timeout((longPollSeconds + 10) * 1000) });
+  } catch {
+    throw new Error('Telegram getUpdates request failed');
+  }
+  if (!res.ok) throw new Error(`Telegram getUpdates failed (HTTP ${res.status})`);
   const body = (await res.json().catch(() => null)) as { ok?: boolean; result?: TgUpdate[] } | null;
   const updates = body?.result ?? [];
   if (!body?.ok || updates.length === 0) return { newMessages: 0 };
@@ -357,7 +364,11 @@ export function selectTelegramPollChannels(channels: TelegramChannelRow[]): {
 
 let lastDuplicateWarningKey = '';
 
-export async function pollAllTelegramChannels(pool: Pool, redis: { publish: (channel: string, message: string) => Promise<unknown> } | undefined): Promise<{ channels: number; newMessages: number }> {
+export async function pollAllTelegramChannels(
+  pool: Pool,
+  redis: { publish: (channel: string, message: string) => Promise<unknown> } | undefined,
+  opts: { longPollSeconds?: number } = {},
+): Promise<{ channels: number; newMessages: number; errors: number }> {
   const { rows } = await pool.query<TelegramChannelRow>(
     `SELECT id, name, credentials, platform_metadata, account_id, workspace_id,
             NULL::uuid AS created_by, created_at
@@ -371,14 +382,16 @@ export async function pollAllTelegramChannels(pool: Pool, redis: { publish: (cha
     logger.warn({ skippedChannelIds: skipped }, 'Skipping duplicate Telegram bot connections for the same token');
   }
   lastDuplicateWarningKey = skippedKey;
-  let newMessages = 0;
-  for (const ch of picked) {
+  // Long-poll channels in parallel so one quiet bot cannot block another.
+  const results = await Promise.all(picked.map(async (ch) => {
     try {
-      const r = await pollTelegramChannel(pool, redis, ch);
-      newMessages += r.newMessages;
+      return await pollTelegramChannel(pool, redis, ch, opts);
     } catch (err) {
       logger.warn({ err, channelId: ch.id }, 'Telegram channel poll failed');
+      return null;
     }
-  }
-  return { channels: picked.length, newMessages };
+  }));
+  const newMessages = results.reduce((sum, r) => sum + (r?.newMessages ?? 0), 0);
+  const errors = results.filter((r) => r === null).length;
+  return { channels: picked.length, newMessages, errors };
 }
