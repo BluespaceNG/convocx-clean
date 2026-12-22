@@ -13,9 +13,11 @@
  * Outbound replies go through the Bot API sendMessage branch in
  * routes/conversations.ts.
  */
+import crypto from 'crypto';
 import type { Pool, PoolClient } from 'pg';
 import { logger } from '../config/logger';
 import { decryptCredentials } from '../utils/crypto';
+import { setTelegramWebhook } from './telegramApi';
 import { evaluateAutomation } from './automation';
 import { notifyNewInboundMessage } from './push';
 import { maybeAutoReply } from './autoReply';
@@ -281,6 +283,95 @@ async function ingestUpdate(
   return inserted.rows.length > 0;
 }
 
+function safeSecretEqual(a: string, b: string): boolean {
+  const left = Buffer.from(a);
+  const right = Buffer.from(b);
+  return left.length === right.length && crypto.timingSafeEqual(left, right);
+}
+
+/**
+ * Handle a Telegram webhook Update (push delivery). Verifies the per-channel
+ * path/header secret, ingests the update with the same idempotent pipeline as
+ * polling, and advances the stored offset for a clean polling fallback.
+ */
+export async function handleTelegramWebhook(
+  pool: Pool,
+  redis: RedisPublisher,
+  channelId: string,
+  pathSecret: string,
+  headerSecret: string | undefined,
+  update: TgUpdate,
+): Promise<{ ok: boolean; status: number; newMessages: number; error?: string }> {
+  if (!/^[0-9a-f-]{36}$/i.test(channelId)) return { ok: false, status: 404, newMessages: 0, error: 'Channel not found' };
+  const result = await pool.query<TelegramChannelRow>(
+    `SELECT id, name, credentials, platform_metadata, account_id, workspace_id,
+            NULL::uuid AS created_by
+     FROM channels WHERE id::text = $1 AND platform = 'telegram' AND is_active = true LIMIT 1`,
+    [channelId],
+  );
+  const channel = result.rows[0];
+  if (!channel) return { ok: false, status: 404, newMessages: 0, error: 'Channel not found' };
+  const meta = (channel.platform_metadata ?? {}) as Record<string, unknown>;
+  const expected = typeof meta.telegramWebhookSecret === 'string' ? meta.telegramWebhookSecret : '';
+  if (!expected || !safeSecretEqual(pathSecret, expected) || (headerSecret && !safeSecretEqual(headerSecret, expected))) {
+    return { ok: false, status: 403, newMessages: 0, error: 'Invalid webhook secret' };
+  }
+  if (!update || typeof update.update_id !== 'number') {
+    return { ok: false, status: 400, newMessages: 0, error: 'Invalid update payload' };
+  }
+  let newMessages = 0;
+  await withChannelSession(pool, channel, async (client) => {
+    const inserted = await ingestUpdate(client, channel, update, redis);
+    if (inserted) newMessages += 1;
+  });
+  const currentOffset = Number(meta.telegramOffset ?? 0) || 0;
+  const nextMeta: Record<string, unknown> = {
+    ...meta,
+    telegramLastWebhookAt: new Date().toISOString(),
+  };
+  if (update.update_id >= currentOffset) nextMeta.telegramOffset = update.update_id + 1;
+  await pool.query(
+    'UPDATE channels SET platform_metadata = COALESCE(platform_metadata, \'{}\'::jsonb) || $2::jsonb WHERE id = $1',
+    [channel.id, JSON.stringify(nextMeta)],
+  );
+  logger.info({ channelId: channel.id, updateId: update.update_id, newMessages }, 'Telegram webhook update processed');
+  return { ok: true, status: 200, newMessages };
+}
+
+/** Register the channel's webhook when a base URL is configured. */
+async function ensureTelegramWebhook(pool: Pool, channel: TelegramChannelRow, baseUrl: string | undefined): Promise<boolean> {
+  if (!baseUrl) return false;
+  const token = botTokenOf(channel);
+  if (!token) return false;
+  const cleanBase = baseUrl.replace(/\/+$/, '');
+  const meta = (channel.platform_metadata ?? {}) as Record<string, unknown>;
+  const existingSecret = typeof meta.telegramWebhookSecret === 'string' && /^[A-Za-z0-9_-]{16,256}$/.test(meta.telegramWebhookSecret)
+    ? meta.telegramWebhookSecret
+    : '';
+  const secret = existingSecret || crypto.randomBytes(24).toString('hex');
+  const url = `${cleanBase}/api/webhooks/telegram/${channel.id}/${secret}`;
+  if (meta.telegramWebhookActive === true && meta.telegramWebhookUrl === url) return true;
+  const registered = await setTelegramWebhook(token, url, secret);
+  if (!registered.ok) {
+    logger.warn({ channelId: channel.id, err: registered.error }, 'Telegram setWebhook failed; keeping polling fallback');
+    return false;
+  }
+  const nextMeta = {
+    ...meta,
+    telegramWebhookSecret: secret,
+    telegramWebhookUrl: url,
+    telegramWebhookActive: true,
+    telegramWebhookSetAt: new Date().toISOString(),
+  };
+  await pool.query(
+    'UPDATE channels SET platform_metadata = COALESCE(platform_metadata, \'{}\'::jsonb) || $2::jsonb WHERE id = $1',
+    [channel.id, JSON.stringify({ telegramWebhookSecret: secret, telegramWebhookUrl: url, telegramWebhookActive: true, telegramWebhookSetAt: nextMeta.telegramWebhookSetAt })],
+  );
+  channel.platform_metadata = nextMeta;
+  logger.info({ channelId: channel.id, webhookUrl: url }, 'Telegram webhook registered');
+  return true;
+}
+
 export async function pollTelegramChannel(
   pool: Pool,
   redis: { publish: (channel: string, message: string) => Promise<unknown> } | undefined,
@@ -367,7 +458,7 @@ let lastDuplicateWarningKey = '';
 export async function pollAllTelegramChannels(
   pool: Pool,
   redis: { publish: (channel: string, message: string) => Promise<unknown> } | undefined,
-  opts: { longPollSeconds?: number } = {},
+  opts: { longPollSeconds?: number; webhookBaseUrl?: string } = {},
 ): Promise<{ channels: number; newMessages: number; errors: number }> {
   const { rows } = await pool.query<TelegramChannelRow>(
     `SELECT id, name, credentials, platform_metadata, account_id, workspace_id,
@@ -382,8 +473,15 @@ export async function pollAllTelegramChannels(
     logger.warn({ skippedChannelIds: skipped }, 'Skipping duplicate Telegram bot connections for the same token');
   }
   lastDuplicateWarningKey = skippedKey;
-  // Long-poll channels in parallel so one quiet bot cannot block another.
-  const results = await Promise.all(picked.map(async (ch) => {
+  // Prefer push webhooks; fall back to long polling only when registration
+  // fails (or no public webhook base URL is configured).
+  const pollable: TelegramChannelRow[] = [];
+  for (const ch of picked) {
+    const webhookReady = await ensureTelegramWebhook(pool, ch, opts.webhookBaseUrl).catch(() => false);
+    if (!webhookReady) pollable.push(ch);
+  }
+  // Long-poll remaining channels in parallel so one quiet bot cannot block another.
+  const results = await Promise.all(pollable.map(async (ch) => {
     try {
       return await pollTelegramChannel(pool, redis, ch, opts);
     } catch (err) {
@@ -393,5 +491,5 @@ export async function pollAllTelegramChannels(
   }));
   const newMessages = results.reduce((sum, r) => sum + (r?.newMessages ?? 0), 0);
   const errors = results.filter((r) => r === null).length;
-  return { channels: picked.length, newMessages, errors };
+  return { channels: pollable.length, newMessages, errors };
 }

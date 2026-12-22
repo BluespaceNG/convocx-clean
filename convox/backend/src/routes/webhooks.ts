@@ -52,6 +52,36 @@ webhooksRouter.post('/portal', async (_req: Request, res: Response) => {
   });
 });
 
+// ── Telegram inbound webhook (push delivery) ───────────────────────────
+// Per-channel URL carries the generated secret path segment and Telegram also
+// sends X-Telegram-Bot-Api-Secret-Token (setWebhook secret_token). No auth
+// header by design; invalid secrets are rejected with 403.
+// @ts-expect-error TS2769 — Express v5 router overload incompatibility
+webhooksRouter.post('/telegram/:channelId/:secret', async (req: Request, res: Response) => {
+  const pg: Pool = (req as Request & { app: { locals: { pg: Pool } } }).app.locals.pg;
+  const redis = (req as Request & { app: { locals: { redis?: import('redis').RedisClientType } } }).app.locals.redis;
+  try {
+    const { handleTelegramWebhook } = await import('../services/telegramIngest');
+    const headerSecret = req.headers['x-telegram-bot-api-secret-token'];
+    const result = await handleTelegramWebhook(
+      pg,
+      redis,
+      String(req.params.channelId),
+      String(req.params.secret),
+      typeof headerSecret === 'string' ? headerSecret : undefined,
+      req.body,
+    );
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error || 'Telegram webhook rejected' });
+      return;
+    }
+    res.status(200).json({ ok: true, newMessages: result.newMessages });
+  } catch (err) {
+    logger.error({ err }, 'Telegram webhook failed');
+    res.status(500).json({ error: 'Telegram webhook failed' });
+  }
+});
+
 // ── Meta (Messenger + Instagram) inbound ───────────────────────────────
 // No Bearer here by design: Meta calls with HMAC (X-Hub-Signature-256 over
 // the raw body, app secret) instead. The human half lives in App Dashboard →
