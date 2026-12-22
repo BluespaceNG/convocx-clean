@@ -6,6 +6,7 @@ import {
   normalizeTelegramReaction,
   sendTelegramMessage,
   sendTelegramReaction,
+  setTelegramWebhook,
   telegramMessageIdFrom,
 } from './telegramApi';
 
@@ -54,6 +55,23 @@ describe('telegramApi helpers', () => {
     await sendTelegramReaction('123:tok', '439310446', 6, '');
     const second = JSON.parse(String((global.fetch as ReturnType<typeof vi.fn>).mock.calls[1][1].body));
     expect(second.reaction).toEqual([]);
+  });
+
+  it('registers a webhook with secret_token and message update types', async () => {
+    (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({ ok: true, result: true }),
+    });
+    const res = await setTelegramWebhook('123:tok', 'https://staging.convocx.com/api/webhooks/telegram/ch/secret', 'secret-123');
+    expect(res).toEqual({ ok: true });
+    const [url, init] = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0];
+    expect(String(url)).toContain('/bot123:tok/setWebhook');
+    expect(JSON.parse(String(init.body))).toEqual({
+      url: 'https://staging.convocx.com/api/webhooks/telegram/ch/secret',
+      secret_token: 'secret-123',
+      allowed_updates: ['message', 'message_reaction'],
+    });
   });
 
   it('resolves Telegram message ids from external_id or metadata', () => {
