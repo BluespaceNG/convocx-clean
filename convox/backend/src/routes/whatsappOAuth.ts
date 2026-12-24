@@ -2,6 +2,7 @@ import { Router, Response } from 'express';
 import type { Pool } from 'pg';
 import { authMiddleware } from '../middleware/auth';
 import { AuthenticatedRequest } from '../middleware/types';
+import { config } from '../config';
 import { logger } from '../config/logger';
 import { getPlanLimits, hasPlanFeature } from '../services/planLimits';
 import type { Db } from '../services/conversations';
@@ -99,7 +100,7 @@ whatsappOAuthRouter.post('/whatsapp/embedded/connect', authMiddleware(true), asy
     if (!wabaIdResolved && phoneNumberId) {
       try {
         const token = systemUserAccessToken || process.env.WHATSAPP_SYSTEM_USER_TOKEN || '';
-        const pnRes = await fetch(`https://graph.facebook.com/v21.0/${phoneNumberId}?fields=display_phone_number,verified_name,status,platform_type&access_token=${encodeURIComponent(token)}`, { signal: AbortSignal.timeout(15_000) });
+        const pnRes = await fetch(`https://graph.facebook.com/${config.meta.apiVersion}/${phoneNumberId}?fields=display_phone_number,verified_name,status,platform_type&access_token=${encodeURIComponent(token)}`, { signal: AbortSignal.timeout(15_000) });
         const json = (await pnRes.json().catch(() => ({}))) as { display_phone_number?: string; verified_name?: string; status?: string; error?: { message?: string } };
         if (json.error?.message) {
           res.status(422).json({ error: `Phone number lookup failed: ${json.error.message}`, code: 'WHATSAPP_PHONE_INVALID' });

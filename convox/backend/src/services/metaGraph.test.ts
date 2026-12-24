@@ -5,12 +5,12 @@ const mockConfig = {
   meta: {
     appId: 'META_APP_ID',
     appSecret: 'META_APP_SECRET',
-    apiVersion: 'v21.0',
+    apiVersion: 'v27.0',
     redirectUri: 'https://staging.convocx.com/api/channels/oauth/callback',
     webhookVerifyToken: '',
     appVerificationStatus: 'pending',
   },
-  instagram: { appId: 'IG_APP_ID', appSecret: 'IG_APP_SECRET', apiVersion: 'v21.0', redirectUri: '' },
+  instagram: { appId: 'IG_APP_ID', appSecret: 'IG_APP_SECRET', apiVersion: 'v27.0', redirectUri: '' },
   jwt: { secret: 'test-secret-at-least-32-chars-long!!' },
 };
 
@@ -44,7 +44,7 @@ describe('metaGraph', () => {
     it('builds a Facebook OAuth dialog URL with IG scopes and state', async () => {
       const mod = await import('./metaGraph');
       const url = mod.buildInstagramAuthorizeUrl('state-123');
-      expect(url).toContain('https://www.facebook.com/v21.0/dialog/oauth');
+      expect(url).toContain('https://www.facebook.com/v27.0/dialog/oauth');
       expect(url).toContain('client_id=META_APP_ID');
       expect(url).toContain('redirect_uri=https%3A%2F%2Fstaging.convocx.com%2Fapi%2Fchannels%2Foauth%2Fcallback');
       expect(url).toContain('state=state-123');
@@ -178,7 +178,7 @@ describe('metaGraph', () => {
     it('builds a Facebook OAuth dialog URL with Messenger scopes and state', async () => {
       const mod = await import('./metaGraph');
       const url = mod.buildMessengerAuthorizeUrl('state-abc');
-      expect(url).toContain('https://www.facebook.com/v21.0/dialog/oauth');
+      expect(url).toContain('https://www.facebook.com/v27.0/dialog/oauth');
       expect(url).toContain('client_id=META_APP_ID');
       expect(url).toContain('state=state-abc');
       expect(url).toContain('response_type=code');
@@ -322,7 +322,7 @@ describe('standalone Instagram Login send helpers', () => {
     const res = await mod.sendInstagramMessage('1784', 'ig-token', 'igsid-9', 'Hello', { standalone: true });
     expect(res).toEqual({ messageId: 'm_1' });
     const [url, init] = vi.mocked(global.fetch).mock.calls[0];
-    expect(String(url)).toBe('https://graph.instagram.com/v21.0/1784/messages');
+    expect(String(url)).toBe('https://graph.instagram.com/v27.0/1784/messages');
     expect((init?.headers as Record<string, string>).Authorization).toBe('Bearer ig-token');
     expect(JSON.parse(String(init?.body))).toMatchObject({ recipient: { id: 'igsid-9' }, message: { text: 'Hello' } });
   });
@@ -343,7 +343,7 @@ describe('standalone Instagram Login send helpers', () => {
     const res = await mod.sendMetaReaction('1784', 'ig-token', 'igsid-9', 'mid-1', '❤️', { standalone: true });
     expect(res.ok).toBe(true);
     const [url, init] = vi.mocked(global.fetch).mock.calls[0];
-    expect(String(url)).toBe('https://graph.instagram.com/v21.0/1784/messages');
+    expect(String(url)).toBe('https://graph.instagram.com/v27.0/1784/messages');
     expect(JSON.parse(String(init?.body))).toEqual({
       recipient: { id: 'igsid-9' },
       sender_action: 'react',

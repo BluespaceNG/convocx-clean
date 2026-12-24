@@ -6,11 +6,11 @@ const mockConfig = vi.hoisted(() => ({
   instagram: {
     appId: 'IG_APP_ID',
     appSecret: 'IG_APP_SECRET',
-    apiVersion: 'v21.0',
+    apiVersion: 'v27.0',
     redirectUri: 'https://staging.convocx.com/api/channels/oauth/instagram/callback',
     allowedHosts: ['staging.convocx.com'],
   },
-  meta: { apiVersion: 'v21.0' },
+  meta: { apiVersion: 'v27.0' },
   jwt: { secret: 'test-secret-at-least-32-chars-long!!' },
   frontendUrl: 'https://app.convocx.com',
 }));

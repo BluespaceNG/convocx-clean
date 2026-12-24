@@ -36,7 +36,7 @@ const channels = [
 const platforms = [
   { id: 'whatsapp', name: 'WhatsApp', description: 'WhatsApp Business messages', icon: 'chat', fields: [{ key: 'botToken', label: 'Bot Token', type: 'password', required: true }] },
   { id: 'website', name: 'Web chat', description: 'Website live chat widget', icon: 'globe', fields: [{ key: 'domain', label: 'Domain', type: 'text', required: true, default: 'example.com' }] },
-  { id: 'facebook', name: 'Facebook', description: 'Facebook Page messages', icon: 'facebook', fields: [] },
+  { id: 'facebook', name: 'Messenger', description: 'Messenger DMs + post comments', icon: 'facebook', fields: [] },
   { id: 'instagram', name: 'Instagram', description: 'Instagram Direct Messages', icon: 'instagram', fields: [] },
   { id: 'email', name: 'Email', description: 'Email inbox', icon: 'email', fields: [{ key: 'imapHost', label: 'IMAP host', type: 'text', required: true }] },
 ];
@@ -57,6 +57,9 @@ function mockApi() {
     if (url.startsWith('/api/channels/') && method === 'DELETE') {
       return new Response(JSON.stringify({ deleted: true }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
+    if (url.startsWith('/api/channels/oauth/instagram/status')) {
+      return new Response(JSON.stringify({ platform: 'instagram', configured: true, active: true, status: 'ready' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
     if (url.startsWith('/api/channels') && method === 'POST') {
       const body = JSON.parse(String(init?.body ?? '{}'));
       return new Response(JSON.stringify({ channel: { ...body, id: 'ch-new', isActive: true, connectionStatus: 'connected' } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
@@ -72,7 +75,7 @@ function mockApi() {
       return new Response(JSON.stringify({ 'oauth.whatsapp': { appId: '123', appSecret: 's3cret', active: true } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
     if (url.startsWith('/api/channels/oauth/whatsapp/embedded/config')) {
-      return new Response(JSON.stringify({ configured: true, appId: 'app-1', version: 'v21.0' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      return new Response(JSON.stringify({ configured: true, appId: 'app-1', version: 'v27.0' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
     if (url.includes('/templates') && url.includes('/api/channels/oauth/whatsapp/')) {
       return new Response(JSON.stringify({ templates: [{ id: 'wt-1', name: 'order_update', status: 'APPROVED', category: 'UTILITY', language: 'en_US', components: [{ type: 'BODY', text: 'Your order {{1}} is ready' }] }] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
@@ -147,7 +150,7 @@ describe('ChannelsPage (AllPost Social Accounts parity)', () => {
       const url = String(input);
       if (url.endsWith('/api/channels/oauth/whatsapp/embedded/config')) {
         calls.push(url);
-        return new Response(JSON.stringify({ configured: true, appId: 'app-1', version: 'v21.0' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        return new Response(JSON.stringify({ configured: true, appId: 'app-1', version: 'v27.0' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
       }
       if (url.endsWith('/api/channels/oauth/status') || url.endsWith('/api/channels/oauth/gmail/status')) {
         return new Response(JSON.stringify({ platform: 'x', configured: true }), { status: 200, headers: { 'Content-Type': 'application/json' } });
@@ -256,6 +259,22 @@ describe('ChannelsPage (AllPost Social Accounts parity)', () => {
     await waitFor(() => expect(calls.length).toBe(1));
     expect(calls[0][0]).toContain('/api/channels/oauth/instagram/authorize');
     expect(JSON.parse(String(calls[0][1]?.body ?? '{}')).platform).toBe('instagram');
+  });
+
+  it('hides Instagram standalone when the platform admin has disabled it', async () => {
+    const withDisabled = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith('/api/channels/oauth/instagram/status')) {
+        return new Response(JSON.stringify({ platform: 'instagram', configured: false, active: false, status: 'pending' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return (fetchMock as ReturnType<typeof vi.fn>)(input, init);
+    });
+    vi.stubGlobal('fetch', withDisabled);
+    render(<Harness><ChannelsPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('channels-grid')).toBeTruthy(), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('channels-connect'));
+    expect(await screen.findByTestId('channels-platform-instagram')).toBeTruthy();
+    expect(screen.queryByTestId('channels-platform-instagram_standalone')).toBeNull();
   });
 
   it('OAuth tile falls back to an honest note when the provider is not configured', async () => {
@@ -445,6 +464,8 @@ describe('ServicesPage (admin OAuth services)', () => {
     render(<Harness><ServicesPage /></Harness>);
     await waitFor(() => expect(screen.getByTestId('services-panel')).toBeTruthy(), { timeout: 3000 });
     expect(screen.getByTestId('services-item-facebook')).toBeTruthy();
+    expect(screen.getByTestId('services-item-facebook').textContent).toContain('Messenger');
+    expect(screen.queryByTestId('services-item-facebook_group')).toBeNull();
     // Trimmed to messaging: no AI/media/shortener groups.
     expect(screen.queryByTestId('services-item-openai')).toBeNull();
     expect(screen.queryByTestId('services-item-shlink')).toBeNull();
@@ -569,6 +590,21 @@ describe('ServicesPage (admin OAuth services)', () => {
     expect(patchedSettings?.['oauth.instagram_standalone']).toMatchObject({ appId: 'IG_APP', appSecret: 'IG_SECRET', active: true });
     const cb = screen.getByTestId('services-instagram_standalone-callback') as HTMLInputElement;
     expect(cb.value).toContain('/api/channels/oauth/instagram/callback');
+  });
+
+  it('links every Service OAuth config to a private setup guide and shows Messenger not Facebook Group', async () => {
+    render(<Harness><ServicesPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('services-panel')).toBeTruthy(), { timeout: 3000 });
+    expect(screen.queryByTestId('services-item-facebook_group')).toBeNull();
+    fireEvent.click(screen.getByTestId('services-item-facebook'));
+    const guide = await screen.findByTestId('services-guide-facebook');
+    expect(guide.getAttribute('href')).toBe('https://convocx.com/knowledge-base/services/facebook');
+    expect(guide.getAttribute('data-guide-visibility')).toBe('private');
+    expect(screen.getByTestId('services-facebook-version').textContent).toContain('v27.0');
+    fireEvent.click(screen.getByTestId('services-item-platform-openai'));
+    const platformGuide = await screen.findByTestId('services-guide-platform-openai');
+    expect(platformGuide.getAttribute('href')).toBe('https://convocx.com/knowledge-base/services/platform-openai');
+    expect(platformGuide.getAttribute('data-guide-visibility')).toBe('private');
   });
 
   it('lets a super admin activate/deactivate each platform OAuth app', async () => {
@@ -798,7 +834,7 @@ function pageMockApi() {
     }
     if (url.includes('/api/channels/oauth/whatsapp/') && url.includes('/templates/')) return json({ deleted: true });
     if (url.includes('/api/channels/oauth/whatsapp/') && url.includes('/templates')) return json({ templates: waTemplates });
-    if (url.startsWith('/api/channels/oauth/whatsapp/embedded/config')) return json({ configured: true, appId: 'app-1', version: 'v21.0' });
+    if (url.startsWith('/api/channels/oauth/whatsapp/embedded/config')) return json({ configured: true, appId: 'app-1', version: 'v27.0' });
     if (url.startsWith('/api/channels/platforms/list')) {
       return json({ platforms: [
         { id: 'whatsapp', name: 'WhatsApp', description: 'WhatsApp Business messages', icon: 'chat', fields: [{ key: 'botToken', label: 'Bot Token', type: 'password', required: true }] },
@@ -1168,12 +1204,23 @@ describe('IntegrationsPage (per-workspace e-commerce / payments / custom webhook
     fireEvent.click(screen.getByTestId('integrations-card-paystack'));
     expect(await screen.findByTestId('integrations-webhook')).toBeTruthy();
     expect(screen.getByTestId('integrations-webhook').textContent).toContain('/api/webhooks/integrations/paystack');
+    const paystackGuide = await screen.findByTestId('integrations-guide-paystack');
+    expect(paystackGuide.getAttribute('href')).toBe('https://convocx.com/knowledge-base/apps/paystack');
+    expect(paystackGuide.getAttribute('data-guide-visibility')).toBe('public');
     fireEvent.change(screen.getByTestId('integrations-field-secretKey'), { target: { value: 'sk_test_x' } });
     fireEvent.click(screen.getByTestId('integrations-save'));
     await waitFor(() => expect(patchedIntegration).not.toBeNull());
     expect(patchedIntegration?.credentials).toMatchObject({ secretKey: 'sk_test_x' });
     // No longer written into global platform settings.
     expect(patchedSettings).toBeNull();
+  });
+
+  it('does not show a manual setup guide for one-click apps', async () => {
+    render(<Harness><IntegrationsPage /></Harness>);
+    await waitFor(() => expect(screen.getByTestId('integrations-card-shopify')).toBeTruthy(), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('integrations-card-shopify'));
+    expect(await screen.findByTestId('integrations-needs-admin-shopify')).toBeTruthy();
+    expect(screen.queryByTestId('integrations-guide-shopify')).toBeNull();
   });
 
   it('OAuth providers ask the admin to configure instead of showing key fields', async () => {

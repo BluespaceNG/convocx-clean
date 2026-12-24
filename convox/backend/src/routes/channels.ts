@@ -803,8 +803,8 @@ channelsRouter.get('/platforms/list', async (_req: AuthenticatedRequest, res: Re
       },
       {
         id: 'facebook',
-        name: 'Facebook',
-        description: 'Facebook Page messages',
+        name: 'Messenger',
+        description: 'Messenger DMs + post comments',
         icon: 'facebook',
         fields: [
           { key: 'pageAccessToken', label: 'Page Access Token', type: 'password', required: true },

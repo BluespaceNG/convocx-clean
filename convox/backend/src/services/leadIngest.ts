@@ -9,6 +9,7 @@
  * in the contact timeline and the conversation Business context.
  */
 import type { Pool } from 'pg';
+import { config } from '../config';
 import { logger } from '../config/logger';
 import { matchOrCreateContact } from './integrations';
 
@@ -229,7 +230,7 @@ export interface LeadIngestResult {
 
 async function fetchFacebookLead(leadgenId: string, accessToken: string): Promise<unknown | null> {
   try {
-    const url = `https://graph.facebook.com/v21.0/${encodeURIComponent(leadgenId)}?fields=id,created_time,form_id,field_data,ad_id,campaign_id&access_token=${encodeURIComponent(accessToken)}`;
+    const url = `https://graph.facebook.com/${config.meta.apiVersion}/${encodeURIComponent(leadgenId)}?fields=id,created_time,form_id,field_data,ad_id,campaign_id&access_token=${encodeURIComponent(accessToken)}`;
     const res = await fetch(url);
     if (!res.ok) {
       logger.warn({ status: res.status, leadgenId }, 'Facebook lead fetch failed');

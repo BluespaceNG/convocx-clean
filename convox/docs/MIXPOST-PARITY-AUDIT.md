@@ -119,3 +119,14 @@ Legend: ✅ adopted · ◐ partial · ❌ missing · n/a not applicable to inbox
   - Provider publishing fixes (Facebook Reel 15 min / first comment on video, Pinterest 800-char description, TikTok disclosure flags off, Meta/IG timeout/malformed-response handling, chunked S3 upload fixes, calendar week start + month add-post click, publishing status animation) — publishing-domain, n/a or already covered in ConvoCX.
   - Expired provider session handling on entity selection (`StoreProviderEntities` reconnects with a clear message) — ConvoCX OAuth callback already surfaces connect failures and Channels offers re-authentication; no new flow needed now.
   - **Adopted:** dropped-file MIME inference from filename extension when the browser supplies none (HEIC/MOV/AVI) — ConvoCX composer + web widget now use `src/inbox/fileTypes.ts` (`inferContentType`/`attachmentKind`) so optimistic bubbles, previews and provider uploads classify media correctly instead of `application/octet-stream`.
+
+## 9. 2026-12-24 fork sync + upstream delta review (7.13.0 / 8.15.1)
+
+- **`BluespaceNG/allpost-team`** fast-forwarded from upstream `inovector/mixpost-pro-team` `main` `21f2e64` → **`e41320d`** (latest release tag **7.13.0** = `a55c248`; covers 7.12.0 and 7.13.0).
+- **`BluespaceNG/allpost-enterprise`** verified identical to upstream `inovector/mixpost-enterprise` `main` **`a482b90`** (latest release tag **8.15.1** = `ccaa2c0`); no enterprise delta.
+- **CT112** is already on **Pro 7.13.0 / Enterprise 8.15.1**, image `mixpost-otel:35`, healthy; `composer.lock` confirms both versions and the DB backup is present. No container roll needed for this sync.
+- **Delta reviewed (7.11.8 → 7.13.0):**
+  - Instagram trial reels publishing, Instagram API with Unified Login configuration-ID support, and the stuck loading state fix on account-auth back navigation — publishing/account-connect domain; ConvoCX has its own native inbox OAuth flows and `docs/INSTAGRAM.md` covers the supported paths.
+  - LinkedIn person mentions + TikTok content-sharing guideline creator-info flow — publishing-domain provider behavior; ConvoCX's TikTok DM adapter is unaffected.
+  - `UpgradeFromLiteCommand`/`UpgradeFromLite` migration path — only for Mixpost Lite installs; not applicable to the AllPost Mixpost install.
+  - No ConvoCX parities required from this delta. Kept the existing dropped-file MIME inference adaptation from the prior sync.

@@ -30,7 +30,7 @@ import { isAllPostBundleHost } from '../../brand/hostMode';
  *  Gmail OAuth (`gmail`) vs custom IMAP/SMTP (`email_custom`). WhatsApp
  *  uses Embedded Signup directly (single step). */
 const OAUTH_KINDS: Record<string, { kind: 'meta' | 'gmail' | 'x' | 'tiktok' | 'instagram'; platform: string; label: string }> = {
-  facebook: { kind: 'meta', platform: 'facebook', label: 'Facebook' },
+  facebook: { kind: 'meta', platform: 'facebook', label: 'Messenger' },
   instagram: { kind: 'meta', platform: 'instagram', label: 'Instagram' },
   instagram_standalone: { kind: 'instagram', platform: 'instagram', label: 'Instagram' },
   gmail: { kind: 'gmail', platform: 'email', label: 'Google' },
@@ -256,10 +256,13 @@ export function ChannelsPage(_props: ChannelsPageProps) {
       // Service liveness (AllPost is_service_active.*): probe each OAuth
       // backend once so unconfigured providers hide their tiles + show the
       // unconfigured notice instead of dead buttons.
-      void Promise.allSettled([
+      await Promise.allSettled([
         api.oauthStatus('meta').then((s) => setServiceCfg((p) => ({ ...p, meta: s.configured }))),
         api.oauthStatus('gmail').then((s) => setServiceCfg((p) => ({ ...p, gmail: s.configured }))),
         api.oauthStatus('x').catch(() => ({ configured: false })).then((s) => setServiceCfg((p) => ({ ...p, x: (s as { configured: boolean }).configured }))),
+        api.oauthStatus('instagram')
+          .then((s) => setServiceCfg((p) => ({ ...p, instagramStandalone: s.configured === true && s.active !== false })))
+          .catch(() => setServiceCfg((p) => ({ ...p, instagramStandalone: false }))),
         api.whatsappEmbeddedConfig().then((s) => setServiceCfg((p) => ({ ...p, whatsapp: s.configured }))),
       ]);
     } catch (err: unknown) {
@@ -562,8 +565,8 @@ export function ChannelsPage(_props: ChannelsPageProps) {
    *  notice shows instead of dead tiles. */
   const [serviceCfg, setServiceCfg] = useState<{
     meta: boolean | null; gmail: boolean | null; whatsapp: boolean | null;
-    x: boolean | null; tiktok: boolean | null;
-  }>({ meta: null, gmail: null, whatsapp: null, x: null, tiktok: null });
+    x: boolean | null; tiktok: boolean | null; instagramStandalone: boolean | null;
+  }>({ meta: null, gmail: null, whatsapp: null, x: null, tiktok: null, instagramStandalone: null });
 
   const tiles: DisplayTile[] = useMemo(() => {
     const byId = new Map(platforms.map((p) => [p.id, p]));
@@ -626,11 +629,13 @@ export function ChannelsPage(_props: ChannelsPageProps) {
         description: 'Instagram DMs + comments through a linked Facebook Page — one click.',
         fields: [], oauthKind: 'meta', oauthLabel: 'Instagram', iconId: 'instagram',
       });
-      out.push({
-        syntheticId: 'instagram_standalone', backendId: 'instagram', name: 'Instagram (standalone)',
-        description: 'Instagram professional account via Instagram Login — no Facebook Page needed.',
-        fields: [], oauthKind: 'instagram', oauthLabel: 'Instagram', iconId: 'instagram',
-      });
+      if (serviceCfg.instagramStandalone === true) {
+        out.push({
+          syntheticId: 'instagram_standalone', backendId: 'instagram', name: 'Instagram (standalone)',
+          description: 'Instagram professional account via Instagram Login — no Facebook Page needed.',
+          fields: [], oauthKind: 'instagram', oauthLabel: 'Instagram', iconId: 'instagram',
+        });
+      }
     }
     // Add Account lists only platforms with a working messaging inbox in
     // ConvoCX (send + receive adapters). Publishing-only networks from the
@@ -649,7 +654,7 @@ export function ChannelsPage(_props: ChannelsPageProps) {
       });
     }
     return out;
-  }, [platforms, serviceCfg.gmail]);
+  }, [platforms, serviceCfg.gmail, serviceCfg.instagramStandalone]);
 
   /** Tile click: OAuth tiles (facebook/instagram/gmail) AND WhatsApp
    *  launch immediately — single step, no intermediate dialog. WhatsApp uses
