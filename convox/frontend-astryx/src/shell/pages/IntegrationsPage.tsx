@@ -25,6 +25,7 @@ import {
 } from '@astryxdesign/core';
 import { api } from '../../inbox/api';
 import { AppLogo } from '../../brand/AppLogo';
+import { appSetupGuideUrl } from '../guideLinks';
 import './pages.css';
 
 interface FieldDef {
@@ -507,6 +508,11 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
     (sel.id === 'slack' || sel.id === 'wordpress' || sel.id === 'zoho-crm' || sel.id === 'shopify') ||
     (sel.id === 'stripe' && platformOauth.stripe === true && !webhookOnly)
   );
+  const isOneClickApp = Boolean(sel && (
+    sel.id === 'woocommerce' ||
+    ['slack', 'wordpress', 'zoho-crm', 'shopify'].includes(sel.id) ||
+    (sel.id === 'stripe' && platformOauth.stripe === true && !webhookOnly)
+  ));
 
   const showGenericConnect = (() => {
     if (!sel) return false;
@@ -619,6 +625,19 @@ export function IntegrationsPage(_props: IntegrationsPageProps) {
           <LayoutContent>
             <div className="ccx-templates__editor">
               {sel?.description && <p className="ccx-channels__cred-desc">{sel.description}</p>}
+              {sel && !isOneClickApp && (
+                <p className="ccx-channels__cred-desc">
+                  <a
+                    href={appSetupGuideUrl(sel.id)}
+                    target="_blank"
+                    rel="noreferrer"
+                    data-testid={`integrations-guide-${sel.id}`}
+                    data-guide-visibility="public"
+                  >
+                    View setup guide (with screenshots) →
+                  </a>
+                </p>
+              )}
 
               {!planHas && (
                 <div className="ccx-channels__state ccx-integrations__gate" data-testid="integrations-dialog-gate">

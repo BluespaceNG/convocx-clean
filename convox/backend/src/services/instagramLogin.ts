@@ -36,7 +36,7 @@ function igConfig(): InstagramLoginConfig {
 
 export function instagramLoginApiVersion(): string {
   const metaVersion = (config as unknown as { meta?: { apiVersion?: string } }).meta?.apiVersion;
-  return igConfig().apiVersion || metaVersion || 'v21.0';
+  return igConfig().apiVersion || metaVersion || 'v27.0';
 }
 
 export function isInstagramLoginConfigured(): boolean {

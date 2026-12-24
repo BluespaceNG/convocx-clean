@@ -10,7 +10,7 @@ import { encryptCredentials } from '../utils/crypto';
 vi.mock('../config', () => ({
   config: {
     encryptionKey: 'a'.repeat(64),
-    meta: { apiVersion: 'v21.0', appSecret: 's3cret', appId: '1' },
+    meta: { apiVersion: 'v27.0', appSecret: 's3cret', appId: '1' },
   },
 }));
 
