@@ -1,4 +1,5 @@
 import type { Pool } from 'pg';
+import { config } from '../config';
 import { logger } from '../config/logger';
 import { evaluateAutomation } from './automation';
 import { notifyNewInboundMessage } from './push';
@@ -289,7 +290,7 @@ export async function ingestWhatsAppEvent(
     try {
       const creds = decryptCredentials(channel.credentials ?? {}) as Record<string, string>;
       const token = creds.accessToken ?? '';
-      const metaRes = await fetch(`https://graph.facebook.com/v21.0/${event.media.id}?access_token=${encodeURIComponent(token)}`, { signal: AbortSignal.timeout(15_000) });
+      const metaRes = await fetch(`https://graph.facebook.com/${config.meta.apiVersion}/${event.media.id}?access_token=${encodeURIComponent(token)}`, { signal: AbortSignal.timeout(15_000) });
       const metaJson = (await metaRes.json().catch(() => ({}))) as { url?: string; mime_type?: string; error?: { message?: string } };
       if (metaJson.url && token) {
         const fileRes = await fetch(metaJson.url, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(30_000) });

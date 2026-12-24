@@ -10,7 +10,7 @@ const { configMock } = vi.hoisted(() => ({
     meta: {
       appId: 'env-meta-id',
       appSecret: 'env-meta-secret',
-      apiVersion: 'v21.0',
+      apiVersion: 'v27.0',
       redirectUri: 'https://staging.convocx.com/api/channels/oauth/callback',
       allowedHosts: [],
       webhookVerifyToken: 'tok',
@@ -25,7 +25,7 @@ const { configMock } = vi.hoisted(() => ({
     },
     x: { clientId: 'env-x-id', clientSecret: 'env-x-secret', redirectUri: '', allowedHosts: [] },
     tiktok: { clientKey: 'env-tt-key', clientSecret: 'env-tt-secret', redirectUri: '' },
-    instagram: { appId: 'env-ig-id', appSecret: 'env-ig-secret', apiVersion: 'v21.0', redirectUri: '' },
+    instagram: { appId: 'env-ig-id', appSecret: 'env-ig-secret', apiVersion: 'v27.0', redirectUri: '' },
     bluesky: {},
     encryptionKey: 'k',
     allpost: {},
@@ -46,7 +46,7 @@ describe('hydrateOAuthConfig', () => {
     // restore env baseline (module-level mock object is mutated by hydration)
     configMock.meta.appId = 'env-meta-id';
     configMock.meta.appSecret = 'env-meta-secret';
-    configMock.meta.apiVersion = 'v21.0';
+    configMock.meta.apiVersion = 'v27.0';
     configMock.gmail.clientId = 'env-gmail-id';
     configMock.gmail.clientSecret = 'env-gmail-secret';
     configMock.x.clientId = 'env-x-id';

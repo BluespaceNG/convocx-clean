@@ -6,7 +6,7 @@ const mockConfig = vi.hoisted(() => ({
   meta: {
     appId: 'META_APP_ID',
     appSecret: 'META_APP_SECRET',
-    apiVersion: 'v21.0',
+    apiVersion: 'v27.0',
     redirectUri: 'https://staging.convocx.com/api/channels/oauth/callback',
     webhookVerifyToken: 'verify-token',
     appVerificationStatus: 'pending',
@@ -89,7 +89,7 @@ describe('whatsappOAuthRouter', () => {
       vi.mocked(whatsapp.getWhatsAppEmbeddedConfig).mockReturnValue({
         configured: true,
         appId: 'META_APP_ID',
-        version: '21.0',
+        version: '27.0',
         note: 'ready',
       });
 

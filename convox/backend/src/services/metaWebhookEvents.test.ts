@@ -5,7 +5,7 @@
 import { describe, it, expect, vi } from 'vitest';
 
 vi.mock('../config', () => ({
-  config: { meta: { apiVersion: 'v21.0', appId: 'a', appSecret: 's', webhookVerifyToken: 't' } },
+  config: { meta: { apiVersion: 'v27.0', appId: 'a', appSecret: 's', webhookVerifyToken: 't' } },
 }));
 vi.mock('../config/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 

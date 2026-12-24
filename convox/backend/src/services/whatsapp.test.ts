@@ -4,7 +4,7 @@ const mockConfig = {
   meta: {
     appId: 'META_APP_ID',
     appSecret: 'META_APP_SECRET',
-    apiVersion: 'v21.0',
+    apiVersion: 'v27.0',
     redirectUri: 'https://staging.convocx.com/api/channels/oauth/callback',
     webhookVerifyToken: 'verify-token',
     appVerificationStatus: 'pending',
@@ -39,7 +39,7 @@ describe('whatsapp', () => {
       const cfg = mod.getWhatsAppEmbeddedConfig();
       expect(cfg.configured).toBe(true);
       expect(cfg.appId).toBe('META_APP_ID');
-      expect(cfg.version).toBe('21.0');
+      expect(cfg.version).toBe('27.0');
     });
 
     it('reports unconfigured when app id is missing', async () => {
@@ -108,7 +108,7 @@ describe('whatsapp', () => {
       const result = await mod.sendWhatsAppMessage('phone-1', 'token', '+2348000000000', { text: 'Hello' });
 
       const [url, init] = vi.mocked(global.fetch).mock.calls[0];
-      expect(String(url)).toContain('/v21.0/phone-1/messages');
+      expect(String(url)).toContain('/v27.0/phone-1/messages');
       const body = JSON.parse(init!.body as string);
       expect(body.messaging_product).toBe('whatsapp');
       expect(body.type).toBe('text');

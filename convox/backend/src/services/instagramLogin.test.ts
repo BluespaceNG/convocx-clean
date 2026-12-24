@@ -1,11 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const mockConfig = vi.hoisted(() => ({
-  meta: { apiVersion: 'v21.0', appId: 'META', appSecret: 'META_SECRET' },
+  meta: { apiVersion: 'v27.0', appId: 'META', appSecret: 'META_SECRET' },
   instagram: {
     appId: 'IG_APP_ID',
     appSecret: 'IG_APP_SECRET',
-    apiVersion: 'v21.0',
+    apiVersion: 'v27.0',
     redirectUri: 'https://staging.convocx.com/api/channels/oauth/instagram/callback',
   },
 }));
@@ -99,7 +99,7 @@ describe('instagramLogin service', () => {
     const profile = await getInstagramLoginProfile('long-token');
     expect(profile).toEqual({ id: '1784', username: 'ada.store', name: 'Ada Store', profilePictureUrl: 'https://cdn/x.jpg' });
     const [url, init] = vi.mocked(global.fetch).mock.calls[0];
-    expect(String(url)).toContain('https://graph.instagram.com/v21.0/me');
+    expect(String(url)).toContain('https://graph.instagram.com/v27.0/me');
     expect(String(url)).toContain('fields=id%2Cusername%2Cname%2Cprofile_picture_url');
     expect((init?.headers as Record<string, string>).Authorization).toBe('Bearer long-token');
   });
@@ -111,7 +111,7 @@ describe('instagramLogin service', () => {
     } as never);
     expect(await subscribeInstagramAccountToApp('1784', 'long-token')).toBe(true);
     const [url, init] = vi.mocked(global.fetch).mock.calls[0];
-    expect(String(url)).toContain('https://graph.instagram.com/v21.0/1784/subscribed_apps');
+    expect(String(url)).toContain('https://graph.instagram.com/v27.0/1784/subscribed_apps');
     expect(String(url)).toContain('subscribed_fields=messages%2Cmessaging_postbacks%2Cmessage_reactions%2Cmessaging_seen');
     expect(init?.method).toBe('POST');
     expect((init?.headers as Record<string, string>).Authorization).toBe('Bearer long-token');

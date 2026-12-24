@@ -17,6 +17,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, useToast } from '@astryxdesign/core';
 import { api } from '../../inbox/api';
 import { AppLogo } from '../../brand/AppLogo';
+import { serviceSetupGuideUrl } from '../guideLinks';
 import './pages.css';
 
 const stroke = (children: React.ReactNode, size = 20) => (
@@ -60,10 +61,9 @@ interface ProviderDef {
 }
 
 const PROVIDERS: ProviderDef[] = [
-  { id: 'whatsapp', name: 'WhatsApp', group: 'Social Platforms', messaging: true, comments: false, capabilityNote: 'Cloud API DMs', oauth: { kind: 'meta', callbackPath: '/api/channels/oauth/whatsapp/embedded/connect', callbackLabel: 'Embedded signup domain', apiVersions: ['v21.0', 'v20.0'], appIdLabel: 'App ID (same Meta app)', appSecretLabel: 'App secret' }, docsUrl: 'https://developers.facebook.com/docs/whatsapp/embedded-signup' },
-  { id: 'facebook', name: 'Facebook', group: 'Social Platforms', messaging: true, comments: true, capabilityNote: 'Messenger + post comments', oauth: { kind: 'meta', callbackPath: '/api/channels/oauth/callback', callbackLabel: 'OAuth callback URL', apiVersions: ['v21.0', 'v20.0'], appIdLabel: 'App ID', appSecretLabel: 'App secret' }, docsUrl: 'https://developers.facebook.com/apps' },
-  { id: 'facebook_group', name: 'Facebook Group', group: 'Social Platforms', messaging: false, comments: false, capabilityNote: 'Publishing only' },
-  { id: 'instagram', name: 'Instagram (via Facebook)', group: 'Social Platforms', messaging: true, comments: true, capabilityNote: 'DMs via a linked Facebook Page + comments', oauth: { kind: 'meta', callbackPath: '/api/channels/oauth/callback', callbackLabel: 'OAuth callback URL', apiVersions: ['v21.0', 'v20.0'], appIdLabel: 'Meta App ID', appSecretLabel: 'Meta App secret' }, docsUrl: 'https://developers.facebook.com/docs/instagram-platform/instagram-api-with-facebook-login' },
+  { id: 'whatsapp', name: 'WhatsApp', group: 'Social Platforms', messaging: true, comments: false, capabilityNote: 'Cloud API DMs', oauth: { kind: 'meta', callbackPath: '/api/channels/oauth/whatsapp/embedded/connect', callbackLabel: 'Embedded signup domain', apiVersions: ['v27.0', 'v26.0', 'v25.0', 'v24.0'], appIdLabel: 'App ID (same Meta app)', appSecretLabel: 'App secret' }, docsUrl: 'https://developers.facebook.com/docs/whatsapp/embedded-signup' },
+  { id: 'facebook', name: 'Messenger', group: 'Social Platforms', messaging: true, comments: true, capabilityNote: 'Messenger DMs + post comments', oauth: { kind: 'meta', callbackPath: '/api/channels/oauth/callback', callbackLabel: 'OAuth callback URL', apiVersions: ['v27.0', 'v26.0', 'v25.0', 'v24.0'], appIdLabel: 'App ID', appSecretLabel: 'App secret' }, docsUrl: 'https://developers.facebook.com/apps' },
+  { id: 'instagram', name: 'Instagram (via Facebook)', group: 'Social Platforms', messaging: true, comments: true, capabilityNote: 'DMs via a linked Facebook Page + comments', oauth: { kind: 'meta', callbackPath: '/api/channels/oauth/callback', callbackLabel: 'OAuth callback URL', apiVersions: ['v27.0', 'v26.0', 'v25.0', 'v24.0'], appIdLabel: 'Meta App ID', appSecretLabel: 'Meta App secret' }, docsUrl: 'https://developers.facebook.com/docs/instagram-platform/instagram-api-with-facebook-login' },
   { id: 'instagram_standalone', name: 'Instagram (standalone)', group: 'Social Platforms', messaging: true, comments: true, capabilityNote: 'Instagram Login DMs + comments — no Facebook Page required', oauth: { kind: 'instagram', callbackPath: '/api/channels/oauth/instagram/callback', callbackLabel: 'OAuth callback URL', appIdLabel: 'Instagram App ID', appSecretLabel: 'Instagram App Secret' }, docsUrl: 'https://developers.facebook.com/docs/instagram-platform/instagram-api-with-instagram-login' },
   { id: 'threads', name: 'Threads', group: 'Social Platforms', messaging: false, comments: true, capabilityNote: 'Replies via reply API (no DMs)' },
   { id: 'mastodon', name: 'Mastodon', group: 'Social Platforms', messaging: false, comments: false, capabilityNote: 'Publishing only' },
@@ -324,6 +324,17 @@ export function ServicesPage(_props: ServicesPageProps) {
               </span>
             </div>
             <p className="ccx-services__provider-sub">{app.description}</p>
+            <p className="ccx-services__guide">
+              <a
+                href={serviceSetupGuideUrl(`platform-${app.id}`)}
+                target="_blank"
+                rel="noreferrer"
+                data-testid={`services-guide-platform-${app.id}`}
+                data-guide-visibility="private"
+              >
+                View admin setup guide (with screenshots) →
+              </a>
+            </p>
           </div>
         </div>
 
@@ -520,6 +531,17 @@ export function ServicesPage(_props: ServicesPageProps) {
                     {provider.oauth
                       ? 'Provider OAuth configuration — app credentials, callback URL and activation.'
                       : `${provider.capabilityNote} — connected per channel from Social Accounts.`}
+                  </p>
+                  <p className="ccx-services__guide">
+                    <a
+                      href={serviceSetupGuideUrl(provider.id)}
+                      target="_blank"
+                      rel="noreferrer"
+                      data-testid={`services-guide-${provider.id}`}
+                      data-guide-visibility="private"
+                    >
+                      View setup guide (with screenshots) →
+                    </a>
                   </p>
                 </div>
               </div>
