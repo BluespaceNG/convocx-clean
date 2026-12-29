@@ -8,6 +8,8 @@
     "youtube:create-streams": "node scripts/create-youtube-streams.js",
     "youtube:create-streams:dryrun": "node scripts/create-youtube-streams.js --dry-run",
     "youtube:schedule:setup": "bash scripts/setup-youtube-cron.sh",
+    "hooks:install": "bash scripts/install-skylos-hook.sh",
+    "skylos:gate": "bash scripts/skylos-gate.sh",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "keywords": [],

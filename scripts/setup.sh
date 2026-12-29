@@ -27,6 +27,10 @@ echo "Installing backend dependencies..."
 echo "Installing frontend dependencies..."
 (cd "${CONVOX_DIR}/frontend" && npm install)
 
+# Install the Skylos pre-push gate hook
+echo "Installing Skylos pre-push hook..."
+bash "${CONVOX_DIR}/scripts/install-skylos-hook.sh"
+
 # Start dev infrastructure
 echo ""
 echo "Starting development databases..."

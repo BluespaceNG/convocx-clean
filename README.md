@@ -76,6 +76,7 @@ make -C convox staging
 
 - **CI** (`ci.yml`): Runs on PRs and pushes to main/develop — type check, lint, tests, Docker build
 - **Deploy** (`deploy.yml`): Builds and pushes Docker images to GHCR, deploys to staging automatically on main, production via manual trigger
+- **Skylos gate**: Required before every push. Install Skylos 5.14.0 (`python3 -m pip install --user "skylos==5.14.0"`), then install the hook once per clone with `bash scripts/install-skylos-hook.sh` (also run by `scripts/setup.sh`). The same local-only gate (`--no-upload`, policy in `.skylos.toml`) runs in CI and blocks deploy builds on failure.
 
 ## Monitoring
 

@@ -1,0 +1,25 @@
+# Skylos local/CI quality gate policy (all scans stay local: --no-upload).
+#
+# Run the same gate as the pre-push hook and CI:
+#   bash scripts/skylos-gate.sh
+#
+# Critical security issues and secrets always fail. The remaining limits freeze
+# the accepted baseline left after the 2026-12-29 remediation: any new finding
+# above these counts fails the push. Tighten these limits as the remaining debt
+# is paid down; never raise one to make a new finding pass.
+#
+# Dependency advisories (--sca) are not part of this gate: the repository has
+# known critical advisories tracked for a dedicated upgrade, and the lockfile
+# currently produces an incomplete SCA receipt, which Skylos treats as an
+# undecided (exit 2) gate.
+[gate]
+max_critical = 0
+max_high = 8 # accepted: Docker socket/control-path mounts (SKY-D331)
+max_security = 61
+max_reliability = 0
+max_quality = 816
+max_ai_defects = 0
+max_secrets = 0
+max_dependency_vulnerabilities = 0
+max_dead_code = 44
+block_ai_defect_severities = ["CRITICAL", "HIGH"]

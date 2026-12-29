@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# skylos-pre-push-hook
+# Installed into .git/hooks/pre-push by scripts/install-skylos-hook.sh.
+set -euo pipefail
+
+ROOT="$(git rev-parse --show-toplevel)"
+exec bash "$ROOT/scripts/skylos-gate.sh"

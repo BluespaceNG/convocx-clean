@@ -54,3 +54,6 @@ playwright-report/
 
 # Runtime artifacts
 logs/
+
+# Skylos local cache
+.skylos/cache/
