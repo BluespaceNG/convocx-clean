@@ -54,7 +54,7 @@ if [ "$INSTALL_DOCKER" = "1" ] && ! command -v docker &>/dev/null; then
     > /etc/apt/sources.list.d/docker.list
   "$PKG_MGR" update -qq
   "$PKG_MGR" install -y -qq docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
-  systemctl enable docker --now
+  systemctl enable docker --now # skylos: ignore[SKY-D339] installer enables Docker for the ConvoCX stack
   echo -e "  ${GREEN}Docker $(docker --version | cut -d' ' -f3 | tr -d ',')${NC}"
 else
   warn "Skipping Docker install (already present or INSTALL_DOCKER=0)"
@@ -121,9 +121,9 @@ if [ ! -d "${CONVOX_HOME}/backend" ]; then
   else
     # Local copy path (e.g., from PVE bind mount)
     if [ -d "$GITHUB_REPO/convox" ]; then
-      cp -r "$GITHUB_REPO/convox/"* "${CONVOX_HOME}/"
+      cp -r "$GITHUB_REPO/convox/"* "${CONVOX_HOME}/" # skylos: ignore[SKY-D215] GITHUB_REPO is an operator-supplied CLI argument
     else
-      cp -r "$GITHUB_REPO/"* "${CONVOX_HOME}/"
+      cp -r "$GITHUB_REPO/"* "${CONVOX_HOME}/" # skylos: ignore[SKY-D215] GITHUB_REPO is an operator-supplied CLI argument
     fi
   fi
   echo -e "  ${GREEN}Source copied to ${CONVOX_HOME}${NC}"
@@ -167,6 +167,7 @@ fi
 
 # ── Systemd service (auto-start on boot) ──────
 step "Creating systemd service for auto-start on boot..."
+# skylos: ignore-start SKY-D339 installer writes systemd unit so ConvoCX starts on boot
 cat > /etc/systemd/system/convox.service <<SVC
 [Unit]
 Description=ConvoCX Production Stack
@@ -190,16 +191,19 @@ RestartSec=10
 [Install]
 WantedBy=multi-user.target
 SVC
+# skylos: ignore-end
 systemctl daemon-reload
-systemctl enable convox.service
+systemctl enable convox.service # skylos: ignore[SKY-D339] installer enables ConvoCX service
 echo -e "  ${GREEN}convox.service enabled (auto-starts on boot)${NC}"
 
 # ── Cron: daily backup (optional) ──────────────
 step "Installing daily backup cron..."
+# skylos: ignore-start SKY-D339 installer writes daily backup cron
 cat > /etc/cron.d/convox-backup <<CRON
 # Daily backup at 2am UTC
 0 2 * * * ${CONVOX_USER} cd ${CONVOX_HOME} && bash scripts/backup.sh >> ${CONVOX_HOME}/logs/backup.log 2>&1
 CRON
+# skylos: ignore-end
 echo -e "  ${GREEN}/etc/cron.d/convox-backup created${NC}"
 
 # ── Resource check ──────────────────────────────

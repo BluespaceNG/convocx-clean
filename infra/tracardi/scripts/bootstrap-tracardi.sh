@@ -30,8 +30,8 @@ TRACARDI_API_URL="${TRACARDI_API_URL:-http://localhost:8181}"
 TRACARDI_API_TOKEN="${TRACARDI_API_TOKEN:-}"
 
 # Generated tokens for event sources (auto-generated if empty)
-TRACARDI_FORM_TOKEN="${TRACARDI_FORM_TOKEN:-tform_$(openssl rand -hex 16)}"
-TRACARDI_N8N_TOKEN="${TRACARDI_N8N_TOKEN:-tn8n_$(openssl rand -hex 16)}"
+TRACARDI_FORM_TOKEN="${TRACARDI_FORM_TOKEN:-tform_$(openssl rand -hex 16)}" # skylos: ignore[SKY-S101] generated at runtime from openssl, no literal secret
+TRACARDI_N8N_TOKEN="${TRACARDI_N8N_TOKEN:-tn8n_$(openssl rand -hex 16)}" # skylos: ignore[SKY-S101] generated at runtime from openssl, no literal secret
 
 # Colors for output
 GREEN='\033[0;32m'

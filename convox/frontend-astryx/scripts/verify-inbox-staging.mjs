@@ -58,13 +58,19 @@ function startServer(port) {
       return;
     }
 
-    let file = path.join(DIST, p === '/' ? 'index.html' : p);
+    let file = path.resolve(DIST, '.' + (p === '/' ? '/index.html' : p));
     if (!existsSync(file) || !statSync(file).isFile()) {
       file = path.join(DIST, 'index.html');
     }
-    const ext = path.extname(file).toLowerCase();
+    const resolvedFile = path.resolve(file);
+    if (resolvedFile !== DIST && !resolvedFile.startsWith(DIST + path.sep)) {
+      res.writeHead(403);
+      res.end('forbidden');
+      return;
+    }
+    const ext = path.extname(resolvedFile).toLowerCase();
     res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
-    res.end(await readFile(file));
+    res.end(await readFile(resolvedFile));
   });
   return new Promise((resolve) => server.listen(port, () => resolve(server)));
 }

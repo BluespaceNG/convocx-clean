@@ -91,8 +91,9 @@ deployRouter.post('/', async (req: Request, res: Response) => {
     logger.info({ env }, 'Proxying deploy webhook to standalone service');
 
     try {
-      const authHeader = req.headers.authorization || '';
+      const authHeader = `Bearer ${config.deployWebhookSecret}`;
       const body = JSON.stringify(req.body);
+      // skylos: ignore[SKY-D216] deployProxy targets a constant internal Docker host (convox-deploy-webhook:3999); no request-controlled destination
       const result = await proxyToDeployWebhook('POST', authHeader, body);
       res.status(result.status).json(result.body);
     } catch (err: unknown) {
@@ -114,7 +115,8 @@ deployRouter.get('/', async (req: Request, res: Response) => {
     if (!authenticateDeploy(req, res)) return;
 
     try {
-      const authHeader = req.headers.authorization || '';
+      const authHeader = `Bearer ${config.deployWebhookSecret}`;
+      // skylos: ignore[SKY-D216] deployProxy targets a constant internal Docker host (convox-deploy-webhook:3999); no request-controlled destination
       const result = await proxyToDeployWebhook('GET', authHeader);
       res.status(result.status).json(result.body);
     } catch (err: unknown) {

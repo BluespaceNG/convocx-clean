@@ -97,6 +97,12 @@ export function validateCredentials(provider: string, credentials: Record<string
       return `${f.label} is required to connect ${provider}`;
     }
   }
+  if (provider === 'woocommerce' && !normalizeStoreUrl(String(credentials.storeUrl ?? ''))) {
+    return 'Store URL must be a valid public http(s) URL';
+  }
+  if (provider === 'shopify' && !/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/.test(String(credentials.storeDomain ?? '').trim())) {
+    return 'Store domain must be a valid <store>.myshopify.com hostname';
+  }
   return null;
 }
 
@@ -575,11 +581,28 @@ export function verifyShopifyCallbackHmac(query: Record<string, string>, secret:
 // approves ConvoCX in their own WP admin, WooCommerce generates a read/write
 // key pair and POSTs it to our callback — the user never sees or types a key.
 
+function isBlockedOutboundHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) return true;
+  if (host === '::1' || host === '0:0:0:0:0:0:0:1' || host.startsWith('fc') || host.startsWith('fd') || host.startsWith('fe80:')) return true;
+  const m = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!m) return false;
+  const a = Number(m[1]);
+  const b = Number(m[2]);
+  return a === 0 || a === 10 || a === 127 || a >= 224
+    || (a === 100 && b >= 64 && b <= 127)
+    || (a === 169 && b === 254)
+    || (a === 172 && b >= 16 && b <= 31)
+    || (a === 192 && b === 168);
+}
+
 /** Normalize a merchant-entered store URL; null when unusable. */
 export function normalizeStoreUrl(raw: string): string | null {
   try {
     const u = new URL(raw.trim());
     if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+    if (u.username || u.password) return null;
+    if (isBlockedOutboundHost(u.hostname)) return null;
     const path = u.pathname.replace(/\/+$/, '');
     return `${u.protocol}//${u.host}${path}`;
   } catch {

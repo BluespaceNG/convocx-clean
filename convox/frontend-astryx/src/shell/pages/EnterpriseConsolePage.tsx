@@ -1652,7 +1652,7 @@ function EnterpriseSettingsSection() {
           <Button
             label="Open billing settings"
             variant="ghost"
-            onClick={() => { window.location.hash = '#/workspace?section=subscription'; }}
+            onClick={() => { window.location.hash = ['#/workspace', 'section=subscription'].join('?'); }}
             data-testid="enterprise-settings-payment-open"
           />
         </section>

@@ -43,7 +43,8 @@ def api_get(path: str):
     try:
         with urllib.request.urlopen(req, timeout=30) as resp:
             return json.loads(resp.read().decode())
-    except Exception:
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+        print(f"GET {path} failed: {exc}", file=sys.stderr)
         return None
 
 
@@ -76,181 +77,177 @@ def plural(n: int, singular: str, plural_str: str = None) -> str:
     return f"{n} {word}"
 
 
+def _metric(mapping: dict, key: str):
+    return mapping.get(key, 0) or 0
+
+
+def _append_dashboard_table(lines: list, dash: dict) -> None:
+    agents = dash.get("agents", {})
+    tasks = dash.get("tasks", {})
+    costs = dash.get("costs", {})
+    agents_active = _metric(agents, "active")
+    agents_running = _metric(agents, "running")
+    agents_paused = _metric(agents, "paused")
+    agents_error = _metric(agents, "error")
+    tasks_open = _metric(tasks, "open")
+    tasks_in_progress = _metric(tasks, "inProgress")
+    tasks_blocked = _metric(tasks, "blocked")
+    tasks_done = _metric(tasks, "done")
+    spend_cents = _metric(costs, "monthSpendCents")
+    pending_approvals = _metric(dash, "pendingApprovals")
+    total_tasks = tasks_open + tasks_done
+
+    lines.extend([
+        "### System Health",
+        "",
+        "| Metric | Value |",
+        "|--------|-------|",
+        f"| Active agents | {fmt_num(agents_active)} |",
+        f"| Running | {fmt_num(agents_running)} |",
+        f"| Paused | {fmt_num(agents_paused)} |",
+        f"| Errored | {fmt_num(agents_error)} |",
+        f"| **Total tasks** | {fmt_num(total_tasks)} |",
+        f"| Open | {fmt_num(tasks_open)} |",
+        f"| In progress | {fmt_num(tasks_in_progress)} |",
+        f"| Blocked | {fmt_num(tasks_blocked)} |",
+        f"| Completed | {fmt_num(tasks_done)} |",
+        f"| Spend (month) | ${spend_cents / 100:.2f} |",
+        f"| Pending approvals | {fmt_num(pending_approvals)} |",
+        "",
+    ])
+
+
+def _run_summary(day: dict) -> str:
+    succeeded = _metric(day, "succeeded")
+    failed = _metric(day, "failed")
+    if succeeded + failed == 0:
+        return "No runs"
+    if failed == 0:
+        return f"{plural(succeeded, 'run')} — all succeeded"
+    if succeeded == 0:
+        return f"{plural(failed, 'run')} — all failed"
+    return f"{succeeded} succeeded, {failed} failed"
+
+
+def _append_run_activity(lines: list, dash: dict) -> None:
+    run_activity = dash.get("runActivity", []) or []
+    if not run_activity:
+        return
+    lines.extend(["### Run Activity (Last 7 Days)", "", "| Date | Summary |", "|------|---------|"])
+    for day in run_activity[-7:]:
+        lines.append(f"| {day.get('date', '?')} | {_run_summary(day)} |")
+    lines.append("")
+
+
+def _append_in_progress(lines: list, company: str) -> None:
+    open_issues = api_get(f"/api/companies/{company}/issues?status=todo,in_progress")
+    in_progress = [i for i in (open_issues or []) if i.get("status") == "in_progress"]
+    lines.extend(["### In Progress Tasks", ""])
+    if not in_progress:
+        lines.append("*No tasks currently in progress.*")
+    else:
+        for item in in_progress:
+            ident = item.get("identifier", item.get("id", "?"))
+            lines.append(f"- [{ident}](/ALL/issues/{ident}) — {item.get('title', '')}")
+    lines.append("")
+
+
+def _append_blocked(lines: list, company: str) -> None:
+    blocked = api_get(f"/api/companies/{company}/issues?status=blocked") or []
+    lines.extend(["### Blocked Tasks", ""])
+    if not blocked:
+        lines.append("*No blocked tasks.*")
+    else:
+        for item in blocked[:10]:
+            ident = item.get("identifier", item.get("id", "?"))
+            assignee_id = item.get("assigneeAgentId")
+            assignee = assignee_id[:8] if assignee_id else "unassigned"
+            lines.append(f"- [{ident}](/ALL/issues/{ident}) — {item.get('title', '')} (assignee: {assignee})")
+        if len(blocked) > 10:
+            lines.append(f"  *...and {len(blocked) - 10} more blocked tasks*")
+    lines.append("")
+
+
+def _append_weekly(lines: list, company: str) -> None:
+    agents = api_get(f"/api/companies/{company}/agents")
+    lines.extend(["### Agent Health", ""])
+    if not agents:
+        lines.extend(["*No agent data available.*", ""])
+    else:
+        for agent in agents:
+            spent = _metric(agent, "spentMonthlyCents")
+            budget = _metric(agent, "budgetMonthlyCents")
+            pct = round(spent / budget * 100, 1) if budget > 0 else 0
+            lines.append(
+                f"- **{agent.get('name', '?')}** — {agent.get('status', '?')}, "
+                f"${spent/100:.2f}/${budget/100:.2f} ({pct}%)"
+            )
+        lines.append("")
+    goals = api_get(f"/api/companies/{company}/goals")
+    lines.extend(["### OKR / Goal Progress", ""])
+    if not goals:
+        lines.extend(["*No goals defined.*", ""])
+    else:
+        for goal in goals:
+            lines.append(f"- **{goal.get('title', '?')}** ({goal.get('level', '?')}) — {goal.get('status', '?')}")
+        lines.append("")
+
+
+def _append_monthly(lines: list, dash: dict) -> None:
+    tasks = dash.get("tasks", {})
+    costs = dash.get("costs", {})
+    total_tasks = _metric(tasks, "open") + _metric(tasks, "done")
+    tasks_blocked = _metric(tasks, "blocked")
+    blocked_rate = "N/A"
+    if total_tasks > 0:
+        blocked_rate = f"{round(tasks_blocked / total_tasks * 100, 1)}%"
+    lines.extend([
+        "### Budget vs Actual",
+        "",
+        "| | Amount |",
+        "|--------|--------|",
+        f"| Monthly budget | ${_metric(costs, 'monthBudgetCents') / 100:.2f} |",
+        f"| Month spend | ${_metric(costs, 'monthSpendCents') / 100:.2f} |",
+        f"| Utilization | {_metric(costs, 'monthUtilizationPercent')}% |",
+        "",
+        "### Strategic Highlights",
+        "",
+        f"- **Tasks completed to date:** {fmt_num(_metric(tasks, 'done'))}",
+        f"- **Active agents:** {fmt_num(_metric(dash.get('agents', {}), 'active'))}",
+        f"- **Blocked rate:** {blocked_rate} of all tasks",
+        f"- **Pending approvals:** {fmt_num(_metric(dash, 'pendingApprovals'))}",
+        "",
+    ])
+
+
 def build_report(report_type: str) -> str:
     now = datetime.now(timezone.utc)
     date_str = now.strftime("%A, %B %d, %Y")
     ts_str = now.strftime("%Y-%m-%d %H:%M UTC")
-
-    title_map = {
+    titles = {
         "daily": f"📋 Daily Report — {date_str}",
         "weekly": f"📊 Weekly Report — Week of {date_str}",
         "monthly": f"📈 Monthly Report — {date_str}",
     }
-    title = title_map.get(report_type, f"Report — {date_str}")
-
+    title = titles.get(report_type, f"Report — {date_str}")
     lines = [
-        f"## {title}",
-        "",
+        f"## {title}", "",
         f"**Generated:** {ts_str}",
         f"**Report type:** {report_type}",
-        f"**Generated by:** [CTO](/ALL/agents/cto)",
-        "",
-        "---",
-        "",
+        "**Generated by:** [CTO](/ALL/agents/cto)", "", "---", "",
     ]
-
-    # -- Dashboard --
-    dash = api_get(f"/api/companies/{company_id}/dashboard")
-
-    agents_data = (dash or {}).get("agents", {})
-    tasks_data = (dash or {}).get("tasks", {})
-    costs_data = (dash or {}).get("costs", {})
-    pending_approvals = (dash or {}).get("pendingApprovals", 0) or 0
-
-    agents_active = agents_data.get("active", 0) or 0
-    agents_running = agents_data.get("running", 0) or 0
-    agents_paused = agents_data.get("paused", 0) or 0
-    agents_error = agents_data.get("error", 0) or 0
-    tasks_open = tasks_data.get("open", 0) or 0
-    tasks_in_progress = tasks_data.get("inProgress", 0) or 0
-    tasks_blocked = tasks_data.get("blocked", 0) or 0
-    tasks_done = tasks_data.get("done", 0) or 0
-    spend_cents = costs_data.get("monthSpendCents", 0) or 0
-    budget_cents = costs_data.get("monthBudgetCents", 0) or 0
-    util_pct = costs_data.get("monthUtilizationPercent", 0) or 0
-
-    total_tasks = tasks_open + tasks_done
-
-    lines.append("### System Health")
-    lines.append("")
-    lines.append(f"| Metric | Value |")
-    lines.append(f"|--------|-------|")
-    lines.append(f"| Active agents | {fmt_num(agents_active)} |")
-    lines.append(f"| Running | {fmt_num(agents_running)} |")
-    lines.append(f"| Paused | {fmt_num(agents_paused)} |")
-    lines.append(f"| Errored | {fmt_num(agents_error)} |")
-    lines.append(f"| **Total tasks** | {fmt_num(total_tasks)} |")
-    lines.append(f"| Open | {fmt_num(tasks_open)} |")
-    lines.append(f"| In progress | {fmt_num(tasks_in_progress)} |")
-    lines.append(f"| Blocked | {fmt_num(tasks_blocked)} |")
-    lines.append(f"| Completed | {fmt_num(tasks_done)} |")
-    lines.append(f"| Spend (month) | ${spend_cents / 100:.2f} |")
-    lines.append(f"| Pending approvals | {fmt_num(pending_approvals)} |")
-    lines.append("")
-
-    # -- Run activity --
-    run_activity = (dash or {}).get("runActivity", []) or []
-    if run_activity:
-        lines.append("### Run Activity (Last 7 Days)")
-        lines.append("")
-        lines.append("| Date | Summary |")
-        lines.append("|------|---------|")
-        for day in run_activity[-7:]:
-            date = day.get("date", "?")
-            s = day.get("succeeded", 0) or 0
-            f = day.get("failed", 0) or 0
-            total = s + f
-            if total == 0:
-                summary = "No runs"
-            elif f == 0:
-                summary = f"{plural(s, 'run')} — all succeeded"
-            elif s == 0:
-                summary = f"{plural(f, 'run')} — all failed"
-            else:
-                summary = f"{s} succeeded, {f} failed"
-            lines.append(f"| {date} | {summary} |")
-        lines.append("")
-
-    # -- In-progress tasks --
-    open_issues = api_get(f"/api/companies/{company_id}/issues?status=todo,in_progress")
-    in_progress_items = [i for i in (open_issues or []) if i.get("status") == "in_progress"]
-
-    lines.append("### In Progress Tasks")
-    lines.append("")
-    if not in_progress_items:
-        lines.append("*No tasks currently in progress.*")
-    else:
-        for i in in_progress_items:
-            ident = i.get("identifier", i.get("id", "?"))
-            title = i.get("title", "")
-            lines.append(f"- [{ident}](/ALL/issues/{ident}) — {title}")
-    lines.append("")
-
-    # -- Blocked tasks --
-    blocked_issues = api_get(f"/api/companies/{company_id}/issues?status=blocked")
-    blocked_items = blocked_issues or []
-
-    lines.append("### Blocked Tasks")
-    lines.append("")
-    if not blocked_items:
-        lines.append("*No blocked tasks.*")
-    else:
-        for i in blocked_items[:10]:
-            ident = i.get("identifier", i.get("id", "?"))
-            title = i.get("title", "")
-            aa = i.get("assigneeAgentId")
-            assignee = aa[:8] if aa else "unassigned"
-            lines.append(f"- [{ident}](/ALL/issues/{ident}) — {title} (assignee: {assignee})")
-        if len(blocked_items) > 10:
-            lines.append(f"  *...and {len(blocked_items) - 10} more blocked tasks*")
-    lines.append("")
-
-    # -- Weekly-specific --
+    dash = api_get(f"/api/companies/{company_id}/dashboard") or {}
+    _append_dashboard_table(lines, dash)
+    _append_run_activity(lines, dash)
+    _append_in_progress(lines, company_id)
+    _append_blocked(lines, company_id)
     if report_type == "weekly":
-        agents = api_get(f"/api/companies/{company_id}/agents")
-        lines.append("### Agent Health")
-        lines.append("")
-        if agents:
-            for a in agents:
-                name = a.get("name", "?")
-                status = a.get("status", "?")
-                spent = a.get("spentMonthlyCents", 0) or 0
-                budget = a.get("budgetMonthlyCents", 0) or 0
-                pct = round(spent / budget * 100, 1) if budget > 0 else 0
-                lines.append(f"- **{name}** — {status}, ${spent/100:.2f}/${budget/100:.2f} ({pct}%)")
-        else:
-            lines.append("*No agent data available.*")
-        lines.append("")
-
-        goals = api_get(f"/api/companies/{company_id}/goals")
-        lines.append("### OKR / Goal Progress")
-        lines.append("")
-        if goals:
-            for g in goals:
-                title = g.get("title", "?")
-                level = g.get("level", "?")
-                status = g.get("status", "?")
-                lines.append(f"- **{title}** ({level}) — {status}")
-        else:
-            lines.append("*No goals defined.*")
-        lines.append("")
-
-    # -- Monthly-specific --
+        _append_weekly(lines, company_id)
     if report_type == "monthly":
-        lines.append("### Budget vs Actual")
-        lines.append("")
-        lines.append("| | Amount |")
-        lines.append("|--------|--------|")
-        lines.append(f"| Monthly budget | ${budget_cents / 100:.2f} |")
-        lines.append(f"| Month spend | ${spend_cents / 100:.2f} |")
-        lines.append(f"| Utilization | {util_pct}% |")
-        lines.append("")
-
-        lines.append("### Strategic Highlights")
-        lines.append("")
-        blocked_rate = "N/A"
-        if total_tasks > 0:
-            blocked_rate = f"{round(tasks_blocked / total_tasks * 100, 1)}%"
-        lines.append(f"- **Tasks completed to date:** {fmt_num(tasks_done)}")
-        lines.append(f"- **Active agents:** {fmt_num(agents_active)}")
-        lines.append(f"- **Blocked rate:** {blocked_rate} of all tasks")
-        lines.append(f"- **Pending approvals:** {fmt_num(pending_approvals)}")
-        lines.append("")
-
+        _append_monthly(lines, dash)
     body = "\n".join(lines).strip()
     if not body:
         body = f"## {title}\n\n**Generated:** {ts_str}\n\n*No report data was available at generation time.*"
-
     return body
 
 

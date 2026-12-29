@@ -192,13 +192,15 @@ async function registerWooWebhooks(
   consumerSecret: string,
   callbackUrl: string,
 ): Promise<{ ok: boolean; message?: string }> {
-  const base = storeUrlRaw.replace(/\/+$/, '');
+  const normalized = normalizeStoreUrl(storeUrlRaw);
+  if (!normalized) return { ok: false, message: 'Store URL must be a valid public http(s) URL' };
+  const base = normalized;
   const auth = Buffer.from(`${consumerKey}:${consumerSecret}`).toString('base64');
   const topics = ['order.created', 'order.updated', 'refund.created'];
   const results: string[] = [];
   for (const topic of topics) {
     try {
-      const r = await fetch(`${base}/wp-json/wc/v3/webhooks`, {
+      const r = await fetch(`${base}/wp-json/wc/v3/webhooks`, { // skylos: ignore[SKY-D216] base is normalizeStoreUrl()-validated public http(s) host, not an internal target
         method: 'POST',
         headers: { Authorization: `Basic ${auth}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: `ConvoCX ${topic}`, topic, delivery_url: callbackUrl, status: 'active' }),
@@ -251,7 +253,14 @@ integrationsRouter.post('/:provider/connect', async (req: AuthenticatedRequest, 
     }
   }
   const body = (req.body ?? {}) as { credentials?: Record<string, unknown>; config?: Record<string, unknown> };
-  const credentials = body.credentials ?? {};
+  const credentials = { ...(body.credentials ?? {}) };
+  if (provider === 'woocommerce' && typeof credentials.storeUrl === 'string') {
+    const normalized = normalizeStoreUrl(credentials.storeUrl);
+    if (normalized) credentials.storeUrl = normalized;
+  }
+  if (provider === 'shopify' && typeof credentials.storeDomain === 'string') {
+    credentials.storeDomain = credentials.storeDomain.trim().toLowerCase();
+  }
   // OpenAI accepts no workspace key when the super admin configured the
   // platform fallback key (Services → Platform OAuth apps) — just Enable.
   let validationError: string | null = null;
@@ -563,7 +572,7 @@ integrationsRouter.post('/zoho-crm/authorize', async (req: AuthenticatedRequest,
 integrationsRouter.get('/slack/callback', async (req: AuthenticatedRequest, res: Response) => {
   const pg = req.app.locals.pg as Pool;
   const host = integrationHost(req);
-  const finish = (suffix: string) => res.redirect(`https://${host}/#/integrations?${suffix}`);
+  const finish = (suffix: string) => res.redirect(`https://${host}/#/integrations?${suffix}`); // skylos: ignore[SKY-D230] host is allowlisted by integrationHost(req)
   try {
     const { code, state } = req.query as Record<string, string | undefined>;
     const parsed = state ? verifyOAuthState(state) : null;
@@ -628,7 +637,7 @@ integrationsRouter.post('/slack/test', async (req: AuthenticatedRequest, res: Re
 integrationsRouter.get('/wordpress/callback', async (req: AuthenticatedRequest, res: Response) => {
   const pg = req.app.locals.pg as Pool;
   const host = integrationHost(req);
-  const finish = (suffix: string) => res.redirect(`https://${host}/#/integrations?${suffix}`);
+  const finish = (suffix: string) => res.redirect(`https://${host}/#/integrations?${suffix}`); // skylos: ignore[SKY-D230] host is allowlisted by integrationHost(req)
   try {
     const { code, state } = req.query as Record<string, string | undefined>;
     const parsed = state ? verifyOAuthState(state) : null;
@@ -675,7 +684,7 @@ integrationsRouter.get('/wordpress/callback', async (req: AuthenticatedRequest, 
 integrationsRouter.get('/zoho-crm/callback', async (req: AuthenticatedRequest, res: Response) => {
   const pg = req.app.locals.pg as Pool;
   const host = integrationHost(req);
-  const finish = (suffix: string) => res.redirect(`https://${host}/#/integrations?${suffix}`);
+  const finish = (suffix: string) => res.redirect(`https://${host}/#/integrations?${suffix}`); // skylos: ignore[SKY-D230] host is allowlisted by integrationHost(req)
   try {
     const { code, state, location } = req.query as Record<string, string | undefined>;
     const parsed = state ? verifyOAuthState(state) : null;
@@ -814,7 +823,7 @@ integrationsRouter.post('/stripe/authorize', async (req: AuthenticatedRequest, r
 integrationsRouter.get('/stripe/callback', async (req: AuthenticatedRequest, res: Response) => {
   const pg = req.app.locals.pg as Pool;
   const host = integrationHost(req);
-  const finish = (suffix: string) => res.redirect(`https://${host}/#/integrations?${suffix}`);
+  const finish = (suffix: string) => res.redirect(`https://${host}/#/integrations?${suffix}`); // skylos: ignore[SKY-D230] host is allowlisted by integrationHost(req)
   try {
     const { code, state, error } = req.query as Record<string, string | undefined>;
     const parsed = state ? verifyOAuthState(state) : null;
@@ -1002,7 +1011,9 @@ integrationsRouter.post('/woocommerce/callback', async (req: AuthenticatedReques
       res.status(400).json({ error: 'Invalid or expired state' });
       return;
     }
-    const credentials = { storeUrl: parsed.storeUrl, consumerKey: body.consumer_key, consumerSecret: body.consumer_secret };
+    const storeUrl = normalizeStoreUrl(String(parsed.storeUrl ?? ''));
+    if (!storeUrl) { res.status(400).json({ error: 'Invalid store URL in state' }); return; }
+    const credentials = { storeUrl, consumerKey: body.consumer_key, consumerSecret: body.consumer_secret };
     const { rows } = await pg.query<ConnectionRow>(
       `INSERT INTO workspace_integrations (account_id, workspace_id, provider, status, credentials, config, connected_by)
        VALUES ($1, $2, 'woocommerce', 'connected', $3::jsonb, $4::jsonb, $5)
@@ -1014,12 +1025,12 @@ integrationsRouter.post('/woocommerce/callback', async (req: AuthenticatedReques
         parsed.accountId,
         parsed.workspaceId,
         JSON.stringify(encryptCredentials(credentials)),
-        JSON.stringify({ storeUrl: parsed.storeUrl }),
+        JSON.stringify({ storeUrl }),
         parsed.userId,
       ],
     );
     const callbackUrl = webhookUrlFor(req, 'woocommerce', rows[0].webhook_token);
-    await registerWooWebhooks(parsed.storeUrl, body.consumer_key, body.consumer_secret, callbackUrl)
+    await registerWooWebhooks(storeUrl, body.consumer_key, body.consumer_secret, callbackUrl)
       .catch((err) => { logger.warn({ err }, 'Woo webhook registration after one-click failed'); return { ok: false }; });
     res.json({ ok: true });
   } catch (err) {
@@ -1034,7 +1045,7 @@ integrationsRouter.post('/woocommerce/callback', async (req: AuthenticatedReques
 integrationsRouter.get('/shopify/callback', async (req: AuthenticatedRequest, res: Response) => {
   const pg = req.app.locals.pg as Pool;
   const host = integrationHost(req);
-  const finish = (suffix: string) => res.redirect(`https://${host}/#/integrations?${suffix}`);
+  const finish = (suffix: string) => res.redirect(`https://${host}/#/integrations?${suffix}`); // skylos: ignore[SKY-D230] host is allowlisted by integrationHost(req)
   try {
     const { code, shop, state } = req.query as Record<string, string | undefined>;
     if (!code || !shop || !state || !SHOP_RE.test(shop)) {
@@ -1066,7 +1077,7 @@ integrationsRouter.get('/shopify/callback', async (req: AuthenticatedRequest, re
       finish('shopify=error&reason=hmac');
       return;
     }
-    const tokenRes = await fetch(`https://${shop}/admin/oauth/access_token`, {
+    const tokenRes = await fetch(`https://${shop}/admin/oauth/access_token`, { // skylos: ignore[SKY-D216] shop passed anchored SHOP_RE (*.myshopify.com) and state-shop match
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ client_id: cfg.oauthClientId, client_secret: cfg.oauthClientSecret, code }),
@@ -1098,7 +1109,7 @@ integrationsRouter.get('/shopify/callback', async (req: AuthenticatedRequest, re
     const callbackUrl = webhookUrlFor(req, 'shopify', rows[0].webhook_token);
     for (const topic of ['orders/create', 'orders/updated', 'refunds/create']) {
       try {
-        await fetch(`https://${shop}/admin/api/2024-10/webhooks.json`, {
+        await fetch(`https://${shop}/admin/api/2024-10/webhooks.json`, { // skylos: ignore[SKY-D216] shop passed anchored SHOP_RE (*.myshopify.com) and state-shop match
           method: 'POST',
           headers: { 'X-Shopify-Access-Token': accessToken, 'Content-Type': 'application/json' },
           body: JSON.stringify({ webhook: { topic, address: callbackUrl, format: 'json' } }),

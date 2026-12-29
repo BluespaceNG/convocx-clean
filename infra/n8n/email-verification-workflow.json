@@ -71,8 +71,21 @@ Save this as `email-verification-workflow.json` and import into n8n.
     {
       "parameters": {
         "method": "POST",
-        "url": "={{ 'https://api.zerobounce.net/v2/validate?api_key=' + $env.ZEROBOUNCE_API_KEY + '&email=' + $json.email }}",
+        "url": "https://api.zerobounce.net/v2/validate",
         "sendHeaders": true,
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "api_key",
+              "value": "={{ $env.ZEROBOUNCE_API_KEY }}"
+            },
+            {
+              "name": "email",
+              "value": "={{ $json.email }}"
+            }
+          ]
+        },
         "options": {}
       },
       "name": "ZeroBounce API Check",

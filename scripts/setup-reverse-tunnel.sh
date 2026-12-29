@@ -83,7 +83,7 @@ SERVICEEOF
 log_info "Service file written to ${SERVICE_FILE}"
 
 systemctl daemon-reload
-systemctl enable "${SERVICE_NAME}"
+systemctl enable "${SERVICE_NAME}" # skylos: ignore[SKY-D339] setup script enables reverse tunnel service
 
 log_info "Stopping any manual tunnel processes on port ${PORT}..."
 # Kill existing manual ssh -R processes to avoid port conflicts

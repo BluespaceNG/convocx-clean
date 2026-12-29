@@ -104,7 +104,7 @@ if [ -f "$FULL_BACKUP" ]; then
         fi
 
         # Extract full backup
-        tar -xzf "$FULL_BACKUP" -C "$WP_DATA_PATH"
+        tar -xzf "$FULL_BACKUP" -C "$WP_DATA_PATH" # skylos: ignore[SKY-D215] backup path is an explicit operator CLI argument
 
         log_info "Full site restored"
     fi

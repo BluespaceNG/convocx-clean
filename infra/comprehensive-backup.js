@@ -11,6 +11,7 @@ import "dotenv/config";
 import { Pool } from "pg";
 import { S3Client, PutObjectCommand, GetObjectCommand, ListObjectsV2Command, CopyObjectCommand, DeleteObjectCommand } from "@aws-sdk/client-s3";
 import { readFileSync, readdirSync, statSync, existsSync, mkdirSync, writeFileSync } from "fs";
+import { readFile } from "fs/promises";
 import { resolve, dirname, basename, extname } from "path";
 import { fileURLToPath } from "url";
 import { loadavg, cpus } from "os";
@@ -374,7 +375,7 @@ async function syncConfigFiles(s3, company, prefix) {
   for (const file of CONFIG_FILES) {
     if (!existsSync(file.src)) continue;
     try {
-      const content = readFileSync(file.src);
+      const content = await readFile(file.src);
       const key = `${prefix}/config/${file.name}`;
       await withRetry(() => s3.send(new PutObjectCommand({
         Bucket: S3_CONFIG.bucket, Key: key, Body: content,
@@ -510,7 +511,7 @@ async function syncMediaFiles(s3, company, prefix, manifest, stats) {
       }
 
       try {
-        const body = readFileSync(file.fullPath);
+        const body = await readFile(file.fullPath);
         const contentType = getContentType(file.fullPath);
         await withRetry(() => s3.send(new PutObjectCommand({
           Bucket: S3_CONFIG.bucket, Key: s3Key, Body: body, ContentType: contentType,

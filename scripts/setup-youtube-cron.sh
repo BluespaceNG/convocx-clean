@@ -37,7 +37,7 @@ if $check_only; then
   echo ""
   if crontab -l 2>/dev/null | grep -qF "$CRON_MARKER"; then
     echo "Status: SCHEDULER ACTIVE"
-    crontab -l 2>/dev/null | grep -F "$CRON_MARKER"
+    crontab -l 2>/dev/null | grep -F "$CRON_MARKER" # skylos: ignore[SKY-D339] YouTube cron setup status check
   else
     echo "Status: NOT CONFIGURED"
     echo "Run without --check to install the cron job."
@@ -73,7 +73,7 @@ fi
 mkdir -p "$LOG_DIR"
 echo "  [OK] Log directory: $LOG_DIR"
 
-(crontab -l 2>/dev/null | grep -vF "$CRON_MARKER"; echo "$CRON_ENTRY") | crontab -
+(crontab -l 2>/dev/null | grep -vF "$CRON_MARKER"; echo "$CRON_ENTRY") | crontab - # skylos: ignore[SKY-D339] YouTube cron setup installs schedule
 
 echo ""
 echo "Cron job installed:"

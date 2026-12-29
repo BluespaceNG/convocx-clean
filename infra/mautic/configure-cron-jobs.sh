@@ -17,6 +17,7 @@ mkdir -p "$LOG_DIR"
 # Cron schedule definitions
 # ============================================================
 
+# skylos: ignore-start SKY-D339 installer writes Mautic cron.d schedule
 cat > /etc/cron.d/mautic <<'CRONTAB'
 # Mautic Production Cron Jobs
 # Managed by CloudUp infrastructure automation
@@ -63,6 +64,7 @@ cat > /etc/cron.d/mautic <<'CRONTAB'
 # Knowledgebase refresh — daily at 2:00 AM
 0 2 * * * www-data /var/www/html/bin/console mautic:knowledgebase:refresh >> /var/log/mautic/knowledgebase.log 2>&1
 CRONTAB
+# skylos: ignore-end
 
 chmod 644 /etc/cron.d/mautic
 

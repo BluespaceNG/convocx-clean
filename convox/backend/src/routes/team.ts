@@ -439,10 +439,12 @@ teamRouter.patch('/members/:userId', validate(z.object({
   }
   values.push(req.params.userId, auth.accountId);
   try {
+    // skylos: ignore-start SKY-D211 SET clause is static column fragments; all values are bound parameters
     const { rows } = await pg.query(
       `UPDATE users SET ${sets.join(', ')}, updated_at = NOW() WHERE id = $${i} AND account_id = $${i + 1} RETURNING id, email, display_name, role, status`,
       values,
     );
+    // skylos: ignore-end
     if (!rows[0]) {
       res.status(404).json({ error: 'Team member not found' });
       return;

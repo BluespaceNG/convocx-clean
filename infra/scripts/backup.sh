@@ -42,12 +42,16 @@ docker cp marketing-mautic:/var/www/html "${BACKUP_DIR}/mautic_files" 2>/dev/nul
 
 # Backup Tracardi Elasticsearch snapshot
 echo "Backing up Tracardi Elasticsearch snapshot..."
+# skylos: ignore-start SKY-D327 local Elasticsearch snapshot API; credentials are sent only to localhost
 curl -s -X PUT "http://localhost:9200/_snapshot/backup_repo" \
   -H "Content-Type: application/json" \
   -u "elastic:${ES_PASSWORD}" \
   -d '{"type":"fs","settings":{"location":"/usr/share/elasticsearch/backups"}}' 2>/dev/null || true
+# skylos: ignore-end
+# skylos: ignore-start SKY-D327 local Elasticsearch snapshot API; credentials are sent only to localhost
 curl -s -X PUT "http://localhost:9200/_snapshot/backup_repo/snapshot_$(date +%s)?wait_for_completion=true" \
   -u "elastic:${ES_PASSWORD}" 2>/dev/null || echo "WARNING: Tracardi snapshot skipped"
+# skylos: ignore-end
 
 # Compress backup
 echo "Compressing backup..."

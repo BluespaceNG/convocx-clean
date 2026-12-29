@@ -37,7 +37,7 @@ async function migrate(): Promise<void> {
   }
 
   const migrationsDir = path.resolve(__dirname, 'migrations');
-  const allFiles = fs.readdirSync(migrationsDir)
+  const allFiles = (await fs.promises.readdir(migrationsDir))
     .filter((f) => {
       if (f.endsWith('.d.ts') || f.endsWith('.js.map') || f.endsWith('.d.ts.map')) return false;
       return f.endsWith('.sql') || f.endsWith('.ts') || f.endsWith('.js');
@@ -62,7 +62,7 @@ async function migrate(): Promise<void> {
 
     try {
       if (file.endsWith('.sql')) {
-        const sql = fs.readFileSync(path.join(migrationsDir, file), 'utf-8');
+        const sql = await fs.promises.readFile(path.join(migrationsDir, file), 'utf-8');
         if (!sql.trim()) {
           logger.info(`Migration: ${file} is empty, skipping`);
           await pool.query(

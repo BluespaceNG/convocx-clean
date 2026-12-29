@@ -121,6 +121,7 @@ internalRouter.post('/run', async (req: Request, res: Response) => {
     try {
       logger.info({ script, args }, 'Running host script via webhook');
       const scriptArgs = args ?? [];
+      // skylos: ignore[SKY-D212] executeHostScript validates script names against a fixed allowlist regex and runs execFile without a shell
       const result = await executeHostScript(script, scriptArgs);
       logger.info({ script, exitCode: result.code }, 'Host script finished');
 

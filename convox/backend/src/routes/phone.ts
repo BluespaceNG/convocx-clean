@@ -467,11 +467,13 @@ phoneRouter.patch('/numbers/:id', validate(numberPatchSchema), async (req: Authe
   if (body.status !== undefined) { sets.push(`status = $${i++}`); values.push(body.status); }
   if (body.config !== undefined) { sets.push(`config = COALESCE(config, '{}'::jsonb) || $${i++}::jsonb`); values.push(JSON.stringify(body.config)); }
   try {
+    // skylos: ignore-start SKY-D211 SET clause is static column fragments; all values are bound parameters
     const { rows } = await pg.query(
       `UPDATE phone_numbers SET ${sets.join(', ')}
        WHERE id = $1::uuid AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $3::uuid RETURNING *`,
       values,
     );
+    // skylos: ignore-end
     if (!rows[0]) { res.status(404).json({ error: 'Phone number not found' }); return; }
     res.json({ number: rows[0], webhookUrls: webhookUrls(req) });
   } catch (err) {
@@ -584,6 +586,7 @@ phoneRouter.get('/active-calls', async (req: AuthenticatedRequest, res: Response
     const scoped = canReviewQa(auth);
     let where = 'c.account_id = $1 AND c.workspace_id IS NOT DISTINCT FROM $2::uuid AND c.status IN (\'ringing\',\'in_progress\')';
     if (!scoped) { values.push(auth.userId); where += ` AND c.agent_id = $${values.length}::uuid`; }
+    // skylos: ignore-start SKY-D211 WHERE clause is static fragments; all values are bound parameters
     const result = await pg.query(
       `SELECT c.id, c.account_id, c.workspace_id, c.phone_number_id, c.provider, c.provider_call_id,
               c.direction, c.from_number, c.to_number, c.contact_id, c.agent_id, c.queue_name,
@@ -604,6 +607,7 @@ phoneRouter.get('/active-calls', async (req: AuthenticatedRequest, res: Response
        ORDER BY c.started_at DESC LIMIT 20`,
       values,
     );
+    // skylos: ignore-end
     const rows = safeRows<Record<string, unknown>>(result);
     const activeCalls = await Promise.all(rows.map(async (row) => {
       const contactId = typeof row.contact_id === 'string' ? row.contact_id : null;
@@ -925,6 +929,7 @@ phoneRouter.get('/calls', async (req: AuthenticatedRequest, res: Response) => {
     const limit = Math.max(1, Math.min(200, parseInt(String(req.query.limit ?? '50'), 10) || 50));
     const offset = Math.max(0, parseInt(String(req.query.offset ?? '0'), 10) || 0);
     values.push(limit, offset);
+    // skylos: ignore-start SKY-D211 WHERE clause is static fragments; all values are bound parameters
     const { rows } = await pg.query(
       `SELECT c.*, ct.name AS contact_name, ct.email AS contact_email, ct.phone AS contact_phone,
               u.display_name AS agent_name,
@@ -943,6 +948,7 @@ phoneRouter.get('/calls', async (req: AuthenticatedRequest, res: Response) => {
        ORDER BY c.started_at DESC LIMIT $${i} OFFSET $${i + 1}`,
       values,
     );
+    // skylos: ignore-end
     res.json({ calls: rows, limit, offset });
   } catch (err) {
     logger.error({ err }, 'Failed to list calls');
@@ -1432,11 +1438,13 @@ phoneRouter.patch('/qa/scorecards/:id', validate(scorecardSchema.partial()), asy
     sets.push(`criteria = $${i++}::jsonb`); values.push(JSON.stringify(criteria));
   }
   try {
+    // skylos: ignore-start SKY-D211 SET clause is static column fragments; all values are bound parameters
     const { rows } = await pg.query(
       `UPDATE qa_scorecards SET ${sets.join(', ')}
        WHERE id = $1::uuid AND account_id = $2 AND workspace_id IS NOT DISTINCT FROM $3::uuid RETURNING *`,
       values,
     );
+    // skylos: ignore-end
     if (!rows[0]) { res.status(404).json({ error: 'Scorecard not found' }); return; }
     res.json({ scorecard: rows[0] });
   } catch (err) {
@@ -1636,6 +1644,7 @@ phoneRouter.get('/qa/reviews', async (req: AuthenticatedRequest, res: Response) 
        r.review_source, r.review_reason,
        c.from_number, c.to_number, c.started_at, c.direction, ct.name AS contact_name`;
   try {
+    // skylos: ignore-start SKY-D211 select/where fragments are static strings; all values are bound parameters
     const { rows } = await pg.query(
       `SELECT ${selectFields}
        FROM qa_reviews r
@@ -1647,6 +1656,7 @@ phoneRouter.get('/qa/reviews', async (req: AuthenticatedRequest, res: Response) 
        ORDER BY r.created_at DESC LIMIT 100`,
       values,
     );
+    // skylos: ignore-end
     res.json({ reviews: rows });
   } catch (err) {
     logger.error({ err }, 'Failed to list QA reviews');
