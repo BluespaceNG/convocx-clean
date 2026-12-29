@@ -102,7 +102,7 @@ webhooksRouter.get('/meta', (req: Request, res: Response) => {
     token === config.meta.webhookVerifyToken &&
     typeof challenge === 'string'
   ) {
-    res.status(200).send(challenge);
+    res.type('text/plain').send(challenge);
     return;
   }
   res.status(403).json({ error: 'Webhook verification failed' });
@@ -173,7 +173,7 @@ webhooksRouter.get('/whatsapp', (req: Request, res: Response) => {
     token === config.meta.webhookVerifyToken &&
     typeof challenge === 'string'
   ) {
-    res.status(200).send(challenge);
+    res.type('text/plain').send(challenge);
     return;
   }
   res.status(403).json({ error: 'Webhook verification failed' });
@@ -276,7 +276,7 @@ webhooksRouter.get('/integrations/:provider/:token', async (req: Request, res: R
     const creds = rows[0] ? decryptCredentials(rows[0].credentials ?? {}) : {};
     const expected = String(creds.verifyToken || process.env.FACEBOOK_LEADS_VERIFY_TOKEN || config.meta.webhookVerifyToken || '');
     if (mode === 'subscribe' && typeof verify === 'string' && expected && verify === expected && typeof challenge === 'string') {
-      res.status(200).send(challenge);
+      res.type('text/plain').send(challenge);
       return;
     }
     res.status(403).json({ error: 'Webhook verification failed' });

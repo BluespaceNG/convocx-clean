@@ -72,7 +72,7 @@ CRON_JOB="0 2 * * * ${WRAPPER_SCRIPT} >> ${STATUS_DIR}/cron.log 2>&1"
 if crontab -l 2>/dev/null | grep -q "backup-wrapper.sh"; then
     log_info "Backup cron job already installed."
 else
-    (crontab -l 2>/dev/null; echo "$CRON_JOB") | crontab -
+    (crontab -l 2>/dev/null; echo "$CRON_JOB") | crontab - # skylos: ignore[SKY-D339] backup cron setup script installs schedule
     log_info "Backup cron job installed: runs daily at 2:00 AM UTC"
 fi
 

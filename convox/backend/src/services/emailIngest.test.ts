@@ -134,7 +134,6 @@ describe('emailIngest', () => {
   describe('pollEmailChannel', () => {
     it('streams new messages into conversations and counts deltas', async () => {
       const pg = makeDb();
-      (gmail.getGmailCredentials as any) = vi.fn().mockResolvedValue({ accessToken: 'AT', email: 'team@convocx.com' });
       (gmail.refreshGmailAccessToken as any).mockResolvedValue({ access_token: 'AT' });
       (gmail.listGmailMessages as any).mockResolvedValueOnce({ messages: [{ id: 'm1' }] });
       (gmail.getGmailMessage as any).mockResolvedValueOnce({ id: 'm1', threadId: 't1' });

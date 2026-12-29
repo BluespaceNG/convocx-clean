@@ -170,6 +170,11 @@ export const config = {
       database: process.env.MIXPOST_DB_NAME || 'mxbluedb',
       user: process.env.MIXPOST_DB_USER || '',
       password: process.env.MIXPOST_DB_PASSWORD || '',
+      // Verify the MySQL server certificate by default. Pin a private CA with
+      // MIXPOST_DB_TLS_CA (PEM, literal \n accepted); only set
+      // MIXPOST_DB_TLS_INSECURE=1 for a deliberately unverified LAN link.
+      tlsCa: (process.env.MIXPOST_DB_TLS_CA || '').replace(/\\n/g, '\n'),
+      tlsRejectUnauthorized: process.env.MIXPOST_DB_TLS_INSECURE !== '1',
     },
   },
 

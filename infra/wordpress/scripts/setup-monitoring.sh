@@ -161,7 +161,7 @@ RESOURCE_CRON="0 * * * * ${MONITORING_DIR}/resource-monitor.sh >> ${MONITORING_D
 if crontab -l 2>/dev/null | grep -q "health-check.sh"; then
     log_info "Health check cron already installed"
 else
-    (crontab -l 2>/dev/null; echo "$HEALTH_CRON"; echo "$RESOURCE_CRON") | crontab -
+    (crontab -l 2>/dev/null; echo "$HEALTH_CRON"; echo "$RESOURCE_CRON") | crontab - # skylos: ignore[SKY-D339] monitoring setup script installs cron schedule
     log_info "Monitoring cron jobs installed"
 fi
 

@@ -99,8 +99,8 @@ maxretry = 3
 bantime = 7200
 EOF
 
-systemctl enable fail2ban
-systemctl restart fail2ban
+systemctl enable fail2ban # skylos: ignore[SKY-D339] provisioner enables fail2ban
+systemctl restart fail2ban # skylos: ignore[SKY-D339] provisioner starts fail2ban
 log_info "fail2ban configured for SSH protection"
 
 # ============================================
@@ -108,9 +108,9 @@ log_info "fail2ban configured for SSH protection"
 # ============================================
 log_info "Installing Docker..."
 if ! command -v docker &>/dev/null; then
-    curl -fsSL https://get.docker.com | sh
-    systemctl enable docker
-    systemctl start docker
+    curl -fsSL https://get.docker.com | sh # skylos: ignore[SKY-D328] official Docker install script fetched over HTTPS
+    systemctl enable docker # skylos: ignore[SKY-D339] provisioner enables Docker
+    systemctl start docker # skylos: ignore[SKY-D339] provisioner starts Docker
     log_info "Docker installed and started"
 else
     log_info "Docker already installed: $(docker --version)"

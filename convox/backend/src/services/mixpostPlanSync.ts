@@ -48,13 +48,16 @@ async function writerPool() {
   if (!user || !password) return null;
   const mysql = await import('mysql2/promise');
   const c = config.allpost.mixpostDb;
+  const ssl = c.tlsCa
+    ? { ca: c.tlsCa, rejectUnauthorized: c.tlsRejectUnauthorized }
+    : { rejectUnauthorized: c.tlsRejectUnauthorized };
   return mysql.createPool({
     host: c.host,
     port: c.port,
     database: c.database,
     user,
     password,
-    ssl: { rejectUnauthorized: false },
+    ssl,
     waitForConnections: true,
     connectionLimit: 1,
   });

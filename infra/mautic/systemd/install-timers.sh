@@ -26,7 +26,7 @@ systemctl daemon-reload
 for timer in "$SCRIPT_DIR"/*.timer; do
     [ -f "$timer" ] || continue
     name=$(basename "$timer")
-    systemctl enable "$name"
+    systemctl enable "$name" # skylos: ignore[SKY-D339] installer enables Mautic timers
     systemctl start "$name"
     echo "  Enabled: $name"
 done

@@ -109,8 +109,8 @@ maxretry = 3
 bantime = 7200
 F2BEOF
 
-systemctl enable fail2ban
-systemctl restart fail2ban
+systemctl enable fail2ban # skylos: ignore[SKY-D339] setup script enables fail2ban
+systemctl restart fail2ban # skylos: ignore[SKY-D339] setup script starts fail2ban
 log_info "fail2ban configured"
 
 # ============================================
@@ -127,8 +127,8 @@ if ! command -v docker &>/dev/null; then
       > /etc/apt/sources.list.d/docker.list
     apt-get update -qq
     apt-get install $APT_OPTS docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
-    systemctl enable docker
-    systemctl start docker
+    systemctl enable docker # skylos: ignore[SKY-D339] setup script enables Docker
+    systemctl start docker # skylos: ignore[SKY-D339] setup script starts Docker
     log_info "Docker $(docker --version) installed"
 else
     log_info "Docker already installed: $(docker --version)"

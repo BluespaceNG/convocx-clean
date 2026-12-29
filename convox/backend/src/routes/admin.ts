@@ -58,6 +58,7 @@ adminRouter.get('/accounts', async (req: AuthenticatedRequest, res: Response): P
 
   try {
     const [{ rows: accounts }, { rows: totalRows }] = await Promise.all([
+      // skylos: ignore-start SKY-D211 where-clause has static fragments only; all request values are bound parameters
       pg.query(
         `SELECT
           a.id, a.name, a.plan, a.plan_status AS status,
@@ -85,10 +86,13 @@ adminRouter.get('/accounts', async (req: AuthenticatedRequest, res: Response): P
          LIMIT $${paramIdx} OFFSET $${paramIdx + 1}`,
         [...params, parseInt(limit, 10), parseInt(offset, 10)],
       ),
+      // skylos: ignore-end
+      // skylos: ignore-start SKY-D211 where-clause has static fragments only; all request values are bound parameters
       pg.query(
         `SELECT COUNT(*)::int AS total FROM accounts a ${where}`,
         params,
       ),
+      // skylos: ignore-end
     ]);
 
     res.json({
@@ -328,6 +332,7 @@ adminRouter.get('/users', async (req: AuthenticatedRequest, res: Response): Prom
 
   try {
     const [{ rows: users }, { rows: totalRows }] = await Promise.all([
+      // skylos: ignore-start SKY-D211 where-clause has static fragments only; all request values are bound parameters
       pg.query(
         `SELECT
            u.id, u.email, u.display_name, u.role, u.avatar_url,
@@ -340,10 +345,13 @@ adminRouter.get('/users', async (req: AuthenticatedRequest, res: Response): Prom
          LIMIT $${paramIdx} OFFSET $${paramIdx + 1}`,
         [...params, parseInt(limit, 10), parseInt(offset, 10)],
       ),
+      // skylos: ignore-end
+      // skylos: ignore-start SKY-D211 where-clause has static fragments only; all request values are bound parameters
       pg.query(
         `SELECT COUNT(*)::int AS total FROM users u ${where}`,
         params,
       ),
+      // skylos: ignore-end
     ]);
 
     res.json({

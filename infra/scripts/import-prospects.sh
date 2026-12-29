@@ -40,7 +40,7 @@ IMPORTED=0
 SKIPPED=0
 
 # Read CSV (skip header)
-tail -n +2 "$CSV_FILE" | while IFS=',' read -r email first_name last_name company industry city tier website; do
+tail -n +2 "$CSV_FILE" | while IFS=',' read -r email first_name last_name company industry city tier website; do # skylos: ignore[SKY-D215] CSV_FILE is an explicit operator CLI argument
   TOTAL=$((TOTAL + 1))
 
   # Skip empty emails

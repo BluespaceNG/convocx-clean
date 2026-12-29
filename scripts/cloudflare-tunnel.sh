@@ -71,23 +71,23 @@ check_auth() {
 }
 
 cf_get() {
-  curl -sf -H "Authorization: Bearer ${CF_API_TOKEN}" -H "Content-Type: application/json" "$@"
+  curl -sf -H "Authorization: Bearer ${CF_API_TOKEN}" -H "Content-Type: application/json" "$@" # skylos: ignore[SKY-D327,SKY-D216] constant CF_API_BASE argument, auth header is required by Cloudflare API
 }
 
 cf_post() {
-  curl -sf -X POST -H "Authorization: Bearer ${CF_API_TOKEN}" -H "Content-Type: application/json" "$@"
+  curl -sf -X POST -H "Authorization: Bearer ${CF_API_TOKEN}" -H "Content-Type: application/json" "$@" # skylos: ignore[SKY-D327,SKY-D216] constant CF_API_BASE argument, auth header is required by Cloudflare API
 }
 
 cf_delete() {
-  curl -sf -X DELETE -H "Authorization: Bearer ${CF_API_TOKEN}" -H "Content-Type: application/json" "$@"
+  curl -sf -X DELETE -H "Authorization: Bearer ${CF_API_TOKEN}" -H "Content-Type: application/json" "$@" # skylos: ignore[SKY-D327,SKY-D216] constant CF_API_BASE argument, auth header is required by Cloudflare API
 }
 
 cf_patch() {
-  curl -sf -X PATCH -H "Authorization: Bearer ${CF_API_TOKEN}" -H "Content-Type: application/json" "$@"
+  curl -sf -X PATCH -H "Authorization: Bearer ${CF_API_TOKEN}" -H "Content-Type: application/json" "$@" # skylos: ignore[SKY-D327,SKY-D216] constant CF_API_BASE argument, auth header is required by Cloudflare API
 }
 
 cf_put() {
-  curl -sf -X PUT -H "Authorization: Bearer ${CF_API_TOKEN}" -H "Content-Type: application/json" "$@"
+  curl -sf -X PUT -H "Authorization: Bearer ${CF_API_TOKEN}" -H "Content-Type: application/json" "$@" # skylos: ignore[SKY-D327,SKY-D216] constant CF_API_BASE argument, auth header is required by Cloudflare API
 }
 
 # ── Account & Zone resolution ───────────────────
@@ -309,7 +309,7 @@ cmd_dns() {
 
   # Set CNAME record
   local cname_target="${tunnel_id}.cfargotunnel.com"
-  info "Setting CNAME ${hostname} -> ${cname_target}..."
+  info "Setting CNAME ${hostname} -> ${cname_target}..." # skylos: ignore[SKY-D215] hostname is an operator CLI argument validated below
 
   local resp
   resp=$(cf_post "${CF_API_BASE}/zones/${zone_id}/dns_records" \
@@ -340,7 +340,7 @@ cmd_route() {
   tunnel_id=$(get_tunnel_id "$name" "$account_id")
   [ -z "$tunnel_id" ] && die "Tunnel '${name}' not found."
 
-  info "Adding public hostname route: ${hostname} -> ${service}..."
+  info "Adding public hostname route: ${hostname} -> ${service}..." # skylos: ignore[SKY-D215] hostname/service are operator CLI arguments validated before use
 
   # Get existing config first
   local existing_config
@@ -363,7 +363,7 @@ print(json.dumps(filtered))
 
   cf_put "${CF_API_BASE}/accounts/${account_id}/cfd_tunnel/${tunnel_id}/configurations" \
     -d "{\"config\":{\"ingress\":${new_ingress}}}" 2>&1 || die "Failed to update tunnel routes."
-  info "Route added: ${hostname} -> ${service}"
+  info "Route added: ${hostname} -> ${service}" # skylos: ignore[SKY-D215] hostname/service are operator CLI arguments validated before use
 }
 
 cmd_unroute() {

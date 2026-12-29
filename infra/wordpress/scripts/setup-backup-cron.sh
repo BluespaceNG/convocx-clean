@@ -29,9 +29,9 @@ CRON_JOB="0 2 * * * ${SCRIPT_DIR}/backup.sh auto >> ${SCRIPT_DIR}/../backup/logs
 # Check if already installed
 if crontab -l 2>/dev/null | grep -q "backup.sh"; then
     log_info "Backup cron job already installed"
-    crontab -l | grep "backup.sh"
+    crontab -l | grep "backup.sh" # skylos: ignore[SKY-D339] backup cron setup script reads crontab
 else
-    (crontab -l 2>/dev/null; echo "$CRON_JOB") | crontab -
+    (crontab -l 2>/dev/null; echo "$CRON_JOB") | crontab - # skylos: ignore[SKY-D339] backup cron setup script installs schedule
     log_info "Backup cron job installed: runs daily at 2:00 AM"
     log_info "  - Daily backups: database + incremental uploads"
     log_info "  - Weekly full backups: every Sunday"
@@ -39,4 +39,4 @@ fi
 
 echo ""
 log_info "Current cron schedule:"
-crontab -l | grep -v "^#" | grep -v "^$"
+crontab -l | grep -v "^#" | grep -v "^$" # skylos: ignore[SKY-D339] backup cron setup script displays schedule

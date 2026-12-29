@@ -14,6 +14,8 @@ import { logger } from '../config/logger';
 // test users. See CON-836 runbook + CON-839.
 
 const GRAPH_BASE = 'https://graph.facebook.com';
+const GRAPH_PATH_RE = /^\/[A-Za-z0-9_/-]+$/;
+const META_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
 export interface MetaPage {
   id: string;
@@ -46,6 +48,7 @@ export function isMetaConfigured(): boolean {
 export const metaGraphConfigured = isMetaConfigured;
 
 export function metaGraphUrl(version: string, path: string, query: Record<string, string | undefined>): string {
+  if (!GRAPH_PATH_RE.test(path)) throw new Error('Invalid Meta Graph API path');
   const qs = new URLSearchParams();
   for (const [k, v] of Object.entries(query)) {
     if (v != null && v !== '') qs.set(k, v);
@@ -344,8 +347,11 @@ export async function validatePageAccessToken(
   pageAccessToken: string,
   pageId: string,
 ): Promise<{ valid: boolean; reachable: boolean; pageId?: string; pageName?: string; error?: string }> {
+  if (!META_ID_RE.test(pageId)) {
+    return { valid: false, reachable: true, error: 'Invalid Meta Page ID' };
+  }
   try {
-    const url = metaGraphUrl(config.meta.apiVersion, `/${pageId}`, {
+    const url = metaGraphUrl(config.meta.apiVersion, `/${encodeURIComponent(pageId)}`, {
       access_token: pageAccessToken,
       fields: 'id,name',
     });

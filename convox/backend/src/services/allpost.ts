@@ -146,15 +146,7 @@ export function verifyAllpostAccessToken(accessToken: string, publicKey?: string
     };
   } catch (err) {
     const now = Math.floor(Date.now() / 1000);
-    try {
-      const unverified = jwt.decode(accessToken) as { nbf?: number; iat?: number; exp?: number } | null;
-      logger.warn(
-        { now, nbf: unverified?.nbf, iat: unverified?.iat, exp: unverified?.exp },
-        'AllPost access token failed verification (clock skew diagnostic, no PII)',
-      );
-    } catch {
-      // decode failed too — nothing more to report
-    }
+    logger.warn({ now, err: err instanceof Error ? err.name : 'Error' }, 'AllPost access token failed verification');
     throw err;
   }
   const sub = payload?.sub;
@@ -449,17 +441,20 @@ export async function createMixpostQueryFn(): Promise<MixpostQueryFn> {
   const mysql = await import('mysql2/promise');
   const c = config.allpost.mixpostDb;
   // CT112 MySQL 8 uses caching_sha2_password: the driver must either talk TLS
-  // (the server presents auto-generated certs; LAN-only link, no CA to verify
-  // against, so verification is off) or fetch the RSA key in clear. TLS is the
-  // safer of the two. Seen 2026-12-08: without this the login dies with
+  // or fetch the RSA key in clear. TLS is the safer of the two. Verify the
+  // server certificate by default; pin the server CA with MIXPOST_DB_TLS_CA.
+  // Seen 2026-12-08: without TLS the login dies with
   // PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED after a good code exchange + verify.
+  const ssl = c.tlsCa
+    ? { ca: c.tlsCa, rejectUnauthorized: c.tlsRejectUnauthorized }
+    : { rejectUnauthorized: c.tlsRejectUnauthorized };
   const pool = mysql.createPool({
     host: c.host,
     port: c.port,
     database: c.database,
     user: c.user,
     password: c.password,
-    ssl: { rejectUnauthorized: false },
+    ssl,
     waitForConnections: true,
     connectionLimit: 2,
   });

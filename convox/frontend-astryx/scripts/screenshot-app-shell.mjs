@@ -29,7 +29,12 @@ function startServer(port) {
     const url = new URL(req.url, 'http://localhost');
     let p = url.pathname;
     if (p === '/') p = '/index.html';
-    const file = path.join(DIST, p);
+    const file = path.resolve(DIST, '.' + p);
+    if (file !== DIST && !file.startsWith(DIST + path.sep)) {
+      res.writeHead(403);
+      res.end('forbidden');
+      return;
+    }
     try {
       const data = await readFile(file);
       const ext = path.extname(file).toLowerCase();

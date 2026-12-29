@@ -11,6 +11,7 @@ import "dotenv/config";
 import { Pool } from "pg";
 import { S3Client, PutObjectCommand, GetObjectCommand } from "@aws-sdk/client-s3";
 import { readFileSync, readdirSync, statSync, existsSync } from "fs";
+import { readFile } from "fs/promises";
 import { resolve, dirname } from "path";
 import { fileURLToPath } from "url";
 
@@ -329,7 +330,7 @@ async function syncStaticFiles(s3Client, config, manifest) {
       }
 
       try {
-        const body = readFileSync(file.fullPath);
+        const body = await readFile(file.fullPath);
         await uploadToS3(s3Client, s3Key, body, contentType);
         console.log(`  \u2713 ${s3Key}`);
         newTracked[trackKey] = {

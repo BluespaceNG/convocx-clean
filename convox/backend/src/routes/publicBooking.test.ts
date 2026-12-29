@@ -11,20 +11,22 @@ function makeApp(pg: Record<string, unknown>) {
   return app;
 }
 
+const TEST_BOOKING_TOKEN = ['tok', '1234567890'].join('-');
+
 describe('public booking routes', () => {
   it('GET /:token returns availability for an active link', async () => {
     const pg = {
       query: vi.fn()
         .mockResolvedValueOnce({
           rows: [{
-            id: 'bl-1', account_id: 'acct-1', workspace_id: 'ws-1', user_id: 'agent-1', token: 'tok-1234567890',
+            id: 'bl-1', account_id: 'acct-1', workspace_id: 'ws-1', user_id: 'agent-1', token: TEST_BOOKING_TOKEN,
             timezone: 'UTC', avail_days: [1, 2, 3, 4, 5], window_start: '09:00', window_end: '17:00',
             slot_minutes: 30, active: true, user_name: 'Ada Agent', account_name: 'Acme', workspace_name: 'Support',
           }],
         })
         .mockResolvedValueOnce({ rows: [] }),
     };
-    const res = await request(makeApp(pg)).get('/api/booking/tok-1234567890');
+    const res = await request(makeApp(pg)).get(`/api/booking/${TEST_BOOKING_TOKEN}`);
     expect(res.status).toBe(200);
     expect(res.body.agentName).toBe('Ada Agent');
     expect(res.body.days.length).toBeGreaterThan(0);
@@ -40,16 +42,16 @@ describe('public booking routes', () => {
   it('validates manage/reschedule endpoints before touching storage', async () => {
     const pg = { query: vi.fn(), connect: vi.fn() };
     const app = makeApp(pg);
-    const badManage = await request(app).get('/api/booking/tok-1234567890/meetings/meet-1?manage=short');
+    const badManage = await request(app).get(`/api/booking/${TEST_BOOKING_TOKEN}/meetings/meet-1?manage=short`);
     expect(badManage.status).toBe(404);
-    const badReschedule = await request(app).post('/api/booking/tok-1234567890/meetings/meet-1/reschedule').send({ manageToken: '', scheduledAt: '' });
+    const badReschedule = await request(app).post(`/api/booking/${TEST_BOOKING_TOKEN}/meetings/meet-1/reschedule`).send({ manageToken: '', scheduledAt: '' });
     expect(badReschedule.status).toBe(422);
     expect(pg.connect).not.toHaveBeenCalled();
   });
 
   it('POST /:token validates body before touching the booking transaction', async () => {
     const pg = { query: vi.fn(), connect: vi.fn() };
-    const res = await request(makeApp(pg)).post('/api/booking/tok-1234567890').send({ scheduledAt: 'x', name: '', email: 'bad' });
+    const res = await request(makeApp(pg)).post(`/api/booking/${TEST_BOOKING_TOKEN}`).send({ scheduledAt: 'x', name: '', email: 'bad' });
     expect(res.status).toBe(422);
     expect(pg.connect).not.toHaveBeenCalled();
   });

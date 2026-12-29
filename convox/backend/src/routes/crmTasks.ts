@@ -42,13 +42,10 @@ function parseDueAt(value: string | null | undefined): { ok: true; value: string
 }
 
 async function scopedTargetExists(pg: Pool, table: 'contacts' | 'companies', id: string, accountId: string, workspaceId: string | null): Promise<boolean> {
-  const { rows } = await pg.query(
-    `SELECT 1 FROM ${table}
-     WHERE id = $1::uuid AND account_id = $2
-       AND (workspace_id IS NOT DISTINCT FROM $3::uuid OR account_id = $2)
-     LIMIT 1`,
-    [id, accountId, workspaceId],
-  );
+  const sql = table === 'contacts'
+    ? 'SELECT 1 FROM contacts WHERE id = $1::uuid AND account_id = $2 AND (workspace_id IS NOT DISTINCT FROM $3::uuid OR account_id = $2) LIMIT 1'
+    : 'SELECT 1 FROM companies WHERE id = $1::uuid AND account_id = $2 AND (workspace_id IS NOT DISTINCT FROM $3::uuid OR account_id = $2) LIMIT 1';
+  const { rows } = await pg.query(sql, [id, accountId, workspaceId]);
   return rows.length > 0;
 }
 

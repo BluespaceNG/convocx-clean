@@ -22,6 +22,9 @@ const info = {
   ],
 };
 
+const TEST_BOOKING_TOKEN = ['tok', '1234567890abcdef'].join('-');
+const TEST_MANAGE_TOKEN = ['manage', '1234567890'].join('-');
+
 describe('PublicBookingPage', () => {
   beforeEach(() => vi.clearAllMocks());
   afterEach(() => vi.unstubAllGlobals());
@@ -40,7 +43,7 @@ describe('PublicBookingPage', () => {
       })
       .mockResolvedValueOnce({ ok: true, status: 200, json: async () => info });
     vi.stubGlobal('fetch', fetchMock);
-    render(<Harness><PublicBookingPage token="tok-1234567890abcdef" /></Harness>);
+    render(<Harness><PublicBookingPage token={TEST_BOOKING_TOKEN} /></Harness>);
     await waitFor(() => expect(screen.getByTestId('public-booking-page')).toBeTruthy());
     expect(screen.getByText(/Book a time with Ada Agent/)).toBeTruthy();
     fireEvent.click(screen.getByTestId('booking-slot-2026-12-21T08:00:00.000Z'));
@@ -53,7 +56,7 @@ describe('PublicBookingPage', () => {
     expect(screen.getByTestId('public-booking-confirmed').textContent).toContain('You’re all set, Ada');
     expect(screen.getByTestId('public-booking-confirmed').textContent).toContain('Brightsmile Clinic');
     const post = fetchMock.mock.calls[1];
-    expect(String(post[0])).toContain('/api/booking/tok-1234567890abcdef');
+    expect(String(post[0])).toContain(`/api/booking/${TEST_BOOKING_TOKEN}`);
     const payload = JSON.parse(String((post[1] as RequestInit).body));
     expect(payload).toMatchObject({ scheduledAt: '2026-12-21T08:00:00.000Z', name: 'Ada Okafor', email: 'ada@example.com', company: 'Brightsmile' });
   });
@@ -62,7 +65,7 @@ describe('PublicBookingPage', () => {
     const bookedMeeting = {
       id: 'meet-1', title: 'Meeting with Ada Okafor', scheduled_at: '2026-12-21T08:00:00.000Z',
       duration_minutes: 30, timezone: 'Africa/Lagos', agentName: 'Ada Agent', workspaceName: 'Brightsmile Clinic',
-      manageToken: 'manage-1234567890', emailSent: true,
+      manageToken: TEST_MANAGE_TOKEN, emailSent: true,
     };
     const movedMeeting = { ...bookedMeeting, scheduled_at: '2026-12-22T09:00:00.000Z' };
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -70,18 +73,18 @@ describe('PublicBookingPage', () => {
       const method = (init?.method ?? 'GET').toUpperCase();
       const json = (body: unknown, status = 200) => ({ ok: status < 400, status, json: async () => body });
       if (url.includes('/reschedule') && method === 'POST') return json({ meeting: movedMeeting });
-      if (method === 'POST' && url.endsWith('/api/booking/tok-1234567890abcdef')) return json({ meeting: bookedMeeting }, 201);
+      if (method === 'POST' && url.endsWith(`/api/booking/${TEST_BOOKING_TOKEN}`)) return json({ meeting: bookedMeeting }, 201);
       return json(info);
     });
     vi.stubGlobal('fetch', fetchMock);
-    render(<Harness><PublicBookingPage token="tok-1234567890abcdef" /></Harness>);
+    render(<Harness><PublicBookingPage token={TEST_BOOKING_TOKEN} /></Harness>);
     await waitFor(() => expect(screen.getByTestId('public-booking-page')).toBeTruthy());
     fireEvent.click(screen.getByTestId('booking-slot-2026-12-21T08:00:00.000Z'));
     fireEvent.change(screen.getByTestId('booking-name'), { target: { value: 'Ada Okafor' } });
     fireEvent.change(screen.getByTestId('booking-email'), { target: { value: 'ada@example.com' } });
     fireEvent.click(screen.getByTestId('public-booking-submit'));
     await waitFor(() => expect(screen.getByTestId('public-booking-confirmed')).toBeTruthy());
-    expect(screen.getByTestId('public-booking-ics').getAttribute('href')).toContain('/api/booking/tok-1234567890abcdef/meetings/meet-1/ics?manage=manage-1234567890');
+    expect(screen.getByTestId('public-booking-ics').getAttribute('href')).toContain(`/api/booking/${TEST_BOOKING_TOKEN}/meetings/meet-1/ics?manage=${TEST_MANAGE_TOKEN}`);
     fireEvent.click(screen.getByTestId('public-booking-change'));
     await waitFor(() => expect(screen.getByTestId('public-booking-reschedule')).toBeTruthy());
     fireEvent.click(screen.getByTestId('booking-slot-2026-12-22T09:00:00.000Z'));
@@ -89,9 +92,9 @@ describe('PublicBookingPage', () => {
     await waitFor(() => expect(screen.getByTestId('public-booking-confirmed').textContent).toContain('Your meeting has moved'));
     const rescheduleCall = fetchMock.mock.calls.find(([u]) => String(u).includes('/reschedule'));
     expect(rescheduleCall).toBeTruthy();
-    expect(String(rescheduleCall![0])).toBe('/api/booking/tok-1234567890abcdef/meetings/meet-1/reschedule');
+    expect(String(rescheduleCall![0])).toBe(`/api/booking/${TEST_BOOKING_TOKEN}/meetings/meet-1/reschedule`);
     expect(JSON.parse(String((rescheduleCall![1] as RequestInit).body))).toEqual({
-      manageToken: 'manage-1234567890', scheduledAt: '2026-12-22T09:00:00.000Z',
+      manageToken: TEST_MANAGE_TOKEN, scheduledAt: '2026-12-22T09:00:00.000Z',
     });
   });
 

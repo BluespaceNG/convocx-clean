@@ -9,6 +9,7 @@ import {
   DeleteObjectCommand,
 } from "@aws-sdk/client-s3";
 import { readFileSync, readdirSync, statSync, existsSync } from "fs";
+import { readFile } from "fs/promises";
 import { resolve, dirname, extname, basename } from "path";
 import { fileURLToPath } from "url";
 import { loadavg, cpus } from "os";
@@ -164,7 +165,7 @@ async function s3UploadText(s3, key, body, contentType = "text/markdown") {
 }
 
 async function s3UploadFile(s3, key, filePath, contentType) {
-  const body = readFileSync(filePath);
+  const body = await readFile(filePath);
   await withRetry(() => s3.send(new PutObjectCommand({
     Bucket: S3_CONFIG.bucket, Key: key, Body: body,
     ContentType: contentType || getContentType(filePath),

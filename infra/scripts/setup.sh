@@ -50,7 +50,7 @@ S3_ENDPOINT_INPUT="${S3_ENDPOINT_INPUT:-https://s3.your-region.amazonaws.com}"
 read -p "  S3 Access Key: " S3_ACCESS_KEY_INPUT
 S3_ACCESS_KEY_INPUT="${S3_ACCESS_KEY_INPUT:-CHANGE_ME_s3_access_key}"
 read -p "  S3 Secret Key: " S3_SECRET_KEY_INPUT
-S3_SECRET_KEY_INPUT="${S3_SECRET_KEY_INPUT:-CHANGE_ME_s3_secret_key}"
+S3_SECRET_KEY_INPUT="${S3_SECRET_KEY_INPUT:-CHANGE_ME_s3_secret_key}" # skylos: ignore[SKY-S101] template placeholder, not a credential
 read -p "  S3 Region (e.g., us-east-1): " S3_REGION_INPUT
 S3_REGION_INPUT="${S3_REGION_INPUT:-your-region}"
 echo ""

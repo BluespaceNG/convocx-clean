@@ -798,7 +798,7 @@ channelsRouter.get('/platforms/list', async (_req: AuthenticatedRequest, res: Re
         description: 'Telegram Bot messages',
         icon: 'send',
         fields: [
-          { key: 'botToken', label: 'Bot Token', type: 'password', required: true, placeholder: '123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11' },
+          { key: 'botToken', label: 'Bot Token', type: 'password', required: true, placeholder: '123456:replace-with-bot-token' },
         ],
       },
       {

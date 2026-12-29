@@ -15,6 +15,8 @@ import { verifyMetaWebhookSignature } from './metaGraph';
 // services/whatsappIngest.ts.
 
 const GRAPH_BASE = 'https://graph.facebook.com';
+const GRAPH_PATH_RE = /^\/[A-Za-z0-9_/-]+$/;
+const META_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
 export interface WhatsAppSendResult {
   messageId?: string;
@@ -131,6 +133,7 @@ export function getWhatsAppEmbeddedConfig(): WhatsAppEmbeddedConfig {
 }
 
 export function buildWhatsAppGraphUrl(version: string, path: string, query: Record<string, string | undefined>): string {
+  if (!GRAPH_PATH_RE.test(path)) throw new Error('Invalid WhatsApp Graph API path');
   const qs = new URLSearchParams();
   for (const [k, v] of Object.entries(query)) {
     if (v != null && v !== '') qs.set(k, v);
@@ -192,8 +195,11 @@ export async function validateWhatsAppWaba(
   wabaId: string,
   accessToken: string,
 ): Promise<{ valid: boolean; reachable: boolean; name?: string; id?: string; error?: string }> {
+  if (!META_ID_RE.test(wabaId)) {
+    return { valid: false, reachable: true, error: 'Invalid WhatsApp Business Account ID' };
+  }
   try {
-    const json = await graphGet<{ id?: string; name?: string }>(`/${wabaId}`, {
+    const json = await graphGet<{ id?: string; name?: string }>(`/${encodeURIComponent(wabaId)}`, {
       access_token: accessToken,
       fields: 'id,name',
     });
@@ -215,8 +221,9 @@ export async function listWhatsAppPhoneNumbers(
   wabaId: string,
   accessToken: string,
 ): Promise<WhatsAppPhoneNumberInfo[]> {
+  if (!META_ID_RE.test(wabaId)) throw new Error('Invalid WhatsApp Business Account ID');
   const json = await graphGet<{ data?: Array<{ id: string; display_phone_number?: string; verified_name?: string; quality_rating?: string; code_verification_status?: string }> }>(
-    `/${wabaId}/phone_numbers`,
+    `/${encodeURIComponent(wabaId)}/phone_numbers`,
     { access_token: accessToken },
   );
   return (json.data ?? []).map((p) => ({
@@ -236,9 +243,12 @@ export async function validateWhatsAppPhoneNumber(
   phoneNumberId: string,
   accessToken: string,
 ): Promise<{ valid: boolean; reachable: boolean; phoneNumber?: string; verifiedName?: string; error?: string }> {
+  if (!META_ID_RE.test(phoneNumberId)) {
+    return { valid: false, reachable: true, error: 'Invalid WhatsApp phone number ID' };
+  }
   try {
     const json = await graphGet<{ id?: string; display_phone_number?: string; verified_name?: string }>(
-      `/${phoneNumberId}`,
+      `/${encodeURIComponent(phoneNumberId)}`,
       {
         access_token: accessToken,
         fields: 'id,display_phone_number,verified_name',

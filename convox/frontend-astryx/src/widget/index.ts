@@ -130,6 +130,27 @@ interface RenderCtx {
 
 const SELF_ID = 'convocx-widget';
 
+function makeEl<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className?: string,
+  text?: string,
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function appendTrustedSvg(parent: HTMLElement, markup: string): void {
+  const doc = new DOMParser().parseFromString(markup, 'image/svg+xml');
+  const root = doc.documentElement;
+  if (root && root.nodeName.toLowerCase() === 'svg') {
+    parent.replaceChildren(document.importNode(root, true));
+  } else {
+    parent.replaceChildren();
+  }
+}
+
 export function init(cfg: WidgetInitConfig): void {
   if (!cfg?.siteKey) throw new Error('ConvoCXWidget.init requires a siteKey');
   if (document.getElementById(SELF_ID)) return;
@@ -151,89 +172,134 @@ export function init(cfg: WidgetInitConfig): void {
   const container = document.createElement('div');
   container.className = 'ccx-root';
   const showBundleFooter = widgetBundleFooter(cfg);
-  const footerBrand = showBundleFooter
-    ? `
-        <a class="ccx-powered__brand" href="https://allpost.co" target="_blank" rel="noopener noreferrer">
-          <img class="ccx-powered__logo ccx-powered__logo--img" src="${ALLPOST_LOGO_DATA_URI}" alt="" width="14" height="14" aria-hidden="true" />
-          <span>AllPost</span>
-        </a>
-        <span class="ccx-powered__sep" aria-hidden="true">×</span>
-        <a class="ccx-powered__brand" href="https://allpost.co" target="_blank" rel="noopener noreferrer">
-          <span class="ccx-powered__logo ccx-powered__logo--mark">${CHAT_BUBBLE_SVG}</span>
-          <span>ConvoCX</span>
-        </a>`
-    : `
-        <a class="ccx-powered__brand" href="https://allpost.co" target="_blank" rel="noopener noreferrer">
-          <span class="ccx-powered__logo ccx-powered__logo--mark">${CHAT_BUBBLE_SVG}</span>
-          <span>ConvoCX</span>
-        </a>`;
-  container.innerHTML = `
-    <button class="ccx-sound-prompt ccx-hidden" type="button" aria-label="Enable reply sounds" data-testid="widget-sound-unlock">
-      <span aria-hidden="true">🔔</span>
-      <span>Enable reply sounds</span>
-    </button>
-    <button class="ccx-launcher" type="button" aria-label="Open chat">
-      <span class="ccx-logo">${CHAT_BUBBLE_SVG}</span>
-      <span class="ccx-badge ccx-hidden">0</span>
-    </button>
-    <div class="ccx-window ccx-hidden">
-      <div class="ccx-header">
-        <span class="ccx-header-mark">${CHAT_BUBBLE_SVG}</span>
-        <div>
-          <div class="ccx-header-title">ConvoCX</div>
-          <div class="ccx-header-sub">${escapeHtml(cfg.greeting || 'We typically reply in minutes')}</div>
-        </div>
-        <button class="ccx-header-close" type="button" aria-label="Close chat">&times;</button>
-      </div>
-      <div class="ccx-body"></div>
-      <div class="ccx-status"></div>
-      <div class="ccx-actions ccx-hidden">
-        <button class="ccx-action-btn" type="button" data-act="call">📞 Request a call</button>
-        <button class="ccx-action-btn ccx-hidden" type="button" data-act="video">🎥 Join video call</button>
-        <button class="ccx-action-btn" type="button" data-act="articles">Help articles</button>
-        <button class="ccx-action-btn" type="button" data-act="email">Continue by email</button>
-        <button class="ccx-action-btn ccx-action-btn--danger" type="button" data-act="end">End chat</button>
-      </div>
-      <div class="ccx-composer ccx-hidden">
-        <label class="ccx-attach ccx-hidden" aria-label="Attach a file">📎<input type="file" multiple hidden /></label>
-        <textarea placeholder="Type your message…" rows="2" aria-label="Message"></textarea>
-        <button class="ccx-send" type="button">Send</button>
-      </div>
-      <div class="ccx-attach-chips ccx-hidden"></div>
-      <div class="ccx-powered">
-        <span class="ccx-powered__label">Powered by</span>${footerBrand}
-      </div>
-    </div>
-  `;
+
+  const soundPrompt = makeEl('button', 'ccx-sound-prompt ccx-hidden');
+  soundPrompt.type = 'button';
+  soundPrompt.setAttribute('aria-label', 'Enable reply sounds');
+  soundPrompt.dataset.testid = 'widget-sound-unlock';
+  const bell = makeEl('span', undefined, '🔔');
+  bell.setAttribute('aria-hidden', 'true');
+  soundPrompt.append(bell, makeEl('span', undefined, 'Enable reply sounds'));
+
+  const launcher = makeEl('button', 'ccx-launcher');
+  launcher.type = 'button';
+  launcher.setAttribute('aria-label', 'Open chat');
+  const logoSpan = makeEl('span', 'ccx-logo');
+  const badge = makeEl('span', 'ccx-badge ccx-hidden', '0');
+  launcher.append(logoSpan, badge);
+
+  const win = makeEl('div', 'ccx-window ccx-hidden');
+  const header = makeEl('div', 'ccx-header');
+  const headerMark = makeEl('span', 'ccx-header-mark');
+  const headerText = makeEl('div');
+  const title = makeEl('div', 'ccx-header-title', 'ConvoCX');
+  const sub = makeEl('div', 'ccx-header-sub', cfg.greeting || 'We typically reply in minutes');
+  headerText.append(title, sub);
+  const close = makeEl('button', 'ccx-header-close', '×');
+  close.type = 'button';
+  close.setAttribute('aria-label', 'Close chat');
+  header.append(headerMark, headerText, close);
+
+  const body = makeEl('div', 'ccx-body');
+  const status = makeEl('div', 'ccx-status');
+
+  const actions = makeEl('div', 'ccx-actions ccx-hidden');
+  const addAction = (act: string, label: string, extra = ''): HTMLButtonElement => {
+    const btn = makeEl('button', `ccx-action-btn${extra ? ` ${extra}` : ''}`, label);
+    btn.type = 'button';
+    btn.dataset.act = act;
+    return btn;
+  };
+  const callBtn = addAction('call', '📞 Request a call');
+  const videoBtn = addAction('video', '🎥 Join video call', 'ccx-hidden');
+  const articlesBtn = addAction('articles', 'Help articles');
+  const emailBtn = addAction('email', 'Continue by email');
+  const endBtn = addAction('end', 'End chat', 'ccx-action-btn--danger');
+  actions.append(callBtn, videoBtn, articlesBtn, emailBtn, endBtn);
+
+  const composer = makeEl('div', 'ccx-composer ccx-hidden');
+  const attachLabel = makeEl('label', 'ccx-attach ccx-hidden');
+  attachLabel.setAttribute('aria-label', 'Attach a file');
+  attachLabel.append('📎');
+  const attachInput = makeEl('input');
+  attachInput.type = 'file';
+  attachInput.multiple = true;
+  attachInput.hidden = true;
+  attachLabel.append(attachInput);
+  const input = makeEl('textarea');
+  input.placeholder = 'Type your message…';
+  input.rows = 2;
+  input.setAttribute('aria-label', 'Message');
+  const send = makeEl('button', 'ccx-send', 'Send');
+  send.type = 'button';
+  composer.append(attachLabel, input, send);
+
+  const attachChips = makeEl('div', 'ccx-attach-chips ccx-hidden');
+
+  const powered = makeEl('div', 'ccx-powered');
+  powered.append(makeEl('span', 'ccx-powered__label', 'Powered by'));
+  const brandLink = (label: string): HTMLAnchorElement => {
+    const a = document.createElement('a');
+    a.className = 'ccx-powered__brand';
+    a.href = 'https://allpost.co';
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    const mark = makeEl('span', 'ccx-powered__logo ccx-powered__logo--mark');
+    appendTrustedSvg(mark, CHAT_BUBBLE_SVG);
+    a.append(mark, makeEl('span', undefined, label));
+    return a;
+  };
+  if (showBundleFooter) {
+    const allpost = document.createElement('a');
+    allpost.className = 'ccx-powered__brand';
+    allpost.href = 'https://allpost.co';
+    allpost.target = '_blank';
+    allpost.rel = 'noopener noreferrer';
+    const img = makeEl('img', 'ccx-powered__logo ccx-powered__logo--img');
+    img.src = ALLPOST_LOGO_DATA_URI;
+    img.alt = '';
+    img.width = 14;
+    img.height = 14;
+    img.setAttribute('aria-hidden', 'true');
+    allpost.append(img, makeEl('span', undefined, 'AllPost'));
+    const sep = makeEl('span', 'ccx-powered__sep', '×');
+    sep.setAttribute('aria-hidden', 'true');
+    powered.append(allpost, sep, brandLink('ConvoCX'));
+  } else {
+    powered.append(brandLink('ConvoCX'));
+  }
+
+  win.append(header, body, status, actions, composer, attachChips, powered);
+  container.append(soundPrompt, launcher, win);
   shadow.appendChild(container);
 
   const ctx: RenderCtx = {
     cfg,
     root: shadow,
     el: {
-      launcher: container.querySelector('.ccx-launcher') as HTMLButtonElement,
-      window: container.querySelector('.ccx-window') as HTMLElement,
-      title: container.querySelector('.ccx-header-title') as HTMLElement,
-      sub: container.querySelector('.ccx-header-sub') as HTMLElement,
-      body: container.querySelector('.ccx-body') as HTMLElement,
-      composer: container.querySelector('.ccx-composer') as HTMLElement,
-      input: container.querySelector('textarea') as HTMLTextAreaElement,
-      send: container.querySelector('.ccx-send') as HTMLButtonElement,
-      close: container.querySelector('.ccx-header-close') as HTMLButtonElement,
-      status: container.querySelector('.ccx-status') as HTMLElement,
-      badge: container.querySelector('.ccx-badge') as HTMLElement,
-      actions: container.querySelector('.ccx-actions') as HTMLElement,
-      articlesBtn: container.querySelector('[data-act="articles"]') as HTMLButtonElement,
-      emailBtn: container.querySelector('[data-act="email"]') as HTMLButtonElement,
-      endBtn: container.querySelector('[data-act="end"]') as HTMLButtonElement,
-      videoBtn: container.querySelector('[data-act="video"]') as HTMLButtonElement,
-      callBtn: container.querySelector('[data-act="call"]') as HTMLButtonElement,
-      logoSpan: container.querySelector('.ccx-logo') as HTMLElement,
-      headerMark: container.querySelector('.ccx-header-mark') as HTMLElement,
-      attachLabel: container.querySelector('.ccx-attach') as HTMLElement,
-      attachInput: container.querySelector('.ccx-attach input') as HTMLInputElement,
-      attachChips: container.querySelector('.ccx-attach-chips') as HTMLElement,
-      soundPrompt: container.querySelector('.ccx-sound-prompt') as HTMLButtonElement,
+      launcher,
+      window: win,
+      title,
+      sub,
+      body,
+      composer,
+      input,
+      send,
+      close,
+      status,
+      badge,
+      actions,
+      articlesBtn,
+      emailBtn,
+      endBtn,
+      videoBtn,
+      callBtn,
+      logoSpan,
+      headerMark,
+      attachLabel,
+      attachInput,
+      attachChips,
+      soundPrompt,
     },
     messages: [],
     conversationId: null,
@@ -355,8 +421,8 @@ function applyLauncherIcon(ctx: RenderCtx): void {
   // The launcher always uses the approved ConvoCX Chat Bubble mark; only the
   // colour style (default / inverted) is configurable.
   const svg = ctx.logoVariant === 'inverted' ? CHAT_BUBBLE_SVG_INVERTED : CHAT_BUBBLE_SVG;
-  ctx.el.logoSpan.innerHTML = svg;
-  ctx.el.headerMark.innerHTML = svg;
+  appendTrustedSvg(ctx.el.logoSpan, svg);
+  appendTrustedSvg(ctx.el.headerMark, svg);
 }
 
 function applyPosition(ctx: RenderCtx): void {
@@ -506,23 +572,38 @@ function renderPreChat(ctx: RenderCtx): void {
   }
   const fields = preChatFields(ctx);
   const inputType = (tp?: string): string => (tp === 'email' ? 'email' : tp === 'phone' ? 'tel' : tp === 'number' ? 'number' : 'text');
-  const inputFor = (f: { key: string; type?: string }) =>
-    `<input class="ccx-input" id="ccx-${f.key}" type="${inputType(f.type)}" autocomplete="off" placeholder="${f.key === 'email' ? 'jane@example.com' : f.key === 'phone' ? '+234 ...' : ''}" value="${escapeAttr(ctx.visitor[f.key] ?? '')}" />`;
-  ctx.el.body.innerHTML = `
-    <div class="ccx-form-title">Start a conversation</div>
-    <div class="ccx-form-sub">Leave your details and we'll get back to you shortly.</div>
-    <form class="ccx-prechat">
-      ${fields.map((f) => `
-      <div class="ccx-field">
-        <label for="ccx-${f.key}">${escapeHtml(f.label)}${f.required ? ' *' : ''}</label>
-        ${inputFor(f)}
-      </div>`).join('')}
-      <button class="ccx-send" type="submit" style="width:100%">Start chat</button>
-    </form>
-    <button class="ccx-help-link" type="button" data-act="prechat-articles">Browse help articles first</button>
-  `;
+  const frag = document.createDocumentFragment();
+  frag.append(
+    makeEl('div', 'ccx-form-title', 'Start a conversation'),
+    makeEl('div', 'ccx-form-sub', "Leave your details and we'll get back to you shortly."),
+  );
+  const form = document.createElement('form');
+  form.className = 'ccx-prechat';
+  for (const f of fields) {
+    const field = makeEl('div', 'ccx-field');
+    const label = makeEl('label');
+    label.htmlFor = `ccx-${f.key}`;
+    label.textContent = `${f.label}${f.required ? ' *' : ''}`;
+    const fieldInput = makeEl('input', 'ccx-input');
+    fieldInput.id = `ccx-${f.key}`;
+    fieldInput.type = inputType(f.type);
+    fieldInput.autocomplete = 'off';
+    fieldInput.placeholder = f.key === 'email' ? 'jane@example.com' : f.key === 'phone' ? '+234 ...' : '';
+    fieldInput.value = ctx.visitor[f.key] ?? '';
+    field.append(label, fieldInput);
+    form.append(field);
+  }
+  const submitBtn = makeEl('button', 'ccx-send', 'Start chat');
+  submitBtn.type = 'submit';
+  submitBtn.style.width = '100%';
+  form.append(submitBtn);
+  frag.append(form);
+  const helpLink = makeEl('button', 'ccx-help-link', 'Browse help articles first');
+  helpLink.type = 'button';
+  helpLink.dataset.act = 'prechat-articles';
+  frag.append(helpLink);
+  ctx.el.body.replaceChildren(frag);
 
-  const form = ctx.el.body.querySelector('.ccx-prechat') as HTMLFormElement;
   form.addEventListener('submit', (e) => {
     e.preventDefault();
     const val = (key: string) => (form.querySelector(`#ccx-${key}`) as HTMLInputElement | null)?.value.trim() ?? '';
@@ -552,14 +633,6 @@ function renderPreChat(ctx: RenderCtx): void {
     ctx.el.input.focus();
   });
   ctx.el.body.querySelector('[data-act="prechat-articles"]')?.addEventListener('click', () => void openArticles(ctx));
-}
-
-function escapeHtml(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}
-
-function escapeAttr(s: string): string {
-  return escapeHtml(s).replace(/"/g, '&quot;');
 }
 
 function renderFormError(ctx: RenderCtx, message: string): void {
@@ -681,7 +754,7 @@ async function fileToPayload(file: File): Promise<{ filename: string; contentTyp
 }
 
 function renderAttachChips(ctx: RenderCtx): void {
-  ctx.el.attachChips.innerHTML = '';
+  ctx.el.attachChips.replaceChildren();
   ctx.el.attachChips.classList.toggle('ccx-hidden', ctx.pendingFiles.length === 0);
   ctx.pendingFiles.forEach((f, idx) => {
     const chip = document.createElement('span');
@@ -1024,7 +1097,7 @@ function mergePolledMessages(ctx: RenderCtx, incoming: Array<{ id: string; direc
 async function openArticles(ctx: RenderCtx): Promise<void> {
   ctx.view = 'articles';
   if (!ctx.articles) {
-    ctx.el.body.innerHTML = '<div class="ccx-form-sub">Loading help articles…</div>';
+    ctx.el.body.replaceChildren(makeEl('div', 'ccx-form-sub', 'Loading help articles…'));
     ctx.articles = await fetchWidgetArticles(ctx.cfg);
   }
   renderArticlesList(ctx);
@@ -1114,26 +1187,54 @@ function renderEmailView(ctx: RenderCtx): void {
 
   const paint = () => {
     if (!manual && hasStoredEmail) {
-      form.innerHTML = `
-        <div class="ccx-email-verify" data-testid="transfer-email-verify">
-          <div class="ccx-email-verify__label">Email you shared</div>
-          <div class="ccx-email-verify__value">${escapeHtml(storedEmail)}</div>
-          <div class="ccx-email-verify__hint">We’ll send the full conversation here and open an email thread so you can reply to continue.</div>
-        </div>
-        <button class="ccx-send" type="submit" style="width:100%" data-act="transfer-submit">Verify &amp; continue by email</button>
-        <button class="ccx-help-link" type="button" data-act="change-email">Use a different email</button>
-      `;
-      form.querySelector('[data-act="change-email"]')?.addEventListener('click', () => { manual = true; paint(); });
+      const verify = makeEl('div', 'ccx-email-verify');
+      verify.dataset.testid = 'transfer-email-verify';
+      verify.append(
+        makeEl('div', 'ccx-email-verify__label', 'Email you shared'),
+        makeEl('div', 'ccx-email-verify__value', storedEmail),
+        makeEl('div', 'ccx-email-verify__hint', 'We\u2019ll send the full conversation here and open an email thread so you can reply to continue.'),
+      );
+      const submit = makeEl('button', 'ccx-send', 'Verify & continue by email');
+      submit.type = 'submit';
+      submit.style.width = '100%';
+      submit.dataset.act = 'transfer-submit';
+      const change = makeEl('button', 'ccx-help-link', 'Use a different email');
+      change.type = 'button';
+      change.dataset.act = 'change-email';
+      change.addEventListener('click', () => { manual = true; paint(); });
+      form.replaceChildren(verify, submit, change);
     } else {
-      form.innerHTML = `
-        <div class="ccx-field"><label for="ccx-transfer-email">Email address *</label>
-          <input class="ccx-input" id="ccx-transfer-email" type="email" autocomplete="off" placeholder="jane@example.com" value="${escapeAttr(storedEmail)}" /></div>
-        <div class="ccx-field"><label for="ccx-transfer-name">Your name</label>
-          <input class="ccx-input" id="ccx-transfer-name" type="text" autocomplete="off" value="${escapeAttr(ctx.visitor.name ?? '')}" /></div>
-        <button class="ccx-send" type="submit" style="width:100%" data-act="transfer-submit">Continue by email</button>
-        ${hasStoredEmail ? `<button class="ccx-help-link" type="button" data-act="verify-email">Use the email you shared (${escapeHtml(storedEmail)})</button>` : ''}
-      `;
-      form.querySelector('[data-act="verify-email"]')?.addEventListener('click', () => { manual = false; paint(); });
+      const emailField = makeEl('div', 'ccx-field');
+      const emailLabel = makeEl('label', undefined, 'Email address *');
+      emailLabel.htmlFor = 'ccx-transfer-email';
+      const emailInput = makeEl('input', 'ccx-input');
+      emailInput.id = 'ccx-transfer-email';
+      emailInput.type = 'email';
+      emailInput.autocomplete = 'off';
+      emailInput.placeholder = 'jane@example.com';
+      emailInput.value = storedEmail;
+      emailField.append(emailLabel, emailInput);
+      const nameField = makeEl('div', 'ccx-field');
+      const nameLabel = makeEl('label', undefined, 'Your name');
+      nameLabel.htmlFor = 'ccx-transfer-name';
+      const nameInput = makeEl('input', 'ccx-input');
+      nameInput.id = 'ccx-transfer-name';
+      nameInput.type = 'text';
+      nameInput.autocomplete = 'off';
+      nameInput.value = ctx.visitor.name ?? '';
+      nameField.append(nameLabel, nameInput);
+      const submitBtn = makeEl('button', 'ccx-send', 'Continue by email');
+      submitBtn.type = 'submit';
+      submitBtn.style.width = '100%';
+      submitBtn.dataset.act = 'transfer-submit';
+      form.replaceChildren(emailField, nameField, submitBtn);
+      if (hasStoredEmail) {
+        const verifyBtn = makeEl('button', 'ccx-help-link', `Use the email you shared (${storedEmail})`);
+        verifyBtn.type = 'button';
+        verifyBtn.dataset.act = 'verify-email';
+        verifyBtn.addEventListener('click', () => { manual = false; paint(); });
+        form.append(verifyBtn);
+      }
     }
   };
   paint();

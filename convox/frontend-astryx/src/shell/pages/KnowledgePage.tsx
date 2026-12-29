@@ -56,14 +56,30 @@ const TrashIcon = () => (
   </svg>
 );
 
-/** Minimal HTML sanitizer for article bodies (rich text stored as HTML):
- *  strips script/style/iframe, event handlers and javascript: URLs. */
+const ALLOWED_TAGS = new Set(['B', 'STRONG', 'I', 'EM', 'U', 'H3', 'UL', 'OL', 'LI', 'P', 'BR', 'DIV']);
+const DROP_TAGS = new Set(['SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'EMBED', 'TEMPLATE', 'NOSCRIPT', 'SVG', 'MATH', 'LINK', 'META']);
+
+/** Allowlist HTML sanitizer for article bodies (rich text stored as HTML):
+ *  keeps basic formatting tags only, drops dangerous elements with their
+ *  contents, unwraps unknown elements, and removes every attribute. */
 function sanitizeHtml(html: string): string {
-  return html
-    .replace(/<(script|style|iframe|object|embed)[\s\S]*?<\/\1>/gi, '')
-    .replace(/\son\w+="[^"]*"/gi, '')
-    .replace(/\son\w+='[^']*'/gi, '')
-    .replace(/href\s*=\s*"(javascript:|data:text\/html)[^"]*"/gi, 'href="#"');
+  const doc = new DOMParser().parseFromString(html || '', 'text/html');
+  for (const el of Array.from(doc.body.querySelectorAll('*'))) {
+    if (DROP_TAGS.has(el.tagName)) {
+      el.remove();
+      continue;
+    }
+    if (!ALLOWED_TAGS.has(el.tagName)) {
+      el.replaceWith(...Array.from(el.childNodes));
+      continue;
+    }
+    for (const attr of Array.from(el.attributes)) el.removeAttribute(attr.name);
+  }
+  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_COMMENT);
+  const comments: ChildNode[] = [];
+  while (walker.nextNode()) comments.push(walker.currentNode as ChildNode);
+  for (const c of comments) c.parentNode?.removeChild(c);
+  return doc.body.innerHTML;
 }
 
 export interface KnowledgePageProps {
@@ -109,6 +125,13 @@ export function KnowledgePage(_props: KnowledgePageProps) {
 
   useEffect(() => { void load(); }, []);
 
+  useEffect(() => {
+    if (!editorOpen || !bodyRef.current) return;
+    const doc = new DOMParser().parseFromString(sanitizeHtml(draftBody), 'text/html');
+    const nodes = Array.from(doc.body.childNodes, (n) => document.importNode(n, true));
+    bodyRef.current.replaceChildren(...nodes);
+  }, [editorOpen, editingId, draftBody]);
+
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return articles;
@@ -129,7 +152,7 @@ export function KnowledgePage(_props: KnowledgePageProps) {
 
   const save = async () => {
     const title = draftTitle.trim();
-    const richBody = bodyRef.current?.innerHTML ?? draftBody;
+    const richBody = sanitizeHtml(bodyRef.current?.innerHTML ?? draftBody);
     if (!title || !richBody.trim()) {
       toast({ body: 'Article needs a title and a body', type: 'error' });
       return;
@@ -284,7 +307,6 @@ export function KnowledgePage(_props: KnowledgePageProps) {
                   contentEditable
                   suppressContentEditableWarning
                   data-testid="knowledge-body-input"
-                  dangerouslySetInnerHTML={{ __html: sanitizeHtml(draftBody) }}
                 />
               </div>
               <div className="ccx-channels__cred-actions">

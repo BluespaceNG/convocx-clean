@@ -9,7 +9,12 @@ const P99_THRESHOLD_MS = parseInt(process.env.BENCHMARK_P99_THRESHOLD || '1000',
 const ERROR_RATE_THRESHOLD = parseFloat(process.env.BENCHMARK_ERROR_THRESHOLD || '0.05');
 const ENDPOINTS = (process.env.BENCHMARK_ENDPOINTS || '/api/health/live,/api/plans').split(',');
 const WS_ENABLED = process.env.BENCHMARK_WS === '1' || process.env.BENCHMARK_WS === 'true';
-const JWT_SECRET = process.env.JWT_SECRET || 'benchmark-secret';
+function requiredEnv(name: string): string {
+  const value = process.env[name];
+  if (!value) throw new Error(`${name} is required to run the benchmark`);
+  return value;
+}
+const JWT_SECRET = requiredEnv('JWT_SECRET');
 
 interface Stats {
   totalRequests: number;
